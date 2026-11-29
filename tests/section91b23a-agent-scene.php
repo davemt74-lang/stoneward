@@ -18,7 +18,7 @@ function sf_media_managed_url(array $asset,string $variant):string {return 'api/
 function sf_story_get(int $id,bool $public):?array {return $id===50&&$public?['id'=>50,'slug'=>'song-story','title'=>'Artist story','summary'=>'Published story summary','entity_type'=>'track','entity_id'=>'song-one']:null;}
 function sf_ai_llm_candidates(string $workload):array {return [['provider'=>'openai','model'=>'fixture']];}
 function sf_openai_call(array $provider,string $system,array $history,string $message,int $maxOutput,int $timeout):array {
-    global $db,$providerCalls,$prompt,$mode,$providerTimeout,$providerSystem,$playerCodeAttempts,$repairAttempts;
+    global $db,$providerCalls,$prompt,$mode,$providerTimeout,$providerSystem,$playerCodeAttempts,$repairAttempts,$attributeAttempts;
     ++$providerCalls;$prompt=json_decode($message,true,8,JSON_THROW_ON_ERROR);
     $providerTimeout=$timeout;$providerSystem=$system;
     if($mode==='network_error')throw new RuntimeException('Fixture provider unavailable.');
@@ -37,6 +37,23 @@ function sf_openai_call(array $provider,string $system,array $history,string $me
             .'@media(max-width:620px){.deck{max-width:80vw}}';
     }
     $design=['html'=>$html,'css'=>$css];
+    if(in_array($mode,['repair_attributes','invalid_attributes'],true)){
+        $attributeAttempts[]=['system'=>$system,'prompt'=>$prompt,'limit'=>$maxOutput];
+        $tag='<div class="repair-target" id="launch" style="color:teal" aria-label="Launch" data-mode="launch" data-model-note="REJECTED_SOURCE_PRIVATE_MARKER">';
+        $feedback=$prompt['validation_feedback']??[];
+        $hasEvidence=($feedback['source']??null)==='html'&&($feedback['rule']??null)==='html_attributes'&&
+            ($feedback['opening_tag']??null)===$tag;
+        $prefix='<section class="repair-root"><div class="repair-background"></div>'.str_repeat(' ',27);
+        $design=['html'=>'<!-- model layout note -->'.$prefix.$tag.'</div></section>','css'=>'#launch{color:teal}',
+            'js'=>'document.querySelector("#launch").addEventListener("click", () => {});'];
+        if($mode==='repair_attributes'&&$hasEvidence)$design=[
+            'html'=>'<section class="repair-root"><div class="repair-target"></div><p class="repair-status"></p></section>',
+            'css'=>'#launch{color:teal}',
+            'js'=>'const target = document.querySelector(".repair-target"); target.id = "launch"; target.style.color = "teal"; '
+                .'target.setAttribute("aria-label", "Launch"); target.dataset.mode = "launch"; '
+                .'document.querySelector("#launch").addEventListener("click", () => { document.querySelector(".repair-status").textContent = "Ready"; });',
+        ];
+    }
     if($mode==='player_js')$design['js']='const button = document.createElement("button"); button.textContent = "Play"; button.addEventListener("click", () => StonefellowAudio.play()); document.querySelector(".deck").append(button);';
     if($mode==='library_repair'){
         $three=array_column($prompt['canvas_libraries'],null,'id')['three']['lock'];
@@ -280,6 +297,40 @@ verify(count($playerCodeAttempts)===1&&!isset($plain['scene']['js'])&&!isset($pl
     'An audio-related phrase imposes neither JavaScript nor a standard host control layout');
 $revision=['canvas_kind'=>'custom','previous_id'=>$scene['id'],'track_id'=>'','brief'=>'Add more detail to the Stonefellow design.',
     'request_id'=>str_repeat('1',32)];
+$attributeRevision=array_replace($revision,['brief'=>'Add an accessible teal launch control that reports Ready when clicked.',
+    'artist_inputs'=>['me_tools'=>[]],'request_id'=>str_repeat('3',32)]);
+$mode='repair_attributes';$attributeAttempts=[];$before=$providerCalls;$balance=sf_token_balance(1);
+$count=count(sf_agent_scene_history_list(1));
+$attributeResult=sf_agent_scene_create($account,$attributeRevision);
+$originalAttributePrompt=$attributeAttempts[0]['prompt'];$repairedAttributePrompt=$attributeAttempts[1]['prompt'];
+$feedback=$repairedAttributePrompt['validation_feedback']??[];unset($repairedAttributePrompt['validation_feedback']);
+verify($providerCalls===$before+2&&count($attributeAttempts)===2&&$originalAttributePrompt===$repairedAttributePrompt&&
+    $repairedAttributePrompt['design_brief']===$attributeRevision['brief']&&$repairedAttributePrompt['selected_account_sources']===[]&&
+    ($feedback['source']??null)==='html'&&($feedback['rule']??null)==='html_attributes'&&
+    ($feedback['line']??null)===1&&($feedback['column']??null)===94&&($feedback['truncated']??null)===false&&
+    str_contains($feedback['opening_tag']??'','REJECTED_SOURCE_PRIVATE_MARKER')&&
+    !str_contains($attributeAttempts[1]['system'],'REJECTED_SOURCE_PRIVATE_MARKER')&&
+    str_contains($attributeAttempts[1]['system'],'untrusted'),
+    'An unsupported HTML attribute is repaired once using actual rejected code as untrusted JSON and the unchanged approved scope');
+verify($attributeResult['active_tokens_used']===280&&sf_token_balance(1)===$balance-280&&
+    count(sf_agent_scene_history_list(1))===$count+1&&$attributeResult['scene']['previous_id']===$scene['id']&&
+    sf_agent_scene_code($attributeResult['scene'])!==null&&
+    str_contains($attributeResult['scene']['js'],'target.id = "launch"')&&
+    str_contains($attributeResult['scene']['js'],'target.style.color = "teal"')&&
+    str_contains($attributeResult['scene']['js'],'target.setAttribute("aria-label", "Launch")')&&
+    str_contains($attributeResult['scene']['js'],'target.dataset.mode = "launch"')&&
+    str_contains($attributeResult['scene']['js'],'document.querySelector("#launch").addEventListener("click"')&&
+    !str_contains(json_encode($attributeResult,JSON_THROW_ON_ERROR),'REJECTED_SOURCE_PRIVATE_MARKER')&&
+    !str_contains(json_encode(sf_agent_scene_history_get(1,$attributeResult['scene']['id']),JSON_THROW_ON_ERROR),'validation_feedback'),
+    'Attribute repair preserves selectors, accessibility, styling and behavior while saving and charging only the valid result');
+$mode='invalid_attributes';$attributeAttempts=[];$before=$providerCalls;$balance=sf_token_balance(1);
+$count=count(sf_agent_scene_history_list(1));$attributeRevision['request_id']=str_repeat('4',32);
+rejects(fn()=>sf_agent_scene_create($account,$attributeRevision),SfAgentSceneInvalidOutput::class,
+    'Two unsupported-attribute outputs remain rejected after the single feedback-assisted repair');
+verify($providerCalls===$before+2&&count($attributeAttempts)===2&&sf_token_balance(1)===$balance&&
+    count(sf_agent_scene_history_list(1))===$count&&sf_agent_scene_history_get(1,$scene['id'])!==null&&
+    sf_agent_scene_request_get(1,$attributeRevision['request_id'])['state']==='failed',
+    'A failed attribute repair preserves the parent and creates no saved canvas or token charge');
 $mode='repair_markup';$repairAttempts=[];$before=$providerCalls;$balance=sf_token_balance(1);
 $revised=sf_agent_scene_create($account,$revision);
 verify($providerCalls===$before+2&&$repairAttempts[0]['prompt']===$repairAttempts[1]['prompt']&&
