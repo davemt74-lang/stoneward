@@ -205,10 +205,16 @@ echo json_encode(['failed'=>$failed,'summary'=>$summary,'saved'=>sf_canvas_acces
 require_once SF_ROOT.'/api/canvas-workspace.php';
 $id=(int)getenv('SF_PERMISSION_SCENE');
 sf_canvas_workspace_mark(1,['action'=>'checkpoint','id'=>$id,'name'=>'Phone check','expected'=>null]);
-echo json_encode(sf_canvas_project_cards(1,['tab'=>'projects','q'=>'Phone check']));
+$proposal=sf_canvas_project_propose(['id'=>1],['project'=>['brief'=>'Independent concept']]);
+echo json_encode(['saved'=>sf_canvas_project_cards(1,['tab'=>'projects','q'=>'Phone check']),
+    'pending'=>sf_canvas_project_cards(1,['tab'=>'projects','card'=>-$proposal['id']]),'proposal'=>$proposal['id']]);
 """)
-            check(len(project['items']) == 1 and project['items'][0]['checkpoint_count'] == 1 and project['items'][0]['target'] == seed['scene']['id'],
+            cards = project['saved']['items']
+            check(len(cards) == 1 and cards[0]['checkpoint_count'] == 1 and cards[0]['target'] == seed['scene']['id'],
                   'Native MariaDB groups an owner project and finds its checkpoint')
+            pending = project['pending']['items']
+            check(len(pending) == 1 and pending[0]['id'] == -project['proposal'] and pending[0]['next_action'] == 'approval',
+                  'Native MariaDB keeps unsigned saved IDs distinct from standalone pending proposals')
             for test, variable in [
                 ('canvas-stories-public', 'SF_TEST_STORY_DB_CONFIG'),
                 ('canvas-stories-flow', 'SF_TEST_STORY_DB_CONFIG'),

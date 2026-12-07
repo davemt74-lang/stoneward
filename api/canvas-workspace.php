@@ -171,19 +171,22 @@ function sf_canvas_family_query():string {
     return "WITH RECURSIVE owned AS (
         SELECT id,title,previous_id,access_root_id,checkpoint_name,resume_at,created_at,workflow_required
         FROM agent_scene_history WHERE user_id=?
-    ), family(id,root) AS (
-        SELECT s.id,COALESCE(s.access_root_id,s.id) FROM owned s
-        WHERE s.access_root_id IS NOT NULL OR s.previous_id IS NULL
-           OR NOT EXISTS (SELECT 1 FROM owned parent WHERE parent.id=s.previous_id)
+    ), legacy(id,root) AS (
+        SELECT s.id,COALESCE(parent.access_root_id,s.id) FROM owned s
+        LEFT JOIN owned parent ON parent.id=s.previous_id
+        WHERE s.access_root_id IS NULL AND (parent.id IS NULL OR parent.access_root_id IS NOT NULL)
         UNION ALL
-        SELECT s.id,f.root FROM owned s JOIN family f ON f.id=s.previous_id
+        SELECT s.id,f.root FROM legacy f JOIN owned s ON s.previous_id=f.id
         WHERE s.access_root_id IS NULL AND s.id>f.id
+    ), family(id,root) AS (
+        SELECT id,access_root_id FROM owned WHERE access_root_id IS NOT NULL
+        UNION ALL SELECT id,root FROM legacy
     )";
 }
 
 function sf_canvas_project_cards(int $uid,array $options):array {
     sf_agent_scene_history_ensure_schema();
-    $term='%'.strtr(sf_canvas_gallery_text($options['q']??'',200),['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+    $term='%'.strtr(sf_canvas_gallery_text($options['q']??'',960),['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
     $sql=sf_canvas_family_query();$args=[$uid];
     $before=$options['before']??'';
     $versions=$options['tab']==='project_versions';
