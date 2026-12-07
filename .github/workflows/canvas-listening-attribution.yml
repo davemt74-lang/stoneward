@@ -85,6 +85,8 @@ jobs:
         if: matrix.browser == 'webkit'
         run: python tests/listening-telemetry-browser.py
       - name: Actual independent playback
+        env:
+          SF_CANVAS_HEADLESS_SHELL: '1'
         run: python tests/canvas-independent-audio-browser.py
       - name: Jukebox remote listening on iPhone-sized WebKit
         if: matrix.browser == 'webkit'

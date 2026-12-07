@@ -97,6 +97,13 @@ def run(page,mp3_bytes):
         control.tap() if page.viewport_size['width']<500 else control.click()
         expect(frame.locator('.status')).to_have_text(result or label+' done')
 
+    # This second viewport launches a new opaque frame. Establish desktop focus
+    # before sending the actual pointer click, as in the listening-room suite.
+    # Mobile still starts with the first native tap on the untouched frame.
+    if page.viewport_size['width'] >= 500:
+        first = frame.get_by_role('button', name='Get raw', exact=True)
+        first.focus()
+        expect(first).to_be_focused()
     click('Get raw')
     asset=frame.evaluate('()=>rawAssetInfo')
     check(asset=={'type':'audio/mpeg','size':len(mp3_bytes)},
@@ -222,7 +229,9 @@ with tempfile.TemporaryDirectory(prefix='stonefellow-independent-audio-') as tem
     try:
       with sync_playwright() as pw:
         launch = {'headless':True}
-        chrome = os.environ.get('CHROMIUM_BIN') or shutil.which('chromium')
+        chrome = None
+        if os.environ.get('SF_CANVAS_HEADLESS_SHELL') != '1':
+            chrome = os.environ.get('CHROMIUM_BIN') or shutil.which('chromium')
         if BROWSER=='chromium':
             launch['args']=['--no-sandbox','--autoplay-policy=no-user-gesture-required']
             if chrome: launch['executable_path']=chrome
