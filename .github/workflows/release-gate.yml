@@ -704,6 +704,7 @@ jobs:
           php tests/agent-scene-history.php
           php tests/canvas-projects.php
           php tests/canvas-project-ideas.php
+          php tests/canvas-workspace.php
           php tests/canvas-project-privacy.php
           php tests/canvas-resources.php
           php tests/canvas-resource-scenes.php

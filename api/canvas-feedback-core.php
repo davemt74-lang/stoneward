@@ -73,6 +73,19 @@ function sf_canvas_feedback_export(int $owner): array {
     $q->execute([$owner]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();return array_map('sf_canvas_feedback_row',$rows);
 }
 
+function sf_canvas_feedback_visible(int $owner,array $ids,?int $scene):array {
+    if(!$ids&&$scene===null||!sf_canvas_feedback_table_exists())return [];
+    $parts=[];$args=[$owner];
+    if($ids){
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $parts[]="(target_type='proposal' AND target_id IN ($marks))";
+        array_push($args,...$ids);
+    }
+    if($scene!==null){$parts[]="(target_type='scene' AND target_id=?)";$args[]=$scene;}
+    $q=sf_db()->prepare('SELECT target_type,target_id,preference,reason,updated_at FROM canvas_feedback WHERE user_id=? AND ('.implode(' OR ',$parts).')');
+    $q->execute($args);return array_map('sf_canvas_feedback_row',$q->fetchAll(PDO::FETCH_ASSOC));
+}
+
 function sf_canvas_feedback_clear(int $owner): int {
     if($owner<1||!sf_canvas_feedback_table_exists())return 0;
     $q=sf_db()->prepare('DELETE FROM canvas_feedback WHERE user_id=?');$q->execute([$owner]);return $q->rowCount();

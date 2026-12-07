@@ -2580,6 +2580,7 @@ ${probe?`<script>${probe.source}</script>`:''}${reactive?`<script>${sceneAudioBr
       list.hidden=view.rows.size===0;
       empty.hidden=!list.hidden;
       host.replaceChildren(intro,list,status,empty);
+      if(options.onProjects){const projects=document.createElement('button');projects.type='button';projects.textContent='Search all saved versions';projects.onclick=()=>options.onProjects();host.prepend(projects);}
       addSceneHistoryImageFolder(host,view);
       if(returnTo){
         window.clearTimeout(pageTimer);
@@ -2697,11 +2698,12 @@ ${probe?`<script>${probe.source}</script>`:''}${reactive?`<script>${sceneAudioBr
       remove.setAttribute('aria-label','Delete '+title);
       const confirmation=document.createElement('div');confirmation.className='sf-agent-scene-history-confirm';confirmation.hidden=true;
       const question=document.createElement('p');question.id='sfAgentCanvasDelete'+id;
-      question.textContent='Permanently delete “'+title+'”?';
+      question.textContent='Permanently delete the private version of “'+title+'”? Public copies remain available until withdrawn. Existing private remixes stay with their owners.';
       const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';
       const confirm=document.createElement('button');confirm.type='button';confirm.textContent='Delete canvas';
       cancel.setAttribute('aria-describedby',question.id);confirm.setAttribute('aria-describedby',question.id);
-      confirmation.appendChild(question);confirmation.appendChild(cancel);confirmation.appendChild(confirm);
+      confirmation.appendChild(question);if(options.onManageVersion){const manage=document.createElement('button');manage.type='button';manage.textContent='Check submissions and withdraw';manage.onclick=()=>options.onManageVersion(id);confirmation.appendChild(manage);}
+      confirmation.appendChild(cancel);confirmation.appendChild(confirm);
       record.actions.appendChild(remove);record.entry.appendChild(confirmation);
       record.setPending=pending=>{
         for(const button of record.actions.children)button.disabled=pending;

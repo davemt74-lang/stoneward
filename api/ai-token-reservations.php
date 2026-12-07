@@ -21,7 +21,7 @@ function sf_ai_reservation_schema(): void {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 }
 /** Calls under unlimited Admin rights return null and remain metered on settle. */
-function sf_ai_reserve_tokens(array $user,int $amount,string $source): ?string {
+function sf_ai_reserve_tokens(array $user,int $amount,string $source,?callable $onHold=null): ?string {
     if(($user['role']??'')==='admin')return null;
     if($amount<1||$amount>1000000)throw new InvalidArgumentException('Invalid token reservation amount.');
     sf_ai_reservation_schema();$pdo=sf_db();$userId=(int)$user['id'];$key=bin2hex(random_bytes(16));
@@ -39,6 +39,7 @@ function sf_ai_reserve_tokens(array $user,int $amount,string $source): ?string {
         $q=$pdo->prepare("INSERT INTO ai_token_reservations(request_key,user_id,source,reserved,status,created_at) VALUES(?,?,?,?,'held',?)");
         $q->execute([$key,$userId,substr($source,0,120),$amount,$now]);
         sf_token_adjust($userId,-$amount,'reservation_hold','reserve:'.$key,[],'Pending provider request');
+        if($onHold!==null)$onHold($key);
         $pdo->commit();return $key;
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 }
@@ -49,12 +50,14 @@ function sf_ai_finish_reservation(array $user,?string $key,int $actual,array $us
         return $succeeded?sf_consume_ai($user,max(0,$actual),$usage,$source):PHP_INT_MAX;
     }
     if(!$admin&&(!$key||!preg_match('/^[a-f0-9]{32}$/',$key)))throw new InvalidArgumentException('Invalid token reservation.');
-    sf_ai_reservation_schema();$pdo=sf_db();$userId=(int)$user['id'];$pdo->beginTransaction();
+    $pdo=sf_db();$ownTransaction=!$pdo->inTransaction();
+    if($ownTransaction){sf_ai_reservation_schema();$pdo->beginTransaction();}
+    $userId=(int)$user['id'];
     try{
         if($admin){
             $balance=sf_consume_ai($user,max(0,$actual),$usage,$source);
             $afterSettle($balance);
-            $pdo->commit();return $balance;
+            if($ownTransaction)$pdo->commit();return $balance;
         }
         $now=gmdate('c');
         if((sf_db_config()['driver']??'')==='sqlite'){
@@ -74,6 +77,6 @@ function sf_ai_finish_reservation(array $user,?string $key,int $actual,array $us
         $q->execute([$succeeded?$charge:0,$succeeded?'settled':'released',$now,$key]);
         if($q->rowCount()!==1)throw new RuntimeException('Token reservation status changed during settlement.');
         if($succeeded&&$afterSettle!==null)$afterSettle($balance);
-        $pdo->commit();return $balance;
-    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+        if($ownTransaction)$pdo->commit();return $balance;
+    }catch(Throwable $e){if($ownTransaction&&$pdo->inTransaction())$pdo->rollBack();throw $e;}
 }

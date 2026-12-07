@@ -250,7 +250,7 @@ FIXTURE = '''() => {
   };
   window.api=async(path,body,signal)=>{
     if(body!==undefined||!(signal instanceof AbortSignal))throw Error('Unexpected read');
-    if(path==='canvas-projects.php')return {ok:true,preferences:{ideas_enabled:false,auto_approve:true},proposals:[],feedback:[]};
+    if(path.split('?')[0]==='canvas-projects.php'&&new URLSearchParams(path.split('?')[1]).get('view')==='chat')return {ok:true,preferences:{ideas_enabled:false,auto_approve:true},proposals:[],feedback:[]};
     if(path.startsWith('agent-canvas-image.php')){
       const id='c1'.repeat(16);
       imageInventoryReads.push(path);

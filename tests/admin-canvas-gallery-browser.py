@@ -79,7 +79,7 @@ with sync_playwright() as playwright:
         for filename in ['admin/assets/admin.css', 'admin/assets/canvas-gallery.css']:
             page.add_style_tag(content=(ROOT / filename).read_text())
         for filename in ['assets/js/canvas-audio-sdk.js', 'assets/js/vendor/acorn.js', 'assets/js/canvas-preview-guard.js',
-                         'assets/js/public-agent-canvas.js', 'admin/assets/canvas-gallery.js']:
+                         'assets/js/public-agent-canvas.js', 'assets/js/canvas-gallery.js', 'admin/assets/canvas-gallery.js']:
             page.add_script_tag(content=(ROOT / filename).read_text())
         page.evaluate(SETUP)
         prefix = f'chromium/{width}: '

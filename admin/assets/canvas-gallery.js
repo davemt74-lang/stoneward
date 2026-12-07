@@ -9,39 +9,7 @@
   const button = (text,className='secondary') => {const value=node('button',text,className);value.type='button';return value;};
   let active = null, sequence = 0;
 
-  async function productionPreview(detail,host,{signal}){
-    if(typeof window.SFPublicAgentCanvas?.prepareGalleryPreview!=='function')throw Error('The production preview renderer is unavailable. Reload this page.');
-    const prepared=await window.SFPublicAgentCanvas.prepareGalleryPreview(detail.scene);
-    if(signal.aborted)return;
-    const frame=prepared?.frame;
-    if(!frame)throw Error('The submitted scene could not be rendered.');
-    frame.title='Submitted canvas: '+String(detail.item.title||'Untitled submission');
-    let loaded=false,disposed=false;
-    const images=[];
-    const post=()=>{if(loaded&&!disposed&&!signal.aborted&&frame.isConnected&&images.length)frame.contentWindow?.postMessage({stonefellowSceneImages:images},'*');};
-    const onLoad=()=>{loaded=true;post();};
-    const cleanup=()=>{if(disposed)return;disposed=true;frame.removeEventListener('load',onLoad);signal.removeEventListener('abort',cleanup);frame.remove();};
-    frame.addEventListener('load',onLoad);signal.addEventListener('abort',cleanup,{once:true});
-    host.append(node('p','Visual preview; personal data and playback are not tested.','sf-canvas-gallery-note'),frame);
-    const manifest=new Map((Array.isArray(detail.scene.image_assets)?detail.scene.image_assets:[]).map(asset=>[asset.id,asset]));
-    let unavailable=0;
-    await Promise.all(Array.from(prepared.imageAssets||[]).map(async([id,title])=>{
-      try{
-        const asset=manifest.get(id);if(!asset||typeof asset.url!=='string')throw Error('Missing submitted asset');
-        const url=new URL(asset.url,document.baseURI);
-        if(url.origin!==location.origin||!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error('Invalid submitted asset');
-        const response=await fetch(url.href,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal});
-        if(!response.ok||Number(response.headers.get('content-length'))>16*1024*1024)throw Error('Unavailable submitted asset');
-        const blob=await response.blob();
-        if(!['image/png','image/jpeg','image/webp'].includes(blob.type)||!blob.size||blob.size>16*1024*1024)throw Error('Invalid submitted image');
-        if(disposed||signal.aborted)return;
-        images.push({id,title,blob});post();
-      }catch(error){if(!signal.aborted)unavailable++;}
-    }));
-    if(unavailable&&!signal.aborted&&!disposed)host.append(node('p',unavailable+' submitted image preview'+(unavailable===1?' is':'s are')+' unavailable.','sf-canvas-gallery-note'));
-    return cleanup;
-  }
-
+  const productionPreview=(detail,host,{signal})=>window.SFCanvasGallery.mountGalleryPreview(detail,host,{signal});
   function renderInto(target='adminCanvas',options={}) {
     const host=typeof target==='string'?document.getElementById(target):target;
     const api=options.api||window.STONEFELLOW_ADMIN_CONTEXT?.api;
@@ -114,6 +82,36 @@
       metadata(meta,'Creator',item.creator_label);metadata(meta,'Submitted',item.submitted_at);metadata(meta,'Reviewed',item.reviewed_at);
       metadata(meta,'Published',item.published_at);metadata(meta,'Snapshot SHA-256',item.snapshot_hash);
       detail.append(title,status,description,meta,node('p','This submission is an immutable copy. Source and asset changes require a new submission.','sf-canvas-gallery-note'));
+      if(Object.hasOwn(value,'independent_check')&&item.status!=='withdrawn'){
+        const evidence=node('section'),check=value.independent_check;
+        evidence.append(node('h3','Independent browser verification'),node('p',check?
+          label(check.outcome)+' · '+check.checks+' startup checks · '+check.tested_at+' · Review interaction and playback separately.':
+          (value.check_required?'An independent verification report is required for approval.':'No independent result. Configure an operator verifier to require one.')));
+        const bundle=button('Download verification input'),upload=node('input'),message=node('p');
+        upload.type='file';upload.accept='.json';upload.setAttribute('aria-label','Import signed verification report');
+        bundle.onclick=async()=>{try{
+          const result=await api('canvas-gallery.php?id='+encodeURIComponent(item.id)+'&export_check=1');
+          if(!current()||selectedId!==item.id)return;
+          const url=URL.createObjectURL(new Blob([result.bundle],{type:'application/json'})),link=node('a');
+          link.href=url;link.download='canvas-submission-'+item.id+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        }catch(error){notice(message,error.message,true);}};
+        upload.onchange=async()=>{try{
+          const file=upload.files[0];if(!file||file.size>8000)throw Error('Choose a signed verification report under 8 KB.');
+          const receipt=JSON.parse(await file.text());if(!current()||selectedId!==item.id)return;
+          const result=await api('canvas-gallery.php',{action:'import_check',id:item.id,snapshot_hash:item.snapshot_hash,receipt});
+          if(current()&&selectedId===item.id)renderDetail({...value,independent_check:result.check},true);
+        }catch(error){notice(message,error.message,true);}};
+        if(check?.follow_up?.length)evidence.append(node('p','Follow-up checks · '+check.follow_up.map(label).join(', ')));
+        evidence.append(bundle,upload,message);
+        for(const asset of scene.image_assets||[]){
+          if(!validId(asset.id))continue;
+          const link=node('a','Download verifier image · '+asset.title);
+          const url=new URL('../api/canvas-gallery.php',location.href);
+          url.search=new URLSearchParams({action:'asset',id:item.id,asset_id:asset.id});
+          link.href=url.href;link.download=asset.id+'.bin';evidence.append(link);
+        }
+        detail.append(evidence);
+      }
       const source=node('section',undefined,'sf-canvas-gallery-source');source.setAttribute('aria-label','Immutable submitted source');
       source.append(node('h3','Submitted source'),sourceBlock('HTML',scene.html),sourceBlock('CSS',scene.css),sourceBlock('JavaScript',scene.js));
       const manifest=sourceBlock('Asset manifest',JSON.stringify(Array.isArray(scene.image_assets)?scene.image_assets:[],null,2));source.append(manifest);detail.append(source);
@@ -133,19 +131,22 @@
         feedbackLabel.append(feedback);review.append(feedbackLabel,node('p','Feedback is required when returning a submission for changes. Maximum 2,000 UTF-8 bytes.','sf-canvas-gallery-note'));
         const actions=node('div',undefined,'actions'),reviewStatus=node('p',undefined,'sf-canvas-gallery-status');reviewStatus.setAttribute('role','status');
         const labels={approve:'Approve and publish',return:'Return for changes',decline:'Decline',unpublish:'Unpublish'};
+        const manual=value.check_required&&value.independent_check?.outcome==='manual'?node('input'):null;
+        if(manual){manual.type='checkbox';const caption=node('label','I checked the reported follow-up items and recorded my findings above.');caption.prepend(manual);review.append(caption);}
         const buttons=[];
         for(const action of allowed){
           const actionButton=button(labels[action],action==='approve'?'primary':action==='decline'||action==='unpublish'?'danger':'secondary');buttons.push(actionButton);actions.append(actionButton);
           actionButton.onclick=async()=>{
             if(mutationBusy||!current()||record!==value||selectedId!==item.id)return;
             const reason=feedback.value.trim();
+            if(action==='approve'&&manual&&(!manual.checked||!reason)){notice(reviewStatus,'Complete the follow-up checks and record your findings.',true);return;}
             if(action==='return'&&!reason){notice(reviewStatus,'Add feedback explaining the changes the creator should make.',true);feedback.focus();return;}
             if(new TextEncoder().encode(reason).length>2000){notice(reviewStatus,'Please shorten the feedback to 2,000 UTF-8 bytes.',true);feedback.focus();return;}
             if(!validHash(item.snapshot_hash)){notice(reviewStatus,'The submitted snapshot could not be verified. Refresh before reviewing.',true);return;}
             mutationBusy=true;for(const button of buttons)button.disabled=true;feedback.disabled=true;
             notice(reviewStatus,labels[action]+'…');const captured=epoch;
             try{
-              const result=await api('canvas-gallery.php',{action,id:item.id,snapshot_hash:item.snapshot_hash,feedback:reason});
+              const result=await api('canvas-gallery.php',{action,id:item.id,snapshot_hash:item.snapshot_hash,feedback:reason,...(manual?{manual_reviewed:manual.checked}:{})});
               if(!current()||captured!==epoch||record!==value)return;
               if(result?.ok===false||result?.item?.id!==item.id)throw Error('The server did not confirm this review. Refresh before trying again.');
               mutationBusy=false;renderDetail({...value,item:result.item});

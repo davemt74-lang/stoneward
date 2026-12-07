@@ -148,4 +148,6 @@ jobs:
         run: |
           python tests/canvas-gallery-browser.py
           python tests/admin-canvas-gallery-browser.py
+          python tests/canvas-projects-browser.py
+          python tests/canvas-workspace-browser.py
           python tests/canvas-app-alerts-browser.py
