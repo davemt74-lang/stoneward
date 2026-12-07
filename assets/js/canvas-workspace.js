@@ -67,6 +67,10 @@
             const result=await options.write({action:'recover_plan',request_id:item.id},s);
             if(alive(s)){await list(key);if(current===instance)status.textContent=result.state==='failed'?'Interrupted plan closed. Its token hold is released. You can request a new plan.':'Planning status updated.';}
           }));
+          if(['plans','approval','work'].includes(key))row.append(action('Copy project report',async s=>{
+            const {report}=await options.read({report:key==='plans'?'plan':'proposal',target:item.id},s);
+            await copyReport(report,s);
+          }));
           if(key==='published')publication(row,item,()=>list(key));
           body.append(row);
         }
@@ -75,6 +79,12 @@
         status.textContent=body.querySelector('article')?'':'No matching projects.';
       }catch(e){if(alive(signal))status.textContent=e.message||'Could not load projects.';}
       finally{if(alive(signal))busy=false;}
+    }
+    async function copyReport(data,signal){
+      if(!alive(signal))return;
+      const report=JSON.stringify({build:options.build,...data},null,2);
+      try{await navigator.clipboard.writeText(report);if(alive(signal))status.textContent='Project report copied.';}
+      catch(_){if(alive(signal))window.prompt('Copy project report',report);}
     }
     function publication(row,item,refresh){
       if(item.status!=='withdrawn')row.append(action('Preview as guest',async s=>{
@@ -123,11 +133,7 @@
         if(!v.publications.length)body.append(element('p','Private version · no submissions.'));
         for(const item of v.publications){const row=element('article');row.append(element('strong',item.title+' · '+label(item.status)));publication(row,item,()=>version(id));body.append(row);}
         if(v.canvas_kind==='custom')body.append(action('Submit this version',()=>{close();return options.submit(id);}));
-        body.append(action('Copy project report',async s=>{
-          const report=JSON.stringify({build:options.build,...v.report},null,2);
-          try{await navigator.clipboard.writeText(report);if(alive(s))status.textContent='Project report copied.';}
-          catch(_){if(alive(s))window.prompt('Copy project report',report);}
-        }));
+        body.append(action('Copy project report',s=>copyReport(v.report,s)));
         if(v.details.song||v.details.music||v.details.playlists)body.append(action('Copy playback report',()=>options.playback()));
         body.append(action('Delete private version',async s=>{
           if(!confirm('Delete this private version? Submitted and published copies keep their current status.'))return;

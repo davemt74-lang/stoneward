@@ -11,8 +11,12 @@ try{
     require_once __DIR__.'/canvas-projects-core.php';
     require_once __DIR__.'/canvas-feedback-core.php';
     if($method==='GET'){
-        if(isset($_GET['tab'])||isset($_GET['version'])){
+        if(isset($_GET['tab'])||isset($_GET['version'])||isset($_GET['report'])){
             require_once __DIR__.'/canvas-workspace.php';
+            if(isset($_GET['report'])){
+                if(!is_string($_GET['report'])||!is_string($_GET['target']??null))throw new InvalidArgumentException('Choose a project report.');
+                sf_json_response(['ok'=>true,'report'=>sf_canvas_workspace_report($uid,$_GET['report'],$_GET['target'])]);
+            }
             if(isset($_GET['version'])){
                 $id=filter_var($_GET['version'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
                 if(!$id)throw new InvalidArgumentException('Choose a saved version.');

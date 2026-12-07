@@ -53,3 +53,7 @@ sf_canvas_check_record($row['id'],$row['snapshot_hash'],$receipt);
 check(sf_canvas_gallery_moderate($admin,$row['id'],'approve',$row['snapshot_hash'])['status']==='approved','Signed passing startup check and human approval publish exact submission');
 check(sf_agent_scene_delete(1,$id)&&sf_canvas_gallery_get($row['id'])!==null,'Private deletion preserves explicitly independent publication');
 sf_canvas_gallery_withdraw($user,$row['id']);check(sf_canvas_gallery_get($row['id'])===null,'Explicit withdrawal revokes the public copy');
+$planReport=sf_canvas_workspace_report(1,'plan',$planKey);
+check($planReport['token_settlement']==='released'&&$planReport['active_tokens_recorded']===0,'Interrupted project report shows released tokens without exposing reservation identifiers');
+$summary=sf_canvas_workspace_checks(['steps'=>[['state'=>'completed','role'=>'testing','evidence'=>['checks'=>[['id'=>'private_label','label'=>'secret review detail','status'=>'failed'],['id'=>'runtime','status'=>'passed']]]]]]);
+check($summary['checks']['other']['failed']===1&&$summary['last_completed_step']==='testing'&&!str_contains(json_encode($summary),'private_label'),'Report includes safe check outcomes and the last completed step');

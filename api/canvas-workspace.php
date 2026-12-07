@@ -61,6 +61,46 @@ function sf_canvas_workspace_page(int $uid,array $options):array {
     return ['items'=>$items,'next'=>$more?(string)end($items)['id']:null];
 }
 
+function sf_canvas_workspace_checks(?array $workflow):array {
+    $checks=[];$last=null;
+    foreach($workflow['steps']??[] as $step){
+        if($step['state']==='completed')$last=$step['role'];
+        foreach($step['evidence']['checks']??[] as $check){
+            // Client evidence can contain arbitrary titles and explanations; export fixed categories only.
+            $id=$check['id']??'';
+            $type=in_array($id,['renderer','runtime','document','layout','images','image_decode','audio_sdk','preview_guard'],true)?$id:
+                (str_starts_with($id,'dataset_')?'dataset':'other');
+            $state=in_array($check['status']??'',['passed','failed','manual'],true)?$check['status']:'other';
+            $checks[$type][$state]=($checks[$type][$state]??0)+1;
+        }
+    }
+    return ['last_completed_step'=>$last,'checks'=>$checks];
+}
+
+function sf_canvas_workspace_report(int $uid,string $kind,string $id):array {
+    if($kind==='plan'){
+        sf_canvas_project_ideas_schema();
+        $row=sf_canvas_project_ideas_row($uid,sf_agent_scene_request_id($id));
+        if(!$row)throw new InvalidArgumentException('This plan is unavailable.');
+        $settlement='no linked reservation';
+        if($row['reservation_key']!==null){
+            sf_ai_reservation_schema();
+            $q=sf_db()->prepare('SELECT status FROM ai_token_reservations WHERE request_key=? AND user_id=? AND source=?');
+            $q->execute([$row['reservation_key'],$uid,SF_CANVAS_PROJECT_IDEA_SOURCE]);$settlement=$q->fetchColumn()?:'unavailable';
+        }
+        return ['stage'=>'planning','state'=>$row['state'],'last_update'=>$row['updated_at'],'token_settlement'=>$settlement,
+            'active_tokens_recorded'=>isset($row['active_tokens_used'])?(int)$row['active_tokens_used']:null,
+            'elapsed_seconds'=>max(0,($row['state']==='processing'?time():strtotime($row['updated_at']))-strtotime($row['created_at'])),'checks'=>[]];
+    }
+    if($kind!=='proposal'||!ctype_digit($id))throw new InvalidArgumentException('Choose a project report.');
+    $row=sf_canvas_project_get($uid,(int)$id);
+    if(!$row)throw new InvalidArgumentException('This project is unavailable.');
+    $result=['stage'=>'project','state'=>$row['status'],'last_update'=>$row['updated_at'],
+        'elapsed_seconds'=>max(0,strtotime($row['updated_at'])-strtotime($row['created_at'])),'source_count'=>count($row['source_scene_ids'])];
+    if($row['scene_id']&&sf_agent_scene_history_get($uid,$row['scene_id']))return $result+sf_canvas_workspace_version($uid,$row['scene_id'])['report'];
+    return $result+['token_settlement'=>$row['request_id']?'build result pending':'no build charge recorded','checks'=>[]];
+}
+
 function sf_canvas_workspace_version(int $uid,int $id):array {
     $scene=sf_agent_scene_history_get($uid,$id);
     if(!$scene)throw new InvalidArgumentException('This saved version is unavailable.');
@@ -79,16 +119,16 @@ function sf_canvas_workspace_version(int $uid,int $id):array {
         $q=sf_db()->prepare('SELECT id,title,status FROM canvas_gallery_entries WHERE user_id=? AND source_scene_id=? ORDER BY submitted_at DESC,id DESC');
         $q->execute([$uid,$id]);$publications=$q->fetchAll(PDO::FETCH_ASSOC);
     }
-    $steps=$workflow['steps']??[];$last=$steps?end($steps):[];
-    $summary=['version_id'=>$id,'canvas_kind'=>$scene['canvas_kind'],'review'=>$details['review'],'last_step'=>$last['role']??null,
+    $steps=$workflow['steps']??[];
+    $summary=['version_id'=>$id,'canvas_kind'=>$scene['canvas_kind'],'review'=>$details['review'],
         'step_count'=>count($steps),'active_tokens_recorded'=>$workflow['total_active_tokens_used']??null,
         'elapsed_seconds'=>$workflow?max(0,strtotime($workflow['updated_at'])-strtotime($workflow['created_at'])):null,
         'selected_songs'=>count($scene['music_inputs']['track_ids']??[]),'image_count'=>count($images),
-        'publication_states'=>array_count_values(array_column($publications,'status'))];
+        'publication_states'=>array_count_values(array_column($publications,'status'))]+sf_canvas_workspace_checks($workflow);
     sf_agent_scene_request_ensure_schema();
     $charges=sf_db()->prepare('SELECT state,active_tokens_used FROM agent_scene_requests WHERE user_id=? AND scene_id=?');
     $charges->execute([$uid,$id]);$charge=$charges->fetch(PDO::FETCH_ASSOC);
-    $summary['build_charge_state']=$charge['state']??'no recorded charge';
+    $summary['token_settlement']=isset($charge['active_tokens_used'])?'build usage recorded':($charge['state']??'no recorded build charge');
     if($summary['active_tokens_recorded']===null&&isset($charge['active_tokens_used']))$summary['active_tokens_recorded']=(int)$charge['active_tokens_used'];
     return array_intersect_key($scene,array_flip($fields))+['details'=>$details,'children'=>$children->fetchAll(PDO::FETCH_ASSOC),'publications'=>$publications,'report'=>$summary,'workflow_request'=>$workflow['request_id']??null];
 }
