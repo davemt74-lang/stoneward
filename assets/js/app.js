@@ -3411,7 +3411,7 @@
       get:(signal,id,watched=[])=>api('canvas-projects.php?'+galleryQuery({view:'chat',scene:Number.isSafeInteger(id)?id:null,watch:watched.join(',')}),undefined,signal),
       onProjects:()=>openCanvasWorkspace(),
       post:(payload,signal)=>secureJsonPost('canvas-projects.php',payload,false,signal),
-      onPresent:concept=>{const opening=openChatPopup();agent(st.playing?'playing':'idle',concept);return opening;},
+      onPresent:concept=>{setChatFooterHidden(false);const opening=openChatPopup();agent(st.playing?'playing':'idle',concept);return opening;},
       onSuggest:()=>{closeMenu();void handleListeningRoomCommand({kind:'suggest'});},
       onExecute:proposal=>{const owner=canvasOwner();setTimeout(()=>{if(owner&&canvasOwner()===owner)void handleListeningRoomCommand({kind:'project',proposal,owner});},0);}
     });

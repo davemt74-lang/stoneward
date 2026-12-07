@@ -111,6 +111,12 @@ with tempfile.TemporaryDirectory(prefix='canvas-workspace-') as temp:
                         + str(saved['source_id']) + "]]);echo json_encode($p);"))
                     page.locator('#chatInput').fill('/projects')
                     page.locator('#chatInput').press('Enter')
+                    expect(card.get_by_role('button', name='Review approval')).to_be_visible()
+                    page.get_by_role('dialog', name='My Canvas Projects').get_by_role('button', name='Close', exact=True).click()
+                    if width == 375:
+                        page.locator('#chatFooterHide').click()
+                    page.locator('#menuButton').click()
+                    page.locator('#menuMyCanvasProjects').click()
                     card.get_by_role('button', name='Review approval').click()
                     approval = page.locator('[data-project-id="' + str(scoped['id']) + '"]')
                     expect(approval.get_by_role('button', name='Approve project')).to_be_focused()
