@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 define('SF_ROOT', __DIR__);
-define('SF_BUILD', '1.3.333');
+define('SF_BUILD', '1.3.334');
 require_once __DIR__.'/api/bootstrap.php';
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
@@ -321,7 +321,9 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
       <div class="player-track-meta">
         <button id="playerTitle" class="player-title" type="button">Nothing playing</button>
         <span id="playerRelease" class="player-release">Stonefellow</span>
-        <span id="playerPlaybackStatus" class="player-playback-status" role="status" hidden></span>
+        <button type="button" class="player-title" id="copyPlaybackReport">Copy playback report</button>
+        <span role="status" id="playbackReportFeedback"></span>
+        <span id="playerPlaybackStatus"  class="player-playback-status" role="status" hidden></span>
       </div>
       <button id="playerPrev" class="player-icon" type="button" aria-label="Previous song">‹</button>
       <button id="playerToggle" class="player-toggle" type="button" aria-label="Play">▶</button>

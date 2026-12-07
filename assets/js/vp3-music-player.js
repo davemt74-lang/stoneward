@@ -72,7 +72,7 @@
       const p = current;
       return p ? { kind: 'vp3', track_id: p.trackId, play_id: p.playId, session_id: p.sessionId || null,
         recording_id: p.reference.recording_id, asset_id: p.assetId || null, state: p.failed ? 'unavailable' : p.confirmationRequired ? 'confirmation_required' : p.state,
-        accepted_seq: p.acceptedSeq, accepted_played_ms: p.acceptedMs, reported_played_ms: milliseconds(p.played),
+        duration_ms: p.durationMs || null, accepted_seq: p.acceptedSeq, accepted_played_ms: p.acceptedMs, reported_played_ms: milliseconds(p.played),
         pending_events: queue.filter(entry => entry.play === p).length, renewing: renewing || mediaChanges > 0,
         confirmation_required: !!p.confirmationRequired, terminal: !!p.failed } : null;
     }
@@ -144,6 +144,7 @@
           !Number.isInteger(result.accepted_played_ms) || result.accepted_played_ms < 0 || result.accepted_played_ms > maximumMs ||
           (result.accepted_seq >= p.acceptedSeq && result.accepted_played_ms < p.acceptedMs) ||
           (seq !== null && result.accepted_seq !== seq)) throw failure();
+      if (result.coverage?.duration === 'server_mp3_probe' && Number.isInteger(result.duration_ms) && result.duration_ms > 0) p.durationMs = result.duration_ms;
       p.sessionId = result.session_id; p.assetId = result.asset_id;
       if (result.accepted_seq >= p.acceptedSeq) { p.acceptedSeq = result.accepted_seq; p.acceptedMs = result.accepted_played_ms; }
       publish();
@@ -223,12 +224,19 @@
     function buffer() { const p = current; if (p?.started && !p.failed && !p.closed && p.state === 'playing') { sample(p); enqueue(p, 'waiting', 'buffering'); } }
     function seeking() { const p = current; if (p?.started && !p.failed && !p.closed) { p.lastClock = clock(); p.lastPosition = position(); enqueue(p, 'seek', audio.paused ? 'paused' : 'seeking'); } }
     function seeked() { const p = current; if (!p?.started || p.failed || p.closed) return; p.lastClock = clock(); p.lastPosition = position(); if (!audio.paused && !audio.seeking) playing(); }
+    function naturalEnd(p) {
+      if (!audio.ended || looping()) return false;
+      if (options.canComplete) return options.canComplete();
+      const expected = Math.max(number(audio.duration), number(p.durationMs) / 1000);
+      return expected === 0 || number(audio.currentTime) >= expected - Math.max(5, expected * .02);
+    }
     function ended() {
       const p = current; if (!p?.started || p.failed || p.closed || !audio.ended) return;
       sample(p, true);
       // A host-owned loop handle retains this logical play. Its subsequent
       // native seek/resume supplies the next observed segment.
       if (looping()) { enqueue(p, 'seek', 'paused'); clearRenew(); return; }
+      if (!naturalEnd(p)) { buffer(); return; }
       enqueue(p, 'ended', 'ended'); p.closed = true; wantsAudio = false; clearRenew();
     }
     function finish() {
@@ -241,7 +249,7 @@
         sample(p, true);
         // Queue controls may replace the track from an earlier ended listener.
         // Retain that real natural end before the parent clears the media.
-        const natural = audio.ended && !looping();
+        const natural = naturalEnd(p);
         enqueue(p, natural ? 'ended' : 'stop', natural ? 'ended' : 'stopped'); p.closed = true;
       }
       clearRenew();
@@ -326,24 +334,64 @@
         mediaChanges--;
       }
     }
+    async function prepare(track, settings, context, at) {
+      const expected = reference(track), result = await options.resolveSource(track, context.signal);
+      if (!context.valid()) throw interrupted();
+      const source = sourceDescriptor(result?.source || result, expected), playId = uuid(), playbackKey = key();
+      const surface = ['player', 'agent', 'embed', 'canvas'].includes(settings.sourceSurface || options.sourceSurface) ? settings.sourceSurface || options.sourceSurface : 'player';
+      return { trackId: String(track.id ?? track.track_id), reference: expected, source, playId, key: playbackKey,
+        created: clock(), started: false, state: 'pending', closed: false, failed: null, played: 0, seq: 0,
+        acceptedSeq: 0, acceptedMs: 0, lastElapsed: 0, lastClock: clock(), lastPosition: milliseconds(at * 1000), lastRate: rate(), lastReport: clock(), partial: false,
+        beginBody: Object.freeze({ protocol, action: 'playback.begin', site_id: source.site_id, recording_id: source.recording_id,
+          play_id: playId, playback_key: playbackKey, source_surface: surface, source_url: page((typeof options.sourceUrl==='function'?options.sourceUrl():options.sourceUrl) || root.location?.href),
+          position_ms: milliseconds(at * 1000), playback_rate: rate(), muted: !!audio.muted, loop: looping() }) };
+    }
+
+    // A metadata-only probe never calls play() or sends listening events.
+    async function inspect(track, onStage) {
+      if (current || !supports(track)) throw failure();
+      const context = operationContext();
+      const timeout = schedule(() => activeOperation?.abort(), 25000);
+      const stage = name => onStage?.(name);
+      const range = async (media, start, end) => {
+        const response = await fetcher(media.url, {mode:'cors', credentials:'omit', redirect:'error', cache:'no-store',
+          referrerPolicy:'no-referrer', headers:{Range:'bytes='+start+'-'+end}, signal:context.signal});
+        if (response.status !== 206 || response.headers.get('Content-Range') !== 'bytes '+start+'-'+end+'/'+media.byte_size ||
+            response.headers.get('ETag') !== media.etag || Number(response.headers.get('Content-Length')) !== end-start+1) {
+          await response.body?.cancel(); throw failure();
+        }
+        if ((await response.arrayBuffer()).byteLength !== end-start+1) throw failure();
+      };
+      try {
+        stage('Resolve published source');
+        const p = await prepare(track, {}, context, 0);
+        stage('Open VP3 session'); await ensureBegin(p, context.signal);
+        stage('Read first byte range'); await range(p.media,0,Math.min(1,p.media.byte_size-1));
+        stage('Read audio duration');
+        const duration = await new Promise((resolve,reject)=>{
+          const cleanup=()=>{audio.removeEventListener('loadedmetadata',loaded);audio.removeEventListener('error',failed);context.signal.removeEventListener('abort',failed);};
+          const loaded=()=>{cleanup();Number.isFinite(audio.duration)&&audio.duration>0?resolve(audio.duration):reject(failure());};
+          const failed=()=>{cleanup();reject(failure());};
+          if(context.signal.aborted){failed();return}
+          audio.addEventListener('loadedmetadata',loaded);audio.addEventListener('error',failed);context.signal.addEventListener('abort',failed,{once:true});
+          audio.crossOrigin='anonymous';audio.preload='metadata';audio.src=p.media.url;audio.load();
+        });
+        stage('Renew same asset'); await fetchRenewal(p, context.signal);
+        stage('Read final byte range'); await range(p.media,p.media.byte_size-1,p.media.byte_size-1);
+        return {duration,bytes:p.media.byte_size};
+      } finally {
+        unschedule(timeout);context.close();audio.removeAttribute('src');audio.load();
+      }
+    }
     async function play(track, settings = {}) {
       if (!supports(track) || !active()) throw failure();
       clearRenew(); const context = operationContext(settings); wantsAudio = true;
       const at = number(settings.position ?? audio.currentTime);
       try {
-        if (!same(current, track) || current.closed) {
+        if (!same(current, track) || current.closed || settings.restart === true) {
           finish(); audio.pause(); current = null;
           audio.removeAttribute?.('src'); audio.load();
-          const expected = reference(track), result = await options.resolveSource(track, context.signal);
-          if (!context.valid()) throw interrupted();
-          const source = sourceDescriptor(result?.source || result, expected), playId = uuid(), playbackKey = key();
-          const surface = ['player', 'agent', 'embed', 'canvas'].includes(settings.sourceSurface || options.sourceSurface) ? settings.sourceSurface || options.sourceSurface : 'player';
-          current = { trackId: String(track.id ?? track.track_id), reference: expected, source, playId, key: playbackKey,
-            created: clock(), started: false, state: 'pending', closed: false, failed: null, played: 0, seq: 0,
-            acceptedSeq: 0, acceptedMs: 0, lastElapsed: 0, lastClock: clock(), lastPosition: milliseconds(at * 1000), lastRate: rate(), lastReport: clock(), partial: false,
-            beginBody: Object.freeze({ protocol, action: 'playback.begin', site_id: source.site_id, recording_id: source.recording_id,
-              play_id: playId, playback_key: playbackKey, source_surface: surface, source_url: page((typeof options.sourceUrl==='function'?options.sourceUrl():options.sourceUrl) || root.location?.href),
-              position_ms: milliseconds(at * 1000), playback_rate: rate(), muted: !!audio.muted, loop: looping() }) };
+          current = await prepare(track, settings, context, at);
         }
         const p = current; if (p.failed) throw p.failed;
         await ensureBegin(p, context.signal);
@@ -368,6 +416,7 @@
       renewing = true;
       p.renewTask = (async () => {
         try {
+          options.onTransport?.('vp3_renew');
           await fetchRenewal(p);
           await drain();
           if (!valid()) return safeState();
@@ -376,6 +425,7 @@
           await applyMedia(p, at, valid, null, resume);
           scheduleRenew(); return safeState();
         } catch (error) {
+          options.onTransport?.(error?.retryable === false?'vp3_denied':'vp3_renew_interrupted');
           if (error?.retryable === false) terminal(p, error);
           else if (error?.name !== 'AbortError') requireConfirmation(p, error);
           throw error;
@@ -405,7 +455,7 @@
     for (const [name, handler] of Object.entries(handlers)) audio.addEventListener(name, handler);
     const flush = () => { const p = current; if (p?.started && !p.failed && !p.closed && !p.confirmationRequired) { sample(p); enqueue(p, 'heartbeat', audio.paused ? 'paused' : p.state === 'playing' ? 'playing' : 'buffering'); } };
     root.addEventListener?.('pagehide', flush);
-    return Object.freeze({ play, pause, stop, renew, recover, cancelPending, state: safeState, matches: track => same(current, track),
+    return Object.freeze({ play, pause, stop, renew, recover, inspect, cancelPending, state: safeState, matches: track => same(current, track),
       isRenewing: () => renewing || mediaChanges > 0, flush,
       dispose() { if (disposed) return; stop(); disposed = true; clearRenew();
         root.removeEventListener?.('pagehide', flush); for (const [name, handler] of Object.entries(handlers)) audio.removeEventListener(name, handler); }

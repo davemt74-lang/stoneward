@@ -90,3 +90,18 @@ test('a prematurely ended incomplete file retains its verified progress for a re
  const h=setup();h.audio.duration=100;h.audio.setPosition(100);h.ctx.rememberPlaybackPosition();h.audio.ended=true;
  assert.equal(h.ctx.playbackEndedEarly(),true);assert.equal(h.ctx.savedPlaybackPosition(),100);
 });
+
+test('a repeated explicit song request rewinds a paused non-playlist track',async()=>{
+ const h=setup();h.audio.paused=true;
+ assert.equal(await h.ctx.play(h.ctx.st.track,0,'agent'),true);
+ assert.deepEqual(h.plays,[0]);
+});
+for(const reason of ['early_end','stall'])test(reason+' retries once from the checkpoint and yields to pause',async()=>{
+ const h=setup();h.audio.paused=reason==='early_end';
+ assert.equal(h.ctx.recoverNetworkPlayback(reason),true);
+ h.audio.metadata();h.audio.finishSeek();await Promise.resolve();
+ assert.deepEqual(h.plays,[60]);assert.equal(h.ctx.recoverNetworkPlayback(reason),false);
+ const cancelled=setup();assert.equal(cancelled.ctx.recoverNetworkPlayback(reason),true);
+ cancelled.ctx.invalidatePlayback();cancelled.audio.metadata();cancelled.audio.finishSeek();
+ assert.deepEqual(cancelled.plays,[]);
+});

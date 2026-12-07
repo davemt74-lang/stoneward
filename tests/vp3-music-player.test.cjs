@@ -214,7 +214,7 @@ test('a host-owned loop retains its play while a natural-end queue replacement f
   const f=fixture({isLooping:()=>true});await f.controller.play(track);f.advance(1000);f.audio.paused=true;f.audio.ended=true;f.audio.emit('ended');
   f.audio.ended=false;f.audio.seek(0);await f.controller.play(track,{position:0});await tick();
   assert.equal(f.begins().length,1);assert.equal(f.events().some(x=>x.body.event_type==='ended'),false);assert.ok(f.events().every(x=>x.body.loop));f.controller.dispose();
-  const g=fixture();await g.controller.play(track);g.advance(2000);g.audio.ended=true;g.audio.paused=true;g.controller.stop();await tick();
+  const g=fixture();await g.controller.play(track);g.advance(2000);g.audio.currentTime=g.audio.duration;g.audio.ended=true;g.audio.paused=true;g.controller.stop();await tick();
   assert.equal(g.events().filter(x=>x.body.event_type==='ended').length,1);assert.equal(g.events().filter(x=>x.body.event_type==='stop').length,0);g.controller.dispose();
 });
 test('long observation gaps are marked partial and cannot claim the entire unattended interval',async()=>{
@@ -256,4 +256,10 @@ test('an explicitly selected next track is not blocked by an abandoned unconfirm
   await f.controller.play({...track,id:'another-local-import'},{position:0});await tick();
   assert.equal(f.sessions.size,2);assert.equal(f.controller.state().track_id,'another-local-import');assert.equal(f.controller.state().confirmation_required,false);
   assert.equal(f.controller.state().accepted_seq,1);assert.equal(f.controller.state().accepted_played_ms,0);assert.equal(f.audio.paused,false);f.controller.dispose();
+});
+
+test('a premature native end is buffering and never finalizes a natural VP3 end',async()=>{
+  const f=fixture();await f.controller.play(track);f.advance(60000);f.audio.ended=true;f.audio.paused=true;f.audio.emit('ended');
+  await tick();assert.equal(f.events().some(x=>x.body.event_type==='ended'),false);
+  f.controller.stop();await tick();assert.equal(f.events().at(-1).body.event_type,'stop');f.controller.dispose();
 });

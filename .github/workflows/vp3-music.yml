@@ -46,7 +46,9 @@ jobs:
           php tests/vp3-music-playlists.php
           node tests/vp3-music-player.test.cjs
       - name: Real Stoneward and VP3 HTTP integration
-        run: node tests/vp3-music-integration.mjs --http-only
+        run: |
+          node tests/vp3-music-integration.mjs --http-only
+          node tests/full-song-publication.mjs
       - name: Checkout the original provider for compatibility
         uses: actions/checkout@v4
         with:
@@ -98,7 +100,9 @@ jobs:
           npm install --no-save --ignore-scripts playwright@1.64.1
           npx playwright install --with-deps "$SF_AUDIO_BROWSER"
       - name: Desktop and phone import, media, privacy, renewal and revocation
-        run: node tests/vp3-music-integration.mjs
+        run: |
+          node tests/vp3-music-integration.mjs
+          node tests/full-song-mobile.mjs
       - name: Publish sanitized screenshots and assertion evidence
         if: always()
         uses: actions/upload-artifact@v4
