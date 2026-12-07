@@ -13,6 +13,15 @@ function sf_canvas_check_bundle(array $row):string {
     $libraries=[];
     foreach(sf_canvas_library_registry() as $card)if(in_array($card['lock'],$locks,true))
         $libraries[]=array_intersect_key($card,array_flip(['id','version','sha256','bytes','path']));
+    // Supply only the current binding schemas to the offline browser. Each dataset starts empty.
+    if(str_contains($scene['html'],'sf-dataset-')){
+        $declared=sf_canvas_access_declared($scene['html']);
+        foreach(sf_agent_canvas_data_tools($scene['artist_inputs']['me_tools']??null) as $tool){
+            $id=$tool['id'];if(!isset($declared[$id]))continue;
+            $scene['datasets'][$id]=['rows'=>[],'current_rows'=>[],'personal'=>$tool['scope']==='signed_in_fan']
+                +array_intersect_key($tool,array_flip(['fields','actions','filters']));
+        }
+    }
     return json_encode(['assets'=>json_decode($row['assets_json']??'[]',true,8,JSON_THROW_ON_ERROR),'libraries'=>$libraries,'policy'=>'canvas-publication-1','gallery_id'=>$row['id'],'snapshot_hash'=>$row['snapshot_hash'],
         'runtime'=>$runtime,'scene'=>$scene],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
 }
@@ -32,7 +41,10 @@ function sf_canvas_check_verified(array $row,array $envelope):?array {
     if(!is_array($data)||($data['subject']??null)!==hash('sha256',sf_canvas_check_bundle($row))||
         !in_array($data['outcome']??null,['passed','failed','manual'],true)||!is_int($data['checks']??null)||
         $data['checks']<0||$data['checks']>96||!is_string($data['tested_at']??null)||strlen($data['tested_at'])>40)return null;
-    return array_intersect_key($data,array_flip(['outcome','checks','tested_at']));
+    $codes=$data['follow_up']??[];
+    if(!is_array($codes)||count($codes)>24)return null;
+    foreach($codes as $code)if(!is_string($code)||!preg_match('/^[a-zA-Z0-9_]{1,64}$/D',$code))return null;
+    return array_intersect_key($data,array_flip(['outcome','checks','tested_at']))+['follow_up'=>$codes];
 }
 
 function sf_canvas_check_record(string $id,string $hash,array $receipt):array {

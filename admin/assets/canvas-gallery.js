@@ -86,7 +86,7 @@
         const evidence=node('section'),check=value.independent_check;
         evidence.append(node('h3','Independent browser verification'),node('p',check?
           label(check.outcome)+' · '+check.checks+' startup checks · '+check.tested_at+' · Review interaction and playback separately.':
-          (value.check_required?'A signed passing report is required for approval.':'No independent result. Configure an operator verifier to require one.')));
+          (value.check_required?'An independent verification report is required for approval.':'No independent result. Configure an operator verifier to require one.')));
         const bundle=button('Download verification input'),upload=node('input'),message=node('p');
         upload.type='file';upload.accept='.json';upload.setAttribute('aria-label','Import signed verification report');
         bundle.onclick=async()=>{try{
@@ -101,6 +101,7 @@
           const result=await api('canvas-gallery.php',{action:'import_check',id:item.id,snapshot_hash:item.snapshot_hash,receipt});
           if(current()&&selectedId===item.id)renderDetail({...value,independent_check:result.check},true);
         }catch(error){notice(message,error.message,true);}};
+        if(check?.follow_up?.length)evidence.append(node('p','Follow-up checks · '+check.follow_up.map(label).join(', ')));
         evidence.append(bundle,upload,message);
         for(const asset of scene.image_assets||[]){
           if(!validId(asset.id))continue;
@@ -130,19 +131,22 @@
         feedbackLabel.append(feedback);review.append(feedbackLabel,node('p','Feedback is required when returning a submission for changes. Maximum 2,000 UTF-8 bytes.','sf-canvas-gallery-note'));
         const actions=node('div',undefined,'actions'),reviewStatus=node('p',undefined,'sf-canvas-gallery-status');reviewStatus.setAttribute('role','status');
         const labels={approve:'Approve and publish',return:'Return for changes',decline:'Decline',unpublish:'Unpublish'};
+        const manual=value.check_required&&value.independent_check?.outcome==='manual'?node('input'):null;
+        if(manual){manual.type='checkbox';const caption=node('label','I checked the reported follow-up items and recorded my findings above.');caption.prepend(manual);review.append(caption);}
         const buttons=[];
         for(const action of allowed){
           const actionButton=button(labels[action],action==='approve'?'primary':action==='decline'||action==='unpublish'?'danger':'secondary');buttons.push(actionButton);actions.append(actionButton);
           actionButton.onclick=async()=>{
             if(mutationBusy||!current()||record!==value||selectedId!==item.id)return;
             const reason=feedback.value.trim();
+            if(action==='approve'&&manual&&(!manual.checked||!reason)){notice(reviewStatus,'Complete the follow-up checks and record your findings.',true);return;}
             if(action==='return'&&!reason){notice(reviewStatus,'Add feedback explaining the changes the creator should make.',true);feedback.focus();return;}
             if(new TextEncoder().encode(reason).length>2000){notice(reviewStatus,'Please shorten the feedback to 2,000 UTF-8 bytes.',true);feedback.focus();return;}
             if(!validHash(item.snapshot_hash)){notice(reviewStatus,'The submitted snapshot could not be verified. Refresh before reviewing.',true);return;}
             mutationBusy=true;for(const button of buttons)button.disabled=true;feedback.disabled=true;
             notice(reviewStatus,labels[action]+'…');const captured=epoch;
             try{
-              const result=await api('canvas-gallery.php',{action,id:item.id,snapshot_hash:item.snapshot_hash,feedback:reason});
+              const result=await api('canvas-gallery.php',{action,id:item.id,snapshot_hash:item.snapshot_hash,feedback:reason,...(manual?{manual_reviewed:manual.checked}:{})});
               if(!current()||captured!==epoch||record!==value)return;
               if(result?.ok===false||result?.item?.id!==item.id)throw Error('The server did not confirm this review. Refresh before trying again.');
               mutationBusy=false;renderDetail({...value,item:result.item});

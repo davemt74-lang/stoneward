@@ -45,6 +45,11 @@ $db->exec("UPDATE users SET role='admin' WHERE id=2");$admin=['id'=>2,'role'=>'a
 rejected(fn()=>sf_canvas_gallery_moderate($admin,$row['id'],'approve',$row['snapshot_hash']),SfCanvasGalleryConflict::class,'Configured approval gate requires independent evidence');
 check(sf_canvas_check_record($row['id'],$row['snapshot_hash'],$receipt)['outcome']==='passed','Operator signature is bound to the exact input');
 check(sf_canvas_check_verified(array_replace($row,['snapshot_hash'=>str_repeat('d',64)]),$receipt)===null,'Evidence does not transfer to another publication hash');
+$manualPayload=json_encode(['subject'=>hash('sha256',$bundle),'outcome'=>'manual','checks'=>8,'tested_at'=>gmdate('c'),'follow_up'=>['audio_getAudio']]);
+openssl_sign($manualPayload,$sigManual,$key,OPENSSL_ALGO_SHA256);
+sf_canvas_check_record($row['id'],$row['snapshot_hash'],['payload'=>$manualPayload,'signature'=>base64_encode($sigManual)]);
+rejected(fn()=>sf_canvas_gallery_moderate($admin,$row['id'],'approve',$row['snapshot_hash']),SfCanvasGalleryConflict::class,'Manual outcome requires an explicit review and written findings');
+sf_canvas_check_record($row['id'],$row['snapshot_hash'],$receipt);
 check(sf_canvas_gallery_moderate($admin,$row['id'],'approve',$row['snapshot_hash'])['status']==='approved','Signed passing startup check and human approval publish exact submission');
 check(sf_agent_scene_delete(1,$id)&&sf_canvas_gallery_get($row['id'])!==null,'Private deletion preserves explicitly independent publication');
 sf_canvas_gallery_withdraw($user,$row['id']);check(sf_canvas_gallery_get($row['id'])===null,'Explicit withdrawal revokes the public copy');

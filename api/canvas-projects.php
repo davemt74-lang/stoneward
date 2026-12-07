@@ -24,7 +24,15 @@ try{
             $proposals=sf_canvas_project_list($uid,true);
             $ids=array_column($proposals,'id');$scene=filter_var($_GET['scene']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             $feedback=sf_canvas_feedback_visible($uid,$ids,$scene?:null);
-            sf_json_response(['ok'=>true,'preferences'=>sf_canvas_project_preferences($uid),'proposals'=>$proposals,'feedback'=>$feedback]);
+            $watch=$_GET['watch']??'';$states=[];
+            if($watch!==''){
+                if(!is_string($watch)||!preg_match('/^[1-9][0-9]{0,17}(,[1-9][0-9]{0,17}){0,59}$/D',$watch))throw new InvalidArgumentException('Invalid reviewed project list.');
+                $keys=array_unique(explode(',',$watch));$states=array_fill_keys($keys,'removed');
+                $marks=implode(',',array_fill(0,count($keys),'?'));
+                $q=sf_db()->prepare("SELECT id,status FROM canvas_projects WHERE user_id=? AND id IN ($marks)");
+                $q->execute([$uid,...$keys]);foreach($q as $row)$states[$row['id']]=$row['status'];
+            }
+            sf_json_response(['ok'=>true,'preferences'=>sf_canvas_project_preferences($uid),'proposals'=>$proposals,'feedback'=>$feedback,'card_states'=>(object)$states]);
         }
         if(isset($_GET['id'])){
             $id=filter_var($_GET['id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);$proposal=$id===false?null:sf_canvas_project_get($uid,$id);

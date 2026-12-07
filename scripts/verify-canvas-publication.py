@@ -57,6 +57,7 @@ def main():
         files[filename] = data
     states = []
     count = 0
+    follow_up = set()
     with sync_playwright() as pw:
         options = {'headless': True, 'chromium_sandbox': True}
         if os.environ.get('CHROMIUM_BIN'):
@@ -83,11 +84,14 @@ def main():
             page.evaluate("""({scene,assets}) => {
                 window.result=null;
                 SFCanvasSceneTester.test(scene,{getOwner:()=>'offline-review',canUse:()=>true,
-                    getState:()=>({playing:false,volume:0}),onSceneImage:async id=>{
+                    loadCatalog:async()=>({tracks:[],releases:[]}),getState:()=>({playing:false,volume:0}),onSceneImage:async id=>{
                         const asset=assets[id];if(!asset)throw Error('Missing verified asset');
                         return new Blob([Uint8Array.from(atob(asset.data), c=>c.charCodeAt(0))],{type:asset.mime});
                     }}).then(r=>{
-                    window.result={state:r.state,complete:r.observed?.verification_complete===true,
+                    const offlineOnly=r.errors.length>0&&r.errors.every(e=>e.code==='audio_getAudio')&&
+                        r.checks.filter(c=>c.status==='failed').every(c=>c.id==='runtime');
+                    const issues=[...r.errors,...r.manual,...r.warnings].map(e=>e.code).filter(x=>/^[a-zA-Z0-9_]{1,64}$/.test(x));
+                    window.result={issues,offlineOnly,state:r.state,complete:r.observed?.verification_complete===true,
                         checks:r.checks.length,failed:r.checks.some(c=>c.status==='failed')||r.errors.length>0,
                         manual:r.manual.some(m=>!['later_behavior','interactive_controls'].includes(m.code))}
                 }).catch(()=>{window.result={state:'failed',failed:true,checks:0}});
@@ -95,13 +99,14 @@ def main():
             page.wait_for_function('window.result !== null', timeout=25000)
             result = page.evaluate('window.result')
             count += result['checks']
-            states.append('failed' if result['failed'] else 'passed' if result['complete'] and
+            follow_up.update(result.get('issues', []))
+            states.append('manual' if result.get('offlineOnly') else 'failed' if result['failed'] else 'passed' if result['complete'] and
                           result['state'] == 'passed' and result['checks'] and not result['manual'] else 'manual')
             context.close()
         browser.close()
     outcome = 'failed' if 'failed' in states else 'manual' if 'manual' in states else 'passed'
     payload = json.dumps({'subject': hashlib.sha256(raw).hexdigest(), 'outcome': outcome, 'checks': count,
-                          'tested_at': datetime.now(timezone.utc).isoformat()}, separators=(',', ':'))
+                          'follow_up': sorted(follow_up)[:24], 'tested_at': datetime.now(timezone.utc).isoformat()}, separators=(',', ':'))
     sig = subprocess.run(['openssl', 'dgst', '-sha256', '-sign', str(args.key)], input=payload.encode(),
                          capture_output=True, check=True).stdout
     args.output.write_text(json.dumps({'payload': payload, 'signature': base64.b64encode(sig).decode()}))

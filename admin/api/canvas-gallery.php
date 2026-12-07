@@ -28,7 +28,7 @@ try{
         sf_json_response(['ok'=>true,'check'=>$result,'csrf'=>$csrf]);
     }
     $feedback=$request['feedback']??'';if(!is_string($feedback))throw new InvalidArgumentException('Use text for review feedback.');
-    $item=sf_canvas_gallery_moderate($admin,sf_canvas_gallery_id($request['id']??null),$request['action'],$request['snapshot_hash'],$feedback);
+    $item=sf_canvas_gallery_moderate($admin,sf_canvas_gallery_id($request['id']??null),$request['action'],$request['snapshot_hash'],$feedback,($request['manual_reviewed']??false)===true);
     sf_json_response(['ok'=>true,'item'=>$item,'csrf'=>$csrf]);
 }catch(SfCanvasGalleryNotFound $error){sf_json_response(['ok'=>false,'error'=>'canvas_gallery_not_found','message'=>$error->getMessage()],404);
 }catch(SfCanvasGalleryConflict $error){sf_json_response(['ok'=>false,'error'=>'canvas_gallery_conflict','message'=>$error->getMessage()],409);

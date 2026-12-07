@@ -3406,7 +3406,7 @@
     if(!window.SFCanvasProjects?.create)return null;
     if(!canvasProjects.current)canvasProjects.current=window.SFCanvasProjects.create({
       getOwner:canvasOwner,getHost:()=>chatPopupMessages,
-      get:(signal,id)=>api('canvas-projects.php?view=chat'+(Number.isSafeInteger(id)?'&scene='+id:''),undefined,signal),
+      get:(signal,id,watched=[])=>api('canvas-projects.php?'+galleryQuery({view:'chat',scene:Number.isSafeInteger(id)?id:null,watch:watched.join(',')}),undefined,signal),
       onProjects:()=>openCanvasWorkspace(),
       post:(payload,signal)=>secureJsonPost('canvas-projects.php',payload,false,signal),
       onPresent:concept=>{openChatPopup();agent(st.playing?'playing':'idle',concept);},

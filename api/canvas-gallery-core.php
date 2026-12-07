@@ -190,7 +190,7 @@ function sf_canvas_gallery_withdraw(array $user,string $id): array {
         $db->commit();sf_canvas_gallery_cleanup_files([$id]);return sf_canvas_gallery_get($id,$uid);
     }catch(Throwable $error){if($db->inTransaction())$db->rollBack();throw $error;}
 }
-function sf_canvas_gallery_moderate(array $admin,string $id,string $action,string $hash,string $feedback=''): array {
+function sf_canvas_gallery_moderate(array $admin,string $id,string $action,string $hash,string $feedback='',bool $manualReviewed=false): array {
     if(($admin['role']??'')!=='admin')throw new InvalidArgumentException('Administrator access is required.');sf_canvas_gallery_id($id);
     if(!in_array($action,['approve','return','decline','unpublish'],true)||preg_match('/\A[a-f0-9]{64}\z/',$hash)!==1)throw new InvalidArgumentException('Review this exact submitted snapshot.');
     $feedback=sf_canvas_gallery_text($feedback,2000,$action==='return');sf_canvas_gallery_ensure_schema();require_once __DIR__.'/canvas-gallery-assets.php';sf_canvas_gallery_assets_prepare();$row=sf_canvas_gallery_row($id);if(!$row)throw new SfCanvasGalleryNotFound('Canvas submission not found.');
@@ -217,7 +217,10 @@ function sf_canvas_gallery_moderate(array $admin,string $id,string $action,strin
             if(sf_canvas_check_required()){
                 $receipt=json_decode($row['verification_receipt']??'null',true);
                 $result=is_array($receipt)?sf_canvas_check_verified($row,$receipt):null;
-                if(($result['outcome']??'')!=='passed')throw new SfCanvasGalleryConflict('This version needs a passing independent verification report.');
+                $outcome=$result['outcome']??'missing';
+                if($outcome==='manual'){
+                    if(!$manualReviewed||trim($feedback)==='')throw new SfCanvasGalleryConflict('Confirm the manual checks and record what you verified.');
+                }elseif($outcome!=='passed')throw new SfCanvasGalleryConflict('This version needs independent verification before publication.');
             }
             sf_canvas_gallery_validate_scopes($snapshot,(int)$row['user_id']);if(!sf_canvas_gallery_available($id))throw new SfCanvasGalleryConflict('A submitted image is no longer authorized for publication.');
             foreach(json_decode($row['assets_json'],true,8,JSON_THROW_ON_ERROR) as $asset){$file=sf_canvas_gallery_assets_file($id,$asset['id'],$admin);if(!$file)throw new SfCanvasGalleryConflict('A submitted image is unavailable.');fclose($file['handle']);}

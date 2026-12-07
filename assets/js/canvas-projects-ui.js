@@ -54,13 +54,20 @@
       const captured=epoch,request=new AbortController();requests.add(request);
       const task=(async()=>{
         try{
-          const result=await options.get(request.signal,sceneId);
+          const watched=Array.from(cards.keys()).slice(-60);
+          const result=await options.get(request.signal,sceneId,watched);
           if(captured!==epoch||request.signal.aborted||!current())return;
           preferences={ideas_enabled:result.preferences?.ideas_enabled===true,auto_approve:result.preferences?.auto_approve===true};
           loaded=true;syncMenu();
           if(Array.isArray(result.feedback)){
             if(!sceneId)feedback.clear();for(const entry of result.feedback){const key=feedbackKey(entry);if(key)feedback.set(key,entry);}
             for(const panel of feedbackPanels.values())panel.sync();
+          }
+          for(const [id,state] of Object.entries(result.card_states||{})){
+            const record=cards.get(Number(id));if(!record||!['built','building','canceled','removed'].includes(state))continue;
+            if(waiter?.id===Number(id)){const prior=waiter;waiter=null;prior.reject(new DOMException('Project changed on another device.','AbortError'));}
+            if(record.editor){record.editor.remove();record.editor=null;}
+            record.busy=true;record.proposal.status=state;setState(record,state==='removed'?'Project removed.':'Project '+state+'.',true);
           }
           for(const proposal of result.proposals||[])if(['awaiting_approval','proposed','approved'].includes(proposal.status))present(proposal,false);
           if(status)status.textContent='';
@@ -75,7 +82,7 @@
       if(owner)void refresh().catch(()=>{if(status&&current())status.textContent='Project settings could not load. Try again before building.';});
     }
     function clearHistory(){
-      abandon();epoch++;loaded=false;loading=null;syncMenu();
+      window.SFCanvasWorkspace?.close();abandon();epoch++;loaded=false;loading=null;syncMenu();
       if(owner)void refresh().catch(()=>{if(status&&current())status.textContent='Project settings could not load. Try again before building.';});
     }
     async function changePreference(key,value){
