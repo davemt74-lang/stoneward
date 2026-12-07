@@ -210,6 +210,7 @@ function sf_media_publish_track_audio(string $trackId,int $linkId,?string $expec
     $catalog=sf_catalog();$idx=null;foreach($catalog as $i=>$t)if((string)($t['id']??'')===$trackId){$idx=$i;break;}if($idx===null)throw new InvalidArgumentException('Track not found.');
     if(function_exists('sf_track_is_vp3_source')&&sf_track_is_vp3_source($catalog[$idx]))throw new RuntimeException('Use the VP3 connection for this recording.');
     if(!in_array($kind,['full','preview'],true))throw new InvalidArgumentException('Invalid public stream kind.');
+    if(!array_key_exists('editorial_duration_seconds',$catalog[$idx]))$catalog[$idx]['editorial_duration_seconds']=(int)($catalog[$idx]['duration']??0);
     $catalog[$idx]['public_stream_kind']=$kind;
     $catalog[$idx]['public_stream_seconds']=(float)($r['duration_seconds']??0);
     $old=(string)($catalog[$idx]['audio']??'');$new='api/media.php?id='.rawurlencode((string)$r['uuid']);

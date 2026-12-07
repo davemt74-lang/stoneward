@@ -44,7 +44,7 @@ function sf_media_health_track(array $track,array $audio,?array $connection=null
     $url=trim($rawUrl);
     $public=sf_track_is_public($track);
     $kind=$track['public_stream_kind']??(in_array($track['audio_publishing_mode']??'',['preview_only','preview_master_split'],true)?'preview':'local');
-    $base=['id'=>$id,'title'=>(string)($track['title']??'Untitled'),'public'=>$public,'catalog_seconds'=>(float)($track['duration']??0)];
+    $base=['id'=>$id,'title'=>(string)($track['title']??'Untitled'),'public'=>$public,'catalog_seconds'=>(float)($track['editorial_duration_seconds']??$track['duration']??0)];
     if(sf_track_is_vp3_source($track)){
         $ready=sf_vp3_music_source_for_track($track,$connection)!==null;
         return $base+['kind'=>'vp3','status'=>$ready?'vp3_ready':'vp3_unavailable','audio'=>'','audio_source'=>$track['audio_source']??null,
@@ -122,7 +122,9 @@ function sf_media_health_audit(): array {
     $connection=null;
     foreach(array_slice($catalog,0,600) as $track){
         if(!is_array($track)||empty($track['id']))continue;
-        if(sf_track_is_vp3_source($track))$connection??=sf_vp3_music_read_state();
+        if(sf_track_is_vp3_source($track)&&$connection===null){
+            try{$connection=sf_vp3_music_read_state();}catch(SfVp3MusicException){$connection=[];}
+        }
         $row=sf_media_health_track($track,$audio,$connection);
         if($row['public']){
             $publicCount++;

@@ -74,7 +74,7 @@ try {
   assert.deepEqual(ends.map(r=>r.id),[fixture.native.id,imported.id,imported.id,fixture.native.id]);
   for(const e of ends){
     const expected=e.id===imported.id?providerSeconds:nativeSeconds;
-    assert.ok(Math.abs(e.at-expected)<1&&Math.abs(e.total-expected)<1,JSON.stringify(e));
+    assert.ok(Math.abs(e.at-expected)<1&&Math.abs(e.total-expected)<1&&e.largestGap<8,JSON.stringify(e));
   }
   assert.equal(sessions().filter(r=>Number(r.natural_ended)===1).length,2);
   // Exercise the actual copy action, including the manual-copy fallback.

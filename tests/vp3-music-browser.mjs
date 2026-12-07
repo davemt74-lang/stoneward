@@ -50,7 +50,15 @@ const canvasOwner=()=>String(st.auth.user?.id||''),time=value=>String(Math.floor
 const updateQueueUi=()=>{},agent=()=>{},say=()=>{},trackById=id=>fixtureTracks.find(t=>t.id===id),$=s=>document.querySelector(s);
 const agentSessionActive=()=>false,isTemporaryPlaylist=()=>false,syncConversationMusic=()=>{},scheduleSpeechContextSync=()=>{};
 st.queue={items:[]};const completions=[];
-audio.addEventListener('ended',()=>completions.push({id:st.track?.id,at:audio.currentTime,total:audio.duration}));
+let highWater=0,largestGap=0;
+function observePosition(){
+  if(!Number.isFinite(audio.currentTime))return;
+  largestGap=Math.max(largestGap,audio.currentTime-highWater);highWater=Math.max(highWater,audio.currentTime);
+}
+audio.addEventListener('timeupdate',observePosition);
+audio.addEventListener('ended',()=>{
+  observePosition();completions.push({id:st.track?.id,at:audio.currentTime,total:audio.duration,largestGap});highWater=0;largestGap=0;
+});
 ${block('  function clearPlaylistPlayback(){','  function playlistShareUrl(')}
 ${block('  async function executePlayerAgentAction(action){','  // Shared 91B5 capability contract')}
 ${block('  function playbackReport(){','  function updateFooterPlayer(){')}

@@ -103,7 +103,7 @@
       (summary.truncated?'<p class="notice">Audit limit reached. Only '+Number(summary.checked_tracks)+' songs and '+Number(summary.checked_assets)+' assets were checked; review the remainder separately.</p>':'')+
       '<p class="hint">Checked '+Number(summary.checked_tracks)+' song records and '+Number(summary.checked_assets)+' managed assets · '+esc(report.audited_at||'')+'. External URLs are not fetched or assumed broken.</p>'+
       (problem.length?'<div class="media-health-issues">'+problem.map(t=>'<div class="media-health-issue"><div><strong>'+esc(t.title)+'</strong><small>'+esc(t.id)+' · '+esc(healthStatusLabel[t.status]||t.status)+'</small><code title="Current audio reference">'+esc(t.audio||'No audio reference')+'</code></div>'+(t.can_relink?'<button type="button" class="secondary" data-health-relink="'+esc(t.id)+'" '+(!report.candidates?.length?'disabled':'')+'>Relink existing file</button>':'<span class="media-health-passive">'+(t.kind==='vp3'?'Use Test stream below':'Inspect source')+'</span>')+'</div>').join('')+'</div>':'<div class="media-health-ok">No public song reference issues detected in the checked catalog.</div>')+
-      '<details><summary>Public listening sources</summary>'+report.tracks.filter(t=>t.public).map(t=>'<div class="media-health-issue"><div><strong>'+esc(t.title)+'</strong><small>'+esc(({vp3:'VP3 stream',preview:'Preview',full:'Full public stream',local:'Local · unclassified'})[t.kind]||'Local')+' · '+esc(healthStatusLabel[t.status]||t.status)+'</small><small>Catalog '+fmtTime(t.catalog_seconds)+' · Public file '+(t.asset_seconds?fmtTime(t.asset_seconds):'unmeasured')+' · Master '+(t.master_seconds?fmtTime(t.master_seconds):'unmeasured')+'</small></div>'+(t.kind==='vp3'?'<button type="button" class="secondary" data-test-stream="'+esc(t.id)+'">Test stream</button>':'<button type="button" class="secondary" data-listening-copy="'+esc(t.id)+'">Choose listening copy</button>')+'</div>').join('')+'</details>'+
+      '<details><summary>Public listening sources</summary>'+report.tracks.filter(t=>t.public).map(t=>'<div class="media-health-issue"><div><strong>'+esc(t.title)+'</strong><small>'+esc(({vp3:'VP3 stream',preview:'Preview',full:'Full public stream',local:'Local · unclassified'})[t.kind]||'Local')+' · '+esc(healthStatusLabel[t.status]||t.status)+'</small><small>Catalog '+fmtTime(t.catalog_seconds)+' · Public file '+(t.asset_seconds?fmtTime(t.asset_seconds):'unmeasured')+' · Master '+(t.master_seconds?fmtTime(t.master_seconds):'unmeasured')+'</small></div>'+((t.kind==='vp3'||['ready','legacy_ready','preview_shorter_than_master'].includes(t.status))?'<button type="button" class="secondary" data-test-stream="'+esc(t.id)+'">Test stream</button>':'')+(t.kind!=='vp3'?'<button type="button" class="secondary" data-listening-copy="'+esc(t.id)+'">Choose listening copy</button>':'')+'</div>').join('')+'</details>'+
       ((report.broken_assets||[]).length?'<details class="media-health-broken"><summary>Managed files needing attention ('+report.broken_assets.length+')</summary><div>'+report.broken_assets.slice(0,100).map(a=>'<p><strong>'+esc(a.name)+'</strong> · '+esc(a.category)+' · '+esc(healthStatusLabel[a.status]||a.status)+'<small>'+esc(a.stored_path)+'</small></p>').join('')+'</div></details>':''))+'</section>';
   }
   function bindMediaHealth(){
@@ -111,8 +111,19 @@
     $$('[data-listening-copy]',panel).forEach(button=>button.onclick=()=>openMediaHealthRelink(state.health.tracks.find(t=>t.id===button.dataset.listeningCopy),true));
     $$('[data-test-stream]',panel).forEach(button=>button.onclick=async()=>{
       const track=state.health.tracks.find(t=>t.id===button.dataset.testStream);
-      const output=button.nextElementSibling||document.createElement('p');output.setAttribute('role','status');button.after(output);button.disabled=true;
+      const output=button.parentElement.querySelector('[data-probe-result]')||document.createElement('p');output.dataset.probeResult='';output.setAttribute('role','status');button.parentElement.appendChild(output);button.disabled=true;
       const audio=new Audio();let stage='Check published track';
+      if(track.kind!=='vp3'){
+        const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),15000);
+        try{
+          const url=new URL(track.audio,new URL('../',location.href));
+          if(url.origin!==location.origin)throw new Error('External audio');
+          const duration=await window.SFVP3Music.readDuration(audio,url.href,timeout.signal);
+          output.textContent='Decoded '+fmtTime(duration)+' · Catalog '+fmtTime(track.catalog_seconds)+(track.master_seconds?' · Master '+fmtTime(track.master_seconds):'');
+        }catch(_){output.textContent='Could not read the public file duration.'}
+        finally{clearTimeout(timer);audio.removeAttribute('src');audio.load();button.disabled=false}
+        return;
+      }
       const controller=window.SFVP3Music.create({audio,resolveSource:async(t,signal)=>{
         const url=new URL('../api/vp3-music-source.php',location.href);url.searchParams.set('track_id',t.id);
         const result=await fetch(url,{credentials:'same-origin',cache:'no-store',signal});

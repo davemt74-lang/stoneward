@@ -44,6 +44,26 @@
         && (!expectedOrigin || url.origin === expectedOrigin) ? url.origin + path : '';
     } catch (_) { return ''; }
   }
+  function readDuration(audio,url,signal) {
+    return new Promise((resolve,reject)=>{
+      function cleanup(){
+        audio.removeEventListener('loadedmetadata',loaded);
+        audio.removeEventListener('error',failed);
+        signal.removeEventListener('abort',failed);
+      }
+      function loaded(){
+        cleanup();
+        if(Number.isFinite(audio.duration)&&audio.duration>0)resolve(audio.duration);
+        else reject(failure());
+      }
+      function failed(){cleanup();reject(failure());}
+      if(signal.aborted){failed();return}
+      audio.addEventListener('loadedmetadata',loaded);
+      audio.addEventListener('error',failed);
+      signal.addEventListener('abort',failed,{once:true});
+      audio.crossOrigin='anonymous';audio.preload='metadata';audio.src=url;audio.load();
+    });
+  }
   function create(options) {
     const audio = options?.audio;
     if (!audio?.addEventListener || typeof options.resolveSource !== 'function') throw new TypeError('VP3 playback requires owned media and a source resolver.');
@@ -236,7 +256,7 @@
       // A host-owned loop handle retains this logical play. Its subsequent
       // native seek/resume supplies the next observed segment.
       if (looping()) { enqueue(p, 'seek', 'paused'); clearRenew(); return; }
-      if (!naturalEnd(p)) { buffer(); return; }
+      if (!naturalEnd(p)) { clearRenew(); buffer(); return; }
       enqueue(p, 'ended', 'ended'); p.closed = true; wantsAudio = false; clearRenew();
     }
     function finish() {
@@ -272,8 +292,8 @@
         const abort = () => done(interrupted());
         const check = () => {
           if (!valid()) { abort(); return; }
-          if (!Number.isFinite(audio.duration) || audio.duration <= 0 || at > audio.duration + .25) return;
-          if (!requested) { try { audio.currentTime = Math.min(at, audio.duration); requested = true; } catch (_) { return; } }
+          if (!Number.isFinite(audio.duration) || audio.duration <= 0 || at >= audio.duration) return;
+          if (!requested) { try { audio.currentTime = at; requested = true; } catch (_) { return; } }
           if (!audio.seeking && Math.abs(number(audio.currentTime) - at) <= .35) done();
         };
         events.forEach(name => audio.addEventListener(name, check)); signal?.addEventListener('abort', abort, { once: true });
@@ -318,7 +338,9 @@
       mediaChanges++;
       try {
         if (audio.getAttribute?.('src') !== p.media.url || audio.error) {
+          const previousRate=audio.playbackRate;
           audio.pause(); audio.crossOrigin = 'anonymous'; audio.preload = 'metadata'; audio.src = p.media.url; audio.load();
+          if(audio.playbackRate!==previousRate)audio.playbackRate=previousRate;
         }
         await restore(at, valid, signal);
         if (!valid() || current !== p || p.failed) throw interrupted();
@@ -368,14 +390,7 @@
         stage('Open VP3 session'); await ensureBegin(p, context.signal);
         stage('Read first byte range'); await range(p.media,0,Math.min(1,p.media.byte_size-1));
         stage('Read audio duration');
-        const duration = await new Promise((resolve,reject)=>{
-          const cleanup=()=>{audio.removeEventListener('loadedmetadata',loaded);audio.removeEventListener('error',failed);context.signal.removeEventListener('abort',failed);};
-          const loaded=()=>{cleanup();Number.isFinite(audio.duration)&&audio.duration>0?resolve(audio.duration):reject(failure());};
-          const failed=()=>{cleanup();reject(failure());};
-          if(context.signal.aborted){failed();return}
-          audio.addEventListener('loadedmetadata',loaded);audio.addEventListener('error',failed);context.signal.addEventListener('abort',failed,{once:true});
-          audio.crossOrigin='anonymous';audio.preload='metadata';audio.src=p.media.url;audio.load();
-        });
+        const duration = await readDuration(audio,p.media.url,context.signal);
         stage('Renew same asset'); await fetchRenewal(p, context.signal);
         stage('Read final byte range'); await range(p.media,p.media.byte_size-1,p.media.byte_size-1);
         return {duration,bytes:p.media.byte_size};
@@ -388,7 +403,7 @@
       clearRenew(); const context = operationContext(settings); wantsAudio = true;
       const at = number(settings.position ?? audio.currentTime);
       try {
-        if (!same(current, track) || current.closed || settings.restart === true) {
+        if (!same(current, track) || current.closed || (settings.restart === true && current.started && !current.confirmationRequired && !current.failed)) {
           finish(); audio.pause(); current = null;
           audio.removeAttribute?.('src'); audio.load();
           current = await prepare(track, settings, context, at);
@@ -408,7 +423,7 @@
         throw error;
       } finally { context.close(); }
     }
-    async function renew() {
+    async function renew(recovery = null) {
       const p = current;
       if (!active() || !p?.sessionId || p.closed || p.failed) throw p?.failed || failure();
       if (p.renewTask) return p.renewTask;
@@ -420,7 +435,8 @@
           await fetchRenewal(p);
           await drain();
           if (!valid()) return safeState();
-          const at = number(audio.currentTime), resume = wantsAudio && !audio.paused;
+          const at = recovery ? recovery.position : number(audio.currentTime);
+          const resume = wantsAudio && (recovery ? recovery.wanted : !audio.paused);
           sample(p); renewing = true; buffer();
           await applyMedia(p, at, valid, null, resume);
           scheduleRenew(); return safeState();
@@ -440,14 +456,10 @@
     }
     function pause() { cancelPending(); audio.pause(); publish(); }
     function stop() { cancelPending(); finish(); audio.pause(); current = null; publish(); }
-    async function recover() {
+    async function recover(checkpoint = 0) {
       if (!current || current.closed || current.failed) throw current?.failed || failure();
-      const p = current, epoch = operation, resume = wantsAudio, at = number(audio.currentTime) || current.lastPosition / 1000;
-      await renew();
-      if (resume && wantsAudio && active() && current === p && operation === epoch && !p.failed) {
-        await applyMedia(p, at, () => active() && current === p && operation === epoch, null, true);
-      }
-      return safeState();
+      const position = Math.max(number(checkpoint),number(audio.currentTime)) || current.lastPosition / 1000;
+      return renew({position,wanted:wantsAudio});
     }
     const handlers = { playing, timeupdate: progress, pause: paused, waiting: buffer, stalled: buffer, seeking, seeked, ended,
       ratechange: () => { const p = current; if (!p?.started || p.closed || p.failed) return; sample(p); enqueue(p, 'ratechange', audio.paused ? 'paused' : p.state === 'buffering' ? 'buffering' : 'playing'); },
@@ -461,7 +473,7 @@
         root.removeEventListener?.('pagehide', flush); for (const [name, handler] of Object.entries(handlers)) audio.removeEventListener(name, handler); }
     });
   }
-  const exported = Object.freeze({ protocol, supports, isProviderSource, hasPlayableSource, reference, sourceDescriptor, safeSourcePage: page, create });
+  const exported = Object.freeze({ protocol, supports, isProviderSource, hasPlayableSource, reference, sourceDescriptor, safeSourcePage: page, readDuration, create });
   root.SFVP3Music = exported;
   if (typeof module !== 'undefined' && module.exports) module.exports = exported;
 })(typeof window === 'undefined' ? globalThis : window);
