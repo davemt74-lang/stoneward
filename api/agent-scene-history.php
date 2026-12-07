@@ -100,6 +100,8 @@ function sf_agent_scene_history_ensure_schema(): void {
         'agent_palette'=>'TEXT NULL','design_brief'=>'TEXT NULL','gallery_attribution'=>'TEXT NULL',
         'js'=>($sqlite?'TEXT':'VARCHAR(12000)')." NOT NULL DEFAULT ''",'music_inputs'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL',
         'artist_inputs'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL','playlist_inputs'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL','playlist_manifest'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL','direct_music_inputs'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL','workflow_required'=>($sqlite?'INTEGER':'TINYINT(1)').' NOT NULL DEFAULT 0',
+        'checkpoint_name'=>($sqlite?'TEXT':'VARCHAR(80)').' NULL',
+        'resume_at'=>($sqlite?'TEXT':'VARCHAR(40)').' NULL',
         'access_root_id'=>($sqlite?'INTEGER':'BIGINT UNSIGNED').' NULL',
         'verification_parent_id'=>($sqlite?'INTEGER':'BIGINT UNSIGNED').' NULL'] as $field=>$definition){
         if(in_array($field,$existing,true))continue;
@@ -262,7 +264,7 @@ function sf_agent_scene_history_save(int $uid,array $scene,?int $previousId=null
         $q->execute($args);
         if($q->rowCount()!==1)throw new InvalidArgumentException('The canvas scene or account is unavailable.');
         $id=(int)$db->lastInsertId();
-        $db->prepare('UPDATE agent_scene_history SET access_root_id=? WHERE user_id=? AND id=?')->execute([$accessRoot??$id,$uid,$id]);
+        $db->prepare('UPDATE agent_scene_history SET access_root_id=?,resume_at=? WHERE user_id=? AND id=?')->execute([$accessRoot??$id,(new DateTimeImmutable('now',new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP'),$uid,$id]);
         if($ownTransaction)$db->commit();
         return ['id'=>$id,'previous_id'=>$previousId,'created_at'=>$created]+$payload;
     }catch(Throwable $error){
@@ -274,7 +276,7 @@ function sf_agent_scene_history_save(int $uid,array $scene,?int $previousId=null
 function sf_agent_scene_history_export(int $uid): array {
     if($uid<1)return [];
     sf_agent_scene_history_ensure_schema();
-    $q=sf_db()->prepare('SELECT id,track_id,title,html,css,js,previous_id,created_at,canvas_kind,lyric_section,catalog_refs,agent_design,agent_palette,music_inputs,design_brief,artist_inputs,workflow_required,verification_parent_id,gallery_attribution,playlist_inputs,playlist_manifest,direct_music_inputs FROM agent_scene_history
+    $q=sf_db()->prepare('SELECT id,checkpoint_name,resume_at,track_id,title,html,css,js,previous_id,created_at,canvas_kind,lyric_section,catalog_refs,agent_design,agent_palette,music_inputs,design_brief,artist_inputs,workflow_required,verification_parent_id,gallery_attribution,playlist_inputs,playlist_manifest,direct_music_inputs FROM agent_scene_history
         WHERE user_id=? ORDER BY id ASC');
     $q->execute([$uid]);
     return array_map('sf_agent_scene_history_row',$q->fetchAll(PDO::FETCH_ASSOC));

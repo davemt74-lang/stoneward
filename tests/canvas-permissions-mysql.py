@@ -201,6 +201,14 @@ echo json_encode(['failed'=>$failed,'summary'=>$summary,'saved'=>sf_canvas_acces
             check(rollback['failed'] and rollback['summary']['requires_consent'] and rollback['saved'] == [] and
                   rollback['summary']['fingerprint'] == revoked['access']['fingerprint'],
                   'Native consent state failure atomically rolls back grant and revision')
+            project = app_probe("""
+require_once SF_ROOT.'/api/canvas-workspace.php';
+$id=(int)getenv('SF_PERMISSION_SCENE');
+sf_canvas_workspace_mark(1,['action'=>'checkpoint','id'=>$id,'name'=>'Phone check','expected'=>null]);
+echo json_encode(sf_canvas_project_cards(1,['tab'=>'projects','q'=>'Phone check']));
+""")
+            check(len(project['items']) == 1 and project['items'][0]['checkpoint_count'] == 1 and project['items'][0]['target'] == seed['scene']['id'],
+                  'Native MariaDB groups an owner project and finds its checkpoint')
             for test, variable in [
                 ('canvas-stories-public', 'SF_TEST_STORY_DB_CONFIG'),
                 ('canvas-stories-flow', 'SF_TEST_STORY_DB_CONFIG'),
