@@ -38,7 +38,7 @@ export function playerHost(fixture, imported) {
   const tracks = JSON.stringify([imported, fixture.native]).replaceAll('<', '\\u003c');
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <base href="/"><title>Production VP3 player acceptance</title><style>body{margin:0;padding:24px;font:16px system-ui;color:#e8f1ff;background:#101725}main{max-width:850px;margin:auto}h1{font-size:1.6rem}.controls{display:flex;gap:12px;flex-wrap:wrap}button{min-height:48px;padding:12px 18px;color:#edf4ff;background:#263d60;border:1px solid #728db5;border-radius:8px}audio{width:100%;margin-top:24px}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>
-<main><p>Focused host · actual Stoneward player functions and real provider</p><h1>VP3 streaming playback</h1><div class="controls"><button id="main">Play imported song</button><button id="footer">Footer pause/resume</button><button id="seek">Seek to 60 percent</button><button id="renew">Renew this session</button><button id="local">Play existing local song</button></div><div id="player"><audio id="canonical" controls></audio><p id="playbackStatus" role="status"></p></div><pre id="state"></pre></main>
+<main><p>Focused host · actual Stoneward player functions and real provider</p><h1>VP3 streaming playback</h1><div class="controls"><button id="copyPlaybackReport">Copy playback report</button><span id="playbackReportFeedback"></span><button id="main">Play imported song</button><button id="footer">Footer pause/resume</button><button id="seek">Seek to 60 percent</button><button id="renew">Renew this session</button><button id="local">Play existing local song</button></div><div id="player"><audio id="canonical" controls></audio><p id="playbackStatus" role="status"></p></div><pre id="state"></pre></main>
 <script>window.fixtureTracks=${tracks};</script>
 <script src="/assets/js/player-playback-lifecycle.js"></script><script src="/assets/js/listening-telemetry.js"></script><script src="/assets/js/vp3-music-player.js"></script>
 <script>
@@ -47,7 +47,21 @@ const cfg={apiBase:'/api'},st={auth:{authenticated:false,user:null,csrf:''},trac
 let vp3Main=null,pendingNetworkRecovery=null,playbackWantsAudio=false,playbackBufferTimer=null,songCaptureSkill=null,songListeningSkill=null;
 const playbackLifecycle=StonefellowPlaybackLifecycle.create();
 const canvasOwner=()=>String(st.auth.user?.id||''),time=value=>String(Math.floor(value||0));
-const clearPlaylistPlayback=()=>{},updateQueueUi=()=>{},agent=()=>{};
+const updateQueueUi=()=>{},agent=()=>{},say=()=>{},trackById=id=>fixtureTracks.find(t=>t.id===id),$=s=>document.querySelector(s);
+const agentSessionActive=()=>false,isTemporaryPlaylist=()=>false,syncConversationMusic=()=>{},scheduleSpeechContextSync=()=>{};
+st.queue={items:[]};const completions=[];
+let highWater=0,largestGap=0;
+function observePosition(){
+  if(!Number.isFinite(audio.currentTime))return;
+  largestGap=Math.max(largestGap,audio.currentTime-highWater);highWater=Math.max(highWater,audio.currentTime);
+}
+audio.addEventListener('timeupdate',observePosition);
+audio.addEventListener('ended',()=>{
+  observePosition();completions.push({id:st.track?.id,at:audio.currentTime,total:audio.duration,largestGap});highWater=0;largestGap=0;
+});
+${block('  function clearPlaylistPlayback(){','  function playlistShareUrl(')}
+${block('  async function executePlayerAgentAction(action){','  // Shared 91B5 capability contract')}
+${block('  function playbackReport(){','  function updateFooterPlayer(){')}
 const updateFooterPlayer=()=>{document.getElementById('state').textContent=JSON.stringify({track:st.track?.id,playing:!audio.paused,position:Math.round(audio.currentTime||0),receipt:vp3Main?.state()},null,2);};
 ${playable}\n${api}\n${block('  function ensureListenSession(){', '  function fmtWhen(')}
 ${block('  function playbackEndedEarly(){', '  async function stepTrack(')}
@@ -55,7 +69,9 @@ document.getElementById('main').onclick=()=>play(fixtureTracks[0]);
 document.getElementById('footer').onclick=toggle;document.getElementById('seek').onclick=()=>seekPlayback(.6);
 document.getElementById('local').onclick=()=>play(fixtureTracks[1]);
 document.getElementById('renew').onclick=()=>{window.renewOutcome='pending';vp3MainPlayer().renew().then(()=>{window.renewOutcome='complete';updateFooterPlayer();},e=>{window.renewOutcome=e.code||'failed';updateFooterPlayer();});};
-audio.addEventListener('timeupdate',updateFooterPlayer);audio.addEventListener('pause',updateFooterPlayer);
+${block("  function watchPlaybackStall(){","  audio.addEventListener('play',")}
+${block("  audio.addEventListener('ended',()=>{","  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&chatPopup")}
+audio.addEventListener('timeupdate',()=>{rememberPlaybackPosition();updateFooterPlayer()});audio.addEventListener('pause',updateFooterPlayer);
 window.playerSnapshot=()=>({track:st.track?.id,playing:!audio.paused,position:audio.currentTime,provider:vp3Main?.state(),native:SFListeningTelemetry.hasMain(),renewing:vp3Main?.isRenewing()});
 window.stopProvider=()=>{vp3Main?.stop();audio.pause();};
 window.fixtureReady=(async()=>{st.auth=await api('auth.php');listeningTelemetryMain();return true;})();

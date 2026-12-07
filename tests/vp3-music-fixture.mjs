@@ -185,6 +185,10 @@ function sf_vp3_music_runtime_context(): array {
             });
           } else {response.writeHead(incoming.statusCode, incoming.headers); incoming.pipe(response);}
         });
+        // A browser can abandon a large first range as soon as it learns the
+        // duration. Release that upstream immediately so a later seek or
+        // ticket renewal can use the single-worker fixture provider.
+        response.on('close',()=>{if(!response.writableFinished)upstream.destroy();});
         upstream.on('error', () => {if (!response.headersSent) response.writeHead(502); response.end('Fixture upstream unavailable.');});
         upstream.end(bytes);
       });
@@ -204,7 +208,7 @@ function sf_vp3_music_runtime_context(): array {
         client.pipe(target); target.pipe(client);
       });
       for (const socket of [client, target]) {
-        tunnelSockets.add(socket); socket.on('close', () => tunnelSockets.delete(socket));
+        tunnelSockets.add(socket); socket.on('close', () => {tunnelSockets.delete(socket);client.destroy();target.destroy();});
         socket.on('error', () => {client.destroy(); target.destroy();});
       }
     });

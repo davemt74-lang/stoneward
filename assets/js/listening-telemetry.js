@@ -119,7 +119,8 @@
       function ended(){
         if(!play||!play.valid||disposed||!audio.ended)return;sample(true);
         const allowed=settings.canComplete?settings.canComplete():duration()>0&&at()>=Math.max(0,duration()-2);
-        report(allowed?'complete':'pause');play=null;
+        if(!allowed){buffer();return;}
+        report('complete');play=null;
       }
       function stop(reason='skip'){
         if(play?.valid){sample(true);report(reason==='complete'?'complete':reason==='pause'?'pause':'skip');}

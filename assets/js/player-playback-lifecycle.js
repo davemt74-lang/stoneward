@@ -3,7 +3,13 @@
   'use strict';
   function create(){
     let epoch=0,claimedEnd=-1,networkRetryEpoch=-1,position=0;
+    const events=[];
     return Object.freeze({
+      note(event,seconds,track){
+        events.push({event,seconds:Number.isFinite(seconds)?Math.round(seconds*10)/10:null,track:track||null,time:new Date().toISOString()});
+        if(events.length>32)events.shift();
+      },
+      events:()=>events.slice(),
       begin(at=0){epoch++;claimedEnd=-1;networkRetryEpoch=-1;position=Number.isFinite(at)?Math.max(0,at):0;return epoch},
       token(){return epoch},
       remember(token,at){if(token===epoch&&Number.isFinite(at)&&at>=0)position=at},

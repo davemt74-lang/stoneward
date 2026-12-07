@@ -1,5 +1,5 @@
 (() => {
-  window.STONEFELLOW_APP_BUILD='1.3.333';
+  window.STONEFELLOW_APP_BUILD='1.3.334';
   const cfg=window.STONEFELLOW_CONFIG||{},site=window.STONEFELLOW_SITE||{},artistHomepageEnabled=!!site.artistHomepageEnabled,homepageTemplate='agent_canvas',fanCommunityEnabled=!!site.fanCommunityEnabled; let releases=window.STONEFELLOW_RELEASES||[], shows=[], catalog=(window.STONEFELLOW_CATALOG||[]).map(x=>({...x,mood:x.mood||[],themes:x.themes||[],credits:x.credits||[]}));
   const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
   const orb=$('#agentOrb'),msg=$('#agentMessage'),status=$('#agentState'),agentInterrupt=$('#agentInterrupt'),chatFooter=$('.chat-footer'),mainCanvas=$('#dynamicCanvas'),starters=$('#starterActions'),input=$('#chatInput'),form=$('#chatForm'),voice=$('#voiceButton'),menu=$('#menuPanel'),splash=$('#splashScreen'),footerPlayer=$('#footerPlayer'),audio=$('#persistentAudio'),playerArtwork=$('#playerArtwork'),playerTitle=$('#playerTitle'),playerRelease=$('#playerRelease'),playerPlaybackStatus=$('#playerPlaybackStatus'),playerToggle=$('#playerToggle'),playerPrev=$('#playerPrev'),playerNext=$('#playerNext'),playerSeek=$('#playerSeek'),playerCurrent=$('#playerCurrent'),playerDuration=$('#playerDuration'),playerClose=$('#playerClose'),notificationButton=$('#notificationButton'),notificationBadge=$('#notificationBadge'),notificationDrawer=$('#notificationDrawer'),notificationBackdrop=$('#notificationBackdrop'),notificationClose=$('#notificationClose'),drawerContent=$('#drawerContent'),drawerUnreadCount=$('#drawerUnreadCount'),playerQueueButton=$('#playerQueueButton'),playerQueueCount=$('#playerQueueCount'),queueDrawer=$('#queueDrawer'),queueBackdrop=$('#queueBackdrop'),queueClose=$('#queueClose'),queueContent=$('#queueContent'),queueDrawerCount=$('#queueDrawerCount'),queueClear=$('#queueClear'),quickButton=$('#chatQuickButton'),quickMenu=$('#chatQuickMenu'),chatPopup=$('#agentChatPopup'),chatToggle=$('#agentChatToggle'),chatPopupClose=$('#agentChatClose'),chatPopupNew=$('#agentChatNew'),chatPopupMessages=$('#agentChatPopupMessages'),chatPopupState=$('#agentChatPopupState');
@@ -5070,6 +5070,29 @@
     return navigate(view,params,false);
   }
 
+  function playbackReport(){
+    const t=st.track||{},p=vp3Main?.state(),provider=t.audio_source?.kind==='vp3';
+    const seconds=value=>Number.isFinite(value)?Math.round(value*100)/100:null;
+    return JSON.stringify({build:window.STONEFELLOW_APP_BUILD,track_id:t.id||null,
+      entry:st.playSource,source:provider?'vp3':t.public_stream_kind||(['preview_only','preview_master_split'].includes(t.audio_publishing_mode)?'preview':'local'),
+      catalog_seconds:seconds(t.editorial_duration_seconds??t.duration),measured_public_seconds:seconds(t.public_stream_seconds),decoded_seconds:seconds(audio.duration),position_seconds:seconds(audio.currentTime),
+      checkpoint_seconds:seconds(playbackLifecycle.position(playbackLifecycle.token())),media_error:audio.error?.code||null,
+      ready_state:audio.readyState,network_state:audio.networkState,paused:audio.paused,ended:audio.ended,
+      provider_state:provider?p?.state:null,provider_duration_seconds:provider&&p?.duration_ms?p.duration_ms/1000:null,
+      playlist_index:st.playlistPlayback.index,events:playbackLifecycle.events()},null,2);
+  }
+  $('#copyPlaybackReport')?.addEventListener('click',async()=>{
+    const report=playbackReport();
+    try{await navigator.clipboard.writeText(report);$('#playbackReportFeedback').textContent='Report copied'}
+    catch(_){window.prompt('Copy playback report',report)}
+  });
+  for(const event of ['waiting','stalled','error','ended','playing','pause','loadedmetadata']){
+    audio.addEventListener(event,()=>playbackLifecycle.note(event,audio.currentTime,st.track?.id));
+  }
+  document.addEventListener('visibilitychange',()=>playbackLifecycle.note(document.hidden?'hidden':'visible',audio.currentTime,st.track?.id));
+  for(const event of ['online','offline','pagehide','pageshow']){
+    window.addEventListener(event,()=>playbackLifecycle.note(event,audio.currentTime,st.track?.id));
+  }
   function updateFooterPlayer(){
     window.StonefellowTurntable?.sync?.(st.track,st.playing,st.builder);
     if(!st.track){
@@ -5096,10 +5119,17 @@
     // never log a full listen or loop/advance a truncated song silently.
     const actual=Number(audio.duration),position=Number(audio.currentTime)||0;
     if(Number.isFinite(actual)&&actual>=10&&position<actual-Math.max(5,actual*.02))return true;
-    if(['preview_only','preview_master_split'].includes(st.track?.audio_publishing_mode))return false;
-    const published=Number(st.track?.duration||0);
+    if(st.track?.public_stream_kind!=='full'&&['preview_only','preview_master_split'].includes(st.track?.audio_publishing_mode))return false;
+    // VP3 catalog duration is an editorial hint. At a real decoded EOF use the
+    // provider's pinned asset duration when known, otherwise the browser duration.
+    if(st.track?.audio_source?.kind==='vp3'){
+      const verified=vp3Main?.state()?.duration_ms/1000;
+      return verified>0&&position<verified-Math.max(2,verified*.02);
+    }
+    const published=Number(st.track?.public_stream_seconds||st.track?.duration||0);
     const played=Number(audio.currentTime||0);
     const fileDuration=Number.isFinite(audio.duration)?audio.duration:played;
+    if(st.track?.public_stream_kind==='full'&&published>0)return position<published-Math.max(2,published*.01);
     return published>=40&&played>=2&&Math.max(played,fileDuration)<published-Math.max(15,published*.08);
   }
   function rememberPlaybackPosition(){
@@ -5134,6 +5164,8 @@
     vp3Main=window.SFVP3Music.create({audio,
       resolveSource:async(track,signal)=>api('vp3-music-source.php?'+new URLSearchParams({track_id:String(track.id)}),undefined,signal),
       isActive:()=>!!st.track&&window.SFVP3Music.supports(st.track),
+      canComplete:()=>!playbackEndedEarly(),
+      onTransport:event=>playbackLifecycle.note?.(event,audio.currentTime,st.track?.id),
       onError:error=>{
         if(error.retryable===false)playbackProblem('This VP3 song is unavailable. Check the site connection or choose another song.');
         else if(vp3Main?.state()?.confirmation_required)playbackProblem('The VP3 connection could not be confirmed. Tap Play to retry.');
@@ -5141,18 +5173,21 @@
     });
     return vp3Main;
   }
-  function recoverNetworkPlayback(){
-    const token=playbackLifecycle.token(),code=Number(audio.error?.code||0);
+  function recoverNetworkPlayback(reason='network'){
+    const token=playbackLifecycle.token(),code=reason==='network'?Number(audio.error?.code||0):2;
+    if(pendingNetworkRecovery||vp3Main?.isRenewing())return true;
     if(window.SFVP3Music?.supports(st.track)){
       if(!playbackWantsAudio||![2,4].includes(code)||!playbackLifecycle.allowNetworkRetry(token,2))return false;
+      playbackLifecycle.note?.('retry_'+reason,audio.currentTime,st.track?.id);
       clearPlaybackBufferWatch();setPlaybackStatus('Reconnecting to VP3…','buffering');
-      void vp3MainPlayer().recover().then(()=>{
+      void vp3MainPlayer().recover(Math.max(playbackLifecycle.position(token),Number(audio.currentTime)||0)).then(()=>{
         if(!playbackLifecycle.isCurrent(token))return;
         st.playing=!audio.paused;setPlaybackStatus();updateFooterPlayer();
       }).catch(error=>{if(playbackLifecycle.isCurrent(token))playbackProblem(error.retryable===false?'This VP3 song is no longer available.':'Connection unavailable · tap Play to retry.');});
       return true;
     }
     if(!playbackWantsAudio||!st.track?.audio||!playbackLifecycle.allowNetworkRetry(token,code))return false;
+    playbackLifecycle.note?.('retry_'+reason,audio.currentTime,st.track?.id);
     const id=String(st.track.id),source=String(st.track.audio);
     // MediaError can reset currentTime before error dispatch. Keep the last verified progress.
     const position=Math.max(playbackLifecycle.position(token),Number(audio.currentTime)||0);
@@ -5175,29 +5210,33 @@
           cancelNetworkRecovery();st.playing=true;setPlaybackStatus();updateFooterPlayer();
         }).catch(failed);
       }});
-    audio.pause();audio.src=source;audio.load();
+    audio.pause();audio.preload='auto';audio.src=source;audio.load();
     return true;
   }
   function play(t,resumeAt=0,source='player',keepPlaylist=false,onFailure=null,listeningContext=null){
     if(!hasPlayableAudio(t))return Promise.resolve(false);
     const provider=window.SFVP3Music?.supports(t)===true;
     const changing=!st.track||String(st.track.id)!==String(t.id)||(provider?!vp3Main?.matches(t):audio.getAttribute('src')!==String(t.audio));
-    const reloading=changing||!!audio.error||footerPlayer?.dataset.playbackPhase==='error';
+    const restartLocal=!provider&&!changing&&resumeAt===0&&!audio.ended&&audio.currentTime>0;
+    const reloading=changing||restartLocal||!!audio.error||footerPlayer?.dataset.playbackPhase==='error';
     if(changing){songCaptureSkill?.discard();if(songListeningSkill?.status().active)void songListeningSkill.stop('switch');}
     if(changing&&st.track&&!audio.paused){const dur=Number(audio.duration||st.track.duration||0),pos=Number(audio.currentTime||0);if(!dur||pos<Math.max(0,dur-2))recordListen('skip')}
     if(!provider&&vp3Main?.state())vp3Main.stop();
     const token=playbackLifecycle.begin(Math.max(0,Number(resumeAt)||0));cancelNetworkRecovery();clearPlaybackBufferWatch();setPlaybackStatus();
     if(!keepPlaylist)clearPlaylistPlayback();
     st.playSource=source||'player';st.track=t;playbackWantsAudio=true;st.playing=false;updateQueueUi();
-    globalThis.SFListeningTelemetry?.prepareMain?.(listeningContext||{app:true},{trackId:String(t.id),restart:(provider?changing:reloading)||audio.ended,startAt:Math.max(0,Number(resumeAt)||0)});
-    if(!provider&&reloading){audio.pause();audio.removeAttribute('crossorigin');audio.src=t.audio;audio.load()}
+    globalThis.SFListeningTelemetry?.prepareMain?.(listeningContext||{app:true},{trackId:String(t.id),restart:(provider?changing:reloading)||audio.ended||resumeAt===0,startAt:Math.max(0,Number(resumeAt)||0)});
+    if(!provider&&reloading){audio.pause();audio.preload='auto';audio.removeAttribute('crossorigin');audio.src=t.audio;audio.load()}
     const startAt=Math.max(0,Number(resumeAt)||0);
-    if(!reloading&&keepPlaylist&&startAt===0)try{audio.currentTime=0}catch(_){}
+    if(!provider&&!reloading&&startAt===0&&audio.currentTime>0){
+      try{audio.currentTime=0}catch(_){audio.src=t.audio;audio.load()}
+    }
+    playbackLifecycle.note?.(startAt>0?'resume':'start',startAt,t.id);
     const resumeNeeded=startAt>0&&(reloading||!Number.isFinite(audio.currentTime)||Math.abs(audio.currentTime-startAt)>0.35||audio.seeking);
     updateFooterPlayer();
     let attempt;
     if(provider){
-      attempt=vp3MainPlayer().play(t,{position:startAt,isCurrent:()=>playbackWantsAudio&&playbackLifecycle.isCurrent(token),sourceSurface:listeningContext?.scene_id||listeningContext?.gallery_id?'canvas':String(source).startsWith('agent')?'agent':'player'});
+      attempt=vp3MainPlayer().play(t,{position:startAt,restart:!changing&&startAt===0&&!vp3Main?.state()?.confirmation_required&&vp3Main?.state()?.state!=='pending',isCurrent:()=>playbackWantsAudio&&playbackLifecycle.isCurrent(token),sourceSurface:listeningContext?.scene_id||listeningContext?.gallery_id?'canvas':String(source).startsWith('agent')?'agent':'player'});
     }else if(resumeNeeded){
       // Manual resume uses the same verified-seek gate as automatic network recovery.
       attempt=new Promise((resolve,reject)=>{
@@ -5224,7 +5263,7 @@
   }
   function toggle(){
     if(!st.track)return;
-    if(!audio.paused){recordListen('pause');invalidatePlayback();audio.pause();st.playing=false;agent('idle','Paused “'+st.track.title+'.”');updateFooterPlayer();return}
+    if(!audio.paused&&footerPlayer?.dataset.playbackPhase!=='error'){recordListen('pause');invalidatePlayback();audio.pause();st.playing=false;agent('idle','Paused “'+st.track.title+'.”');updateFooterPlayer();return}
     void play(st.track,savedPlaybackPosition(),st.playSource,!!st.playlistPlayback.playlistId);
   }
   function seekPlayback(fraction){
@@ -5997,32 +6036,36 @@
   audio.addEventListener('timeupdate',()=>{rememberPlaybackPosition();songCaptureSkill?.playbackPosition();playerCurrent.textContent=time(audio.currentTime);playerDuration.textContent=time(audio.duration||st.track?.duration||0);playerSeek.value=audio.duration?String(Math.round((audio.currentTime/audio.duration)*1000)):'0';const now=Date.now();if(st.track&&st.playing&&now-st.lastProgressAt>30000){st.lastProgressAt=now;recordListen('progress')}});
   audio.addEventListener('seeked',rememberPlaybackPosition);
   audio.addEventListener('seeking',()=>{if(songCaptureSkill?.status().active)songCaptureSkill.discard();if(songListeningSkill?.status().active)void songListeningSkill.stop('seek')});
-  audio.addEventListener('waiting',()=>{
-    if(!playbackWantsAudio||audio.paused||!st.track)return;
-    clearPlaybackBufferWatch();setPlaybackStatus('Buffering audio…','buffering');
+  function watchPlaybackStall(){
+    if(!playbackWantsAudio||audio.paused||audio.ended||!st.track||pendingNetworkRecovery||vp3Main?.isRenewing()||playbackBufferTimer!==null)return;
     const token=playbackLifecycle.token(),at=Number(audio.currentTime)||0;
     playbackBufferTimer=setTimeout(()=>{
       playbackBufferTimer=null;
-      if(playbackLifecycle.isCurrent(token)&&playbackWantsAudio&&!audio.paused&&Math.abs((Number(audio.currentTime)||0)-at)<0.25)
-        setPlaybackStatus('Still buffering · checking the connection','buffering');
+      if(!playbackLifecycle.isCurrent(token)||!playbackWantsAudio||audio.paused||audio.ended)return;
+      if(Math.abs(audio.currentTime-at)>.25){if(audio.readyState<3)watchPlaybackStall();return}
+      if(recoverNetworkPlayback('stall'))return;
+      audio.pause();playbackProblem('Audio stalled · tap Play to retry from your saved position.');
     },9000);
+  }
+  audio.addEventListener('waiting',()=>{
+    if(playbackWantsAudio&&!audio.paused){setPlaybackStatus('Buffering audio…','buffering');watchPlaybackStall()}
   });
-  audio.addEventListener('stalled',()=>{
-    if(playbackWantsAudio&&!audio.paused&&st.track)setPlaybackStatus('Audio connection stalled · waiting to resume','buffering');
-  });
+  audio.addEventListener('stalled',watchPlaybackStall);
   audio.addEventListener('playing',()=>{clearPlaybackBufferWatch();setPlaybackStatus()});
-  audio.addEventListener('canplay',()=>{if(!pendingNetworkRecovery){clearPlaybackBufferWatch();if(footerPlayer?.dataset.playbackPhase==='buffering')setPlaybackStatus()}});
   audio.addEventListener('play',()=>{st.playing=true;updateFooterPlayer();updateQueueUi();syncConversationMusic();scheduleSpeechContextSync()});
   audio.addEventListener('pause',()=>{if(!audio.ended){st.playing=false;updateFooterPlayer()}updateQueueUi();if(!pendingNetworkRecovery){if(songCaptureSkill?.status().active)void songCaptureSkill.stop('pause');if(songListeningSkill?.status().active)void songListeningSkill.stop('pause')}syncConversationMusic();scheduleSpeechContextSync()});
   audio.addEventListener('ended',()=>{
     if(pendingNetworkRecovery)return;
     const endedToken=playbackLifecycle.token();
-    if(!st.track||!playbackLifecycle.claimEnded(endedToken))return;
+    if(!st.track||!audio.ended)return;
+    if(playbackEndedEarly()&&recoverNetworkPlayback('early_end'))return;
+    if(!playbackLifecycle.claimEnded(endedToken))return;
     playbackWantsAudio=false;clearPlaybackBufferWatch();cancelNetworkRecovery();setPlaybackStatus();syncConversationMusic();
     if(songCaptureSkill?.status().active)void songCaptureSkill.stop('end');if(songListeningSkill?.status().active)void songListeningSkill.stop('end');
     if(playbackEndedEarly()){
       st.playing=false;updateFooterPlayer();
-      setPlaybackStatus('Audio ended early · check Media Health','error');
+      playbackLifecycle.note?.('early_end',audio.currentTime,st.track.id);
+      setPlaybackStatus('Audio ended early · tap Play to retry or copy playback report','error');
       agent('idle','“'+(st.track?.title||'This song')+'” ended at '+time(audio.currentTime)+' of the published '+time(st.track.duration)+'. The uploaded audio file or stream may be incomplete. Check Media Health.');
       return;
     }
