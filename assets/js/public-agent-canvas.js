@@ -401,6 +401,39 @@ ${probe?`<script>${probe.source}</script>`:''}${reactive?`<script>${sceneAudioBr
     prepared.frame.setAttribute('tabindex','0');prepared.frame.title='Submitted canvas visual preview';
     return Object.freeze({...prepared,guarded:!!program});
   }
+  async function mountGalleryPreview(detail,host,{signal}){
+    const note=text=>{const p=document.createElement('p');p.textContent=text;p.className='sf-canvas-gallery-note';return p;};
+    const prepared=await prepareGalleryPreview(detail.scene);
+    if(signal.aborted)return;
+    const frame=prepared?.frame;
+    if(!frame)throw Error('The submitted scene could not be rendered.');
+    frame.title='Submitted canvas: '+String(detail.item.title||'Untitled submission');
+    let loaded=false,disposed=false;
+    const images=[];
+    const post=()=>{if(loaded&&!disposed&&!signal.aborted&&frame.isConnected&&images.length)frame.contentWindow?.postMessage({stonefellowSceneImages:images},'*');};
+    const onLoad=()=>{loaded=true;post();};
+    const cleanup=()=>{if(disposed)return;disposed=true;frame.removeEventListener('load',onLoad);signal.removeEventListener('abort',cleanup);frame.remove();};
+    frame.addEventListener('load',onLoad);signal.addEventListener('abort',cleanup,{once:true});
+    host.append(note('Visual preview; personal data and playback are not tested.'),frame);
+    const manifest=new Map((Array.isArray(detail.scene.image_assets)?detail.scene.image_assets:[]).map(asset=>[asset.id,asset]));
+    let unavailable=0;
+    await Promise.all(Array.from(prepared.imageAssets||[]).map(async([id,title])=>{
+      try{
+        const asset=manifest.get(id);if(!asset||typeof asset.url!=='string')throw Error('Missing submitted asset');
+        const url=new URL(asset.url,document.baseURI);
+        if(url.origin!==location.origin||!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error('Invalid submitted asset');
+        const response=await fetch(url.href,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal});
+        if(!response.ok||Number(response.headers.get('content-length'))>16*1024*1024)throw Error('Unavailable submitted asset');
+        const blob=await response.blob();
+        if(!['image/png','image/jpeg','image/webp'].includes(blob.type)||!blob.size||blob.size>16*1024*1024)throw Error('Invalid submitted image');
+        if(disposed||signal.aborted)return;
+        images.push({id,title,blob});post();
+      }catch(error){if(!signal.aborted)unavailable++;}
+    }));
+    if(unavailable&&!signal.aborted&&!disposed)host.append(note(unavailable+' submitted image preview'+(unavailable===1?' is':'s are')+' unavailable.'));
+    return cleanup;
+  }
+
   function sceneTrackIds(source){
     if(!source.includes('data-sf-play-track='))return new Set();
     const template=document.createElement('template');template.innerHTML=source;
@@ -2580,6 +2613,7 @@ ${probe?`<script>${probe.source}</script>`:''}${reactive?`<script>${sceneAudioBr
       list.hidden=view.rows.size===0;
       empty.hidden=!list.hidden;
       host.replaceChildren(intro,list,status,empty);
+      if(options.onProjects){const projects=document.createElement('button');projects.type='button';projects.textContent='Search all saved versions';projects.onclick=()=>options.onProjects();host.prepend(projects);}
       addSceneHistoryImageFolder(host,view);
       if(returnTo){
         window.clearTimeout(pageTimer);
@@ -2697,11 +2731,12 @@ ${probe?`<script>${probe.source}</script>`:''}${reactive?`<script>${sceneAudioBr
       remove.setAttribute('aria-label','Delete '+title);
       const confirmation=document.createElement('div');confirmation.className='sf-agent-scene-history-confirm';confirmation.hidden=true;
       const question=document.createElement('p');question.id='sfAgentCanvasDelete'+id;
-      question.textContent='Permanently delete “'+title+'”?';
+      question.textContent='Permanently delete the private version of “'+title+'”? Public copies remain available until withdrawn. Existing private remixes stay with their owners.';
       const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';
       const confirm=document.createElement('button');confirm.type='button';confirm.textContent='Delete canvas';
       cancel.setAttribute('aria-describedby',question.id);confirm.setAttribute('aria-describedby',question.id);
-      confirmation.appendChild(question);confirmation.appendChild(cancel);confirmation.appendChild(confirm);
+      confirmation.appendChild(question);if(options.onManageVersion){const manage=document.createElement('button');manage.type='button';manage.textContent='Check submissions and withdraw';manage.onclick=()=>options.onManageVersion(id);confirmation.appendChild(manage);}
+      confirmation.appendChild(cancel);confirmation.appendChild(confirm);
       record.actions.appendChild(remove);record.entry.appendChild(confirmation);
       record.setPending=pending=>{
         for(const button of record.actions.children)button.disabled=pending;
@@ -2952,5 +2987,5 @@ ${probe?`<script>${probe.source}</script>`:''}${reactive?`<script>${sceneAudioBr
     const named=match[1]==='blue mesh'?'mesh':match[1]==='violet signal'?'violet':['moonlit horizon','moonlight'].includes(match[1])?'lunar':match[1];
     return current?.setAtmosphere(named)||null;
   }
-  window.SFPublicAgentCanvas=Object.freeze({mount,unmount,applyCommand,setAtmosphere:name=>current?.setAtmosphere(name)||false,getAtmosphere:()=>current?.getAtmosphere(),listAtmospheres:()=>['ember','mesh','violet','lunar'],setState:(mode,label)=>current?.state(mode,label),syncSongExperience:()=>current?.session(),syncPlayer:()=>current?.syncPlayer(),syncPlaylist:()=>current?.syncPlaylist(),syncVoice:()=>current?.syncVoice(),syncTranscript:()=>current?.syncTranscript(),showConversation:(role,text)=>current?.showConversation(role,text),setWelcomeState:state=>current?.setWelcomeState(state),setSongMoment:moment=>current?.setSongMoment(moment)||false,showScene:(scene,options)=>current?.showScene(scene,options)||false,closeScene:(focus=true)=>current?.closeScene(focus)||false,setAgentHidden:hidden=>current?.setAgentHidden(hidden)||false,sceneActive:()=>current?.sceneActive()||false,showSceneHistory:rows=>current?.showSceneHistory(rows)||false,closeSceneHistory:()=>current?.closeSceneHistory()||false,syncSceneAccess:()=>current?.syncSceneAccess(),setSceneCoding:(state,text)=>current?.setSceneCoding(state,text)||false,setSceneWorkflow:update=>current?.setSceneWorkflow(update)||false,setSceneCandidateCode:scene=>current?.setSceneCandidateCode(scene)||false,prepareSceneLibraries,prepareSceneTest,prepareGalleryPreview,setSceneImage:(state,asset,progress)=>current?.setSceneImage(state,asset,progress)||false,appendSceneCode:(kind,text)=>current?.appendSceneCode(kind,text)||false,startGuide:()=>current?.startGuide(),openPage:view=>current?.openPage(view),openLyrics:()=>current?.openLyrics(),closePage:(immediate=false)=>current?.closePage(immediate),active:()=>!!current});
+  window.SFPublicAgentCanvas=Object.freeze({mount,unmount,applyCommand,setAtmosphere:name=>current?.setAtmosphere(name)||false,getAtmosphere:()=>current?.getAtmosphere(),listAtmospheres:()=>['ember','mesh','violet','lunar'],setState:(mode,label)=>current?.state(mode,label),syncSongExperience:()=>current?.session(),syncPlayer:()=>current?.syncPlayer(),syncPlaylist:()=>current?.syncPlaylist(),syncVoice:()=>current?.syncVoice(),syncTranscript:()=>current?.syncTranscript(),showConversation:(role,text)=>current?.showConversation(role,text),setWelcomeState:state=>current?.setWelcomeState(state),setSongMoment:moment=>current?.setSongMoment(moment)||false,showScene:(scene,options)=>current?.showScene(scene,options)||false,closeScene:(focus=true)=>current?.closeScene(focus)||false,setAgentHidden:hidden=>current?.setAgentHidden(hidden)||false,sceneActive:()=>current?.sceneActive()||false,showSceneHistory:rows=>current?.showSceneHistory(rows)||false,closeSceneHistory:()=>current?.closeSceneHistory()||false,syncSceneAccess:()=>current?.syncSceneAccess(),setSceneCoding:(state,text)=>current?.setSceneCoding(state,text)||false,setSceneWorkflow:update=>current?.setSceneWorkflow(update)||false,setSceneCandidateCode:scene=>current?.setSceneCandidateCode(scene)||false,prepareSceneLibraries,prepareSceneTest,prepareGalleryPreview,mountGalleryPreview,setSceneImage:(state,asset,progress)=>current?.setSceneImage(state,asset,progress)||false,appendSceneCode:(kind,text)=>current?.appendSceneCode(kind,text)||false,startGuide:()=>current?.startGuide(),openPage:view=>current?.openPage(view),openLyrics:()=>current?.openLyrics(),closePage:(immediate=false)=>current?.closePage(immediate),active:()=>!!current});
 })();

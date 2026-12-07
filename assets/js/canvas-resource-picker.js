@@ -122,6 +122,13 @@
 
       const request = new AbortController();
       const selected = new Set();
+      const paged=options.kind==='canvas'&&options.paged===true;
+      let nextPage=null,loadSequence=0,searchTimer;
+      const more=button('Load more canvases'),chosen=node('div');
+      if(paged){
+        for(const id of options.selectedIds||[])if(validId('canvas',id))selected.add(id);
+        more.hidden=true;body.append(more,chosen);more.onclick=()=>load(true);
+      }
       const rows = [];
       let allStories = storyPicker && options.selectedAll === true;
       let items = [];
@@ -132,7 +139,7 @@
       function close(value = null, restoreFocus = true) {
         if (settled) return;
         settled = true;
-        request.abort();
+        clearTimeout(searchTimer);request.abort();
         options.signal?.removeEventListener('abort', aborted);
         window.removeEventListener('pagehide', leaving);
         if (current?.dialog === dialog) current = null;
@@ -146,6 +153,11 @@
       current = {dialog, opener, close};
 
       function sync() {
+        if(paged){
+          chosen.replaceChildren();
+          for(const id of selected){const remove=button('Remove '+(items.find(item=>item.id===id)?.title||'canvas #'+id));remove.onclick=()=>{selected.delete(id);sync();};chosen.append(remove);}
+          more.hidden=!nextPage;more.disabled=loading;
+        }
         count.textContent = allStories ? 'All published stories selected' : selected.size + ' selected';
         const unavailable=items.some(item=>item.unavailable&&selected.has(item.id));
         add.disabled = !ready || loading || unavailable;
@@ -172,7 +184,7 @@
         let shown = 0;
         for (const item of items) {
           if (storyTag && !item.unavailable && !item.tags.includes(storyTag)) continue;
-          if (query && !item.search.includes(query)) continue;
+          if (!paged && query && !item.search.includes(query)) continue;
           const label = node('label', 'sf-canvas-resource-row');
           const input = node('input');
           input.type = 'checkbox';
@@ -252,8 +264,9 @@
         sync();
       }
 
-      async function load() {
-        if (loading || settled) return;
+      async function load(append=false) {
+        if ((!paged&&loading) || settled) return;
+        const sequence=++loadSequence;
         loading = true;
         ready = false;
         retry.hidden = true;
@@ -261,11 +274,12 @@
         results.replaceChildren();
         sync();
         try {
-          const result = await options.load(request.signal);
-          if (settled || request.signal.aborted) return;
+          const result = await options.load(request.signal,{q:search.value.trim(),...(append&&nextPage?{before:nextPage}:{})});
+          if (settled || request.signal.aborted || sequence!==loadSequence) return;
           if (!Array.isArray(result?.items) || result.ok === false) throw new Error('The selection list could not be read.');
           const seen = new Map();
-          items = [];
+          if(!append)items = [];
+          nextPage=result.next||null;
           for (const item of result.items) {
             if (!validId(options.kind, item?.id) || seen.has(item.id) || accountPicker && item.enabled===false) continue;
             const title = textValue(item.title) || config.fallback;
@@ -298,8 +312,8 @@
               search: [title, playlistDetail, price,...tracks.filter(track=>track.available).map(track=>track.title),
                 ...fields.flatMap(field=>[field.id,field.label])].join(' ').toLocaleLowerCase()});
           }
-          selected.clear();
-          for (const id of !allStories && Array.isArray(options.selectedIds) ? options.selectedIds : []) {
+          if(!paged)selected.clear();
+          for (const id of !paged && !allStories && Array.isArray(options.selectedIds) ? options.selectedIds : []) {
             if(seen.has(id)){
               if(!storyTag||seen.get(id).includes(storyTag))selected.add(id);
             }
@@ -316,16 +330,19 @@
           loading = false;
           render();
         } catch (error) {
-          if (settled || request.signal.aborted) return;
+          if (settled || request.signal.aborted || sequence!==loadSequence) return;
           status.textContent = error?.message || 'The selection list could not be loaded.';
           retry.hidden = false;
         } finally {
-          loading = false;
-          if (!settled) sync();
+          if(sequence===loadSequence){loading=false;if(!settled)sync();}
         }
       }
 
-      search.addEventListener('input', render);
+      search.addEventListener('input',()=>{
+        if(!paged){render();return;}
+        ++loadSequence;ready=false;sync();clearTimeout(searchTimer);
+        searchTimer=setTimeout(()=>load(),180);
+      });
       allStoriesInput?.addEventListener('change', () => {
         if (settled || !ready) return;
         allStories = allStoriesInput.checked;

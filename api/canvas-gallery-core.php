@@ -29,11 +29,15 @@ function sf_canvas_gallery_ensure_schema(): void {
         $db->exec("CREATE TABLE IF NOT EXISTS canvas_gallery_entries(id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,user_id BIGINT UNSIGNED NOT NULL,source_scene_id BIGINT UNSIGNED NOT NULL,request_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,request_fingerprint CHAR(64) NOT NULL,history_epoch BIGINT UNSIGNED NOT NULL,status VARCHAR(16) NOT NULL,title VARCHAR(240) NOT NULL,description TEXT NOT NULL,creator_label VARCHAR(120) NOT NULL,snapshot_json MEDIUMTEXT NOT NULL,attribution_json TEXT NULL,assets_json MEDIUMTEXT NOT NULL,snapshot_hash CHAR(64) NOT NULL,preview_asset_id CHAR(32) NULL,feedback TEXT NOT NULL,reviewed_by BIGINT UNSIGNED NULL,submitted_at VARCHAR(40) NOT NULL,reviewed_at VARCHAR(40) NULL,published_at VARCHAR(40) NULL,updated_at VARCHAR(40) NOT NULL,UNIQUE KEY idx_canvas_gallery_owner_request(user_id,request_id),INDEX idx_canvas_gallery_status(status,submitted_at,id),CONSTRAINT fk_canvas_gallery_owner FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $db->exec("CREATE TABLE IF NOT EXISTS canvas_gallery_remixes(user_id BIGINT UNSIGNED NOT NULL,request_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,entry_id CHAR(32) NOT NULL,scene_id BIGINT UNSIGNED NOT NULL,history_epoch BIGINT UNSIGNED NOT NULL,created_at VARCHAR(40) NOT NULL,PRIMARY KEY(user_id,request_id),CONSTRAINT fk_canvas_gallery_remix_owner FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     }
-    $sqlite=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';$columns=$db->query($sqlite?'PRAGMA table_info(canvas_gallery_entries)':'SHOW COLUMNS FROM canvas_gallery_entries')->fetchAll(PDO::FETCH_COLUMN,$sqlite?1:0);
-    if(!in_array('attribution_json',$columns,true)){
-        try{$db->exec('ALTER TABLE canvas_gallery_entries ADD COLUMN attribution_json TEXT NULL');}
-        catch(PDOException $error){$columns=$db->query($sqlite?'PRAGMA table_info(canvas_gallery_entries)':'SHOW COLUMNS FROM canvas_gallery_entries')->fetchAll(PDO::FETCH_COLUMN,$sqlite?1:0);if(!in_array('attribution_json',$columns,true))throw $error;}
-    }$ready=true;
+    $sqlite=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+    $columns=static fn():array=>$db->query($sqlite?'PRAGMA table_info(canvas_gallery_entries)':'SHOW COLUMNS FROM canvas_gallery_entries')->fetchAll(PDO::FETCH_COLUMN,$sqlite?1:0);
+    $existing=$columns();
+    foreach(['attribution_json','verification_receipt'] as $column){
+        if(in_array($column,$existing,true))continue;
+        try{$db->exec("ALTER TABLE canvas_gallery_entries ADD COLUMN $column TEXT NULL");}
+        catch(PDOException $error){if(!in_array($column,$columns(),true))throw $error;}
+    }
+    $ready=true;
 }
 function sf_canvas_gallery_row(string $id,bool $lock=false): ?array {
     if(!sf_canvas_gallery_exists())return null;$db=sf_db();$q=$db->prepare('SELECT * FROM canvas_gallery_entries WHERE id=?'.($lock&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
@@ -110,22 +114,32 @@ function sf_canvas_gallery_list(?int $uid=null,bool $admin=false,array $options=
     $search=sf_canvas_gallery_text($options['q']??'',200);$status=$options['status']??($admin?'pending':($uid!==null?'all':'approved'));
     if(!in_array($status,['pending','approved','returned','declined','withdrawn','all'],true))throw new InvalidArgumentException('Choose a gallery status.');
     $empty=['items'=>[],'page'=>$page,'limit'=>$limit,'total'=>0,'has_more'=>false];if(!sf_canvas_gallery_exists())return $empty;
-    $public=!$admin&&$uid===null;$where=[];$args=[];if($uid!==null&&!$admin){$where[]='user_id=?';$args[]=$uid;}
+    $public=!$admin&&$uid===null;
+    $paged=$public&&array_key_exists('cursor',$options);
+    $cursorInput=$paged&&$options['cursor']!=='start'?$options['cursor']:'';
+    if($paged&&(!is_string($cursorInput)||($cursorInput!==''&&!preg_match('/^([0-9T:+Z-]{19,40})~([a-f0-9]{32})$/D',$cursorInput,$cursorParts))))throw new InvalidArgumentException('Invalid gallery cursor.');
+    $where=[];$args=[];if($uid!==null&&!$admin){$where[]='user_id=?';$args[]=$uid;}
     if($public)$where[]="EXISTS(SELECT 1 FROM users u WHERE u.id=canvas_gallery_entries.user_id AND u.status='active')";
     if(!$admin&&$uid===null)$status='approved';if($status!=='all'){$where[]='status=?';$args[]=$status;}
     if($search!==''){$where[]='(LOWER(title) LIKE ? ESCAPE \'!\' OR LOWER(description) LIKE ? ESCAPE \'!\' OR LOWER(creator_label) LIKE ? ESCAPE \'!\')';$term='%'.str_replace(['!','%','_'],['!!','!%','!_'],strtolower($search)).'%';array_push($args,$term,$term,$term);}
     $sql=$where?' WHERE '.implode(' AND ',$where):'';$db=sf_db();
     if($public){
         // Count live artist-reference permissions without loading every submitted program.
-        $rows=[];$total=0;$after=null;$offset=($page-1)*$limit;
+        $rows=[];$total=0;$after=$paged&&$cursorInput!==''?['submitted_at'=>$cursorParts[1],'id'=>$cursorParts[2]]:null;
+        $offset=$paged?0:($page-1)*$limit;
         do{
             $cursor=$after===null?'':' AND (submitted_at<? OR (submitted_at=? AND id<?))';$queryArgs=$args;
             if($after!==null)array_push($queryArgs,$after['submitted_at'],$after['submitted_at'],$after['id']);
-            $q=$db->prepare('SELECT id,status,title,description,creator_label,preview_asset_id,submitted_at,published_at,attribution_json FROM canvas_gallery_entries'.$sql.$cursor.' ORDER BY submitted_at DESC,id DESC LIMIT 100');
+            $q=$db->prepare('SELECT id,status,title,description,creator_label,preview_asset_id,submitted_at,published_at,attribution_json FROM canvas_gallery_entries'.$sql.$cursor.' ORDER BY submitted_at DESC,id DESC LIMIT '.($paged?$limit+1:100));
             $q->execute($queryArgs);$batch=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
-            foreach($batch as $row)if(sf_canvas_gallery_available($row['id'])){if($total>=$offset&&count($rows)<$limit)$rows[]=$row;$total++;}
+            foreach($batch as $row)if(sf_canvas_gallery_available($row['id'])){
+                if($paged&&count($rows)===$limit){$total++;break 2;}
+                if($total>=$offset&&count($rows)<$limit)$rows[]=$row;
+                $total++;
+            }
             $after=$batch?end($batch):null;
-        }while(count($batch)===100);
+        }while(count($batch)===($paged?$limit+1:100));
+        if($paged){$last=end($rows);return ['items'=>array_map('sf_canvas_gallery_public',$rows),'total'=>null,'has_more'=>$total>$limit,'next'=>$total>$limit?$last['submitted_at'].'~'.$last['id']:null];}
     }else{
         $q=$db->prepare('SELECT COUNT(*) FROM canvas_gallery_entries'.$sql);$q->execute($args);$total=(int)$q->fetchColumn();$q->closeCursor();
         $q=$db->prepare('SELECT * FROM canvas_gallery_entries'.$sql.' ORDER BY submitted_at DESC,id DESC LIMIT '.$limit.' OFFSET '.(($page-1)*$limit));$q->execute($args);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
@@ -199,6 +213,12 @@ function sf_canvas_gallery_moderate(array $admin,string $id,string $action,strin
         $expected=$action==='unpublish'?'approved':'pending';$next=match($action){'approve'=>'approved','decline'=>'declined',default=>'returned'};
         if($row['status']!==$expected){if($row['status']===$next&&$row['feedback']===$feedback){$db->commit();return sf_canvas_gallery_public($row,true);}throw new SfCanvasGalleryConflict('This submission is no longer awaiting that review.');}
         $snapshot=json_decode($row['snapshot_json'],true,16,JSON_THROW_ON_ERROR);if($action==='approve'){
+            require_once __DIR__.'/canvas-publication-check.php';
+            if(sf_canvas_check_required()){
+                $receipt=json_decode($row['verification_receipt']??'null',true);
+                $result=is_array($receipt)?sf_canvas_check_verified($row,$receipt):null;
+                if(($result['outcome']??'')!=='passed')throw new SfCanvasGalleryConflict('This version needs a passing independent verification report.');
+            }
             sf_canvas_gallery_validate_scopes($snapshot,(int)$row['user_id']);if(!sf_canvas_gallery_available($id))throw new SfCanvasGalleryConflict('A submitted image is no longer authorized for publication.');
             foreach(json_decode($row['assets_json'],true,8,JSON_THROW_ON_ERROR) as $asset){$file=sf_canvas_gallery_assets_file($id,$asset['id'],$admin);if(!$file)throw new SfCanvasGalleryConflict('A submitted image is unavailable.');fclose($file['handle']);}
         }

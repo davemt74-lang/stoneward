@@ -34,6 +34,8 @@
         let result;
         do{
           result=await options.post(payload,request.signal);
+          if(result.state==='failed')throw new Error('This plan ended. Open My Canvas Projects to check its status.');
+          if(result.recoverable)throw new Error('Planning stopped responding. Use Recover project in My Canvas Projects.');
           if(request.signal.aborted||captured!==epoch||!current())throw new DOMException('Project account changed.','AbortError');
           if(result.state==='processing')await new Promise((resolve,reject)=>{
             const stop=()=>{clearTimeout(timer);reject(new DOMException('Project review ended.','AbortError'));};
@@ -46,18 +48,18 @@
         syncMenu();return result;
       }finally{requests.delete(request);signal?.removeEventListener('abort',abort);}
     }
-    async function refresh(){
+    async function refresh(sceneId){
       if(!current())return;
-      if(loading)return loading;
+      if(loading){await loading;if(!sceneId)return;}
       const captured=epoch,request=new AbortController();requests.add(request);
       const task=(async()=>{
         try{
-          const result=await options.get(request.signal);
+          const result=await options.get(request.signal,sceneId);
           if(captured!==epoch||request.signal.aborted||!current())return;
           preferences={ideas_enabled:result.preferences?.ideas_enabled===true,auto_approve:result.preferences?.auto_approve===true};
           loaded=true;syncMenu();
           if(Array.isArray(result.feedback)){
-            feedback.clear();for(const entry of result.feedback){const key=feedbackKey(entry);if(key)feedback.set(key,entry);}
+            if(!sceneId)feedback.clear();for(const entry of result.feedback){const key=feedbackKey(entry);if(key)feedback.set(key,entry);}
             for(const panel of feedbackPanels.values())panel.sync();
           }
           for(const proposal of result.proposals||[])if(['awaiting_approval','proposed','approved'].includes(proposal.status))present(proposal,false);
@@ -134,7 +136,7 @@
       feedbackPanels.set(key,panel);panel.sync();return node;
     }
     async function feedbackForScene(scene){
-      setOwner();const captured=epoch;await refresh();
+      setOwner();const captured=epoch;await refresh(scene?.id);
       if(captured!==epoch||!current()||!Number.isSafeInteger(scene?.id)||scene.id<1)return;
       let node=sceneCards.get(scene.id);
       if(!node){
@@ -196,7 +198,11 @@
     function present(proposal,open=true){
       if(!validProposal(proposal)||!current())throw new Error('The server returned an invalid project.');
       let record=cards.get(proposal.id);
-      if(record)return record;
+      if(record){
+        if(!record.busy)record.proposal=copy(proposal);
+        if(open)options.onPresent?.(proposal.title);
+        return record;
+      }
       const node=element('article',undefined,'sf-canvas-project');node.dataset.projectId=String(proposal.id);
       node.append(element('small','Stonefellow · Canvas project'),element('h4',String(proposal.title||'Canvas concept')),
         element('p',String(proposal.concept||proposal.project.brief)));
@@ -280,6 +286,7 @@
     }
     function handleCommand(text){
       if(!current())return false;
+      if(/^(?:\/projects|(?:open |show )?my canvas projects)[.!?]?$/i.test(text)){options.onProjects?.();return true;}
       const record=waiter?cards.get(waiter.id):Array.from(cards.values()).reverse().find(item=>!item.busy&&['awaiting_approval','proposed','approved'].includes(item.proposal.status));
       if(!record)return false;
       if(/^(?:\/approve|approve(?: (?:this|the))? project|build it)[.!?]?$/i.test(text)){
@@ -289,7 +296,7 @@
       if(/^(?:\/cancel-project|cancel(?: (?:this|the))? project)[.!?]?$/i.test(text)){void cancel(record);return true;}
       return false;
     }
-    return Object.freeze({setOwner,refresh,prepare,suggest,discuss,feedbackForScene,clearHistory,handleCommand,attach,complete,destroy(){abandon();epoch++;owner='';},getPreferences:()=>({...preferences})});
+    return Object.freeze({setOwner,refresh,review:proposal=>present(proposal,true),prepare,suggest,discuss,feedbackForScene,clearHistory,handleCommand,attach,complete,destroy(){abandon();epoch++;owner='';},getPreferences:()=>({...preferences})});
   }
   window.SFCanvasProjects=Object.freeze({create});
 })();

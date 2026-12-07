@@ -312,17 +312,17 @@
       const controls=element('div','sf-gallery-pagination');
       const more=button('More canvases'),retry=button('Try again');more.hidden=retry.hidden=true;controls.append(more,retry);
       content.append(searchForm,grid,controls);
-      const seen=new Set();let page=0,query='',busy=false,failedPage=1;
+      const seen=new Set();let cursor='',page=0,query='',busy=false,failedPage=1;
       async function load(next,append=false){
         if(busy||!active(captured))return;
         busy=true;failedPage=next;more.disabled=searchButton.disabled=true;retry.hidden=true;grid.setAttribute('aria-busy','true');
-        if(!append){grid.replaceChildren();seen.clear();}
+        if(!append){grid.replaceChildren();seen.clear();cursor='';}
         message(mine?'Loading your submissions…':'Loading shared canvases…');
         try{
-          const result=await call(mine?api.mine:api.list,[{page:next,limit:24,q:query}],mine);
+          const result=await call(mine?api.mine:api.list,[{page:next,limit:24,q:query,...(!mine?{cursor}:{} )}],mine);
           if(!Array.isArray(result?.items))throw new Error('The gallery returned an unreadable list.');
           for(const item of result.items){if(!publicId(item?.id)||seen.has(item.id))continue;seen.add(item.id);grid.append(card(item,mine));}
-          page=next;more.hidden=result.has_more!==true;
+          cursor=result.next||'';page=next;more.hidden=result.has_more!==true;
           if(!seen.size)grid.append(element('p','sf-gallery-empty',query?'No canvases match your search.':mine?'You have no canvas submissions yet.':'No canvases have been published yet.'));
           const total=Number.isSafeInteger(result.total)?result.total:null;
           message(submissionReceipt&&mine?submissionReceipt:seen.size+(total!==null?' of '+total:'')+' '+(mine?'submissions.':'shared canvases.'));
@@ -338,10 +338,10 @@
       const captured=epoch;
       message('Loading your saved canvas versions…');
       const retry=button('Try again');retry.hidden=true;retry.onclick=()=>void show('submit',{sceneId:selectedId});content.append(retry);
-      let scenes;
+      let scenes,nextSource=null;
       try{
         const result=await call(api.sources,[],true);
-        const rows=result?.items??result?.scenes??result?.sources??result?.history;
+        nextSource=result?.next;const rows=result?.items??result?.scenes??result?.sources??result?.history;
         if(!Array.isArray(rows))throw new Error('Your saved canvases could not be read.');
         scenes=rows.filter(row=>sourceId(row.id));
       }catch(error){if(error.name!=='AbortError'){message(error.message||'Your saved canvases could not load.',true);retry.hidden=false;}return;}
@@ -358,6 +358,19 @@
       };
       const select=field('Saved canvas version','scene_id','select');select.required=true;
       for(const scene of scenes){const option=element('option','',(text(scene.title)||'Untitled canvas')+' · #'+scene.id);option.value=String(scene.id);select.append(option);}
+      if(nextSource&&api.sourcePage){
+        const more=button('Load more saved versions');more.type='button';form.append(more);
+        more.onclick=async()=>{
+          more.disabled=true;
+          try{
+            const page=await call(api.sourcePage,[nextSource],true);if(!active(captured))return;
+            const known=new Set(scenes.map(row=>String(row.id)));
+            for(const scene of page.items){if(known.has(String(scene.id)))continue;scenes.push(scene);const option=element('option','',(text(scene.title)||'Canvas')+' · #'+scene.id);option.value=String(scene.id);select.append(option);}
+            nextSource=page.next;more.hidden=!nextSource;
+          }catch(error){if(active(captured))message('Could not load saved versions. Try again.',true);}
+          finally{more.disabled=false;}
+        };
+      }
       if(scenes.some(row=>sourceId(row.id)===sourceId(selectedId)))select.value=String(selectedId);
       const version=element('p','sf-gallery-version');form.append(version);
       const title=field('Public title','title');title.required=true;title.maxLength=240;

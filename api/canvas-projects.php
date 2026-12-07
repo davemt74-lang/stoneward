@@ -11,6 +11,21 @@ try{
     require_once __DIR__.'/canvas-projects-core.php';
     require_once __DIR__.'/canvas-feedback-core.php';
     if($method==='GET'){
+        if(isset($_GET['tab'])||isset($_GET['version'])){
+            require_once __DIR__.'/canvas-workspace.php';
+            if(isset($_GET['version'])){
+                $id=filter_var($_GET['version'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                if(!$id)throw new InvalidArgumentException('Choose a saved version.');
+                sf_json_response(['ok'=>true,'version'=>sf_canvas_workspace_version($uid,$id)]);
+            }
+            sf_json_response(['ok'=>true]+sf_canvas_workspace_page($uid,$_GET));
+        }
+        if(($_GET['view']??'')==='chat'){
+            $proposals=sf_canvas_project_list($uid,true);
+            $ids=array_column($proposals,'id');$scene=filter_var($_GET['scene']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $feedback=sf_canvas_feedback_visible($uid,$ids,$scene?:null);
+            sf_json_response(['ok'=>true,'preferences'=>sf_canvas_project_preferences($uid),'proposals'=>$proposals,'feedback'=>$feedback]);
+        }
         if(isset($_GET['id'])){
             $id=filter_var($_GET['id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);$proposal=$id===false?null:sf_canvas_project_get($uid,$id);
             if(!$proposal)sf_json_response(['ok'=>false,'error'=>'canvas_project_not_found','message'=>'Canvas project not found.'],404);
@@ -23,6 +38,15 @@ try{
     $request=json_decode($body,true,12);
     if(!is_array($request)||array_is_list($request))throw new InvalidArgumentException('Use a valid canvas project request.');
     $action=$request['action']??'';
+    if($action==='restore_version'){
+        require_once __DIR__.'/canvas-workspace.php';
+        if(!is_int($request['id']??null)||$request['id']<1)throw new InvalidArgumentException('Choose a saved version.');
+        sf_json_response(['ok'=>true,'id'=>sf_canvas_workspace_restore($uid,$request['id'],sf_agent_scene_request_id($request['request_id']??null))]);
+    }
+    if($action==='recover_plan'){
+        require_once __DIR__.'/canvas-project-ideas.php';
+        sf_json_response(['ok'=>true]+sf_canvas_plan_recover($user,sf_agent_scene_request_id($request['request_id']??null)));
+    }
     if($action==='preferences'){
         $changes=array_intersect_key($request,array_flip(['ideas_enabled','auto_approve']));
         sf_json_response(['ok'=>true,'preferences'=>sf_canvas_project_preferences_save($uid,$changes)]);

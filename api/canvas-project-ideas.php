@@ -177,6 +177,7 @@ function sf_canvas_project_ideas_row(int $owner,string $requestId): ?array {
 
 function sf_canvas_project_ideas_result(int $owner,array $row): array {
     $result=['state'=>$row['state'],'request_id'=>$row['request_id']];
+    if($row['state']==='processing')$result+=['updated_at'=>$row['updated_at'],'recoverable'=>strtotime($row['updated_at'])<=time()-SF_CANVAS_PLAN_IDLE_SECONDS];
     if($row['state']==='ready'){
         if($row['project_id']!==null){
             $project=sf_canvas_project_get($owner,(int)$row['project_id']);
@@ -188,6 +189,35 @@ function sf_canvas_project_ideas_result(int $owner,array $row): array {
             'active_tokens_remaining'=>$row['active_tokens_remaining']===null?null:(int)$row['active_tokens_remaining']];
     }
     return $result;
+}
+
+// Allow for multiple provider attempts and slow shared hosting before declaring a worker abandoned.
+const SF_CANVAS_PLAN_IDLE_SECONDS=900;
+
+function sf_canvas_plan_recover(array $user,string $id):array {
+    $owner=(int)$user['id'];sf_agent_scene_request_id($id);
+    sf_canvas_project_ideas_schema();sf_ai_reservation_schema();sf_privacy_ensure_schema();
+    $db=sf_db();$db->beginTransaction();
+    try{
+        sf_agent_scene_history_lock_account($db,$owner);
+        $row=sf_canvas_project_ideas_row($owner,$id);
+        if(!$row||(int)$row['history_epoch']!==sf_agent_scene_history_epoch($owner))
+            throw new InvalidArgumentException('This planning request is unavailable.');
+        if($row['state']==='processing'){
+            if(strtotime($row['updated_at'])>time()-SF_CANVAS_PLAN_IDLE_SECONDS)
+                throw new SfCanvasProjectConflict('This plan is still running. Check again later.');
+            if($row['reservation_key']!==null){
+                $hold=$db->prepare('SELECT status FROM ai_token_reservations WHERE user_id=? AND request_key=? AND source=?');
+                $hold->execute([$owner,$row['reservation_key'],SF_CANVAS_PROJECT_IDEA_SOURCE]);
+                $state=$hold->fetchColumn();$hold->closeCursor();
+                if($state==='held')sf_ai_finish_reservation(['id'=>$owner,'role'=>'user'],$row['reservation_key'],0,[],SF_CANVAS_PROJECT_IDEA_SOURCE,false);
+                elseif($state!=='released')throw new SfCanvasProjectConflict('Token settlement needs review.');
+            }
+            $q=$db->prepare("UPDATE canvas_project_idea_requests SET state='failed',active_tokens_used=0,updated_at=? WHERE user_id=? AND request_id=? AND state='processing'");
+            $q->execute([gmdate('c'),$owner,$id]);
+        }
+        $db->commit();return sf_canvas_project_ideas_result($owner,sf_canvas_project_ideas_row($owner,$id)??$row);
+    }catch(Throwable $error){if($db->inTransaction())$db->rollBack();throw $error;}
 }
 
 /** Explicit request only. Replays reuse the pending or stored result without another paid call. */
@@ -343,15 +373,18 @@ PROMPT;
         $maxOutput=$kind==='discuss'?1400:768;
         $reserve=$localPlan?0:(int)ceil((strlen($system)+strlen($message))/3)+$maxOutput+256;
         if(!$localPlan){
-            $reservation=sf_ai_reserve_tokens($user,$reserve,SF_CANVAS_PROJECT_IDEA_SOURCE);
-            $q=$db->prepare("UPDATE canvas_project_idea_requests SET reservation_key=?,updated_at=? WHERE user_id=? AND request_id=? AND history_epoch=? AND state='processing'");
-            $q->execute([$reservation,gmdate('c'),$owner,$requestId,$epoch]);
-            $claimed=sf_canvas_project_ideas_row($owner,$requestId);
-            // MySQL reports zero changed rows for an unlimited Admin's null
-            // reservation when both timestamps fall in the same second.
-            if(!$claimed||$claimed['state']!=='processing'||(int)$claimed['history_epoch']!==$epoch||
-                $claimed['reservation_key']!==$reservation||sf_agent_scene_history_epoch($owner)!==$epoch)
-                throw new InvalidArgumentException('This canvas idea was cleared before planning started.');
+            // Link the hold in its own transaction so a lost worker always leaves a recoverable record.
+            $link=function(string $key)use($db,$owner,$requestId,$epoch):void{
+                $q=$db->prepare("UPDATE canvas_project_idea_requests SET reservation_key=?,updated_at=? WHERE user_id=? AND request_id=? AND history_epoch=? AND state='processing'");
+                $q->execute([$key,gmdate('c'),$owner,$requestId,$epoch]);
+                if($q->rowCount()!==1)throw new InvalidArgumentException('This canvas idea was cleared before planning started.');
+            };
+            $reservation=sf_ai_reserve_tokens($user,$reserve,SF_CANVAS_PROJECT_IDEA_SOURCE,$link);
+            if($reservation===null){
+                $claimed=sf_canvas_project_ideas_row($owner,$requestId);
+                if(!$claimed||$claimed['state']!=='processing'||(int)$claimed['history_epoch']!==$epoch)
+                    throw new InvalidArgumentException('This canvas idea was cleared before planning started.');
+            }
         }
         $result=null;$failure=null;$reply='';$idea=null;
         $system.="\nAny listed account data sources describe fields and access only. Use selected_account_sources as the limit when supplied, including an empty selection. Describe what can be done with the viewer's permission and do not guess their values.";

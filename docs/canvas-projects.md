@@ -13,3 +13,24 @@ New canvases save the actual submitted `design_brief`. Earlier canvases without 
 The public UI sends code builds with `project_managed: true` and `proposal_id`. The server verifies ownership, current approval and the exact brief, model, music/image inputs, source canvases and song context before paid execution. The first build request binds its request ID, allowing safe replay but preventing a second build from the same approval. A changed scope requires a new proposal. Legacy direct API callers remain compatible; their explicit execution requests retain their existing behavior.
 
 Validation: `tests/canvas-projects.php`, `tests/canvas-project-ideas.php`, `tests/canvas-project-privacy.php`, `tests/canvas-projects-http.py` and `tests/canvas-projects-browser.py` cover approval, snapshots, settings, owner separation, token idempotency, privacy resets and the mobile/desktop chat controls.
+
+## My Canvas Projects
+
+Open **My Canvas Projects** from the user menu or enter `/projects` in chat. Saved versions and approval queues have independent search and pagination. Build activity can reopen the original review using the saved request. Planning shows interrupted requests, their last update and a Recover project action after 15 minutes without progress. Recovery closes an abandoned attempt and releases any linked hold atomically; starting another planning request is an explicit user action.
+
+Open Version details to follow parent and child revisions, compare their saved inputs, restore a copy, preview a submitted version without personal grants, or withdraw a submission. Private deletion and public withdrawal are independent. A committed private remix belongs to its owner. Copy project report includes recorded usage, aggregate resource counts and the last workflow step. Full source and private prompts are excluded.
+
+## Independent publication review
+
+Admin → Canvas Gallery offers **Download verification input** for the exact submission. On a separate nonprivileged review machine, check out the deployed revision, install Python Playwright, Chromium and OpenSSL, and run:
+
+```sh
+python -m playwright install chromium
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out verifier-private.pem
+openssl pkey -in verifier-private.pem -pubout -out canvas-verifier-public.pem
+python scripts/verify-canvas-publication.py submission.json --key verifier-private.pem --output result.json
+```
+
+Generate the key pair once. Keep the private key on the review machine. Configure `STONEWARD_CANVAS_VERIFIER_PUBLIC_KEY` on the PHP host with the path to the public PEM file, or install that public file as `config/canvas-verifier-public.pem`. In Admin, select the signed output under **Import signed verification report**. The public key enables the approval gate. With it configured, Admin approval requires a passing report for the current snapshot and renderer policy. Without a configured verifier, existing manual moderation continues and shows the missing result.
+
+For submissions with images, download each verifier image beside the input JSON, retaining its suggested filename. The runner verifies those bytes and resolves reviewed library locks from the local checkout. The runner verifies the local renderer files against the export and observes startup at phone and desktop widths in separate, offline Chromium contexts. The signature covers the input digest, timestamp, result and check count. Source changes, a renderer update, policy changes and key rotation invalidate earlier evidence. Check playback, live resources and interactive behavior separately in moderation. A worker without the required Chromium sandbox fails before signing.

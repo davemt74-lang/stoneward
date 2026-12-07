@@ -19,6 +19,7 @@ try{
         foreach(['page'=>1000000,'limit'=>60] as $field=>$maximum)if(isset($_GET[$field])){
             $value=filter_var($_GET[$field],FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>$maximum]]);if($value===false)throw new InvalidArgumentException('Choose a valid gallery page.');$options[$field]=$value;
         }
+        if(isset($_GET['cursor']))$options['cursor']=$_GET['cursor'];
         if(isset($_GET['q']))$options['q']=$_GET['q'];
         if($action==='list')sf_json_response(['ok'=>true]+sf_canvas_gallery_list(null,false,$options));
         if($action==='mine'){
@@ -28,6 +29,16 @@ try{
         }
         $id=sf_canvas_gallery_id($_GET['id']??null);
         if($action==='detail'){$item=sf_canvas_gallery_get($id);if(!$item)throw new SfCanvasGalleryNotFound('Canvas gallery entry not found.');sf_json_response(['ok'=>true,'item'=>$item]);}
+        if($action==='preview'){
+            $owner=sf_require_user();if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+            $item=sf_canvas_gallery_get($id,(int)$owner['id']);
+            if(!$item||$item['status']==='withdrawn')throw new SfCanvasGalleryNotFound('Submission unavailable.');
+            $row=sf_canvas_gallery_row($id);
+            $snapshot=json_decode($row['snapshot_json'],true,16,JSON_THROW_ON_ERROR);
+            $snapshot['catalog_blocks']=sf_agent_canvas_catalog_blocks($snapshot['catalog_refs']??[]);
+            $snapshot['datasets']=sf_agent_canvas_data_for_scene([], $snapshot['html'],'',$snapshot['music_inputs']??null,$snapshot['artist_inputs']??null,null);
+            sf_json_response(['ok'=>true,'scene'=>$snapshot,'item'=>$item]);
+        }
         if($action==='open'){
             $track=$_GET['current_track_id']??'';if(!is_string($track)||strlen($track)>180||($track!==''&&preg_match('/\A[A-Za-z0-9_-]+\z/',$track)!==1))throw new InvalidArgumentException('Choose a valid current song.');
             $viewer=sf_current_user();if(session_status()===PHP_SESSION_ACTIVE)session_write_close();sf_json_response(['ok'=>true]+sf_canvas_gallery_open($id,$viewer,$track));

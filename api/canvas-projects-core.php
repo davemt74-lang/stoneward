@@ -140,9 +140,10 @@ function sf_canvas_project_get(int $uid,int $id): ?array {
     if($uid<1||$id<1)return null;sf_canvas_project_ensure_schema();
     $q=sf_db()->prepare('SELECT * FROM canvas_projects WHERE user_id=? AND id=?');$q->execute([$uid,$id]);$row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();return $row?sf_canvas_project_row($row):null;
 }
-function sf_canvas_project_list(int $uid): array {
+function sf_canvas_project_list(int $uid,bool $actionable=false): array {
     if($uid<1)return [];sf_canvas_project_ensure_schema();
-    $q=sf_db()->prepare('SELECT * FROM canvas_projects WHERE user_id=? ORDER BY id DESC LIMIT 30');$q->execute([$uid]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();return array_map('sf_canvas_project_row',$rows);
+    $filter=$actionable?" AND status IN ('awaiting_approval','approved')":'';
+    $q=sf_db()->prepare('SELECT * FROM canvas_projects WHERE user_id=?'.$filter.' ORDER BY id DESC LIMIT 30');$q->execute([$uid]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();return array_map('sf_canvas_project_row',$rows);
 }
 function sf_canvas_project_reuse(int $uid,int $id,array $project): ?array {
     $proposal=sf_canvas_project_get($uid,$id);if(!$proposal)throw new InvalidArgumentException('Canvas project not found.');

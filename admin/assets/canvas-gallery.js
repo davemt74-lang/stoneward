@@ -9,39 +9,7 @@
   const button = (text,className='secondary') => {const value=node('button',text,className);value.type='button';return value;};
   let active = null, sequence = 0;
 
-  async function productionPreview(detail,host,{signal}){
-    if(typeof window.SFPublicAgentCanvas?.prepareGalleryPreview!=='function')throw Error('The production preview renderer is unavailable. Reload this page.');
-    const prepared=await window.SFPublicAgentCanvas.prepareGalleryPreview(detail.scene);
-    if(signal.aborted)return;
-    const frame=prepared?.frame;
-    if(!frame)throw Error('The submitted scene could not be rendered.');
-    frame.title='Submitted canvas: '+String(detail.item.title||'Untitled submission');
-    let loaded=false,disposed=false;
-    const images=[];
-    const post=()=>{if(loaded&&!disposed&&!signal.aborted&&frame.isConnected&&images.length)frame.contentWindow?.postMessage({stonefellowSceneImages:images},'*');};
-    const onLoad=()=>{loaded=true;post();};
-    const cleanup=()=>{if(disposed)return;disposed=true;frame.removeEventListener('load',onLoad);signal.removeEventListener('abort',cleanup);frame.remove();};
-    frame.addEventListener('load',onLoad);signal.addEventListener('abort',cleanup,{once:true});
-    host.append(node('p','Visual preview; personal data and playback are not tested.','sf-canvas-gallery-note'),frame);
-    const manifest=new Map((Array.isArray(detail.scene.image_assets)?detail.scene.image_assets:[]).map(asset=>[asset.id,asset]));
-    let unavailable=0;
-    await Promise.all(Array.from(prepared.imageAssets||[]).map(async([id,title])=>{
-      try{
-        const asset=manifest.get(id);if(!asset||typeof asset.url!=='string')throw Error('Missing submitted asset');
-        const url=new URL(asset.url,document.baseURI);
-        if(url.origin!==location.origin||!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error('Invalid submitted asset');
-        const response=await fetch(url.href,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal});
-        if(!response.ok||Number(response.headers.get('content-length'))>16*1024*1024)throw Error('Unavailable submitted asset');
-        const blob=await response.blob();
-        if(!['image/png','image/jpeg','image/webp'].includes(blob.type)||!blob.size||blob.size>16*1024*1024)throw Error('Invalid submitted image');
-        if(disposed||signal.aborted)return;
-        images.push({id,title,blob});post();
-      }catch(error){if(!signal.aborted)unavailable++;}
-    }));
-    if(unavailable&&!signal.aborted&&!disposed)host.append(node('p',unavailable+' submitted image preview'+(unavailable===1?' is':'s are')+' unavailable.','sf-canvas-gallery-note'));
-    return cleanup;
-  }
-
+  const productionPreview=(detail,host,{signal})=>window.SFPublicAgentCanvas.mountGalleryPreview(detail,host,{signal});
   function renderInto(target='adminCanvas',options={}) {
     const host=typeof target==='string'?document.getElementById(target):target;
     const api=options.api||window.STONEFELLOW_ADMIN_CONTEXT?.api;
@@ -114,6 +82,35 @@
       metadata(meta,'Creator',item.creator_label);metadata(meta,'Submitted',item.submitted_at);metadata(meta,'Reviewed',item.reviewed_at);
       metadata(meta,'Published',item.published_at);metadata(meta,'Snapshot SHA-256',item.snapshot_hash);
       detail.append(title,status,description,meta,node('p','This submission is an immutable copy. Source and asset changes require a new submission.','sf-canvas-gallery-note'));
+      if(Object.hasOwn(value,'independent_check')&&item.status!=='withdrawn'){
+        const evidence=node('section'),check=value.independent_check;
+        evidence.append(node('h3','Independent browser verification'),node('p',check?
+          label(check.outcome)+' · '+check.checks+' startup checks · '+check.tested_at+' · Review interaction and playback separately.':
+          (value.check_required?'A signed passing report is required for approval.':'No independent result. Configure an operator verifier to require one.')));
+        const bundle=button('Download verification input'),upload=node('input'),message=node('p');
+        upload.type='file';upload.accept='.json';upload.setAttribute('aria-label','Import signed verification report');
+        bundle.onclick=async()=>{try{
+          const result=await api('canvas-gallery.php?id='+encodeURIComponent(item.id)+'&export_check=1');
+          if(!current()||selectedId!==item.id)return;
+          const url=URL.createObjectURL(new Blob([result.bundle],{type:'application/json'})),link=node('a');
+          link.href=url;link.download='canvas-submission-'+item.id+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        }catch(error){notice(message,error.message,true);}};
+        upload.onchange=async()=>{try{
+          const file=upload.files[0];if(!file||file.size>8000)throw Error('Choose a signed verification report under 8 KB.');
+          const receipt=JSON.parse(await file.text());if(!current()||selectedId!==item.id)return;
+          const result=await api('canvas-gallery.php',{action:'import_check',id:item.id,snapshot_hash:item.snapshot_hash,receipt});
+          if(current()&&selectedId===item.id)renderDetail({...value,independent_check:result.check},true);
+        }catch(error){notice(message,error.message,true);}};
+        evidence.append(bundle,upload,message);
+        for(const asset of scene.image_assets||[]){
+          if(!validId(asset.id))continue;
+          const link=node('a','Download verifier image · '+asset.title);
+          const url=new URL('../api/canvas-gallery.php',location.href);
+          url.search=new URLSearchParams({action:'asset',id:item.id,asset_id:asset.id});
+          link.href=url.href;link.download=asset.id+'.bin';evidence.append(link);
+        }
+        detail.append(evidence);
+      }
       const source=node('section',undefined,'sf-canvas-gallery-source');source.setAttribute('aria-label','Immutable submitted source');
       source.append(node('h3','Submitted source'),sourceBlock('HTML',scene.html),sourceBlock('CSS',scene.css),sourceBlock('JavaScript',scene.js));
       const manifest=sourceBlock('Asset manifest',JSON.stringify(Array.isArray(scene.image_assets)?scene.image_assets:[],null,2));source.append(manifest);detail.append(source);

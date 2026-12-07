@@ -1,5 +1,5 @@
 (() => {
-  window.STONEFELLOW_APP_BUILD='1.3.334';
+  window.STONEFELLOW_APP_BUILD='1.3.335';
   const cfg=window.STONEFELLOW_CONFIG||{},site=window.STONEFELLOW_SITE||{},artistHomepageEnabled=!!site.artistHomepageEnabled,homepageTemplate='agent_canvas',fanCommunityEnabled=!!site.fanCommunityEnabled; let releases=window.STONEFELLOW_RELEASES||[], shows=[], catalog=(window.STONEFELLOW_CATALOG||[]).map(x=>({...x,mood:x.mood||[],themes:x.themes||[],credits:x.credits||[]}));
   const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
   const orb=$('#agentOrb'),msg=$('#agentMessage'),status=$('#agentState'),agentInterrupt=$('#agentInterrupt'),chatFooter=$('.chat-footer'),mainCanvas=$('#dynamicCanvas'),starters=$('#starterActions'),input=$('#chatInput'),form=$('#chatForm'),voice=$('#voiceButton'),menu=$('#menuPanel'),splash=$('#splashScreen'),footerPlayer=$('#footerPlayer'),audio=$('#persistentAudio'),playerArtwork=$('#playerArtwork'),playerTitle=$('#playerTitle'),playerRelease=$('#playerRelease'),playerPlaybackStatus=$('#playerPlaybackStatus'),playerToggle=$('#playerToggle'),playerPrev=$('#playerPrev'),playerNext=$('#playerNext'),playerSeek=$('#playerSeek'),playerCurrent=$('#playerCurrent'),playerDuration=$('#playerDuration'),playerClose=$('#playerClose'),notificationButton=$('#notificationButton'),notificationBadge=$('#notificationBadge'),notificationDrawer=$('#notificationDrawer'),notificationBackdrop=$('#notificationBackdrop'),notificationClose=$('#notificationClose'),drawerContent=$('#drawerContent'),drawerUnreadCount=$('#drawerUnreadCount'),playerQueueButton=$('#playerQueueButton'),playerQueueCount=$('#playerQueueCount'),queueDrawer=$('#queueDrawer'),queueBackdrop=$('#queueBackdrop'),queueClose=$('#queueClose'),queueContent=$('#queueContent'),queueDrawerCount=$('#queueDrawerCount'),queueClear=$('#queueClear'),quickButton=$('#chatQuickButton'),quickMenu=$('#chatQuickMenu'),chatPopup=$('#agentChatPopup'),chatToggle=$('#agentChatToggle'),chatPopupClose=$('#agentChatClose'),chatPopupNew=$('#agentChatNew'),chatPopupMessages=$('#agentChatPopupMessages'),chatPopupState=$('#agentChatPopupState');
@@ -1229,7 +1229,7 @@
     const canvasPermissionsMenu=document.getElementById('menuCanvasPermissions');if(canvasPermissionsMenu)canvasPermissionsMenu.hidden=!canvasOwner();
     window.SFPublicAgentCanvas?.syncSceneAccess?.();
     syncCanvasCodingModelMenu();
-    canvasProjects()?.setOwner();
+    canvasProjects()?.setOwner();window.SFCanvasWorkspace?.syncOwner(canvasOwner());
   }
   async function loadAuth(force=false){
     if(st.auth.loaded&&!force)return st.auth;
@@ -2350,7 +2350,8 @@
         search:(query,signal)=>api('canvas-data.php?action=places&q='+encodeURIComponent(query),undefined,signal),
         resolvePlace:(id,signal)=>api('canvas-data.php?action=places&id='+encodeURIComponent(id),undefined,signal),
         selectedSources:selected,signal:picker.request.signal
-      }):await open({kind:range.kind,load:async signal=>{
+      }):await open({kind:range.kind,paged:range.kind==='canvas',load:async (signal,page={})=>{
+        if(range.kind==='canvas')return api('canvas-projects.php?'+new URLSearchParams({tab:'picker',...page}),undefined,signal);
         const inventory=await api('canvas-resources.php?kind='+range.kind,undefined,signal);
         if(range.requestedAccountTool&&!(Array.isArray(inventory?.items)&&
           inventory.items.some(item=>item?.id===range.requestedAccountTool&&item.enabled!==false)))
@@ -2963,13 +2964,14 @@
     canvasGalleryView=window.SFCanvasGallery.create({
       getOwner:canvasOwner,getCreatorLabel:()=>st.auth.user?.display_name||'',onSignIn:()=>navigate('login'),
       api:{
-        list:(query,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'list',...query}),undefined,signal),
+        list:(query,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'list',...query,cursor:query.cursor||'start'}),undefined,signal),
         detail:(id,signal)=>api('canvas-gallery.php?'+galleryQuery({id}),undefined,signal),
         mine:(query,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'mine',...query}),undefined,signal),
         installed:signal=>api('canvas-app.php?action=installed',undefined,signal),
         install:(gallery_id,signal)=>secureJsonPost('canvas-app.php',{action:'install',gallery_id},false,signal),
         uninstall:(app_id,signal)=>secureJsonPost('canvas-app.php',{action:'uninstall',app_id},false,signal),
-        sources:signal=>api('canvas-resources.php?kind=canvas',undefined,signal),
+        sources:signal=>api('canvas-projects.php?tab=picker',undefined,signal),
+        sourcePage:(before,signal)=>api('canvas-projects.php?'+new URLSearchParams({tab:'picker',before}),undefined,signal),
         source:(id,signal)=>api('agent-scene.php?id='+encodeURIComponent(id),undefined,signal),
         submit:(payload,signal)=>secureJsonPost('canvas-gallery.php',{action:'submit',...payload},false,signal),
         withdraw:async(id,signal)=>{const result=await secureJsonPost('canvas-gallery.php',{action:'withdraw',id},false,signal);if(isGalleryScene()&&listeningRoom.gallery_id===id)closeListeningRoom(false);return result;},
@@ -3383,11 +3385,29 @@
       signal.removeEventListener('abort',stop);
     }
   }
+  function openCanvasWorkspace(initial={}){
+    closeMenu();
+    window.SFCanvasWorkspace?.open({
+      owner:canvasOwner,build:document.querySelector('script[src*="canvas-workspace.js"]')?.src.split('?v=')[1]||'',
+      read:(query,signal)=>api('canvas-projects.php?'+new URLSearchParams(query),undefined,signal),
+      write:(payload,signal)=>secureJsonPost('canvas-projects.php',payload,false,signal),
+      review:proposal=>canvasProjects()?.review(proposal),
+      openScene:async (id,resumeRequest)=>{const owner=canvasOwner();if(!window.SFPublicAgentCanvas?.active?.())await navigate('home');if(owner===canvasOwner())await handleListeningRoomCommand({kind:'restore',id:Number(id),resumeRequest});},
+      publications:(q,page,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'mine',q,page,limit:24}),undefined,signal),
+      preview:(id,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'preview',id}),undefined,signal),
+      renderPreview:(detail,host,signal)=>window.SFPublicAgentCanvas.mountGalleryPreview(detail,host,{signal}),
+      submit:id=>navigate('canvas-gallery',{tab:'submit',id}),
+      withdraw:(id,signal)=>secureJsonPost('canvas-gallery.php',{action:'withdraw',id},false,signal),
+      remove:deleteSavedCanvas,playback:()=>document.getElementById('copyPlaybackReport')?.click()
+    },initial);
+  }
+  document.getElementById('menuMyCanvasProjects')?.addEventListener('click',()=>openCanvasWorkspace());
   function canvasProjects(){
     if(!window.SFCanvasProjects?.create)return null;
     if(!canvasProjects.current)canvasProjects.current=window.SFCanvasProjects.create({
       getOwner:canvasOwner,getHost:()=>chatPopupMessages,
-      get:signal=>api('canvas-projects.php',undefined,signal),
+      get:(signal,id)=>api('canvas-projects.php?view=chat'+(Number.isSafeInteger(id)?'&scene='+id:''),undefined,signal),
+      onProjects:()=>openCanvasWorkspace(),
       post:(payload,signal)=>secureJsonPost('canvas-projects.php',payload,false,signal),
       onPresent:concept=>{openChatPopup();agent(st.playing?'playing':'idle',concept);},
       onSuggest:()=>{closeMenu();void handleListeningRoomCommand({kind:'suggest'});},
@@ -3922,6 +3942,13 @@
         request.sceneBuild={payload:{...response.approved_project,request_id:requestId,project_managed:true,proposal_id:response.proposal_id},
           owner,request,workflowEligible:true,trace:()=>{},settle:()=>{},stopping:false,stopConfirmed:false};
         stage.setSceneWorkflow?.({request_id:requestId,phase:'coding',project:response.approved_project,steps:[],summary:'Testing the selected image candidate.'});
+      }
+      if(reading&&action.kind==='restore'&&action.resumeRequest&&response.scene?.workflow_required===true){
+        const workflow=response.workflow;
+        if(workflow&&(workflow.request_id!==action.resumeRequest||workflow.original_scene_id!==response.scene.id))
+          throw new Error('The build version changed. Reopen My Canvas Projects.');
+        request.sceneBuild={payload:{request_id:action.resumeRequest,project_managed:true,proposal_id:workflow?.proposal_id},
+          owner,request,workflowEligible:true,trace:()=>{},settle:()=>{},stopping:false,stopConfirmed:false};
       }
       if(response?.scene&&request.sceneBuild?.workflowEligible){
         response=await runCanvasBuildWorkflow(response,request,stage,requestActive);
@@ -4481,7 +4508,7 @@
       onOpenSceneHistory:()=>void handleListeningRoomCommand({kind:'history'}),
       onRestoreScene:id=>void handleListeningRoomCommand({kind:'restore',id:Number(id)}),
       onEditScene:(id,editActive)=>handleListeningRoomCommand({kind:'restore',id,editActive}),
-      onDeleteScene:deleteSavedCanvas,
+      onDeleteScene:deleteSavedCanvas,onProjects:()=>openCanvasWorkspace(),onManageVersion:id=>openCanvasWorkspace({id}),
       onSubmitScene:id=>void navigate('canvas-gallery',{tab:'submit',id}),
       onPageClose:view=>{if(view==='canvas-gallery'){canvasAppNotifications.current?.close(false);canvasGalleryView?.destroy();canvasGalleryView=null;cancelGalleryOpen();}},
       onSceneFeedback:()=>{
