@@ -19,7 +19,7 @@ source = (ROOT / 'assets/js/app.js').read_text()
 adapter = source[source.index('  function openCanvasWorkspace('):source.index('  function canvasProjects(){')]
 shell = """<meta name="viewport" content="width=device-width"><button id="menuMyCanvasProjects">My Canvas Projects</button>
 <script src="assets/js/canvas-workspace.js?v=fixture"></script><script src="assets/js/public-agent-canvas.js"></script>
-<script src="assets/js/vendor/acorn.js"></script><script src="assets/js/canvas-preview-guard.js"></script>
+<script src="assets/js/canvas-gallery.js"></script><script src="assets/js/vendor/acorn.js"></script><script src="assets/js/canvas-preview-guard.js"></script>
 <script src="assets/js/canvas-audio-sdk.js"></script><link rel="stylesheet" href="assets/css/canvas-projects.css">
 <script>
 const closeMenu=()=>{}, canvasOwner=()=>1, galleryQuery=v=>new URLSearchParams(v);

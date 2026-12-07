@@ -9,7 +9,7 @@
   const button = (text,className='secondary') => {const value=node('button',text,className);value.type='button';return value;};
   let active = null, sequence = 0;
 
-  const productionPreview=(detail,host,{signal})=>window.SFPublicAgentCanvas.mountGalleryPreview(detail,host,{signal});
+  const productionPreview=(detail,host,{signal})=>window.SFCanvasGallery.mountGalleryPreview(detail,host,{signal});
   function renderInto(target='adminCanvas',options={}) {
     const host=typeof target==='string'?document.getElementById(target):target;
     const api=options.api||window.STONEFELLOW_ADMIN_CONTEXT?.api;

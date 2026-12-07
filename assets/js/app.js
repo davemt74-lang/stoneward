@@ -3395,7 +3395,7 @@
       openScene:async (id,resumeRequest)=>{const owner=canvasOwner();if(!window.SFPublicAgentCanvas?.active?.())await navigate('home');if(owner===canvasOwner())await handleListeningRoomCommand({kind:'restore',id:Number(id),resumeRequest});},
       publications:(q,page,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'mine',q,page,limit:24}),undefined,signal),
       preview:(id,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'preview',id}),undefined,signal),
-      renderPreview:(detail,host,signal)=>window.SFPublicAgentCanvas.mountGalleryPreview(detail,host,{signal}),
+      renderPreview:(detail,host,signal)=>window.SFCanvasGallery.mountGalleryPreview(detail,host,{signal}),
       submit:id=>navigate('canvas-gallery',{tab:'submit',id}),
       withdraw:(id,signal)=>secureJsonPost('canvas-gallery.php',{action:'withdraw',id},false,signal),
       remove:deleteSavedCanvas,playback:()=>document.getElementById('copyPlaybackReport')?.click()

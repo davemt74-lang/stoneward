@@ -475,5 +475,38 @@
     }
     return Object.freeze({mount,show,setOwner,destroy});
   }
-  window.SFCanvasGallery=Object.freeze({create});
+  async function mountGalleryPreview(detail,host,{signal}){
+    const note=text=>{const p=document.createElement('p');p.textContent=text;p.className='sf-canvas-gallery-note';return p;};
+    const prepared=await window.SFPublicAgentCanvas.prepareGalleryPreview(detail.scene);
+    if(signal.aborted)return;
+    const frame=prepared?.frame;
+    if(!frame)throw Error('The submitted scene could not be rendered.');
+    frame.title='Submitted canvas: '+String(detail.item.title||'Untitled submission');
+    let loaded=false,disposed=false;
+    const images=[];
+    const post=()=>{if(loaded&&!disposed&&!signal.aborted&&frame.isConnected&&images.length)frame.contentWindow?.postMessage({stonefellowSceneImages:images},'*');};
+    const onLoad=()=>{loaded=true;post();};
+    const cleanup=()=>{if(disposed)return;disposed=true;frame.removeEventListener('load',onLoad);signal.removeEventListener('abort',cleanup);frame.remove();};
+    frame.addEventListener('load',onLoad);signal.addEventListener('abort',cleanup,{once:true});
+    host.append(note('Visual preview; personal data and playback are not tested.'),frame);
+    const manifest=new Map((Array.isArray(detail.scene.image_assets)?detail.scene.image_assets:[]).map(asset=>[asset.id,asset]));
+    let unavailable=0;
+    await Promise.all(Array.from(prepared.imageAssets||[]).map(async([id,title])=>{
+      try{
+        const asset=manifest.get(id);if(!asset||typeof asset.url!=='string')throw Error('Missing submitted asset');
+        const url=new URL(asset.url,document.baseURI);
+        if(url.origin!==location.origin||!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error('Invalid submitted asset');
+        const response=await fetch(url.href,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal});
+        if(!response.ok||Number(response.headers.get('content-length'))>16*1024*1024)throw Error('Unavailable submitted asset');
+        const blob=await response.blob();
+        if(!['image/png','image/jpeg','image/webp'].includes(blob.type)||!blob.size||blob.size>16*1024*1024)throw Error('Invalid submitted image');
+        if(disposed||signal.aborted)return;
+        images.push({id,title,blob});post();
+      }catch(error){if(!signal.aborted)unavailable++;}
+    }));
+    if(unavailable&&!signal.aborted&&!disposed)host.append(note(unavailable+' submitted image preview'+(unavailable===1?' is':'s are')+' unavailable.'));
+    return cleanup;
+  }
+
+  window.SFCanvasGallery=Object.freeze({create,mountGalleryPreview});
 })();
