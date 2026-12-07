@@ -339,7 +339,7 @@
       try {
         if (audio.getAttribute?.('src') !== p.media.url || audio.error) {
           const previousRate=audio.playbackRate;
-          audio.pause(); audio.crossOrigin = 'anonymous'; audio.preload = 'metadata'; audio.src = p.media.url; audio.load();
+          audio.pause(); audio.crossOrigin = 'anonymous'; audio.preload = 'auto'; audio.src = p.media.url; audio.load();
           if(audio.playbackRate!==previousRate)audio.playbackRate=previousRate;
         }
         await restore(at, valid, signal);
@@ -423,7 +423,15 @@
         throw error;
       } finally { context.close(); }
     }
-    async function renew(recovery = null) {
+    function bufferedToEnd(){
+      if(audio.error||audio.paused||audio.seeking||!Number.isFinite(audio.duration)||audio.duration<=0)return false;
+      const ranges=audio.buffered,position=audio.currentTime;
+      for(let i=0;i<(ranges?.length||0);i++){
+        if(ranges.start(i)<=position && ranges.end(i)>=audio.duration-.1)return true;
+      }
+      return false;
+    }
+    async function renew(recovery = null, scheduled = false) {
       const p = current;
       if (!active() || !p?.sessionId || p.closed || p.failed) throw p?.failed || failure();
       if (p.renewTask) return p.renewTask;
@@ -435,6 +443,12 @@
           await fetchRenewal(p);
           await drain();
           if (!valid()) return safeState();
+          // Renew authority at the usual deadline even when all remaining
+          // bytes are buffered. Reopening a healthy buffer would interrupt
+          // iOS/Chromium playback to seek back to exactly the same position.
+          if(scheduled && bufferedToEnd()){
+            options.onTransport?.('vp3_renew_buffered');scheduleRenew();return safeState();
+          }
           const at = recovery ? recovery.position : number(audio.currentTime);
           const resume = wantsAudio && (recovery ? recovery.wanted : !audio.paused);
           sample(p); renewing = true; buffer();
@@ -452,7 +466,7 @@
     function scheduleRenew() {
       clearRenew(); const p = current;
       if (!active() || !p?.media || p.closed || p.failed || p.confirmationRequired || !wantsAudio || audio.paused) return;
-      renewTimer = schedule(() => { renewTimer = null; void renew().catch(() => {}); }, Math.max(1000, p.media.ticket_expires_ms - wallClock() - 15000));
+      renewTimer = schedule(() => { renewTimer = null; void renew(null,true).catch(() => {}); }, Math.max(1000, p.media.ticket_expires_ms - wallClock() - 15000));
     }
     function pause() { cancelPending(); audio.pause(); publish(); }
     function stop() { cancelPending(); finish(); audio.pause(); current = null; publish(); }

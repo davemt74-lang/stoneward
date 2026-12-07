@@ -5210,7 +5210,7 @@
           cancelNetworkRecovery();st.playing=true;setPlaybackStatus();updateFooterPlayer();
         }).catch(failed);
       }});
-    audio.pause();audio.src=source;audio.load();
+    audio.pause();audio.preload='auto';audio.src=source;audio.load();
     return true;
   }
   function play(t,resumeAt=0,source='player',keepPlaylist=false,onFailure=null,listeningContext=null){
@@ -5226,7 +5226,7 @@
     if(!keepPlaylist)clearPlaylistPlayback();
     st.playSource=source||'player';st.track=t;playbackWantsAudio=true;st.playing=false;updateQueueUi();
     globalThis.SFListeningTelemetry?.prepareMain?.(listeningContext||{app:true},{trackId:String(t.id),restart:(provider?changing:reloading)||audio.ended||resumeAt===0,startAt:Math.max(0,Number(resumeAt)||0)});
-    if(!provider&&reloading){audio.pause();audio.removeAttribute('crossorigin');audio.src=t.audio;audio.load()}
+    if(!provider&&reloading){audio.pause();audio.preload='auto';audio.removeAttribute('crossorigin');audio.src=t.audio;audio.load()}
     const startAt=Math.max(0,Number(resumeAt)||0);
     if(!provider&&!reloading&&startAt===0&&audio.currentTime>0){
       try{audio.currentTime=0}catch(_){audio.src=t.audio;audio.load()}

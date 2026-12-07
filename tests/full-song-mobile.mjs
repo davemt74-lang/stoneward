@@ -11,7 +11,7 @@ import {playerHost} from './vp3-music-browser.mjs';
 const engine=process.env.SF_AUDIO_BROWSER||'chromium';
 const playwright=await import(process.env.SF_PLAYWRIGHT_MODULE||'playwright');
 const fixture=await musicIntegrationFixture();
-let browser;
+let browser,page;
 try {
   const nativeSeconds=150,providerSeconds=320;
   const song=fixture.provider.identities.find(r=>Number(r.catalog_track_id)===10);
@@ -40,12 +40,17 @@ try {
   const health=await client.request('/admin/api/media-health.php');assert.equal(health.status,200,JSON.stringify(health.data));
   const row=health.data.tracks.find(t=>t.id===imported.id);
   assert.equal(row.status,'vp3_ready');assert.equal(row.can_relink,false);
+  const asset=JSON.parse(fixture.run('echo json_encode(sf_media_register_local_copy(SF_ROOT."/".$argv[2],"full-song.mp3",1));',fixture.native.audio));
+  const published=await client.request('/admin/api/media-health.php',{action:'publish_listening_copy',kind:'full',track_id:fixture.native.id,
+    asset_id:asset.id,expected_kind:'local',expected_audio:fixture.native.audio,confirmed:true});
+  assert.equal(published.status,200,JSON.stringify(published.data));
+  fixture.native=JSON.parse(fs.readFileSync(catalogFile)).find(t=>t.id==='local-song');
   playerHost(fixture,imported);
   const launch={headless:true,proxy:fixture.browserProxy};
   if(engine==='chromium')Object.assign(launch,{args:['--no-sandbox'],executablePath:process.env.CHROMIUM_BIN||undefined});
   browser=await playwright[engine].launch(launch);
   const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,ignoreHTTPSErrors:true});
-  const page=await context.newPage(),errors=[];
+  page=await context.newPage();const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.goto(artistOrigin+'/music.php');await page.evaluate(()=>window.fixtureReady);
   const probe=await page.evaluate(async track=>{
@@ -77,6 +82,32 @@ try {
     assert.ok(Math.abs(e.at-expected)<1&&Math.abs(e.total-expected)<1&&e.largestGap<8,JSON.stringify(e));
   }
   assert.equal(sessions().filter(r=>Number(r.natural_ended)===1).length,2);
+  // Inject only the suspect native event. Delivery, decoding and resumption
+  // still run against the real local/VP3 routes and retain their real clocks.
+  for(const track of [imported,fixture.native]){
+    await page.evaluate(id=>{
+      audio.defaultPlaybackRate=1;audio.playbackRate=1;
+      document.querySelector('#main').onclick=()=>executePlayerAgentAction({type:'play_track',track_id:id});
+    },track.id);
+    await page.tap('#main');
+    await page.waitForFunction(id=>st.track?.id===id&&!audio.paused&&audio.currentTime>.2,track.id);
+    await page.evaluate(()=>{audio.currentTime=18});
+    await page.waitForFunction(()=>!audio.seeking&&audio.currentTime>=18);
+    const before=await page.evaluate(()=>{
+      rememberPlaybackPosition();const saved={at:audio.currentTime,session:vp3Main?.state()?.session_id};
+      Object.defineProperty(audio,'ended',{configurable:true,value:true});
+      try{audio.dispatchEvent(new Event('ended'))}finally{delete audio.ended}
+      return saved;
+    });
+    await page.waitForFunction(at=>!pendingNetworkRecovery&&!vp3Main?.isRenewing()&&!audio.paused&&audio.currentTime>at+.3,before.at,{timeout:25000});
+    if(track===imported)assert.equal(await page.evaluate(()=>vp3Main.state().session_id),before.session);
+    assert.equal(sessions().filter(r=>Number(r.natural_ended)===1).length,2);
+  }
+  await page.tap('#footer');
+  const pausedAt=await page.evaluate(()=>audio.currentTime);
+  await page.tap('#footer');
+  await page.waitForFunction(at=>!audio.paused&&audio.currentTime>at,pausedAt);
+  await page.tap('#main');await page.waitForFunction(()=>!audio.paused&&audio.currentTime<2);
   // Exercise the actual copy action, including the manual-copy fallback.
   await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copied=value}}});});
   await page.click('#copyPlaybackReport');
@@ -85,4 +116,7 @@ try {
   assert.equal(JSON.parse(report).track_id,fixture.native.id);
   assert.deepEqual(errors,[]);
   console.log(engine+' 390px touch: Agent local and VP3, mixed playlist VP3 and local, decoded to EOF '+ends.map(e=>Math.round(e.at)).join(', ')+' seconds. Test stream and copied report verified.');
+} catch(error){
+  if(page)console.error('Player at failure:',await page.evaluate(()=>typeof playbackReport==='function'?playbackReport():null).catch(()=>null));
+  throw error;
 } finally {await browser?.close();await fixture.close();}

@@ -263,3 +263,16 @@ test('a premature native end is buffering and never finalizes a natural VP3 end'
   await tick();assert.equal(f.events().some(x=>x.body.event_type==='ended'),false);
   f.controller.stop();await tick();assert.equal(f.events().at(-1).body.event_type,'stop');f.controller.dispose();
 });
+
+test('automatic renewal revalidates access and retains a fully buffered tail',async()=>{
+  const f=fixture();await f.controller.play(track);await tick();
+  f.advance(3000);
+  f.audio.buffered={length:1,start:()=>0,end:()=>f.audio.duration};
+  const loads=f.audio.loads,session=f.controller.state().session_id;
+  const timer=[...f.timers.values()].find(t=>t.ms===285000);assert.ok(timer);
+  timer.fn();await tick();
+  assert.equal(f.calls.filter(r=>r.body.action==='playback.renew').length,1);
+  assert.equal(f.audio.loads,loads);assert.equal(f.audio.paused,false);
+  assert.equal(f.controller.state().session_id,session);
+  f.controller.dispose();
+});
