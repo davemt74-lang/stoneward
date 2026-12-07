@@ -12,7 +12,7 @@
     const head=element('header'),heading=element('h2','My Canvas Projects'),nav=element('nav'),body=element('section');
     const status=element('p');status.setAttribute('role','status');
     const form=element('form'),search=element('input');search.type='search';search.placeholder='Search projects';search.setAttribute('aria-label','Search projects');
-    let tab='saved',scope=new AbortController(),busy=false,previewController=null;
+    let tab='projects',familyId=null,marksOnly=false,scope=new AbortController(),busy=false,previewController=null;
     const alive=signal=>current?.dialog===dialog&&owner===options.owner()&&!signal.aborted;
     function action(text,fn){
       const button=element('button',text);button.type='button';
@@ -32,26 +32,65 @@
     const instance={dialog,close,owner};current=instance;
     document.body.append(dialog);head.append(heading,action('Close',close));dialog.append(head,nav,form,status,body);
     dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
-    const tabs={saved:'Saved versions',approval:'Needs approval',work:'Build activity',plans:'Planning',published:'Submissions'};
+    const tabs={projects:'Projects',saved:'Saved versions',approval:'Needs approval',work:'Build activity',plans:'Planning',published:'Submissions'};
     for(const [key,name] of Object.entries(tabs)){
       const button=action(name,()=>{search.value='';return list(key);});button.dataset.tab=key;nav.append(button);
     }
     const submit=element('button','Search');submit.type='submit';form.append(search,submit);
     form.onsubmit=event=>{event.preventDefault();void list(tab);};
+    const nextLabels={edit:'Continue editing',approval:'Review approval',review:'Resume build review',image_review:'Review image choices',waiting:'Check build status',inspect:'Inspect build'};
+    function projectCard(row,item){
+      row.append(element('p',[item.version_count+' saved '+(item.version_count===1?'version':'versions'),
+        item.approval_count?item.approval_count+' awaiting approval':'',item.checkpoint_count?item.checkpoint_count+' named '+(item.checkpoint_count===1?'checkpoint':'checkpoints'):''].filter(Boolean).join(' · ')));
+      if(item.target_title!==item.title)row.append(element('p',item.target_title));
+      row.append(action(nextLabels[item.next_action],async signal=>{
+        const data=await options.read({tab:'projects',card:item.id},signal);
+        if(!alive(signal))return;
+        const live=data.items[0];
+        if(!live||live.next_action!==item.next_action||live.target!==item.target||live.request_id!==item.request_id){
+          await list('projects');if(current===instance)status.textContent='The project changed. Choose its updated action.';return;
+        }
+        if(live.next_action==='approval'){
+          const {proposal}=await options.read({id:live.target},signal);
+          if(!alive(signal))return;
+          if(!['awaiting_approval','approved'].includes(proposal.status)){await list('projects');return;}
+          close();options.review(proposal);return;
+        }
+        if(live.next_action==='waiting'){status.textContent='This build is still in progress. Check again for its saved version.';return;}
+        if(live.next_action==='edit'){await editVersion(live.target,signal);return;}
+        close();
+        if(live.next_action==='image_review')return options.reviewImages(live.request_id);
+        return options.openScene(live.target,live.next_action==='review'?live.request_id:undefined);
+      }));
+      if(item.version_count){
+        const browse=onlyMarks=>{familyId=item.id;marksOnly=onlyMarks;search.value='';return list('project_versions');};
+        row.append(action('Version history',()=>browse(false)));
+        if(item.checkpoint_count)row.append(action('Named checkpoints',()=>browse(true)));
+      }
+    }
+    async function editVersion(id,signal){
+      if(!options.canEdit(id))return;
+      await options.write({action:'remember_edit',id:Number(id)},signal);
+      if(!alive(signal))return;
+      close();return options.openScene(id,undefined,true);
+    }
     async function list(key,before=null){
       if(before&&busy)return;
       const signal=before?scope.signal:reset();tab=key;form.hidden=false;
       for(const node of nav.children)node.setAttribute('aria-pressed',String(node.dataset.tab===key));
       busy=true;status.textContent='Loading…';
       try{
-        const params={tab:key,q:search.value.trim(),...(before?{before}:{})};
+        const params={tab:key,q:search.value.trim(),...(before?{before}:{}),...(key==='project_versions'?{root:familyId,checkpoints:marksOnly?'1':'0'}:{})};
         const data=key==='published'?await options.publications(params.q,Number(before)||1,signal):await options.read(params,signal);
         if(!alive(signal))return;
         body.querySelector('[data-more]')?.remove();
+        if(key==='project_versions'&&!before)body.append(action('Back to projects',()=>{search.value='';return list('projects');}),element('h3',marksOnly?'Named checkpoints':'Version history'));
         for(const item of data.items){
           const row=element('article');row.append(element('h3',item.title||label(item.request_kind)||'Canvas plan'));
           row.append(element('small',[label(item.workflow_state||item.status||item.state||item.canvas_kind),stamp(item.updated_at||item.created_at||item.submitted_at)].filter(Boolean).join(' · ')));
-          if(key==='saved')row.append(action('Version details',()=>version(item.id)));
+          if(key==='projects')projectCard(row,item);
+          if(key==='project_versions'&&item.checkpoint_name)row.append(element('p','Checkpoint · '+item.checkpoint_name));
+          if(key==='saved'||key==='project_versions')row.append(action('Version details',()=>version(item.id)));
           if(key==='approval')row.append(action('Review brief',async s=>{
             const value=await options.read({id:item.id},s);if(!alive(s))return;close();options.review(value.proposal);
           }));
@@ -107,12 +146,29 @@
         heading.textContent='My Canvas Projects';
         body.append(action('Back to list',()=>list(tab)),element('h3',v.title),element('p','Saved '+stamp(v.created_at)+' · '+label(v.details.review)),
           element('p',v.details.brief||'No original brief recorded.'),action('Open version',()=>{close();return options.openScene(id);}));
+        const checkpoint=element('form'),name=element('input'),caption=element('label','Checkpoint name'),save=element('button','Save checkpoint');
+        name.maxLength=80;name.value=v.checkpoint_name||'';caption.append(name);save.type='submit';
+        checkpoint.append(caption,save);
+        const storeName=async value=>{
+          const s=scope.signal;save.disabled=true;
+          try{
+            await options.write({action:'checkpoint',id:Number(id),name:value,expected:v.checkpoint_name},s);
+            if(alive(s)){await version(id);if(current===instance)status.textContent=value?'Checkpoint saved.':'Checkpoint removed.';}
+          }catch(error){if(alive(s))status.textContent=error.message||'Could not save checkpoint.';}
+          finally{save.disabled=false;}
+        };
+        checkpoint.onsubmit=event=>{event.preventDefault();if(!save.disabled&&name.value.trim())void storeName(name.value.trim());};
+        if(v.checkpoint_name)checkpoint.append(action('Remove checkpoint',()=>storeName('')));
+        body.append(action('Edit this version',s=>editVersion(id,s)),checkpoint);
         const requestId=crypto.randomUUID().replaceAll('-','');
         body.append(action('Restore as a new version',async s=>{
           const result=await options.write({action:'restore_version',id:Number(id),request_id:requestId},s);
           if(alive(s)){await version(result.id);if(current===instance)status.textContent='Restored as a new saved version.';}
         }));
         const relations=[...(v.previous_id?[{id:v.previous_id,title:'Previous version'}]:[]),...v.children];
+        if(v.latest_id!==id&&!relations.some(item=>Number(item.id)===v.latest_id)){
+          relations.push({id:v.latest_id,title:'Latest version'});
+        }
         if(relations.length)body.append(element('h4','Related versions'));
         const comparison=element('section');
         for(const related of relations){
@@ -141,7 +197,7 @@
         }));
       }catch(e){if(alive(signal))status.textContent=e.message||'Could not open version.';}
     }
-    dialog.showModal();if(initial.id)void version(initial.id);else void list(initial.tab||'saved');
+    dialog.showModal();if(initial.id)void version(initial.id);else void list(initial.tab||'projects');
   }
   window.SFCanvasWorkspace=Object.freeze({open,syncOwner(owner){if(current&&current.owner!==owner)current.close();},close(){current?.close();}});
 })();

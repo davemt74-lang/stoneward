@@ -303,7 +303,13 @@
       if(/^(?:\/cancel-project|cancel(?: (?:this|the))? project)[.!?]?$/i.test(text)){void cancel(record);return true;}
       return false;
     }
-    return Object.freeze({setOwner,refresh,review:proposal=>present(proposal,true),prepare,suggest,discuss,feedbackForScene,clearHistory,handleCommand,attach,complete,destroy(){abandon();epoch++;owner='';},getPreferences:()=>({...preferences})});
+    return Object.freeze({setOwner,refresh,review:async proposal=>{
+      const record=present(proposal,false);
+      await options.onPresent?.(proposal.concept||proposal.title);
+      if(current()&&record.epoch===epoch&&record.node.isConnected){
+        record.node.scrollIntoView({block:'center'});record.node.querySelector('button')?.focus({preventScroll:true});
+      }
+    },prepare,suggest,discuss,feedbackForScene,clearHistory,handleCommand,attach,complete,destroy(){abandon();epoch++;owner='';},getPreferences:()=>({...preferences})});
   }
   window.SFCanvasProjects=Object.freeze({create});
 })();

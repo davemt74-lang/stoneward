@@ -1,6 +1,8 @@
 """Exercise project controls with real authenticated PHP routes and disposable SQLite content."""
 import importlib.util
+import json
 import os
+import shutil
 from pathlib import Path
 import socket
 import subprocess
@@ -31,6 +33,8 @@ const deleteSavedCanvas=(id,signal)=>secureJsonPost('agent-scene.php',{action:'d
 with tempfile.TemporaryDirectory(prefix='canvas-workspace-') as temp:
     site = Path(temp)
     saved, *_ = gallery.seed_gallery(site)
+    for entry in ('stonefellow-v120.php', 'index.php', 'version.php'):
+        shutil.copy2(ROOT / entry, site / entry)
     (site / 'workspace.html').write_text(shell + '<script>' + adapter + '</script>')
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
@@ -62,7 +66,22 @@ with tempfile.TemporaryDirectory(prefix='canvas-workspace-') as temp:
                     dialog = page.get_by_role('dialog')
                     dialog.get_by_placeholder('Search projects').fill('Private native source')
                     dialog.get_by_role('button', name='Search', exact=True).click()
+                    expect(dialog.locator('article')).to_have_count(1)
+                    dialog.get_by_role('button', name='Version history').click()
                     dialog.get_by_role('button', name='Version details').last.click()
+                    label = 'Tested at ' + str(width)
+                    dialog.get_by_label('Checkpoint name').fill(label)
+                    dialog.get_by_role('button', name='Save checkpoint').click()
+                    expect(dialog.get_by_role('status')).to_contain_text('Checkpoint saved')
+                    dialog.get_by_role('button', name='Close', exact=True).click()
+                    page.reload()
+                    page.get_by_role('button', name='My Canvas Projects').click()
+                    dialog.get_by_placeholder('Search projects').fill(label)
+                    dialog.get_by_role('button', name='Search', exact=True).click()
+                    expect(dialog.locator('article')).to_have_count(1)
+                    dialog.get_by_role('button', name='Named checkpoints').click()
+                    expect(dialog.get_by_text('Checkpoint · ' + label, exact=True)).to_be_visible()
+                    dialog.get_by_role('button', name='Version details').click()
                     expect(dialog.get_by_text('Private original prompt must remain private.', exact=True)).to_be_visible()
                     dialog.get_by_role('button', name='Preview as guest').click()
                     expect(dialog.locator('iframe')).to_have_count(1)
@@ -77,8 +96,37 @@ with tempfile.TemporaryDirectory(prefix='canvas-workspace-') as temp:
                     report = page.evaluate('JSON.parse(window.report)')
                     assert report['image_count'] == 1 and 'Private original' not in str(report)
                     assert not errors, errors
+                    page.goto(base + '/index.php', wait_until='domcontentloaded')
+                    page.locator('#menuButton').click()
+                    page.locator('#menuMyCanvasProjects').click()
+                    card = page.get_by_role('article').filter(has=page.get_by_role('heading', name='Private native source', exact=True))
+                    with page.expect_response(lambda res: '/api/agent-scene.php?' in res.url and 'id=' in res.url) as opened:
+                        card.get_by_role('button', name='Continue editing').click()
+                    reopened = opened.value.json()['scene']['id']
+                    assert reopened != saved['source_id']
+                    expect(page.locator('#chatInput')).to_have_value('/edit ')
+                    page.get_by_role('button', name='Continue without personal data').click()
+                    scoped = json.loads(fixture.cli(site, "require_once SF_ROOT.'/api/canvas-projects-core.php';"
+                        + "$p=sf_canvas_project_propose(['id'=>1],['project'=>['brief'=>'Use my earlier edit','previous_id'=>"
+                        + str(saved['source_id']) + "]]);echo json_encode($p);"))
+                    page.locator('#chatInput').fill('/projects')
+                    page.locator('#chatInput').press('Enter')
+                    expect(card.get_by_role('button', name='Review approval')).to_be_visible()
+                    page.get_by_role('dialog', name='My Canvas Projects').get_by_role('button', name='Close', exact=True).click()
+                    if width == 375:
+                        page.locator('#chatFooterHide').click()
+                    page.locator('#menuButton').click()
+                    page.locator('#menuMyCanvasProjects').click()
+                    card.get_by_role('button', name='Review approval').click()
+                    approval = page.locator('[data-project-id="' + str(scoped['id']) + '"]')
+                    expect(approval.get_by_role('button', name='Approve project')).to_be_focused()
+                    expect(approval.get_by_role('button', name='Cancel')).to_be_visible()
+                    actual = page.request.get(base + '/api/canvas-projects.php?id=' + str(scoped['id'])).json()['proposal']
+                    assert actual['status'] == 'awaiting_approval' and actual['request_id'] is None
+                    approval.get_by_role('button', name='Cancel').click()
+                    expect(approval.get_by_role('status').first).to_contain_text('canceled')
                     page.close()
-                    print(f'PASS {engine}/{width}: search, private version, isolated publication preview, restore, compare and redacted report')
+                    print(f'PASS {engine}/{width}: project grouping, named checkpoint after reload, isolated preview, restore, comparison, exact edit and approval in the production composer')
                 browser.close()
         finally:
             server.terminate()

@@ -50,6 +50,10 @@ try{
     $request=json_decode($body,true,12);
     if(!is_array($request)||array_is_list($request))throw new InvalidArgumentException('Use a valid canvas project request.');
     $action=$request['action']??'';
+    if(in_array($action,['checkpoint','remember_edit'],true)){
+        require_once __DIR__.'/canvas-workspace.php';
+        sf_canvas_workspace_mark($uid,$request);sf_json_response(['ok'=>true]);
+    }
     if($action==='restore_version'){
         require_once __DIR__.'/canvas-workspace.php';
         if(!is_int($request['id']??null)||$request['id']<1)throw new InvalidArgumentException('Choose a saved version.');

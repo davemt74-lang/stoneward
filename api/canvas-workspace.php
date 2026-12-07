@@ -7,6 +7,7 @@ require_once __DIR__.'/agent-scene-core.php';
 
 function sf_canvas_workspace_page(int $uid,array $options):array {
     $tab=$options['tab']??'saved';
+    if(in_array($tab,['projects','project_versions'],true))return sf_canvas_project_cards($uid,$options);
     $query=sf_canvas_gallery_text($options['q']??'',200);
     $before=$options['before']??'';
     $args=[$uid];$where=['p.user_id=?'];
@@ -112,6 +113,12 @@ function sf_canvas_workspace_version(int $uid,int $id):array {
         'playlists'=>$scene['playlist_inputs']??null,'resources'=>$inputs,'images'=>$images,'permissions'=>$uses,
         'review'=>$workflow['state']??(($scene['workflow_required']??false)?(sf_canvas_build_workflow_verified_derivative($uid,$scene)?'verified derivative':'awaiting verification'):'no recorded review')];
     $fields=['id','title','created_at','previous_id','canvas_kind'];
+    $mark=sf_db()->prepare(sf_canvas_family_query().'
+        SELECT s.checkpoint_name,(SELECT MAX(other.id) FROM family other WHERE other.root=f.root) AS latest_id
+        FROM owned s JOIN family f ON f.id=s.id WHERE s.id=?');
+    $mark->execute([$uid,$id]);$metadata=$mark->fetch(PDO::FETCH_ASSOC);
+    $scene['checkpoint_name']=$metadata['checkpoint_name']??null;$scene['latest_id']=(int)($metadata['latest_id']??$id);
+    $fields[]='checkpoint_name';$fields[]='latest_id';
     $children=sf_db()->prepare('SELECT id,title FROM agent_scene_history WHERE user_id=? AND previous_id=? ORDER BY id DESC LIMIT 25');
     $children->execute([$uid,$id]);
     $publications=[];
@@ -156,4 +163,136 @@ function sf_canvas_workspace_restore(int $uid,int $id,string $request):int {
         sf_agent_scene_request_finish($uid,$request,$saved['id'],0,null,'standard');
         $db->commit();return $saved['id'];
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();sf_agent_scene_request_fail($uid,$request,$epoch);throw $e;}
+}
+
+// Current saves carry a host-assigned lineage key. Walk only older rows lacking it;
+// an orphaned legacy version remains accessible as its own project.
+function sf_canvas_family_query():string {
+    return "WITH RECURSIVE owned AS (
+        SELECT id,title,previous_id,access_root_id,checkpoint_name,resume_at,created_at,workflow_required
+        FROM agent_scene_history WHERE user_id=?
+    ), legacy(id,root) AS (
+        SELECT s.id,COALESCE(parent.access_root_id,s.id) FROM owned s
+        LEFT JOIN owned parent ON parent.id=s.previous_id
+        WHERE s.access_root_id IS NULL AND (parent.id IS NULL OR parent.access_root_id IS NOT NULL)
+        UNION ALL
+        SELECT s.id,f.root FROM legacy f JOIN owned s ON s.previous_id=f.id
+        WHERE s.access_root_id IS NULL AND s.id>f.id
+    ), family(id,root) AS (
+        SELECT id,access_root_id FROM owned WHERE access_root_id IS NOT NULL
+        UNION ALL SELECT id,root FROM legacy
+    )";
+}
+
+function sf_canvas_project_cards(int $uid,array $options):array {
+    sf_agent_scene_history_ensure_schema();
+    $term='%'.strtr(sf_canvas_gallery_text($options['q']??'',960),['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+    $sql=sf_canvas_family_query();$args=[$uid];
+    $before=$options['before']??'';
+    $versions=$options['tab']==='project_versions';
+    if($versions){
+        $root=filter_var($options['root']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if(!$root)throw new InvalidArgumentException('Choose a project.');
+        $sql.=" SELECT s.id,s.title,s.checkpoint_name,s.created_at FROM family f JOIN owned s ON s.id=f.id
+                WHERE f.root=CAST(? AS SIGNED) AND (LOWER(s.title) LIKE LOWER(?) ESCAPE '!' OR LOWER(s.checkpoint_name) LIKE LOWER(?) ESCAPE '!')";
+        array_push($args,$root,$term,$term);
+        if(($options['checkpoints']??'')==='1')$sql.=' AND s.checkpoint_name IS NOT NULL';
+        if($before!==''){
+            if(!filter_var($before,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]))throw new InvalidArgumentException('Invalid version page.');
+            $sql.=' AND s.id<?';$args[]=$before;
+        }
+        $sql.=' ORDER BY s.id DESC LIMIT 25';
+    }else{
+        sf_canvas_project_ensure_schema();sf_canvas_build_workflow_ensure_schema();sf_agent_scene_request_ensure_schema();
+        // Source references can inspire independent projects. Only the actual edit parent or
+        // the build's saved result can attach an outstanding proposal to a version family.
+        $sql.=", pending AS (
+            SELECT p.id,p.title,p.status,p.request_id,p.scene_id,
+                COALESCE(result.root,parent.root,-CAST(p.id AS SIGNED)) AS root,
+                COALESCE(j.updated_at,p.updated_at) AS activity,j.state,r.state AS request_state,
+                j.original_scene_id,scene.workflow_required
+            FROM canvas_projects p
+            LEFT JOIN family result ON result.id=p.scene_id
+            LEFT JOIN family parent ON parent.id=CAST(JSON_EXTRACT(p.project_json,'$.previous_id') AS SIGNED)
+            LEFT JOIN owned scene ON scene.id=p.scene_id
+            LEFT JOIN canvas_build_jobs j ON j.user_id=p.user_id AND j.request_id=p.request_id
+            LEFT JOIN agent_scene_requests r ON r.user_id=p.user_id AND r.request_id=p.request_id
+            WHERE p.user_id=? AND (p.status IN ('awaiting_approval','approved','building') OR
+                (p.status='built' AND scene.id IS NOT NULL AND
+                (j.state IN ('testing','reviewing','needs_repair','repairing','ready','needs_attention','failed') OR
+                 (j.request_id IS NULL AND scene.workflow_required=1))))
+        ), events AS (
+            SELECT f.root,s.id AS target,s.title,s.checkpoint_name,COALESCE(s.resume_at,s.created_at) AS activity,
+                1 AS is_version,0 AS is_approval,'edit' AS next_action,NULL AS request_id,1 AS priority
+            FROM family f JOIN owned s ON s.id=f.id
+            UNION ALL
+            SELECT root,CASE WHEN status IN ('approved','awaiting_approval') THEN id
+                ELSE COALESCE(original_scene_id,scene_id,id) END,
+                title,NULL,activity,0,CASE WHEN status IN ('approved','awaiting_approval') THEN 1 ELSE 0 END,
+                CASE WHEN status IN ('approved','awaiting_approval') THEN 'approval'
+                    WHEN request_state='review' THEN 'image_review'
+                    WHEN state IN ('testing','reviewing','needs_repair','repairing','ready') OR
+                         (state IS NULL AND workflow_required=1) THEN 'review'
+                    WHEN scene_id IS NOT NULL THEN 'inspect' ELSE 'waiting' END,
+                request_id,CASE WHEN status IN ('approved','awaiting_approval') THEN 3
+                    WHEN state IN ('failed','needs_attention') THEN 1 ELSE 4 END
+            FROM pending
+        ), ranked AS (
+            SELECT e.*,ROW_NUMBER() OVER(PARTITION BY root ORDER BY priority DESC,activity DESC,target DESC) AS choice,
+                MAX(activity) OVER(PARTITION BY root) AS updated_at,
+                SUM(is_version) OVER(PARTITION BY root) AS version_count,
+                SUM(is_approval) OVER(PARTITION BY root) AS approval_count,
+                COUNT(checkpoint_name) OVER(PARTITION BY root) AS checkpoint_count,
+                MAX(CASE WHEN LOWER(title) LIKE LOWER(?) ESCAPE '!' OR LOWER(checkpoint_name) LIKE LOWER(?) ESCAPE '!'
+                     THEN 1 ELSE 0 END) OVER(PARTITION BY root) AS matches
+            FROM events e
+        ) SELECT r.root AS id,COALESCE(s.title,r.title) AS title,r.updated_at,r.target,r.title AS target_title,
+            r.next_action,r.request_id,r.version_count,r.approval_count,r.checkpoint_count
+            FROM ranked r LEFT JOIN owned s ON s.id=r.root WHERE r.choice=1 AND r.matches=1";
+        array_push($args,$uid,$term,$term);
+        if(isset($options['card'])){
+            $card=filter_var($options['card'],FILTER_VALIDATE_INT);
+            if(!$card)throw new InvalidArgumentException('Choose a project.');
+            $sql.=' AND r.root=CAST(? AS SIGNED)';$args[]=$card;
+        }
+        if($before!==''){
+            if(!is_string($before)||!preg_match('/^([0-9T:.+Z-]{10,40})~(-?[1-9][0-9]{0,17})$/D',$before,$parts))throw new InvalidArgumentException('Invalid project page.');
+            $sql.=' AND (r.updated_at<? OR (r.updated_at=? AND r.root<CAST(? AS SIGNED)))';array_push($args,$parts[1],$parts[1],$parts[2]);
+        }
+        $sql.=' ORDER BY r.updated_at DESC,r.root DESC LIMIT 25';
+    }
+    $q=sf_db()->prepare($sql);$q->execute($args);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    $more=count($rows)>24;if($more)array_pop($rows);
+    foreach($rows as &$row){
+        foreach(['id','target','version_count','approval_count','checkpoint_count'] as $field)if(isset($row[$field]))$row[$field]=(int)$row[$field];
+    }unset($row);
+    $last=end($rows);
+    return ['items'=>$rows,'next'=>$more?($versions?(string)$last['id']:$last['updated_at'].'~'.$last['id']):null];
+}
+
+function sf_canvas_workspace_mark(int $uid,array $input):void {
+    $id=$input['id']??null;
+    if(!is_int($id)||$id<1)throw new InvalidArgumentException('Choose a saved version.');
+    sf_agent_scene_history_ensure_schema();
+    $db=sf_db();$db->beginTransaction();
+    try{
+        sf_agent_scene_history_lock_account($db,$uid);
+        $q=$db->prepare('SELECT checkpoint_name FROM agent_scene_history WHERE user_id=? AND id=?');
+        $q->execute([$uid,$id]);$row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+        if(!$row)throw new InvalidArgumentException('This version is unavailable.');
+        if($input['action']==='checkpoint'){
+            if(!array_key_exists('expected',$input)||!is_string($input['name']??null))throw new InvalidArgumentException('Choose a checkpoint name.');
+            $name=trim($input['name']);
+            if(preg_match('/[\p{C}]/u',$name)||preg_match('/^.{0,80}$/usD',$name)!==1)throw new InvalidArgumentException('Use up to 80 characters on one line.');
+            $name=$name===''?null:$name;
+            if($row['checkpoint_name']!==$name){
+                if($row['checkpoint_name']!==$input['expected'])throw new SfCanvasProjectConflict('This checkpoint changed. Reopen the version before renaming it.');
+                $db->prepare('UPDATE agent_scene_history SET checkpoint_name=? WHERE user_id=? AND id=?')->execute([$name,$uid,$id]);
+            }
+        }else{
+            $at=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP');
+            $db->prepare('UPDATE agent_scene_history SET resume_at=? WHERE user_id=? AND id=?')->execute([$at,$uid,$id]);
+        }
+        $db->commit();
+    }catch(Throwable $error){if($db->inTransaction())$db->rollBack();throw $error;}
 }

@@ -1,5 +1,5 @@
 (() => {
-  window.STONEFELLOW_APP_BUILD='1.3.335';
+  window.STONEFELLOW_APP_BUILD='1.3.336';
   const cfg=window.STONEFELLOW_CONFIG||{},site=window.STONEFELLOW_SITE||{},artistHomepageEnabled=!!site.artistHomepageEnabled,homepageTemplate='agent_canvas',fanCommunityEnabled=!!site.fanCommunityEnabled; let releases=window.STONEFELLOW_RELEASES||[], shows=[], catalog=(window.STONEFELLOW_CATALOG||[]).map(x=>({...x,mood:x.mood||[],themes:x.themes||[],credits:x.credits||[]}));
   const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
   const orb=$('#agentOrb'),msg=$('#agentMessage'),status=$('#agentState'),agentInterrupt=$('#agentInterrupt'),chatFooter=$('.chat-footer'),mainCanvas=$('#dynamicCanvas'),starters=$('#starterActions'),input=$('#chatInput'),form=$('#chatForm'),voice=$('#voiceButton'),menu=$('#menuPanel'),splash=$('#splashScreen'),footerPlayer=$('#footerPlayer'),audio=$('#persistentAudio'),playerArtwork=$('#playerArtwork'),playerTitle=$('#playerTitle'),playerRelease=$('#playerRelease'),playerPlaybackStatus=$('#playerPlaybackStatus'),playerToggle=$('#playerToggle'),playerPrev=$('#playerPrev'),playerNext=$('#playerNext'),playerSeek=$('#playerSeek'),playerCurrent=$('#playerCurrent'),playerDuration=$('#playerDuration'),playerClose=$('#playerClose'),notificationButton=$('#notificationButton'),notificationBadge=$('#notificationBadge'),notificationDrawer=$('#notificationDrawer'),notificationBackdrop=$('#notificationBackdrop'),notificationClose=$('#notificationClose'),drawerContent=$('#drawerContent'),drawerUnreadCount=$('#drawerUnreadCount'),playerQueueButton=$('#playerQueueButton'),playerQueueCount=$('#playerQueueCount'),queueDrawer=$('#queueDrawer'),queueBackdrop=$('#queueBackdrop'),queueClose=$('#queueClose'),queueContent=$('#queueContent'),queueDrawerCount=$('#queueDrawerCount'),queueClear=$('#queueClear'),quickButton=$('#chatQuickButton'),quickMenu=$('#chatQuickMenu'),chatPopup=$('#agentChatPopup'),chatToggle=$('#agentChatToggle'),chatPopupClose=$('#agentChatClose'),chatPopupNew=$('#agentChatNew'),chatPopupMessages=$('#agentChatPopupMessages'),chatPopupState=$('#agentChatPopupState');
@@ -3392,7 +3392,9 @@
       read:(query,signal)=>api('canvas-projects.php?'+new URLSearchParams(query),undefined,signal),
       write:(payload,signal)=>secureJsonPost('canvas-projects.php',payload,false,signal),
       review:proposal=>canvasProjects()?.review(proposal),
-      openScene:async (id,resumeRequest)=>{const owner=canvasOwner();if(!window.SFPublicAgentCanvas?.active?.())await navigate('home');if(owner===canvasOwner())await handleListeningRoomCommand({kind:'restore',id:Number(id),resumeRequest});},
+      canEdit:id=>listeningRoom?.id===Number(id)||!input.value.replace(/^\s*\/edit\b/i,'').trim()||window.confirm('Replace the current chat draft to edit this version?'),
+      reviewImages:requestId=>handleListeningRoomCommand({kind:'image_review',requestId}),
+      openScene:async (id,resumeRequest,edit=false)=>{const owner=canvasOwner();if(!window.SFPublicAgentCanvas?.active?.())await navigate('home');if(owner===canvasOwner())await handleListeningRoomCommand({kind:'restore',id:Number(id),resumeRequest,freshEdit:edit&&listeningRoom?.id!==Number(id),editActive:edit?()=>owner===canvasOwner():undefined});},
       publications:(q,page,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'mine',q,page,limit:24}),undefined,signal),
       preview:(id,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'preview',id}),undefined,signal),
       renderPreview:(detail,host,signal)=>window.SFCanvasGallery.mountGalleryPreview(detail,host,{signal}),
@@ -3409,7 +3411,7 @@
       get:(signal,id,watched=[])=>api('canvas-projects.php?'+galleryQuery({view:'chat',scene:Number.isSafeInteger(id)?id:null,watch:watched.join(',')}),undefined,signal),
       onProjects:()=>openCanvasWorkspace(),
       post:(payload,signal)=>secureJsonPost('canvas-projects.php',payload,false,signal),
-      onPresent:concept=>{openChatPopup();agent(st.playing?'playing':'idle',concept);},
+      onPresent:concept=>{setChatFooterHidden(false);const opening=openChatPopup();agent(st.playing?'playing':'idle',concept);return opening;},
       onSuggest:()=>{closeMenu();void handleListeningRoomCommand({kind:'suggest'});},
       onExecute:proposal=>{const owner=canvasOwner();setTimeout(()=>{if(owner&&canvasOwner()===owner)void handleListeningRoomCommand({kind:'project',proposal,owner});},0);}
     });
@@ -4032,7 +4034,7 @@
       if(editActive){
         setChatFooterHidden(false);
         closeQuickMenu();
-        const draft=input.value;
+        const draft=action.freshEdit?'':input.value;
         if(!/^\/edit(?:\s|$)/i.test(draft.trimStart()))input.value='/edit '+draft;
         else if(draft.trim().toLowerCase()==='/edit')input.value='/edit ';
         syncChatImageDraftLimit();
