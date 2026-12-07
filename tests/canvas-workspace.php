@@ -67,6 +67,9 @@ $card=fn($root)=>sf_canvas_project_cards(1,['tab'=>'projects','card'=>$root])['i
 check($card($rootId)['version_count']===3&&$card($rootId)['target']===$tip&&$card($otherId)['version_count']===1,'Branches form one project and identical unrelated titles stay distinct');
 $mark=['action'=>'checkpoint','id'=>$branchId,'name'=>'Phone layout','expected'=>null];
 sf_canvas_workspace_mark(1,$mark);sf_canvas_workspace_mark(1,$mark);
+check((array_column(sf_agent_scene_workspace_export(1),'checkpoint_name','version_id')[$branchId]??null)==='Phone layout'
+    &&!array_key_exists($branchId,array_column(sf_agent_scene_workspace_export(2),'checkpoint_name','version_id')),
+    'Workspace export includes the owner checkpoint separately from immutable scene history');
 check(sf_canvas_project_cards(1,['tab'=>'projects','q'=>'Phone layout'])['items'][0]['id']===$rootId&&$card($rootId)['checkpoint_count']===1,'Checkpoint retries are idempotent and label search finds the family');
 rejected(fn()=>sf_canvas_workspace_mark(1,array_replace($mark,['name'=>'Outdated rename'])),SfCanvasProjectConflict::class,'Stale checkpoint rename cannot overwrite a change');
 rejected(fn()=>sf_canvas_workspace_mark(2,$mark),InvalidArgumentException::class,'Checkpoint writes require version ownership');

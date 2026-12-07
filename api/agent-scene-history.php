@@ -276,10 +276,19 @@ function sf_agent_scene_history_save(int $uid,array $scene,?int $previousId=null
 function sf_agent_scene_history_export(int $uid): array {
     if($uid<1)return [];
     sf_agent_scene_history_ensure_schema();
-    $q=sf_db()->prepare('SELECT id,checkpoint_name,resume_at,track_id,title,html,css,js,previous_id,created_at,canvas_kind,lyric_section,catalog_refs,agent_design,agent_palette,music_inputs,design_brief,artist_inputs,workflow_required,verification_parent_id,gallery_attribution,playlist_inputs,playlist_manifest,direct_music_inputs FROM agent_scene_history
+    $q=sf_db()->prepare('SELECT id,track_id,title,html,css,js,previous_id,created_at,canvas_kind,lyric_section,catalog_refs,agent_design,agent_palette,music_inputs,design_brief,artist_inputs,workflow_required,verification_parent_id,gallery_attribution,playlist_inputs,playlist_manifest,direct_music_inputs FROM agent_scene_history
         WHERE user_id=? ORDER BY id ASC');
     $q->execute([$uid]);
     return array_map('sf_agent_scene_history_row',$q->fetchAll(PDO::FETCH_ASSOC));
+}
+
+function sf_agent_scene_workspace_export(int $uid): array {
+    if($uid<1)return [];
+    sf_agent_scene_history_ensure_schema();
+    $q=sf_db()->prepare('SELECT id AS version_id,checkpoint_name,resume_at FROM agent_scene_history
+        WHERE user_id=? AND (checkpoint_name IS NOT NULL OR resume_at IS NOT NULL) ORDER BY id');
+    $q->execute([$uid]);
+    return $q->fetchAll(PDO::FETCH_ASSOC);
 }
 
 function sf_agent_scene_history_clear(int $uid): int {
