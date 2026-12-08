@@ -11,6 +11,12 @@ try{
     require_once __DIR__.'/canvas-projects-core.php';
     require_once __DIR__.'/canvas-feedback-core.php';
     if($method==='GET'){
+        if(isset($_GET['feedback_counts'])||isset($_GET['feedback_results'])){
+            require_once __DIR__.'/canvas-feedback-edits.php';
+            if(isset($_GET['feedback_counts']))sf_json_response(['ok'=>true,'counts'=>(object)sf_feedback_counts($uid,$_GET['feedback_counts'])]);
+            [$notes,$index]=sf_feedback_note($uid,(int)$_GET['feedback_results'],$_GET['note']??null);
+            sf_json_response(['ok'=>true,'items'=>sf_feedback_results($uid,$notes[$index],(int)($_GET['before']??0))]);
+        }
         if(isset($_GET['edit_draft'])){
             require_once __DIR__.'/canvas-edit-drafts.php';
             $id=filter_var($_GET['edit_draft'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -60,6 +66,10 @@ try{
         require_once __DIR__.'/canvas-edit-drafts.php';
         if(!is_int($request['id']??null)||$request['id']<1)throw new InvalidArgumentException('Choose a saved version.');
         sf_json_response(['ok'=>true,'draft'=>sf_canvas_edit_draft_change($uid,$request['id'],$action,$request)]);
+    }
+    if(in_array($action,['apply_feedback','resolve_feedback'],true)){
+        require_once __DIR__.'/canvas-feedback-edits.php';
+        sf_json_response(['ok'=>true]+sf_feedback_edit($uid,$request));
     }
     if(in_array($action,['project_label','share_checkpoint','close_checkpoint'],true)){
         require_once __DIR__.'/canvas-project-tools.php';

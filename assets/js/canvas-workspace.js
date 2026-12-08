@@ -75,11 +75,37 @@
       if(item.music_version)row.append(action('Test playback',()=>playbackPanel(item.music_version)));
       if(item.version_count){
         const browse=(onlyMarks,onlyDrafts=false,notes=false)=>{feedbackOnly=notes;familyId=item.id;marksOnly=onlyMarks;draftsOnly=onlyDrafts;search.value='';return list('project_versions');};
-        if(item.reviewed_versions)row.append(action('Checkpoint feedback',()=>browse(false,false,true)));
+        const feedback=action('Checkpoint feedback',()=>browse(false,false,true)),count=element('small');
+        count.dataset.feedbackRoot=String(item.id);
+        function update(total){count.textContent=total+' open feedback '+(total===1?'comment':'comments');}
+        update(item.open_feedback||0);feedback.hidden=count.hidden=!item.reviewed_versions;
+        row.append(feedback,count);
         if(item.draft_count)row.append(action('Resume draft',()=>item.draft_count===1?draftPanel(item.draft_id):browse(false,true)));
         row.append(action('Version history',()=>browse(false)));
         if(item.checkpoint_count)row.append(action('Named checkpoints',()=>browse(true)));
       }
+    }
+    function watchFeedback(signal){
+      let loading=false;
+      async function refresh(){
+        if(loading||document.hidden||!alive(signal))return;
+        const badges=[...body.querySelectorAll('[data-feedback-root]')];loading=true;
+        try{
+          for(let i=0;i<badges.length;i+=64){
+            const batch=badges.slice(i,i+64);
+            const {counts}=await options.read({feedback_counts:batch.map(node=>node.dataset.feedbackRoot).join(',')},signal);
+            if(!alive(signal))return;
+            for(const badge of batch){
+              const total=Number(counts[badge.dataset.feedbackRoot]||0);
+              badge.textContent=total+' open feedback '+(total===1?'comment':'comments');
+              if(total){badge.hidden=false;badge.previousElementSibling.hidden=false;}
+            }
+          }
+        }catch(_){/* Retry on focus or the next interval. */}finally{loading=false;}
+      }
+      const timer=setInterval(refresh,10000);
+      window.addEventListener('focus',refresh,{signal});document.addEventListener('visibilitychange',refresh,{signal});
+      signal.addEventListener('abort',()=>clearInterval(timer),{once:true});
     }
     async function playbackPanel(id){
       const signal=reset();form.hidden=true;
@@ -160,6 +186,51 @@
         }
       }catch(e){if(alive(signal))status.textContent=e.message||'Could not open the saved edit.';}
     }
+    async function feedbackDraft(source,note,target){
+      const signal=reset();form.hidden=true;
+      body.append(action('Back to feedback',()=>version(source.id)),element('h3','Create edit draft from feedback'));
+      const {draft,latest_id:latest}=await options.read({edit_draft:target||source.id},signal);
+      if(!alive(signal))return;
+      if(!target&&latest!==source.id){
+        body.append(action('Edit this checkpoint',()=>feedbackDraft(source,note,source.id)),
+          action('Apply to latest',()=>feedbackDraft(source,note,latest)));return;
+      }
+      if(draft.choices.length>1){
+        body.append(element('p','Choose which saved draft to keep before adding feedback.'),action('Review saved texts',()=>draftPanel(draft.id)));return;
+      }
+      const song=note.track?(options.tracks({ids:[note.track]})[0]?.title||note.track):'';
+      const time=Math.floor(note.seconds/60)+':'+String(note.seconds%60).padStart(2,'0');
+      const origin=(note.checkpoint||source.checkpoint_name||source.title)+' (#'+source.id+')';
+      const context='Feedback on '+origin+(song?' · '+song+' at '+time:'');
+      const addition=context+' — '+note.text;
+      const existing=draft.choices[0]?.text||'/edit';
+      const label=element('label','Edit draft preview '),field=element('textarea');field.rows=4;
+      const instruction=addition.replace(/[\u0000-\u001f\u007f]+/g,' ');
+      field.value=note.application?.target===draft.id&&existing.includes(instruction)?existing:(existing+' '+instruction).trim();label.append(field);
+      const operation=crypto.randomUUID().replaceAll('-','');
+      body.append(element('p','Saving to '+draft.title+' (#'+draft.id+')'),label,
+        action('Save edit draft',async s=>{
+          await options.write({action:'apply_feedback',id:source.id,target:draft.id,note:note.nonce,
+            application:note.application?.key||null,revision:draft.revision,text:field.value,operation},s);
+          if(alive(s))await draftPanel(draft.id);
+        }),action('Refresh draft preview',()=>feedbackDraft(source,note,draft.id)));
+    }
+    async function feedbackResults(source,note){
+      const signal=reset();form.hidden=true;
+      body.append(action('Back to feedback',()=>version(source.id)),element('h3','Review result'),element('p',note.text));
+      async function page(before){
+        const {items}=await options.read({feedback_results:source.id,note:note.nonce,...(before?{before}:{})},signal);
+        if(!alive(signal))return;
+        body.querySelector('[data-more]')?.remove();
+        if(!items.length&&!before)body.append(element('p','No newer saved result of this edit yet.'));
+        for(const result of items.slice(0,24)){
+          const row=element('article');row.append(element('h4',result.title+' (#'+result.id+')'),
+            action('Review this version',()=>version(Number(result.id),{source,note})));body.append(row);
+        }
+        if(items.length>24){const more=action('Load more',()=>page(items[23].id));more.dataset.more='1';body.append(more);}
+      }
+      await page(null);
+    }
     async function editVersion(id,signal){
       if(!options.canEdit(id))return;
       await options.write({action:'remember_edit',id:Number(id)},signal);
@@ -206,6 +277,7 @@
           if(key==='published')publication(row,item,()=>list(key));
           body.append(row);
         }
+        if(!before&&(key==='projects'||key==='archived'))watchFeedback(signal);
         const next=key==='published'?(data.has_more?String((Number(before)||1)+1):null):data.next;
         if(next){const more=action('Load more',()=>list(key,next));more.dataset.more='1';body.append(more);}
         status.textContent=body.querySelector('article')?'':'No matching projects.';
@@ -232,13 +304,21 @@
         await options.withdraw(item.id,s);if(alive(s))await refresh();
       }));
     }
-    async function version(id){
+    async function version(id,review=null){
       const signal=reset();form.hidden=true;
       try{
         const {version:v}=await options.read({version:id},signal);if(!alive(signal))return;
         heading.textContent='My Canvas Projects';
         body.append(action('Back to list',()=>list(tab)),element('h3',v.title),element('p','Saved '+stamp(v.created_at)+' · '+label(v.details.review)),
           element('p',v.details.brief||'No original brief recorded.'),action('Open version',()=>{close();return options.openScene(id);}));
+        if(review){
+          const {source,note}=review;
+          body.append(element('h4','Feedback from '+(note.checkpoint||source.title)+' (#'+source.id+')'),element('p',note.text),
+            action('Mark resolved in this version',async s=>{
+              await options.write({action:'resolve_feedback',id:source.id,note:note.nonce,target:Number(id),application:note.application.key},s);
+              if(alive(s))await version(source.id);
+            }),action('Back to feedback',()=>version(source.id)));
+        }
         const checkpoint=element('form'),name=element('input'),caption=element('label','Checkpoint name'),save=element('button','Save checkpoint');
         name.maxLength=80;name.value=v.checkpoint_name||'';caption.append(name);save.type='submit';
         checkpoint.append(caption,save);
@@ -271,7 +351,15 @@
             row.append(element('p',note.text),action(note.track?'Open version at '+time:'Open version',async()=>{
               if(note.track&&!await options.playNote(note.track,at))throw Error('Could not play the marked time. You can still open this version.');
               if(current===instance){close();await options.openScene(Number(id));}
-            }));body.append(row);
+            }));
+            if(note.resolved_in){
+              row.append(element('p','Resolved in version #'+note.resolved_in),action('View resolved version',()=>version(note.resolved_in)));
+            }else{
+              if(note.application)row.append(element('p','Drafted on version #'+note.application.target),
+                action('Review result',()=>feedbackResults(v,note)));
+              row.append(action('Create edit draft',()=>feedbackDraft(v,note)));
+            }
+            body.append(row);
           }
         }
         const requestId=crypto.randomUUID().replaceAll('-','');

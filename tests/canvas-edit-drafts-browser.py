@@ -83,6 +83,68 @@ def exercise(site, base, browser, desktop_browser, disconnect, reconnect, deskto
     orig = cli('sf_agent_scene_history_save(1,' + SCENE + ")['id']")
     fixture.cli(site, SETUP + "sf_ai_reservation_schema();sf_canvas_project_ideas_schema();"
                 "sf_canvas_project_preferences_save(1,['ideas_enabled'=>false,'auto_approve'=>false]);")
+    # Independent phone and desktop sessions use the ordinary editor and approval route.
+    require_tools = "require_once SF_ROOT.'/api/canvas-feedback-edits.php';"
+    seed = SCENE.replace("'Draft handoff'", "'Chorus review'").replace("'css'=>", "'music_inputs'=>['mode'=>'selected','track_ids'=>['song-1']],'css'=>")
+    lineage = json.loads(fixture.cli(site, SETUP + require_tools + "$ids=[];for($v=1;$v<=4;$v++){$ids[]=sf_agent_scene_history_save(1,"+seed+",end($ids)?:null)['id'];}"
+        "sf_canvas_workspace_mark(1,['action'=>'checkpoint','id'=>$ids[1],'name'=>'Before chorus edit','expected'=>null]);"
+        "$key=sf_checkpoint_share(1,$ids[1],true)['key'];sf_checkpoint_add_note(['id'=>$ids[1],'key'=>$key,'text'=>'Move the artwork later','seconds'=>72,'track'=>'song-1','nonce'=>str_repeat('f',32)]);"
+        "sf_canvas_edit_draft_change(1,$ids[3],'draft_save',['revision'=>0,'text'=>'/edit Keep the chorus heading']);echo json_encode($ids);"))
+    v1, v2, v3, v4 = lineage
+    before = counts()
+    phone = device(375)
+    dialog = open_card(phone, 'Checkpoint feedback', 'Chorus review')
+    button(dialog, 'Version details').click()
+    button(dialog, 'Create edit draft').click()
+    expect(button(dialog,'Edit this checkpoint')).to_be_visible()
+    button(dialog,'Apply to latest').click()
+    preview = dialog.get_by_label('Edit draft preview')
+    text = preview.input_value()
+    assert 'Keep the chorus heading' in text and 'Move the artwork later' in text
+    assert 'Before chorus edit (#'+str(v2)+')' in text and '1:12' in text
+    preview.fill(text+' with the original colors')
+    button(dialog,'Save edit draft').click()
+    expect(dialog.locator('pre')).to_have_text(text+' with the original colors')
+    button(dialog,'Projects').click()
+    card = dialog.get_by_role('article').filter(has=phone.get_by_role('heading',name='Chorus review',exact=True))
+    expect(card.get_by_text('1 open feedback comment',exact=True)).to_be_visible()
+
+    desktop = device(1440)
+    desk = open_card(desktop,'Resume draft','Chorus review')
+    button(desk,'Continue editing').click()
+    expect(desktop.locator('#chatInput')).to_have_value(text+' with the original colors')
+    assert counts()==before
+    button(desktop,'Send message').click()
+    approval=desktop.locator('[data-project-id]').filter(has=button(desktop,'Approve project'))
+    expect(button(approval,'Approve project')).to_be_visible()
+    pid=int(approval.get_attribute('data-project-id'))
+    # Generate the revision via the normal approved build service with a deterministic model response.
+    fixture.cli(site, SETUP + "function sf_openai_call(array $p,string $s,array $h,string $m,int $o,int $t):array {return ['text'=>json_encode(['title'=>'Revised chorus','html'=>'<p>Revised artwork</p>','css'=>'p{color:white}']),'provider'=>'openai','model'=>'fixture','input_tokens'=>10,'output_tokens'=>20];}"
+        "sf_ai_save_provider('openai',['enabled'=>true,'api_key'=>'fixture-only','model'=>'fixture']);sf_token_adjust(1,100000,'admin_grant','feedback-test');"
+        f"$proposal=sf_canvas_project_approve(1,{pid});"
+        "$result=sf_agent_scene_create(['id'=>1,'role'=>'user'],$proposal['project']+['project_managed'=>true,'proposal_id'=>$proposal['id'],'request_id'=>$proposal['request_id']]);"
+        "if(empty($result['scene']['id']))throw new RuntimeException(json_encode($result));")
+    v5 = cli(f"sf_canvas_project_get(1,{pid})['scene_id']")
+    assert cli(f"sf_agent_scene_history_get(1,{v5})['previous_id']")==v4
+    if desktop.locator('#agentChatClose').is_visible():
+        desktop.locator('#agentChatClose').click()
+    desk=open_card(desktop,'Checkpoint feedback','Chorus review')
+    button(desk,'Version details').click()
+    button(desk,'Review result').click()
+    result=desk.get_by_role('article').filter(has_text=f'(#{v5})')
+    button(result,'Review this version').click()
+    expect(desk.get_by_text('Move the artwork later',exact=True)).to_be_visible()
+    button(desk,'Mark resolved in this version').click()
+    expect(desk.get_by_text(f'Resolved in version #{v5}')).to_be_visible()
+    button(desk,'Projects').click()
+    expect(desk.get_by_text('0 open feedback comments',exact=True).first).to_be_visible()
+    expect(card.get_by_text('0 open feedback comments',exact=True)).to_be_visible(timeout=22000)
+    stored=cli(f"sf_canvas_workspace_version(1,{v2})['notes'][0]")
+    assert stored['track']=='song-1' and stored['seconds']==72 and stored['resolved_in']==v5
+    phone.context.close()
+    desktop.context.close()
+    print('PASS feedback v2 at 1:12 → combined private v4 draft → approved v5 build and cross-device resolution',flush=True)
+
     before = counts()
     mobile = device(375)
     open_card(mobile, 'Continue editing')

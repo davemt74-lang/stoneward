@@ -54,3 +54,4 @@
 .sf-checkpoint-review audio{max-width:100%}
 
 .sf-checkpoint-review #visual canvas{display:block;width:100%;height:clamp(16rem,55vh,36rem);background:#0b1020}
+.sf-canvas-workspace textarea{box-sizing:border-box;width:100%;min-height:6rem;font:inherit}

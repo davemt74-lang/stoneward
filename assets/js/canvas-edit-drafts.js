@@ -90,7 +90,7 @@
     }
     function apply(draft){
       const choice=draft.choices.length===1?draft.choices[0]:null;
-      Object.assign(current,{revision:draft.revision,text:choice?.text??null,key:choice?.key??null,
+      Object.assign(current,{revision:draft.revision,text:choice?.text??null,fromFeedback:choice?.from_feedback===true,key:choice?.key??null,
         conflict:draft.choices.length>1});
       review.hidden=!current.conflict;
     }
@@ -207,7 +207,7 @@
         if(get(context.slot)||!context.key)return;
         if(!send){status.textContent='Edit draft saved.';return;}
         if(!options.ready()){status.textContent='Finish the current Canvas request before sending.';return;}
-        await options.start(context.id,text,context.key,account);
+        await options.start(context.id,text,context.key,account,context.fromFeedback);
       }finally{sending=false;sync();}
     }
     input.addEventListener('input',changed);button.onclick=()=>void save(false);

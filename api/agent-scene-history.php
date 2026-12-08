@@ -106,6 +106,7 @@ function sf_agent_scene_history_ensure_schema(): void {
         'edit_draft_json'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL',
         'edit_draft_revision'=>'INTEGER NOT NULL DEFAULT 0',
         'edit_draft_retired_revision'=>'INTEGER NOT NULL DEFAULT 0',
+        'feedback_resolved_count'=>'INTEGER NOT NULL DEFAULT 0',
         'review_key'=>'VARCHAR(64) NULL',
         'checkpoint_notes'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL',
         'checkpoint_name'=>($sqlite?'TEXT':'VARCHAR(80)').' NULL',
