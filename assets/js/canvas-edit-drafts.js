@@ -137,7 +137,7 @@
             status.textContent=e.message;sync();
             if(e.payload?.error==='canvas_draft_retired')await refresh(false);
           }
-        }else if(active()&&e.status)status.textContent=e.message;
+        }else if(active()&&e.status&&e.status<500)status.textContent=e.message;
         else if(navigator.onLine!==false)later(8000);
       }
     }
@@ -177,7 +177,11 @@
       if(slot){
         const row=get(slot);
         if(!input.value.trim()||input.value.trim().toLowerCase()==='/edit'){
-          current.slot=slot;current.revision=row.revision;input.value=row.text;remember(slot);
+          // A duplicated tab can inherit the same recovery pointer. Give each live
+          // composer its own slot before either one can type over the other's copy.
+          current.revision=row.revision;input.value=row.text;
+          if(slot!==current.slot&&put(current.slot,row)&&get(slot)?.text===row.text)remove(slot);
+          remember(current.slot);
           status.textContent='Saved on this device';options.reveal();sync();
         }
       }
@@ -203,6 +207,9 @@
     input.addEventListener('input',changed);button.onclick=()=>void save(false);
     review.onclick=()=>options.review(current.id);
     window.addEventListener('online',()=>void flush());
+    window.addEventListener('storage',event=>{
+      if(current&&event.key===current.slot&&!event.newValue&&!flushing)void refresh(false);
+    });
     window.addEventListener('pageshow',()=>{if(current)later();});
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden){clearTimeout(timer);void flush();}

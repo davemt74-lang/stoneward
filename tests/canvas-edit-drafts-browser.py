@@ -177,8 +177,11 @@ def exercise(site, base, browser):
     first = '/edit Keep  the café sign 🎵'
     field.fill(first)
     expect(state).to_have_text('Edit draft saved.')
+    first += ' exactly here'
+    field.fill(first)
     phone.reload(wait_until='domcontentloaded')
     expect(field).to_have_value(first)
+    expect(state).to_have_text('Edit draft saved.')
     dialog = open_card(desktop, 'Resume draft', title)
     button(dialog, 'Continue editing').click()
     expect(desktop.locator('#chatInput')).to_have_value(first)
@@ -211,7 +214,7 @@ def exercise(site, base, browser):
         if len(choices()) == 2:
             break
         phone.wait_for_timeout(100)
-    assert {c['text'] for c in choices()} == {phone_text, desktop_text}
+    assert {c['text'] for c in choices()} == {phone_text, desktop_text}, choices()
     assert counts() == before
     dialog = open_card(desktop, 'Resume draft', title)
     expect(dialog.locator('pre')).to_have_text([desktop_text, phone_text])
