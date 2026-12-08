@@ -33,7 +33,15 @@ const deleteSavedCanvas=(id,signal)=>secureJsonPost('agent-scene.php',{action:'d
 with tempfile.TemporaryDirectory(prefix='canvas-workspace-') as temp:
     site = Path(temp)
     saved, *_ = gallery.seed_gallery(site)
-    for entry in ('stonefellow-v120.php', 'index.php', 'version.php'):
+    # PHP's development server serves static MP3s without HTTP byte ranges.
+    # Use Stoneward's actual published media route for the timestamp seek.
+    catalog_path = site / 'data/catalog.json'
+    catalog = json.loads(catalog_path.read_text())
+    asset = json.loads((site / 'managed.json').read_text())
+    fixture.cli(site, f"sf_media_attach({int(asset['id'])},'track','song-1','primary_audio',['public_visible'=>true]);")
+    next(t for t in catalog if t['id']=='song-1')['audio'] = 'api/media.php?id='+asset['uuid']
+    catalog_path.write_text(json.dumps(catalog))
+    for entry in ('stonefellow-v120.php', 'index.php', 'version.php', 'checkpoint-review.php'):
         shutil.copy2(ROOT / entry, site / entry)
     (site / 'workspace.html').write_text(shell + '<script>' + adapter + '</script>')
     with socket.socket() as sock:
@@ -125,6 +133,87 @@ with tempfile.TemporaryDirectory(prefix='canvas-workspace-') as temp:
                     assert actual['status'] == 'awaiting_approval' and actual['request_id'] is None
                     approval.get_by_role('button', name='Cancel').click()
                     expect(approval.get_by_role('status').first).to_contain_text('canceled')
+                    decline = page.get_by_role('button', name='Continue without personal data')
+                    page.add_locator_handler(decline, lambda: decline.click())
+                    page.goto(base + '/index.php', wait_until='domcontentloaded')
+                    page.locator('#menuButton').click()
+                    page.locator('#menuMyCanvasProjects').click()
+                    workspace = page.get_by_role('dialog', name='My Canvas Projects')
+                    card.locator('summary').click()
+                    name = 'Winter release ' + str(width)
+                    card.get_by_label('Project name').fill(name)
+                    card.get_by_role('button', name='Rename project').click()
+                    renamed = workspace.get_by_role('article').filter(has=page.get_by_role('heading', name=name, exact=True))
+                    renamed.locator('summary').click()
+                    renamed.get_by_role('button', name='Pin project').click()
+                    expect(renamed.get_by_text('Unpin project',exact=True)).to_be_attached()
+                    expect(workspace.get_by_role('article').first.get_by_role('heading')).to_have_text(name)
+                    renamed.locator('summary').click()
+                    renamed.get_by_role('button', name='Archive project').click()
+                    expect(renamed).to_have_count(0)
+                    workspace.get_by_role('button', name='Archived', exact=True).click()
+                    renamed.locator('summary').click()
+                    renamed.get_by_role('button', name='Return to projects').click()
+                    workspace.get_by_role('button', name='Projects', exact=True).click()
+                    renamed.get_by_role('button', name='Test playback').click()
+                    workspace.get_by_role('button', name='Test stream').click()
+                    expect(workspace.get_by_text('Stream checked',exact=False)).to_be_visible()
+                    workspace.get_by_role('button', name='Play as playlist').click()
+                    expect(workspace.get_by_text('Playlist advanced',exact=False)).to_be_visible(timeout=20000)
+                    workspace.get_by_role('button', name='Back to projects').click()
+                    renamed.get_by_role('button', name='Named checkpoints').click()
+                    workspace.get_by_role('button', name='Version details').click()
+                    page.evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copied=value}}})")
+                    workspace.get_by_role('button', name='Copy checkpoint review link').click()
+                    page.wait_for_function("window.copied?.includes('checkpoint-review.php#')")
+                    url = page.evaluate('window.copied')
+                    guest = browser.new_page(viewport={'width':width,'height':900})
+                    guest.goto(url)
+                    expect(guest.get_by_label('Feedback',exact=True)).to_be_visible()
+                    expect(guest.locator('iframe')).to_have_count(1)
+                    assert guest.locator('iframe').get_attribute('sandbox') == 'allow-scripts'
+                    public_payload = guest.request.post(base+'/api/checkpoint-review.php',data={'id':saved['source_id'],'key':url.split('.')[-1]}).json()
+                    assert 'Private original' not in json.dumps(public_payload)
+                    assert len(public_payload['scene']['image_assets']) == 1
+                    guest.get_by_label('Playback time',exact=False).fill('0:02')
+                    guest.get_by_label('Feedback',exact=True).fill('Move artwork after the chorus '+str(width))
+                    guest.get_by_role('button',name='Send feedback').click()
+                    expect(guest.get_by_role('status')).to_have_text('Feedback saved to this checkpoint.')
+                    workspace.get_by_role('button',name='Close review link').click()
+                    guest.reload()
+                    expect(guest.get_by_role('status')).to_contain_text('unavailable')
+                    guest.context.close()
+                    expect(workspace.get_by_text('Move artwork after the chorus '+str(width))).to_be_visible()
+                    workspace.get_by_role('button',name='Projects',exact=True).click()
+                    renamed.get_by_role('button',name='Checkpoint feedback').click()
+                    workspace.get_by_role('button',name='Version details').click()
+                    page.evaluate("""() => {
+                        const media=document.getElementById('persistentAudio');
+                        window.reviewStarts=[];
+                        media.addEventListener('playing',()=>window.reviewStarts.push(media.currentTime));
+                    }""")
+                    with page.expect_response(lambda r:r.url.endswith('/api/agent-scene.php?id='+str(saved['source_id']))) as version_response:
+                        workspace.get_by_role('button',name='Open version at 0:02').first.click()
+                    assert int(version_response.value.json()['scene']['id']) == int(saved['source_id'])
+                    try:
+                        page.wait_for_function("window.reviewStarts.some(seconds=>Math.abs(seconds-2)<0.5)",timeout=12000)
+                    except Exception:
+                        print(page.evaluate("""() => ({starts:reviewStarts,time:persistentAudio.currentTime,paused:persistentAudio.paused,track:playerTitle.textContent,status:playerPlaybackStatus.textContent})"""),flush=True)
+                        raise
+                    expect(workspace).to_have_count(0)
+                    # Restore the display name for the next viewport.
+                    page.reload()
+                    page.locator('#menuButton').click()
+                    page.locator('#menuMyCanvasProjects').click()
+                    renamed.locator('summary').click()
+                    renamed.get_by_label('Project name').fill('')
+                    renamed.get_by_role('button',name='Rename project').click()
+                    expect(card.get_by_role('heading')).to_have_text('Private native source')
+                    card.locator('summary').click()
+                    card.get_by_role('button',name='Unpin project').click()
+                    expect(card.get_by_text('Pin project',exact=True)).to_be_attached()
+                    assert not errors, errors
+                    print(f'PASS {engine}/{width}: rename, pin, archive, return, scoped stream probe, full queue transition, guest review and revocation',flush=True)
                     page.close()
                     print(f'PASS {engine}/{width}: project grouping, named checkpoint after reload, isolated preview, restore, comparison, exact edit and approval in the production composer')
                 browser.close()

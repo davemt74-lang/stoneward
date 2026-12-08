@@ -1,5 +1,5 @@
 (() => {
-  window.STONEFELLOW_APP_BUILD='1.3.338';
+  window.STONEFELLOW_APP_BUILD='1.3.339';
   const cfg=window.STONEFELLOW_CONFIG||{},site=window.STONEFELLOW_SITE||{},artistHomepageEnabled=!!site.artistHomepageEnabled,homepageTemplate='agent_canvas',fanCommunityEnabled=!!site.fanCommunityEnabled; let releases=window.STONEFELLOW_RELEASES||[], shows=[], catalog=(window.STONEFELLOW_CATALOG||[]).map(x=>({...x,mood:x.mood||[],themes:x.themes||[],credits:x.credits||[]}));
   const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
   const orb=$('#agentOrb'),msg=$('#agentMessage'),status=$('#agentState'),agentInterrupt=$('#agentInterrupt'),chatFooter=$('.chat-footer'),mainCanvas=$('#dynamicCanvas'),starters=$('#starterActions'),input=$('#chatInput'),form=$('#chatForm'),voice=$('#voiceButton'),menu=$('#menuPanel'),splash=$('#splashScreen'),footerPlayer=$('#footerPlayer'),audio=$('#persistentAudio'),playerArtwork=$('#playerArtwork'),playerTitle=$('#playerTitle'),playerRelease=$('#playerRelease'),playerPlaybackStatus=$('#playerPlaybackStatus'),playerToggle=$('#playerToggle'),playerPrev=$('#playerPrev'),playerNext=$('#playerNext'),playerSeek=$('#playerSeek'),playerCurrent=$('#playerCurrent'),playerDuration=$('#playerDuration'),playerClose=$('#playerClose'),notificationButton=$('#notificationButton'),notificationBadge=$('#notificationBadge'),notificationDrawer=$('#notificationDrawer'),notificationBackdrop=$('#notificationBackdrop'),notificationClose=$('#notificationClose'),drawerContent=$('#drawerContent'),drawerUnreadCount=$('#drawerUnreadCount'),playerQueueButton=$('#playerQueueButton'),playerQueueCount=$('#playerQueueCount'),queueDrawer=$('#queueDrawer'),queueBackdrop=$('#queueBackdrop'),queueClose=$('#queueClose'),queueContent=$('#queueContent'),queueDrawerCount=$('#queueDrawerCount'),queueClear=$('#queueClear'),quickButton=$('#chatQuickButton'),quickMenu=$('#chatQuickMenu'),chatPopup=$('#agentChatPopup'),chatToggle=$('#agentChatToggle'),chatPopupClose=$('#agentChatClose'),chatPopupNew=$('#agentChatNew'),chatPopupMessages=$('#agentChatPopupMessages'),chatPopupState=$('#agentChatPopupState');
@@ -3413,6 +3413,24 @@
       renderPreview:(detail,host,signal)=>window.SFCanvasGallery.mountGalleryPreview(detail,host,{signal}),
       submit:id=>navigate('canvas-gallery',{tab:'submit',id}),
       withdraw:(id,signal)=>secureJsonPost('canvas-gallery.php',{action:'withdraw',id},false,signal),
+      tracks:selection=>(selection.all?catalog:selection.ids.map(trackById)).filter(hasPlayableAudio),
+      playTrack:(track,seconds)=>play(track,seconds,'project_test'),
+      playNote:(id,seconds)=>{const t=trackById(id);if(hasPlayableAudio(t))return play(t,seconds,'checkpoint_review');},
+      playTracks:(id,tracks,start,name='Project playback test')=>playPlaylist({id:-Number(id),name,tracks},start),
+      playerReport:()=>JSON.parse(playbackReport()),
+      inspectTrack:async(track,signal,progress)=>{
+        const probe=new Audio();
+        if(window.SFVP3Music.supports(track)){
+          const controller=window.SFVP3Music.create({audio:probe,resolveSource:(t,s)=>api('vp3-music-source.php?track_id='+encodeURIComponent(t.id),undefined,s)});
+          const cancel=()=>controller.dispose();signal.addEventListener('abort',cancel,{once:true});
+          try{return (await controller.inspect(track,progress)).duration;}
+          finally{signal.removeEventListener('abort',cancel);controller.dispose();}
+        }
+        const timeout=new AbortController(),cancel=()=>timeout.abort(),timer=setTimeout(cancel,15000);
+        signal.addEventListener('abort',cancel,{once:true});progress('Reading public audio duration…');
+        try{return await window.SFVP3Music.readDuration(probe,track.audio,timeout.signal);}
+        finally{clearTimeout(timer);signal.removeEventListener('abort',cancel);probe.removeAttribute('src');probe.load();}
+      },
       remove:deleteSavedCanvas,playback:()=>document.getElementById('copyPlaybackReport')?.click()
     },initial);
   }
@@ -6127,9 +6145,10 @@
       agent('idle','“'+(st.track?.title||'This song')+'” ended at '+time(audio.currentTime)+' of the published '+time(st.track.duration)+'. The uploaded audio file or stream may be incomplete. Check Media Health.');
       return;
     }
+    playbackLifecycle.note?.('natural_end',audio.currentTime,st.track.id);
     recordListen('complete');st.playing=false;updateFooterPlayer();
     if(agentSessionActive()){advanceAgentSession('complete',endedToken).then(session=>{if(!session||!playbackLifecycle.isCurrent(endedToken))return;if(session.status==='active'){const ids=sessionTrackIds(),idx=Number(session.current_index||0),next=trackById(ids[idx]);st.playlistPlayback.index=idx;st.playlistPlayback.trackIds=ids;if(next){const previous=st.track,comment=st.agentSession.mode==='guided_release'&&previous?.story?'That was “'+previous.title+'.” '+String(previous.story).slice(0,180):'Next up: “'+next.title+'.”';agent('thinking',comment);setTimeout(()=>{if(playbackLifecycle.isCurrent(endedToken))void play(next,0,'agent_session',true)},650)}renderAgentSessionPanel()}else{clearPlaylistPlayback();renderAgentSessionPanel();if(st.queue.items.length){void playNextFromQueue(endedToken);return}agent('idle','Finished “'+st.agentSession.title+'.” You can save it as a playlist from the listening session panel.')}});return}
-    if(st.playlistPlayback.playlistId&&st.playlistPlayback.trackIds.length&&st.playlistPlayback.index<st.playlistPlayback.trackIds.length-1){st.playlistPlayback.index++;updateQueueUi();const t=trackById(st.playlistPlayback.trackIds[st.playlistPlayback.index]);if(t){play(t,0,isTemporaryPlaylist()?'temporary_playlist':'playlist',true);return}}
+    if(st.playlistPlayback.playlistId&&st.playlistPlayback.trackIds.length&&st.playlistPlayback.index<st.playlistPlayback.trackIds.length-1){playbackLifecycle.note?.('playlist_advance',audio.currentTime,st.track.id);st.playlistPlayback.index++;updateQueueUi();const t=trackById(st.playlistPlayback.trackIds[st.playlistPlayback.index]);if(t){play(t,0,isTemporaryPlaylist()?'temporary_playlist':'playlist',true);return}}
     if(isTemporaryPlaylist()&&st.queue.items.length===0){updateQueueUi();agent('idle','Finished “'+st.playlistPlayback.playlistName+'.” Open the playlist icon to replay any song.');return}
     const finished=st.playlistPlayback.playlistName;clearPlaylistPlayback();if(st.queue.items.length){void playNextFromQueue(endedToken);return}agent('idle',finished?'Finished “'+finished+'.”':'That was “'+(st.track?.title||'the song')+'.” Want another, the story, or should we put it on a record?')
   });

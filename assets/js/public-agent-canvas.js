@@ -609,6 +609,76 @@ ${probe?`<script>${probe.source}</script>`:''}${reactive?`<script>${sceneAudioBr
       </section>
     </section>`;
 
+  const stars = Array.from({length:110}, (_, i) => ({x:((i*73.413+11)%100)/100,y:((i*39.127+7)%100)/100,r:i%11===0?1.6:.65,phase:i*1.717}));
+  function drawSpacePreview(canvas){
+    const w=canvas.clientWidth,h=canvas.clientHeight,ctx=canvas.getContext('2d');
+    if(!ctx||!w||!h)return;
+    const scale=Math.min(window.devicePixelRatio||1,2);
+    canvas.width=Math.ceil(w*scale);canvas.height=Math.ceil(h*scale);ctx.setTransform(scale,0,0,scale,0,0);
+    drawSpaceSpectrum({canvas,context:ctx,levels:new Float32Array(24)},0,0,0);
+  }
+  function drawSpaceSpectrum(space,bass,mids,highs){
+    const {canvas,context:ctx}=space,w=canvas.clientWidth,h=canvas.clientHeight;
+    if(!w||!h)return;
+    ctx.clearRect(0,0,w,h);
+    ctx.fillStyle='#dceaff';
+    ctx.globalAlpha=.39+highs*.56;
+    for(const star of stars){
+      const size=star.r*(1+highs*.45);
+      ctx.fillRect(w*star.x/100,h*.7*star.y/100,size,size);
+    }
+    ctx.globalAlpha=1;
+    drawSpacePlanets(ctx,w,h,bass,mids);
+    const horizon=h*.67,floor=h*.77;
+    ctx.strokeStyle='#6d93e245';
+    ctx.lineWidth=1;
+    ctx.beginPath();
+    for(let line=-9;line<=9;line++){
+      ctx.moveTo(w/2+line*w*.025,horizon);ctx.lineTo(w/2+line*w*.14,h);
+    }
+    for(let row=0;row<8;row++){
+      const y=horizon+(h-horizon)*(row/7)**1.8;
+      ctx.moveTo(0,y);ctx.lineTo(w,y);
+    }
+    ctx.stroke();
+    const glow=ctx.createLinearGradient(0,floor-h*.29,0,floor);
+    glow.addColorStop(0,'#b8ddff');
+    glow.addColorStop(.52,'#758dff');
+    glow.addColorStop(1,'#3851ad7a');
+    ctx.fillStyle=glow;
+    const step=w*.92/(space.levels.length*2),barWidth=Math.max(1,step*.56);
+    for(let i=0;i<space.levels.length;i++){
+      const height=h*(.006+.018*Math.sin((i+1)*1.8)**2+.28*space.levels[i]);
+      ctx.fillRect(w/2+step*(i+.5),floor-height,barWidth,height);
+      ctx.fillRect(w/2-step*(i+.5)-barWidth,floor-height,barWidth,height);
+    }
+  }
+  function drawSpacePlanets(ctx,w,h,bass,mids){
+    const scale=Math.min(w,h),compact=w<720;
+    for(const planet of spacePlanets){
+      const x=w*planet.x,y=h*(compact?planet.smallY:planet.y);
+      const r=scale*planet.size*(1+bass*.23);
+      const orbit=planet.ring&&{
+        width:r*1.78,height:r*(.34+mids*.13),tilt:planet.tilt+mids*.09
+      };
+      if(orbit){
+        ctx.strokeStyle='rgba('+planet.ring+','+(.24+mids*.46)+')';
+        ctx.lineWidth=1.1+mids*2;
+        ctx.beginPath();ctx.ellipse(x,y,orbit.width,orbit.height,orbit.tilt,0,Math.PI*2);ctx.stroke();
+      }
+      const surface=ctx.createRadialGradient(x-r*.4,y-r*.4,r*.06,x,y,r);
+      surface.addColorStop(0,planet.light);
+      surface.addColorStop(.57,planet.body);
+      surface.addColorStop(1,planet.shadow);
+      ctx.fillStyle=surface;
+      ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+      if(orbit){
+        // Redraw the near half after the planet, which occludes the far half.
+        ctx.beginPath();ctx.ellipse(x,y,orbit.width,orbit.height,orbit.tilt,0,Math.PI);ctx.stroke();
+      }
+    }
+  }
+
   function mount(target, options = {}) {
     unmount();
     if (!target) return false;
@@ -730,7 +800,6 @@ ${probe?`<script>${probe.source}</script>`:''}${reactive?`<script>${sceneAudioBr
     const gaze = {x:0,y:0,targetX:0,targetY:0};
     const dim = {w:1,h:1,dpr:1};
     const particles = Array.from({length:110}, (_, i) => ({a:i*2.39996,r:110+(i%10)*13,v:.25+(i%6)*.08,s:i*1.37}));
-    const stars = Array.from({length:110}, (_, i) => ({x:((i*73.413+11)%100)/100,y:((i*39.127+7)%100)/100,r:i%11===0?1.6:.65,phase:i*1.717}));
     const presets=Object.freeze({
       ember:{label:'Ember',rgb:[255,183,110],mesh:false},
       mesh:{label:'Blue Mesh',rgb:[139,204,255],mesh:true},
@@ -1943,65 +2012,7 @@ ${probe?`<script>${probe.source}</script>`:''}${reactive?`<script>${sceneAudioBr
         space.sentLevels=levels;
         return;
       }
-      const {canvas,context:ctx}=space,w=canvas.clientWidth,h=canvas.clientHeight;
-      if(!w||!h)return;
-      ctx.clearRect(0,0,w,h);
-      ctx.fillStyle='#dceaff';
-      ctx.globalAlpha=.39+highs*.56;
-      for(const star of stars){
-        const size=star.r*(1+highs*.45);
-        ctx.fillRect(w*star.x/100,h*.7*star.y/100,size,size);
-      }
-      ctx.globalAlpha=1;
-      drawSpacePlanets(ctx,w,h,bass,mids);
-      const horizon=h*.67,floor=h*.77;
-      ctx.strokeStyle='#6d93e245';
-      ctx.lineWidth=1;
-      ctx.beginPath();
-      for(let line=-9;line<=9;line++){
-        ctx.moveTo(w/2+line*w*.025,horizon);ctx.lineTo(w/2+line*w*.14,h);
-      }
-      for(let row=0;row<8;row++){
-        const y=horizon+(h-horizon)*(row/7)**1.8;
-        ctx.moveTo(0,y);ctx.lineTo(w,y);
-      }
-      ctx.stroke();
-      const glow=ctx.createLinearGradient(0,floor-h*.29,0,floor);
-      glow.addColorStop(0,'#b8ddff');
-      glow.addColorStop(.52,'#758dff');
-      glow.addColorStop(1,'#3851ad7a');
-      ctx.fillStyle=glow;
-      const step=w*.92/(space.levels.length*2),barWidth=Math.max(1,step*.56);
-      for(let i=0;i<space.levels.length;i++){
-        const height=h*(.006+.018*Math.sin((i+1)*1.8)**2+.28*space.levels[i]);
-        ctx.fillRect(w/2+step*(i+.5),floor-height,barWidth,height);
-        ctx.fillRect(w/2-step*(i+.5)-barWidth,floor-height,barWidth,height);
-      }
-    }
-    function drawSpacePlanets(ctx,w,h,bass,mids){
-      const scale=Math.min(w,h),compact=w<720;
-      for(const planet of spacePlanets){
-        const x=w*planet.x,y=h*(compact?planet.smallY:planet.y);
-        const r=scale*planet.size*(1+bass*.23);
-        const orbit=planet.ring&&{
-          width:r*1.78,height:r*(.34+mids*.13),tilt:planet.tilt+mids*.09
-        };
-        if(orbit){
-          ctx.strokeStyle='rgba('+planet.ring+','+(.24+mids*.46)+')';
-          ctx.lineWidth=1.1+mids*2;
-          ctx.beginPath();ctx.ellipse(x,y,orbit.width,orbit.height,orbit.tilt,0,Math.PI*2);ctx.stroke();
-        }
-        const surface=ctx.createRadialGradient(x-r*.4,y-r*.4,r*.06,x,y,r);
-        surface.addColorStop(0,planet.light);
-        surface.addColorStop(.57,planet.body);
-        surface.addColorStop(1,planet.shadow);
-        ctx.fillStyle=surface;
-        ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
-        if(orbit){
-          // Redraw the near half after the planet, which occludes the far half.
-          ctx.beginPath();ctx.ellipse(x,y,orbit.width,orbit.height,orbit.tilt,0,Math.PI);ctx.stroke();
-        }
-      }
+      drawSpaceSpectrum(space,bass,mids,highs);
     }
     function syncSceneCue(){
       const cue=listeningScene?.cue;
@@ -2954,5 +2965,5 @@ ${probe?`<script>${probe.source}</script>`:''}${reactive?`<script>${sceneAudioBr
     const named=match[1]==='blue mesh'?'mesh':match[1]==='violet signal'?'violet':['moonlit horizon','moonlight'].includes(match[1])?'lunar':match[1];
     return current?.setAtmosphere(named)||null;
   }
-  window.SFPublicAgentCanvas=Object.freeze({mount,unmount,applyCommand,setAtmosphere:name=>current?.setAtmosphere(name)||false,getAtmosphere:()=>current?.getAtmosphere(),listAtmospheres:()=>['ember','mesh','violet','lunar'],setState:(mode,label)=>current?.state(mode,label),syncSongExperience:()=>current?.session(),syncPlayer:()=>current?.syncPlayer(),syncPlaylist:()=>current?.syncPlaylist(),syncVoice:()=>current?.syncVoice(),syncTranscript:()=>current?.syncTranscript(),showConversation:(role,text)=>current?.showConversation(role,text),setWelcomeState:state=>current?.setWelcomeState(state),setSongMoment:moment=>current?.setSongMoment(moment)||false,showScene:(scene,options)=>current?.showScene(scene,options)||false,closeScene:(focus=true)=>current?.closeScene(focus)||false,setAgentHidden:hidden=>current?.setAgentHidden(hidden)||false,sceneActive:()=>current?.sceneActive()||false,showSceneHistory:rows=>current?.showSceneHistory(rows)||false,closeSceneHistory:()=>current?.closeSceneHistory()||false,syncSceneAccess:()=>current?.syncSceneAccess(),setSceneCoding:(state,text)=>current?.setSceneCoding(state,text)||false,setSceneWorkflow:update=>current?.setSceneWorkflow(update)||false,setSceneCandidateCode:scene=>current?.setSceneCandidateCode(scene)||false,prepareSceneLibraries,prepareSceneTest,prepareGalleryPreview,setSceneImage:(state,asset,progress)=>current?.setSceneImage(state,asset,progress)||false,appendSceneCode:(kind,text)=>current?.appendSceneCode(kind,text)||false,startGuide:()=>current?.startGuide(),openPage:view=>current?.openPage(view),openLyrics:()=>current?.openLyrics(),closePage:(immediate=false)=>current?.closePage(immediate),active:()=>!!current});
+  window.SFPublicAgentCanvas=Object.freeze({mount,unmount,drawSpacePreview,applyCommand,setAtmosphere:name=>current?.setAtmosphere(name)||false,getAtmosphere:()=>current?.getAtmosphere(),listAtmospheres:()=>['ember','mesh','violet','lunar'],setState:(mode,label)=>current?.state(mode,label),syncSongExperience:()=>current?.session(),syncPlayer:()=>current?.syncPlayer(),syncPlaylist:()=>current?.syncPlaylist(),syncVoice:()=>current?.syncVoice(),syncTranscript:()=>current?.syncTranscript(),showConversation:(role,text)=>current?.showConversation(role,text),setWelcomeState:state=>current?.setWelcomeState(state),setSongMoment:moment=>current?.setSongMoment(moment)||false,showScene:(scene,options)=>current?.showScene(scene,options)||false,closeScene:(focus=true)=>current?.closeScene(focus)||false,setAgentHidden:hidden=>current?.setAgentHidden(hidden)||false,sceneActive:()=>current?.sceneActive()||false,showSceneHistory:rows=>current?.showSceneHistory(rows)||false,closeSceneHistory:()=>current?.closeSceneHistory()||false,syncSceneAccess:()=>current?.syncSceneAccess(),setSceneCoding:(state,text)=>current?.setSceneCoding(state,text)||false,setSceneWorkflow:update=>current?.setSceneWorkflow(update)||false,setSceneCandidateCode:scene=>current?.setSceneCandidateCode(scene)||false,prepareSceneLibraries,prepareSceneTest,prepareGalleryPreview,setSceneImage:(state,asset,progress)=>current?.setSceneImage(state,asset,progress)||false,appendSceneCode:(kind,text)=>current?.appendSceneCode(kind,text)||false,startGuide:()=>current?.startGuide(),openPage:view=>current?.openPage(view),openLyrics:()=>current?.openLyrics(),closePage:(immediate=false)=>current?.closePage(immediate),active:()=>!!current});
 })();

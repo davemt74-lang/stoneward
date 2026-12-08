@@ -475,7 +475,7 @@
     }
     return Object.freeze({mount,show,setOwner,destroy});
   }
-  async function mountGalleryPreview(detail,host,{signal}){
+  async function mountGalleryPreview(detail,host,{signal,readAsset,caption}){
     const note=text=>{const p=document.createElement('p');p.textContent=text;p.className='sf-canvas-gallery-note';return p;};
     const prepared=await window.SFPublicAgentCanvas.prepareGalleryPreview(detail.scene);
     if(signal.aborted)return;
@@ -488,15 +488,15 @@
     const onLoad=()=>{loaded=true;post();};
     const cleanup=()=>{if(disposed)return;disposed=true;frame.removeEventListener('load',onLoad);signal.removeEventListener('abort',cleanup);frame.remove();};
     frame.addEventListener('load',onLoad);signal.addEventListener('abort',cleanup,{once:true});
-    host.append(note('Visual preview; personal data and playback are not tested.'),frame);
+    host.append(note(caption||'Visual preview; personal data and playback are not tested.'),frame);
     const manifest=new Map((Array.isArray(detail.scene.image_assets)?detail.scene.image_assets:[]).map(asset=>[asset.id,asset]));
     let unavailable=0;
     await Promise.all(Array.from(prepared.imageAssets||[]).map(async([id,title])=>{
       try{
-        const asset=manifest.get(id);if(!asset||typeof asset.url!=='string')throw Error('Missing submitted asset');
-        const url=new URL(asset.url,document.baseURI);
+        const asset=manifest.get(id);if(!asset||(!readAsset&&typeof asset.url!=='string'))throw Error('Missing submitted asset');
+        const url=new URL(asset.url||document.baseURI,document.baseURI);
         if(url.origin!==location.origin||!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error('Invalid submitted asset');
-        const response=await fetch(url.href,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal});
+        const response=readAsset?await readAsset(id):await fetch(url.href,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal});
         if(!response.ok||Number(response.headers.get('content-length'))>16*1024*1024)throw Error('Unavailable submitted asset');
         const blob=await response.blob();
         if(!['image/png','image/jpeg','image/webp'].includes(blob.type)||!blob.size||blob.size>16*1024*1024)throw Error('Invalid submitted image');

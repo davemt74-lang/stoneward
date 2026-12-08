@@ -12,7 +12,7 @@
     const head=element('header'),heading=element('h2','My Canvas Projects'),nav=element('nav'),body=element('section');
     const status=element('p');status.setAttribute('role','status');
     const form=element('form'),search=element('input');search.type='search';search.placeholder='Search projects';search.setAttribute('aria-label','Search projects');
-    let tab='projects',familyId=null,marksOnly=false,draftsOnly=false,scope=new AbortController(),busy=false,previewController=null;
+    let feedbackOnly=false,tab='projects',familyId=null,marksOnly=false,draftsOnly=false,scope=new AbortController(),busy=false,previewController=null;
     const alive=signal=>current?.dialog===dialog&&owner===options.owner()&&!signal.aborted;
     function action(text,fn){
       const button=element('button',text);button.type='button';
@@ -32,7 +32,7 @@
     const instance={dialog,close,owner};current=instance;
     document.body.append(dialog);head.append(heading,action('Close',close));dialog.append(head,nav,form,status,body);
     dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
-    const tabs={projects:'Projects',saved:'Saved versions',approval:'Needs approval',work:'Build activity',plans:'Planning',published:'Submissions'};
+    const tabs={projects:'Projects',archived:'Archived',saved:'Saved versions',approval:'Needs approval',work:'Build activity',plans:'Planning',published:'Submissions'};
     for(const [key,name] of Object.entries(tabs)){
       const button=action(name,()=>{search.value='';return list(key);});button.dataset.tab=key;nav.append(button);
     }
@@ -62,12 +62,66 @@
         if(live.next_action==='image_review')return options.reviewImages(live.request_id);
         return options.openScene(live.target,live.next_action==='review'?live.request_id:undefined);
       }));
+      const manage=element('details'),summary=element('summary','Organize project');manage.append(summary);
+      const change=async(field,value,s)=>{
+        await options.write({action:'project_label',id:item.id,field,value,expected:item[field]},s);
+        if(alive(s))await list(tab);
+      };
+      const nameLabel=element('label','Project name '),name=element('input');name.maxLength=80;name.value=item.project_name??item.title;nameLabel.append(name);
+      manage.append(nameLabel,action('Rename project',s=>change('project_name',name.value,s)),
+        action(item.pinned?'Unpin project':'Pin project',s=>change('pinned',item.pinned?0:1,s)),
+        action(item.archived?'Return to projects':'Archive project',s=>change('archived',item.archived?0:1,s)));
+      row.append(manage);
+      if(item.music_version)row.append(action('Test playback',()=>playbackPanel(item.music_version)));
       if(item.version_count){
-        const browse=(onlyMarks,onlyDrafts=false)=>{familyId=item.id;marksOnly=onlyMarks;draftsOnly=onlyDrafts;search.value='';return list('project_versions');};
+        const browse=(onlyMarks,onlyDrafts=false,notes=false)=>{feedbackOnly=notes;familyId=item.id;marksOnly=onlyMarks;draftsOnly=onlyDrafts;search.value='';return list('project_versions');};
+        if(item.reviewed_versions)row.append(action('Checkpoint feedback',()=>browse(false,false,true)));
         if(item.draft_count)row.append(action('Resume draft',()=>item.draft_count===1?draftPanel(item.draft_id):browse(false,true)));
         row.append(action('Version history',()=>browse(false)));
         if(item.checkpoint_count)row.append(action('Named checkpoints',()=>browse(true)));
       }
+    }
+    async function playbackPanel(id){
+      const signal=reset();form.hidden=true;
+      const {version:v}=await options.read({version:id},signal);if(!alive(signal))return;
+      body.append(action('Back to projects',()=>list(tab)),element('h3','Test playback · '+v.title));
+      const tracks=options.tracks(v.tracks);
+      if(!tracks.length){body.append(element('p','No playable published tracks for this version.'));return;}
+      const label=element('label','Song '),select=element('select'),probe=element('p'),result=element('p');
+      for(const t of tracks)select.add(new Option(t.title,t.id));
+      label.append(select);probe.setAttribute('role','status');
+      const selected=()=>tracks.find(t=>t.id===select.value),clock=n=>Number.isFinite(n)?Math.floor(n/60)+':'+String(Math.floor(n)%60).padStart(2,'0'):'unknown';
+      function report(){
+        const data=options.playerReport(),events=data.events.filter(e=>e.track===select.value);
+        const current=data.track_id===select.value?data:null;
+        const t=selected(),last=events.at(-1),end=events.findLast(e=>e.event==='natural_end'||e.event==='early_end');
+        const next=events.findLast(e=>e.event==='playlist_advance');
+        return {version_id:id,track_id:t.id,source:t.audio_source?.kind==='vp3'?'VP3':(t.public_stream_kind||'local'),
+          expected_seconds:t.public_stream_seconds||t.duration||null,position_seconds:current?.position_seconds??last?.seconds??null,
+          last_completion:end?.event??null,playlist_advanced_at:next?.time??null,events,
+          current:current?{...current,events}:null};
+      }
+      function update(){
+        const r=report();result.textContent=r.source+' · Expected '+clock(r.expected_seconds)+' · Position '+clock(r.position_seconds)+
+          (r.last_completion?' · '+(r.last_completion==='natural_end'?'Reached the end':'Ended early'):'')+
+          (r.playlist_advanced_at?' · Playlist advanced':'');
+      }
+      let probing;
+      select.onchange=()=>{probing?.abort();probe.textContent='';update();};
+      signal.addEventListener('abort',()=>probing?.abort(),{once:true});
+      body.append(label,action('Test stream',async()=>{
+        const run=new AbortController();probing=run;
+        try{const seconds=await options.inspectTrack(selected(),run.signal,message=>{if(!run.signal.aborted)probe.textContent=message;});
+          if(!run.signal.aborted)probe.textContent='Stream checked · decoded duration '+clock(seconds);}
+        catch(e){if(!run.signal.aborted)probe.textContent='Stream check failed. '+(e.message||'');}
+      }),action('Play / replay song',()=>options.playTrack(selected(),0)),
+      action('Play as playlist',()=>options.playTracks(id,tracks,select.selectedIndex)),probe,result,
+      action('Copy playback report',s=>copyReport(report(),s,'Playback')));
+      for(const playlist of v.playlists||[]){
+        const queue=options.tracks({ids:playlist.ids});
+        if(queue.length)body.append(action('Play playlist · '+playlist.title,()=>options.playTracks(id,queue,0,playlist.title)));
+      }
+      const timer=setInterval(update,500);signal.addEventListener('abort',()=>clearInterval(timer),{once:true});update();
     }
     async function draftPanel(id){
       const signal=reset();form.hidden=true;
@@ -118,15 +172,15 @@
       for(const node of nav.children)node.setAttribute('aria-pressed',String(node.dataset.tab===key));
       busy=true;status.textContent='Loading…';
       try{
-        const params={tab:key,q:search.value.trim(),...(before?{before}:{}),...(key==='project_versions'?{root:familyId,checkpoints:marksOnly?'1':'0',drafts:draftsOnly?'1':'0'}:{})};
+        const params={tab:key==='archived'?'projects':key,...(key==='archived'?{archived:'1'}:{}),q:search.value.trim(),...(before?{before}:{}),...(key==='project_versions'?{root:familyId,feedback:feedbackOnly?'1':'0',checkpoints:marksOnly?'1':'0',drafts:draftsOnly?'1':'0'}:{})};
         const data=key==='published'?await options.publications(params.q,Number(before)||1,signal):await options.read(params,signal);
         if(!alive(signal))return;
         body.querySelector('[data-more]')?.remove();
-        if(key==='project_versions'&&!before)body.append(action('Back to projects',()=>{search.value='';return list('projects');}),element('h3',draftsOnly?'Saved edit drafts':marksOnly?'Named checkpoints':'Version history'));
+        if(key==='project_versions'&&!before)body.append(action('Back to projects',()=>{search.value='';return list('projects');}),element('h3',feedbackOnly?'Checkpoint feedback':draftsOnly?'Saved edit drafts':marksOnly?'Named checkpoints':'Version history'));
         for(const item of data.items){
           const row=element('article');row.append(element('h3',item.title||label(item.request_kind)||'Canvas plan'));
           row.append(element('small',[label(item.workflow_state||item.status||item.state||item.canvas_kind),stamp(item.updated_at||item.created_at||item.submitted_at)].filter(Boolean).join(' · ')));
-          if(key==='projects')projectCard(row,item);
+          if(key==='projects'||key==='archived')projectCard(row,item);
           if(key==='project_versions'&&item.has_draft)row.append(action('Resume draft',()=>draftPanel(item.id)));
           if(key==='project_versions'&&item.checkpoint_name)row.append(element('p','Checkpoint · '+item.checkpoint_name));
           if(key==='saved'||key==='project_versions')row.append(action('Version details',()=>version(item.id)));
@@ -158,11 +212,11 @@
       }catch(e){if(alive(signal))status.textContent=e.message||'Could not load projects.';}
       finally{if(alive(signal))busy=false;}
     }
-    async function copyReport(data,signal){
+    async function copyReport(data,signal,kind='Project'){
       if(!alive(signal))return;
       const report=JSON.stringify({build:options.build,...data},null,2);
-      try{await navigator.clipboard.writeText(report);if(alive(signal))status.textContent='Project report copied.';}
-      catch(_){if(alive(signal))window.prompt('Copy project report',report);}
+      try{await navigator.clipboard.writeText(report);if(alive(signal))status.textContent=kind+' report copied.';}
+      catch(_){if(alive(signal))window.prompt('Copy '+kind.toLowerCase()+' report',report);}
     }
     function publication(row,item,refresh){
       if(item.status!=='withdrawn')row.append(action('Preview as guest',async s=>{
@@ -199,6 +253,27 @@
         checkpoint.onsubmit=event=>{event.preventDefault();if(!save.disabled&&name.value.trim())void storeName(name.value.trim());};
         if(v.checkpoint_name)checkpoint.append(action('Remove checkpoint',()=>storeName('')));
         body.append(action('Edit this version',s=>editVersion(id,s)),checkpoint);
+        if(v.checkpoint_name){
+          body.append(action('Copy checkpoint review link',async s=>{
+            const {key}=await options.write({action:'share_checkpoint',id:Number(id)},s);if(!alive(s))return;
+            const url=new URL('checkpoint-review.php',document.baseURI);url.hash=id+'.'+key;
+            try{await navigator.clipboard.writeText(url.href);}catch(_){window.prompt('Copy checkpoint review link',url.href);}
+            if(alive(s)){await version(id);if(current===instance)status.textContent='Anyone with the link can preview this version and leave feedback.';}
+          }));
+          if(v.shared)body.append(action('Close review link',async s=>{
+            await options.write({action:'close_checkpoint',id:Number(id)},s);if(alive(s))await version(id);
+          }));
+        }
+        if(v.notes?.length){
+          body.append(element('h4','Checkpoint feedback'));
+          for(const note of v.notes){
+            const row=element('article'),at=Number(note.seconds),time=Math.floor(at/60)+':'+String(at%60).padStart(2,'0');
+            row.append(element('p',note.text),action(note.track?'Open version at '+time:'Open version',async()=>{
+              if(note.track&&!await options.playNote(note.track,at))throw Error('Could not play the marked time. You can still open this version.');
+              if(current===instance){close();await options.openScene(Number(id));}
+            }));body.append(row);
+          }
+        }
         const requestId=crypto.randomUUID().replaceAll('-','');
         body.append(action('Restore as a new version',async s=>{
           const result=await options.write({action:'restore_version',id:Number(id),request_id:requestId},s);

@@ -93,6 +93,9 @@ function sf_agent_scene_history_ensure_schema(): void {
     }
     $columns=static fn():array=>$db->query($sqlite?'PRAGMA table_info(agent_scene_history)':'SHOW COLUMNS FROM agent_scene_history')
         ->fetchAll(PDO::FETCH_COLUMN,$sqlite?1:0);
+    $db->exec("CREATE TABLE IF NOT EXISTS canvas_project_labels (
+        user_id BIGINT NOT NULL, project_key BIGINT NOT NULL, project_name VARCHAR(80) NULL,
+        pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,project_key))");
     $existing=$columns();
     foreach(['canvas_kind'=>($sqlite?'TEXT':'VARCHAR(24)')." NOT NULL DEFAULT 'listening_room'",
         'lyric_section'=>($sqlite?'TEXT':'VARCHAR(12)').' NULL','catalog_refs'=>'TEXT NULL',
@@ -103,6 +106,8 @@ function sf_agent_scene_history_ensure_schema(): void {
         'edit_draft_json'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL',
         'edit_draft_revision'=>'INTEGER NOT NULL DEFAULT 0',
         'edit_draft_retired_revision'=>'INTEGER NOT NULL DEFAULT 0',
+        'review_key'=>'VARCHAR(64) NULL',
+        'checkpoint_notes'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL',
         'checkpoint_name'=>($sqlite?'TEXT':'VARCHAR(80)').' NULL',
         'resume_at'=>($sqlite?'TEXT':'VARCHAR(40)').' NULL',
         'access_root_id'=>($sqlite?'INTEGER':'BIGINT UNSIGNED').' NULL',
@@ -288,20 +293,28 @@ function sf_agent_scene_history_export(int $uid): array {
 function sf_agent_scene_workspace_export(int $uid): array {
     if($uid<1)return [];
     sf_agent_scene_history_ensure_schema();
-    $q=sf_db()->prepare('SELECT id AS version_id,checkpoint_name,resume_at,edit_draft_json FROM agent_scene_history
-        WHERE user_id=? AND (checkpoint_name IS NOT NULL OR resume_at IS NOT NULL OR edit_draft_json IS NOT NULL) ORDER BY id');
+    $q=sf_db()->prepare('SELECT id AS version_id,checkpoint_name,resume_at,edit_draft_json,checkpoint_notes FROM agent_scene_history
+        WHERE user_id=? AND (checkpoint_name IS NOT NULL OR resume_at IS NOT NULL OR edit_draft_json IS NOT NULL OR checkpoint_notes IS NOT NULL) ORDER BY id');
     $q->execute([$uid]);
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);
     foreach($rows as &$row){
         if($row['edit_draft_json']!==null)$row['edit_drafts']=array_column(json_decode($row['edit_draft_json'],true,8,JSON_THROW_ON_ERROR),'text');
-        unset($row['edit_draft_json']);
+        if($row['checkpoint_notes']!==null)$row['feedback']=json_decode($row['checkpoint_notes'],true,8,JSON_THROW_ON_ERROR);
+        unset($row['edit_draft_json'],$row['checkpoint_notes']);
     }
     return $rows;
+}
+
+function sf_canvas_project_labels_export(int $uid):array {
+    sf_agent_scene_history_ensure_schema();
+    $q=sf_db()->prepare('SELECT project_key,project_name,pinned,archived FROM canvas_project_labels WHERE user_id=? ORDER BY project_key');
+    $q->execute([$uid]);return $q->fetchAll(PDO::FETCH_ASSOC);
 }
 
 function sf_agent_scene_history_clear(int $uid): int {
     if($uid<1)return 0;
     sf_agent_scene_history_ensure_schema();
+    sf_db()->prepare('DELETE FROM canvas_project_labels WHERE user_id=?')->execute([$uid]);
     $q=sf_db()->prepare('DELETE FROM agent_scene_history WHERE user_id=?');
     $q->execute([$uid]);
     return $q->rowCount();

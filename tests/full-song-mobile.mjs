@@ -65,23 +65,25 @@ try {
   // Default speed four validates every decoded second. The realtime run also
   // crosses the provider's actual five-minute ticket boundary during playback.
   const rate=process.env.SF_REALTIME_RENEW==='1'?1:4;
-  for(const [index,track] of [fixture.native,imported].entries()){
+  for(const [index,track] of [fixture.native,fixture.native,imported,imported].entries()){
     await page.evaluate(({id,rate})=>{audio.defaultPlaybackRate=rate;audio.playbackRate=rate;document.querySelector('#main').onclick=()=>executePlayerAgentAction({type:'play_track',track_id:id})},
-      {id:track.id,rate:index===1?rate:4});
+      {id:track.id,rate:index===2?rate:4});
     await page.tap('#main');
     await page.waitForFunction(count=>audio.ended&&completions.length===count,index+1,{timeout:350000});
   }
   if(rate===1)assert.ok(fixture.traffic.filter(r=>r.action==='playback.renew').length>=2,'Diagnostic and automatic playing renewals');
   await page.evaluate(()=>{audio.defaultPlaybackRate=4;audio.playbackRate=4;document.querySelector('#main').onclick=()=>playPlaylist({id:7,name:'Mixed playlist',tracks:fixtureTracks})});
-  await page.tap('#main');
-  await page.waitForFunction(()=>audio.ended&&completions.length===4,null,{timeout:170000});
+  for(const count of [6,8]){
+    await page.tap('#main');
+    await page.waitForFunction(n=>audio.ended&&completions.length===n,count,{timeout:170000});
+  }
   const ends=await page.evaluate(()=>completions);
-  assert.deepEqual(ends.map(r=>r.id),[fixture.native.id,imported.id,imported.id,fixture.native.id]);
+  assert.deepEqual(ends.map(r=>r.id),[fixture.native.id,fixture.native.id,imported.id,imported.id,imported.id,fixture.native.id,imported.id,fixture.native.id]);
   for(const e of ends){
     const expected=e.id===imported.id?providerSeconds:nativeSeconds;
     assert.ok(Math.abs(e.at-expected)<1&&Math.abs(e.total-expected)<1&&e.largestGap<8,JSON.stringify(e));
   }
-  assert.equal(sessions().filter(r=>Number(r.natural_ended)===1).length,2);
+  assert.equal(sessions().filter(r=>Number(r.natural_ended)===1).length,4);
   // Inject only the suspect native event. Delivery, decoding and resumption
   // still run against the real local/VP3 routes and retain their real clocks.
   for(const track of [imported,fixture.native]){
@@ -101,7 +103,7 @@ try {
     });
     await page.waitForFunction(at=>!pendingNetworkRecovery&&!vp3Main?.isRenewing()&&!audio.paused&&audio.currentTime>at+.3,before.at,{timeout:25000});
     if(track===imported)assert.equal(await page.evaluate(()=>vp3Main.state().session_id),before.session);
-    assert.equal(sessions().filter(r=>Number(r.natural_ended)===1).length,2);
+    assert.equal(sessions().filter(r=>Number(r.natural_ended)===1).length,4);
   }
   await page.tap('#footer');
   const pausedAt=await page.evaluate(()=>audio.currentTime);
