@@ -358,7 +358,8 @@ def run(browser, width):
 
     show_artwork()
     expect(frame.locator('.fixture')).to_have_attribute('data-motion', 'advanced')
-    assert page.evaluate('SFPublicAgentCanvas.closeScene(false)')
+    with page.expect_event('framedetached', predicate=lambda frame: frame == animated_frame):
+        assert page.evaluate('SFPublicAgentCanvas.closeScene(false)')
     expect(iframe).to_have_count(0)
     assert animated_frame.is_detached()
     assert page.evaluate('typeof window.anime') == 'undefined'
