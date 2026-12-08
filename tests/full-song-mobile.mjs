@@ -95,7 +95,7 @@ try {
         return audio.currentTime;
       });
       assert.equal(await page.evaluate(()=>audio.paused&&navigator.mediaSession.playbackState==='paused'),true);
-      await page.evaluate(()=>systemActions.play());
+      await page.evaluate(()=>{void systemActions.play()});
       await page.waitForFunction(at=>!audio.paused&&audio.currentTime>at&&navigator.mediaSession.playbackState==='playing',paused);
     }
     await page.waitForFunction(count=>audio.ended&&completions.length===count,index+1,{timeout:350000});
@@ -151,11 +151,11 @@ try {
   });
   await page.tap('#main');
   await page.waitForFunction(()=>!audio.paused&&st.playlistPlayback.index===0&&!!systemActions.nexttrack&&audio.currentTime>.2);
-  await page.evaluate(()=>systemActions.nexttrack());
+  await page.evaluate(()=>{void systemActions.nexttrack()});
   await page.waitForFunction(()=>!audio.paused&&st.playlistPlayback.index===1&&navigator.mediaSession.metadata.title===fixtureTracks[1].title);
-  await page.evaluate(()=>systemActions.previoustrack());
+  await page.evaluate(()=>{void systemActions.previoustrack()});
   await page.waitForFunction(()=>!audio.paused&&st.playlistPlayback.index===0&&navigator.mediaSession.metadata.title===fixtureTracks[0].title);
-  await page.evaluate(()=>systemActions.nexttrack());
+  await page.evaluate(()=>{void systemActions.nexttrack()});
   await page.waitForFunction(()=>st.playlistPlayback.index===1&&!audio.paused&&audio.currentTime>.2);
   const beforeEnd=await page.evaluate(()=>{
     const count=completions.length;

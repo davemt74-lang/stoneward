@@ -284,6 +284,9 @@
     }
     function restore(at, valid, signal) {
       if (!valid()) return Promise.reject(interrupted());
+      // Seeking to the current sample can put WebKit back into buffering and
+      // delay play() confirmation even as the decoded clock keeps advancing.
+      if (!audio.seeking && audio.currentTime === at) return Promise.resolve();
       if (at <= 0) { try { audio.currentTime = 0; } catch (_) {} return Promise.resolve(); }
       return new Promise((resolve, reject) => {
         let requested = false, complete = false, timeout;
