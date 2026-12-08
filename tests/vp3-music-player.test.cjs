@@ -135,6 +135,16 @@ test('renewal continues the same asset, session, position and counters without a
   assert.equal(after.accepted_played_ms,before.accepted_played_ms);assert.equal(f.audio.currentTime,12.5);assert.equal(f.audio.paused,false);assert.notEqual(f.audio.src,old);
   assert.equal(f.begins().length,1);const renews=f.calls.filter(x=>x.body.action==='playback.renew');assert.equal(renews.length,2);assert.equal(renews[0].init.body,renews[1].init.body);f.controller.dispose();
 });
+test('a VP3 resume at its paused sample keeps the loaded decoder and session',async()=>{
+  const f=fixture();
+  await f.controller.play(track);f.advance(12000);f.controller.pause();await tick();
+  let position=f.audio.currentTime,writes=0;
+  Object.defineProperty(f.audio,'currentTime',{get:()=>position,set:value=>{writes++;position=value}});
+  const loads=f.audio.loads;
+  await f.controller.play(track,{position});await tick();
+  assert.equal(writes,0);assert.equal(f.audio.loads,loads);assert.equal(f.begins().length,1);
+  assert.equal(f.audio.paused,false);assert.equal(position,12);f.controller.dispose();
+});
 test('renewing a paused session cannot resume it',async()=>{
   const f=fixture();await f.controller.play(track);f.advance(3000);f.controller.pause();await tick();const plays=f.audio.plays;
   await f.controller.renew();await tick();assert.equal(f.audio.paused,true);assert.equal(f.audio.plays,plays);assert.equal(f.audio.currentTime,3);assert.equal(f.sessions.size,1);f.controller.dispose();

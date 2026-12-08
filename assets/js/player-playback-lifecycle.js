@@ -63,5 +63,57 @@
     // The caller installs listeners before resetting the source, then invokes check when ready.
     return Object.freeze({cancel:cleanup,check:attempt});
   }
-  window.StonefellowPlaybackLifecycle=Object.freeze({create,restorePosition});
+  // The browser owns the system controls. All transport commands go back to the
+  // page's one player so lock-screen actions share its queue and recovery state.
+  function bindMediaSession({audio,getTrack,getActions}){
+    const session=navigator.mediaSession;
+    if(!session||typeof session.setActionHandler!=='function')return ()=>{};
+    let displayedTrack=null,positionPublished=false;
+    const installed=new Map();
+    const names=['play','pause','seekto','seekbackward','seekforward','previoustrack','nexttrack'];
+    function sync(){
+      const track=getTrack();
+      const changed=track!==displayedTrack;
+      if(changed){
+        displayedTrack=track;
+        let metadata=null;
+        if(track&&window.MediaMetadata){
+          const fields={title:track.title,artist:track.metadata?.performing_artist||track.artist||'Stonefellow',album:track.release||''};
+          try{
+            const artwork=new URL(track.artwork,document.baseURI);
+            if(track.artwork&&['http:','https:'].includes(artwork.protocol))fields.artwork=[{src:artwork.href}];
+          }catch(_){}
+          try{metadata=new MediaMetadata(fields)}catch(_){}
+        }
+        try{session.metadata=metadata}catch(_){}
+      }
+      const actions=track?getActions():{};
+      for(const name of names){
+        const enabled=typeof actions[name]==='function';
+        if(!changed&&installed.get(name)===enabled)continue;
+        installed.set(name,enabled);
+        try{
+          session.setActionHandler(name,enabled?details=>{
+            if(track===getTrack())return getActions()[name]?.(details);
+          }:null);
+        }catch(_){/* Some browsers implement only a subset of the actions. */}
+      }
+      try{session.playbackState=!track?'none':audio.paused||audio.ended?'paused':'playing'}catch(_){}
+      if(typeof session.setPositionState!=='function')return;
+      const {duration,currentTime,playbackRate}=audio;
+      try{
+        if(track&&audio.readyState>=1&&Number.isFinite(duration)&&duration>0&&Number.isFinite(currentTime)&&playbackRate>0){
+          session.setPositionState({duration,position:Math.max(0,Math.min(duration,currentTime)),playbackRate});
+          positionPublished=true;
+        }else if(positionPublished){
+          session.setPositionState();positionPublished=false;
+        }
+      }catch(_){}
+    }
+    for(const event of ['loadedmetadata','emptied','durationchange','play','playing','pause','ended','seeked','ratechange','waiting']){
+      audio.addEventListener(event,sync);
+    }
+    return sync;
+  }
+  window.StonefellowPlaybackLifecycle=Object.freeze({create,restorePosition,bindMediaSession});
 })();
