@@ -100,6 +100,8 @@ function sf_agent_scene_history_ensure_schema(): void {
         'agent_palette'=>'TEXT NULL','design_brief'=>'TEXT NULL','gallery_attribution'=>'TEXT NULL',
         'js'=>($sqlite?'TEXT':'VARCHAR(12000)')." NOT NULL DEFAULT ''",'music_inputs'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL',
         'artist_inputs'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL','playlist_inputs'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL','playlist_manifest'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL','direct_music_inputs'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL','workflow_required'=>($sqlite?'INTEGER':'TINYINT(1)').' NOT NULL DEFAULT 0',
+        'edit_draft_json'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL',
+        'edit_draft_revision'=>'INTEGER NOT NULL DEFAULT 0',
         'checkpoint_name'=>($sqlite?'TEXT':'VARCHAR(80)').' NULL',
         'resume_at'=>($sqlite?'TEXT':'VARCHAR(40)').' NULL',
         'access_root_id'=>($sqlite?'INTEGER':'BIGINT UNSIGNED').' NULL',
@@ -285,10 +287,15 @@ function sf_agent_scene_history_export(int $uid): array {
 function sf_agent_scene_workspace_export(int $uid): array {
     if($uid<1)return [];
     sf_agent_scene_history_ensure_schema();
-    $q=sf_db()->prepare('SELECT id AS version_id,checkpoint_name,resume_at FROM agent_scene_history
-        WHERE user_id=? AND (checkpoint_name IS NOT NULL OR resume_at IS NOT NULL) ORDER BY id');
+    $q=sf_db()->prepare('SELECT id AS version_id,checkpoint_name,resume_at,edit_draft_json FROM agent_scene_history
+        WHERE user_id=? AND (checkpoint_name IS NOT NULL OR resume_at IS NOT NULL OR edit_draft_json IS NOT NULL) ORDER BY id');
     $q->execute([$uid]);
-    return $q->fetchAll(PDO::FETCH_ASSOC);
+    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    foreach($rows as &$row){
+        if($row['edit_draft_json']!==null)$row['edit_drafts']=array_column(json_decode($row['edit_draft_json'],true,8,JSON_THROW_ON_ERROR),'text');
+        unset($row['edit_draft_json']);
+    }
+    return $rows;
 }
 
 function sf_agent_scene_history_clear(int $uid): int {

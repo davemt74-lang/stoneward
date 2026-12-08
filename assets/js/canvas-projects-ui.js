@@ -239,14 +239,15 @@
       setState(record,state==='built'?'Built. Saved in Canvas History.':state==='canceled'?'Build canceled.':state==='needs_attention'?
         'The candidate needs attention. Your current canvas is still open.':'The build did not finish. Your previous canvas is still available.',true);
     }
-    async function prepare(project,{signal,reuseId=null}={}){
+    async function prepare(project,{signal,reuseId=null,draftRef=null}={}){
       setOwner();const captured=epoch;await refresh();
       if(captured!==epoch)throw new DOMException('Project account changed.','AbortError');
       if(!loaded||!current())throw new Error('Project settings could not be verified. Try again.');
       if(waiter)throw new Error('Review or cancel the current project first.');
-      const result=await call({action:'propose',request_id:requestId(),project:copy(project),...(reuseId?{reuse_id:reuseId}:{})},signal);
+      const result=await call({action:'propose',request_id:draftRef?.key||requestId(),...(draftRef?{draft_version:draftRef.id}:{}),project:copy(project),...(reuseId&&!draftRef?{reuse_id:reuseId}:{})},signal);
       const proposal=result.proposal;
       if(!validProposal(proposal))throw new Error('The canvas project could not be prepared.');
+      if(draftRef)window.SFCanvasEditDrafts?.submitted(draftRef);
       const record=present(proposal,true);
       if(proposal.status==='approved'&&(proposal.approval_mode==='manual'||preferences.auto_approve)){
         setState(record,preferences.auto_approve?'Auto-approved in your project settings.':'Project approved.',true);
