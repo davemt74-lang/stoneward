@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -22,7 +23,7 @@ SETUP = "require_once SF_ROOT.'/api/canvas-edit-drafts.php';require_once SF_ROOT
 TEXT = '/edit Change  the heading to “Phoenix — tonight” 🎵'
 
 
-def exercise(site, base, browser, disconnect, reconnect, desktop_base):
+def exercise(site, base, browser, desktop_browser, disconnect, reconnect, desktop_base):
     def cli(expression):
         return json.loads(fixture.cli(site, SETUP + 'echo json_encode(' + expression + ');'))
 
@@ -30,11 +31,20 @@ def exercise(site, base, browser, disconnect, reconnect, desktop_base):
         return cli("[sf_token_balance(1),...array_map(fn($t)=>(int)sf_db()->query('SELECT COUNT(*) FROM '.$t)->fetchColumn(),"
                    "['ai_token_reservations','canvas_project_idea_requests','canvas_projects','agent_scene_history'])]")
 
+    sessions = {}
+    for width, engine, origin in ((375, browser, base), (1440, desktop_browser, desktop_base)):
+        session = engine.new_context()
+        fixture.login(session.new_page(), origin, 'owner@example.invalid')
+        sessions[width] = session.storage_state()
+        session.close()
+
     def device(width):
-        context = browser.new_context(viewport={'width': width, 'height': 900}, has_touch=width == 375, is_mobile=width == 375)
+        mobile = width == 375
+        engine = browser if mobile else desktop_browser
+        origin = base if mobile else desktop_base
+        context = engine.new_context(storage_state=sessions[width], viewport={'width': width, 'height': 900},
+                                     has_touch=mobile, is_mobile=mobile)
         page = context.new_page()
-        origin = base if width == 375 else desktop_base
-        fixture.login(page, origin, 'owner@example.invalid')
         page.goto(origin + '/index.php', wait_until='domcontentloaded')
         return page
 
@@ -163,14 +173,14 @@ def exercise(site, base, browser, disconnect, reconnect, desktop_base):
     assert not other.request.get(base+'/api/canvas-projects.php?edit_draft='+str(orig)).ok
     assert not post(other, dict(action='draft_save', id=orig, text='/edit foreign', revision=0)).ok
     assert not desktop.request.post(base+'/api/canvas-projects.php', data=dict(action='draft_discard',id=orig)).ok
+    other.context.close()
+    desktop.context.close()
     print('PASS concurrent texts survive reload, stale resolution rejected, version copy preserves both branches, owner and report boundaries', flush=True)
-
 
     title = 'Phone recovery'
     recovery_id = cli('sf_agent_scene_history_save(1,' + SCENE.replace('Draft handoff', title) + ")['id']")
     before = counts()
     phone = device(375)
-    desktop = device(1440)
     field = phone.locator('#chatInput')
     state = phone.locator('#canvasEditDraftTools [role=status]')
     open_card(phone, 'Continue editing', title)
@@ -183,6 +193,7 @@ def exercise(site, base, browser, disconnect, reconnect, desktop_base):
     phone.reload(wait_until='domcontentloaded')
     expect(field).to_have_value(first)
     expect(state).to_have_text('Edit draft saved.')
+    desktop = device(1440)
     dialog = open_card(desktop, 'Resume draft', title)
     button(dialog, 'Continue editing').click()
     expect(desktop.locator('#chatInput')).to_have_value(first)
@@ -268,6 +279,8 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='canvas-edit-drafts-') as temp:
         site = Path(temp)
         fixture.seed(site)
+        with sqlite3.connect(site / 'fixture.sqlite') as db:
+            db.execute('PRAGMA journal_mode=WAL')
         for directory in ('vendor','icons','images'):
             (site / 'assets' / directory).symlink_to(ROOT / 'assets' / directory, target_is_directory=True)
         for entry in ('stonefellow-v120.php', 'index.php', 'version.php', 'offline.html'):
@@ -310,7 +323,9 @@ if __name__ == '__main__':
                     engine = os.environ.get('SF_AUDIO_BROWSER', 'chromium')
                     path = os.environ.get('CHROMIUM_BIN') if engine == 'chromium' else None
                     browser = getattr(pw, engine).launch(executable_path=path)
-                    exercise(site, base, browser, disconnect, reconnect, desktop_base)
+                    desktop_browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
+                    exercise(site, base, browser, desktop_browser, disconnect, reconnect, desktop_base)
+                    desktop_browser.close()
                     browser.close()
             finally:
                 disconnect()

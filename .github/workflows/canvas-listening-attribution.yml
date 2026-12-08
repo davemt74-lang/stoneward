@@ -67,7 +67,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg
           python -m pip install playwright==1.64.1
-          python -m playwright install --with-deps "${{ matrix.browser }}"
+          browsers=(chromium)
+          if [[ "$SF_AUDIO_BROWSER" == webkit ]]; then browsers+=(webkit); fi
+          python -m playwright install --with-deps "${browsers[@]}"
           python - <<'PY'
           import os
           from playwright.sync_api import sync_playwright
