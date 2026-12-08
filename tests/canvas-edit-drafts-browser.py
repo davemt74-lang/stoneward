@@ -22,7 +22,7 @@ SETUP = "require_once SF_ROOT.'/api/canvas-edit-drafts.php';require_once SF_ROOT
 TEXT = '/edit Change  the heading to “Phoenix — tonight” 🎵'
 
 
-def exercise(site, base, browser):
+def exercise(site, base, browser, disconnect, reconnect, desktop_base):
     def cli(expression):
         return json.loads(fixture.cli(site, SETUP + 'echo json_encode(' + expression + ');'))
 
@@ -33,8 +33,9 @@ def exercise(site, base, browser):
     def device(width):
         context = browser.new_context(viewport={'width': width, 'height': 900}, has_touch=width == 375, is_mobile=width == 375)
         page = context.new_page()
-        fixture.login(page, base, 'owner@example.invalid')
-        page.goto(base + '/index.php', wait_until='domcontentloaded')
+        origin = base if width == 375 else desktop_base
+        fixture.login(page, origin, 'owner@example.invalid')
+        page.goto(origin + '/index.php', wait_until='domcontentloaded')
         return page
 
     def workspace(page):
@@ -187,13 +188,14 @@ def exercise(site, base, browser):
     expect(desktop.locator('#chatInput')).to_have_value(first)
 
     # Install the production worker on the loopback fixture before going offline.
+    shutil.copy2(ROOT / 'service-worker.js',site / 'service-worker.js')
     phone.evaluate("""async () => {
         await navigator.serviceWorker.register('service-worker.js');
         await navigator.serviceWorker.ready;
         if (!navigator.serviceWorker.controller) await new Promise(resolve =>
             navigator.serviceWorker.addEventListener('controllerchange', resolve, {once:true}));
     }""")
-    phone.context.set_offline(True)
+    disconnect()
     phone_text = '/edit Put the moon above the café'
     desktop_text = '/edit Put the moon below the title'
     field.fill(phone_text)
@@ -201,12 +203,14 @@ def exercise(site, base, browser):
     assert cli(f"sf_canvas_edit_draft(1,{recovery_id})['choices'][0]['text']") == first
     desktop.locator('#chatInput').fill(desktop_text)
     expect(desktop.locator('#canvasEditDraftTools [role=status]')).to_have_text('Edit draft saved.')
+    # Drop the origin itself so the production service worker sees a real connection
+    # failure, including in WebKit where protocol offline mode can block navigation.
     phone.reload(wait_until='domcontentloaded')
     offline = phone.locator('#pendingEdit')
     expect(offline).to_have_value(phone_text)
     phone_text += ' 🌙'
     offline.fill(phone_text)
-    phone.context.set_offline(False)
+    reconnect()
     phone.wait_for_selector('#chatInput', state='attached')
     def choices():
         return cli(f"sf_canvas_edit_draft(1,{recovery_id})['choices']")
@@ -220,38 +224,41 @@ def exercise(site, base, browser):
     expect(dialog.locator('pre')).to_have_text([desktop_text, phone_text])
     button(dialog.get_by_role('article').filter(has_text=desktop_text), 'Keep this text').click()
     button(dialog, 'Continue editing').click()
+    expect(desktop.locator('#chatInput')).to_have_value(desktop_text)
     phone.reload(wait_until='domcontentloaded')
     expect(field).to_have_value(desktop_text)
-    phone.context.set_offline(True)
+    disconnect()
     field.fill('/edit Stale offline update after send')
     expect(state).to_have_text('Saved on this device')
     button(desktop, 'Send message').click()
     approval = desktop.locator('[data-project-id]').filter(has=button(desktop, 'Approve project'))
     expect(button(approval, 'Approve project')).to_be_visible()
-    phone.context.set_offline(False)
-    expect(field).to_have_value('')
+    reconnect()
+    expect(field).to_have_value('',timeout=20000)
     assert choices() == []
     assert counts() == [before[0], before[1], before[2]+1, before[3]+1, before[4]]
     button(approval,'Cancel').click()
-    desktop.context.close()
 
     # A delayed device must also respect discard, even after a new draft exists.
     field.fill('/edit Fresh after submission')
     expect(state).to_have_text('Edit draft saved.')
-    phone.context.set_offline(True)
+    disconnect()
     field.fill('/edit Stale offline update after discard')
-    desktop = device(1440)
+    if desktop.locator('#agentChatClose').is_visible():
+        desktop.locator('#agentChatClose').click()
     dialog = open_card(desktop, 'Resume draft', title)
     desktop.once('dialog', lambda prompt: prompt.accept())
     button(dialog, 'Discard this text').click()
     expect(dialog.get_by_text('There is no saved edit draft for this version.')).to_be_visible()
     button(dialog,'Close').click()
     open_card(desktop,'Continue editing',title)
+    expect(desktop.locator('#chatInput')).to_have_value('/edit ')
     desktop.locator('#chatInput').fill('/edit A new draft')
     expect(desktop.locator('#canvasEditDraftTools [role=status]')).to_have_text('Edit draft saved.')
-    phone.context.set_offline(False)
-    expect(field).to_have_value('')
-    assert [c['text'] for c in choices()] == ['/edit A new draft']
+    assert [c['text'] for c in choices()] == ['/edit A new draft'], choices()
+    reconnect()
+    expect(field).to_have_value('',timeout=20000)
+    assert [c['text'] for c in choices()] == ['/edit A new draft'], choices()
     print('PASS automatic save, interrupted reload, real offline shell edits, reconciliation, zero-cost recovery and stale send/discard protection', flush=True)
     phone.context.close()
     desktop.context.close()
@@ -261,27 +268,51 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='canvas-edit-drafts-') as temp:
         site = Path(temp)
         fixture.seed(site)
-        for entry in ('stonefellow-v120.php', 'index.php', 'version.php', 'service-worker.js', 'offline.html'):
+        for directory in ('vendor','icons','images'):
+            (site / 'assets' / directory).symlink_to(ROOT / 'assets' / directory, target_is_directory=True)
+        for entry in ('stonefellow-v120.php', 'index.php', 'version.php', 'offline.html'):
             shutil.copy2(ROOT / entry, site / entry)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
         base = f'http://127.0.0.1:{port}'
         with (site/'server.log').open('w+') as log:
-            server = subprocess.Popen([fixture.PHP, '-d', f'session.save_path={site}/sessions', '-S', f'127.0.0.1:{port}', '-t', str(site)], stdout=log, stderr=log)
-            try:
+            server = None
+
+            def disconnect():
+                global server
+                if server is not None:
+                    server.terminate()
+                    server.wait()
+                    server = None
+
+            def reconnect():
+                global server
+                server = subprocess.Popen([fixture.PHP, '-d', f'session.save_path={site}/sessions', '-S',
+                                           f'127.0.0.1:{port}', '-t', str(site)], stdout=log, stderr=log)
                 for _ in range(100):
                     try:
                         with socket.create_connection(('127.0.0.1', port), timeout=.1):
-                            break
+                            return
                     except OSError:
                         time.sleep(.03)
+                raise RuntimeError('Fixture server did not start')
+
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1',0))
+                desktop_port=sock.getsockname()[1]
+            desktop_base=f'http://127.0.0.1:{desktop_port}'
+            desktop_server=subprocess.Popen([fixture.PHP,'-d',f'session.save_path={site}/sessions','-S',
+                                             f'127.0.0.1:{desktop_port}','-t',str(site)],stdout=log,stderr=log)
+            try:
+                reconnect()
                 with sync_playwright() as pw:
                     engine = os.environ.get('SF_AUDIO_BROWSER', 'chromium')
                     path = os.environ.get('CHROMIUM_BIN') if engine == 'chromium' else None
                     browser = getattr(pw, engine).launch(executable_path=path)
-                    exercise(site, base, browser)
+                    exercise(site, base, browser, disconnect, reconnect, desktop_base)
                     browser.close()
             finally:
-                server.terminate()
-                server.wait()
+                disconnect()
+                desktop_server.terminate()
+                desktop_server.wait()

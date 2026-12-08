@@ -3399,13 +3399,13 @@
       reviewImages:requestId=>handleListeningRoomCommand({kind:'image_review',requestId}),
       openScene:async (id,resumeRequest,edit=false,editDraft=null)=>{
         const owner=canvasOwner();
-        if(editDraft){input.readOnly=true;window.SFCanvasEditDrafts?.sync();}
+        if(edit){input.readOnly=true;window.SFCanvasEditDrafts?.sync();}
         try{
           if(!window.SFPublicAgentCanvas?.active?.())await navigate('home');
           if(owner===canvasOwner())await handleListeningRoomCommand({kind:'restore',id:Number(id),resumeRequest,editDraft,
             freshEdit:edit&&listeningRoom?.id!==Number(id),editActive:edit?()=>owner===canvasOwner():undefined});
         }finally{
-          if(editDraft){input.readOnly=false;window.SFCanvasEditDrafts?.sync();}
+          if(edit){input.readOnly=false;window.SFCanvasEditDrafts?.sync();}
         }
       },
       publications:(q,page,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'mine',q,page,limit:24}),undefined,signal),

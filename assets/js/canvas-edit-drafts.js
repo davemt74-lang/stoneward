@@ -160,8 +160,11 @@
       try{
         const {draft}=await options.read(context.id);
         if(context!==current||account!==options.owner()||get(context.slot)||context.revision!==revision||input.value!==initial)return;
+        const canRestore=restoreText&&(!initial.trim()||initial.trim().toLowerCase()==='/edit');
+        // Never silently advance the base of an unseen competing edit.
+        if(draft.choices.length===1&&draft.choices[0].text!==initial&&!canRestore)return;
         apply(draft);
-        if(restoreText&&current.text&&(!initial.trim()||initial.trim().toLowerCase()==='/edit')){
+        if(canRestore&&current.text){
           input.value=current.text;status.textContent='Edit draft saved.';options.reveal();
         }
         if(current.conflict){status.textContent='Choose a saved text to continue.';options.reveal();}
@@ -171,7 +174,10 @@
     function open(draft,emptyRevision){
       sync();if(!current)return;
       if(draft){apply(draft);status.textContent='';sync();return;}
-      if(Number.isInteger(emptyRevision))current.revision=emptyRevision;
+      if(Number.isInteger(emptyRevision)&&!get(current.slot)){
+        if(current.key&&current.text===input.value)input.value='/edit ';
+        Object.assign(current,{revision:emptyRevision,key:null,text:null,conflict:false});
+      }
       const candidates=keys(owner).filter(k=>get(k)?.id===current.id);
       const slot=candidates.includes(remembered())?remembered():candidates[0];
       if(slot){
@@ -215,7 +221,13 @@
       if(document.hidden){clearTimeout(timer);void flush();}
       else if(current)later();
     });
-    editor={sync,open,forget:()=>forget(owner),send(){
+    editor={sync,open,reviewed(draft){
+      if(draft.id!==current?.id||owner!==options.owner()||get(current.slot))return;
+      if(input.value===current.text&&!draft.choices.some(choice=>choice.text===input.value)){
+        input.value=draft.choices.length===1?draft.choices[0].text:'/edit ';
+      }
+      apply(draft);status.textContent='';sync();
+    },forget:()=>forget(owner),send(){
       sync();if(!current||!valid(input.value))return false;
       void save(true);return true;
     },submitted(ref){
@@ -228,6 +240,6 @@
     }};
     sync();
   }
-  window.SFCanvasEditDrafts={mount,sync:()=>editor?.sync(),open:(d,r)=>editor?.open(d,r),forget:()=>editor?.forget(),
+  window.SFCanvasEditDrafts={mount,sync:()=>editor?.sync(),open:(d,r)=>editor?.open(d,r),reviewed:d=>editor?.reviewed(d),forget:()=>editor?.forget(),
     send:()=>editor?.send(),submitted:r=>editor?.submitted(r),clear:preserve=>editor?.clear(preserve)};
 })();
