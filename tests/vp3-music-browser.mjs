@@ -47,7 +47,8 @@ const cfg={apiBase:'/api'},st={auth:{authenticated:false,user:null,csrf:''},trac
 let vp3Main=null,pendingNetworkRecovery=null,playbackWantsAudio=false,playbackBufferTimer=null,songCaptureSkill=null,songListeningSkill=null;
 const playbackLifecycle=StonefellowPlaybackLifecycle.create();
 const canvasOwner=()=>String(st.auth.user?.id||''),time=value=>String(Math.floor(value||0));
-const updateQueueUi=()=>{},agent=()=>{},say=()=>{},trackById=id=>fixtureTracks.find(t=>t.id===id),$=s=>document.querySelector(s);
+const syncSystemPlayer=StonefellowPlaybackLifecycle.bindMediaSession({audio,getTrack:()=>st.track,getActions:systemPlayerActions});
+const updateQueueUi=()=>syncSystemPlayer(),agent=()=>{},say=()=>{},trackById=id=>fixtureTracks.find(t=>t.id===id),$=s=>document.querySelector(s);
 const agentSessionActive=()=>false,isTemporaryPlaylist=()=>false,syncConversationMusic=()=>{},scheduleSpeechContextSync=()=>{};
 st.queue={items:[]};const completions=[];
 let highWater=0,largestGap=0;
@@ -61,10 +62,10 @@ audio.addEventListener('ended',()=>{
 });
 ${block('  function clearPlaylistPlayback(){','  function playlistShareUrl(')}
 ${block('  async function executePlayerAgentAction(action){','  // Shared 91B5 capability contract')}
-${block('  function playbackReport(){','  function updateFooterPlayer(){')}
-const updateFooterPlayer=()=>{document.getElementById('state').textContent=JSON.stringify({track:st.track?.id,playing:!audio.paused,position:Math.round(audio.currentTime||0),receipt:vp3Main?.state()},null,2);};
+${block('  function systemPlayerActions(){','  function updateFooterPlayer(){')}
+const updateFooterPlayer=()=>{syncSystemPlayer();document.getElementById('state').textContent=JSON.stringify({track:st.track?.id,playing:!audio.paused,position:Math.round(audio.currentTime||0),receipt:vp3Main?.state()},null,2);};
 ${playable}\n${api}\n${block('  function ensureListenSession(){', '  function fmtWhen(')}
-${block('  function playbackEndedEarly(){', '  async function stepTrack(')}
+${block('  function playbackEndedEarly(){', '  function bindTrackButtons(')}
 document.getElementById('main').onclick=()=>play(fixtureTracks[0]);
 document.getElementById('footer').onclick=toggle;document.getElementById('seek').onclick=()=>seekPlayback(.6);
 document.getElementById('local').onclick=()=>play(fixtureTracks[1]);

@@ -50,6 +50,18 @@ try {
   if(engine==='chromium')Object.assign(launch,{args:['--no-sandbox'],executablePath:process.env.CHROMIUM_BIN||undefined});
   browser=await playwright[engine].launch(launch);
   const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,ignoreHTTPSErrors:true});
+  // Capture the handlers actually registered with the engine. Playwright
+  // cannot press hardware keys or operate the physical phone's lock screen.
+  await context.addInitScript(()=>{
+    const session=navigator.mediaSession;
+    window.systemActions={};
+    if(!session)return;
+    const register=session.setActionHandler.bind(session);
+    session.setActionHandler=(name,handler)=>{
+      register(name,handler);
+      window.systemActions[name]=handler;
+    };
+  });
   page=await context.newPage();const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.goto(artistOrigin+'/music.php');await page.evaluate(()=>window.fixtureReady);
@@ -69,6 +81,23 @@ try {
     await page.evaluate(({id,rate})=>{audio.defaultPlaybackRate=rate;audio.playbackRate=rate;document.querySelector('#main').onclick=()=>executePlayerAgentAction({type:'play_track',track_id:id})},
       {id:track.id,rate:index===2?rate:4});
     await page.tap('#main');
+    if(index===0||index===2){
+      await page.waitForFunction(()=>audio.currentTime>12&&!audio.paused);
+      const paused=await page.evaluate(()=>{
+        const identity=navigator.mediaSession.metadata;
+        if(identity.title!==st.track.title||identity.album!==(st.track.release||'')||
+            identity.artist!==(st.track.metadata?.performing_artist||st.track.artist||'Stonefellow'))
+          throw new Error('System player metadata did not match the requested song');
+        if(st.track.artwork&&identity.artwork[0]?.src!==new URL(st.track.artwork,document.baseURI).href)
+          throw new Error('System player artwork did not match the requested song');
+        if(systemActions.nexttrack||systemActions.previoustrack)throw new Error('Single request offered a skip');
+        systemActions.pause();
+        return audio.currentTime;
+      });
+      assert.equal(await page.evaluate(()=>audio.paused&&navigator.mediaSession.playbackState==='paused'),true);
+      await page.evaluate(()=>systemActions.play());
+      await page.waitForFunction(at=>!audio.paused&&audio.currentTime>at&&navigator.mediaSession.playbackState==='playing',paused);
+    }
     await page.waitForFunction(count=>audio.ended&&completions.length===count,index+1,{timeout:350000});
   }
   if(rate===1)assert.ok(fixture.traffic.filter(r=>r.action==='playback.renew').length>=2,'Diagnostic and automatic playing renewals');
@@ -116,6 +145,27 @@ try {
   const report=await page.evaluate(()=>window.copied);
   assert.doesNotMatch(report,/mpd1\.|mps1_|vmp1_|https?:\/\//);
   assert.equal(JSON.parse(report).track_id,fixture.native.id);
+  await page.evaluate(()=>{
+    const [vp3,local]=fixtureTracks;
+    document.querySelector('#main').onclick=()=>playPlaylist({id:11,name:'Phone controls',tracks:[vp3,local,vp3]});
+  });
+  await page.tap('#main');
+  await page.waitForFunction(()=>!audio.paused&&st.playlistPlayback.index===0&&!!systemActions.nexttrack&&audio.currentTime>.2);
+  await page.evaluate(()=>systemActions.nexttrack());
+  await page.waitForFunction(()=>!audio.paused&&st.playlistPlayback.index===1&&navigator.mediaSession.metadata.title===fixtureTracks[1].title);
+  await page.evaluate(()=>systemActions.previoustrack());
+  await page.waitForFunction(()=>!audio.paused&&st.playlistPlayback.index===0&&navigator.mediaSession.metadata.title===fixtureTracks[0].title);
+  await page.evaluate(()=>systemActions.nexttrack());
+  await page.waitForFunction(()=>st.playlistPlayback.index===1&&!audio.paused&&audio.currentTime>.2);
+  const beforeEnd=await page.evaluate(()=>{
+    const count=completions.length;
+    systemActions.seekto({seekTime:audio.duration-2});
+    return count;
+  });
+  await page.waitForFunction(()=>st.playlistPlayback.index===2&&!audio.paused&&audio.currentTime>.2);
+  assert.equal(await page.evaluate(()=>completions.length),beforeEnd+1);
+  assert.equal(await page.evaluate(()=>!systemActions.nexttrack&&!!systemActions.previoustrack&&
+    navigator.mediaSession.metadata.title===fixtureTracks[0].title),true);
   assert.deepEqual(errors,[]);
   console.log(engine+' 390px touch: Agent local and VP3, mixed playlist VP3 and local, decoded to EOF '+ends.map(e=>Math.round(e.at)).join(', ')+' seconds. Test stream and copied report verified.');
 } catch(error){

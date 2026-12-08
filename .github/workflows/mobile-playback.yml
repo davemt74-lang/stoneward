@@ -33,6 +33,7 @@ jobs:
           node --test tests/jukebox-listener-recovery.cjs
           node --test tests/jukebox-clock.cjs
           node --test tests/section91b21b2-playback.cjs
+          node --test tests/media-session.test.cjs
           node tests/section91b14d-playback-completion.cjs
           php tests/section91b14d-media-stream-range.php
       - name: Production media HTTP route and same-session concurrency
