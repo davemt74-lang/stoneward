@@ -1,5 +1,5 @@
 (() => {
-  window.STONEFELLOW_APP_BUILD='1.3.339';
+  window.STONEFELLOW_APP_BUILD='1.3.340';
   const cfg=window.STONEFELLOW_CONFIG||{},site=window.STONEFELLOW_SITE||{},artistHomepageEnabled=!!site.artistHomepageEnabled,homepageTemplate='agent_canvas',fanCommunityEnabled=!!site.fanCommunityEnabled; let releases=window.STONEFELLOW_RELEASES||[], shows=[], catalog=(window.STONEFELLOW_CATALOG||[]).map(x=>({...x,mood:x.mood||[],themes:x.themes||[],credits:x.credits||[]}));
   const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
   const orb=$('#agentOrb'),msg=$('#agentMessage'),status=$('#agentState'),agentInterrupt=$('#agentInterrupt'),chatFooter=$('.chat-footer'),mainCanvas=$('#dynamicCanvas'),starters=$('#starterActions'),input=$('#chatInput'),form=$('#chatForm'),voice=$('#voiceButton'),menu=$('#menuPanel'),splash=$('#splashScreen'),footerPlayer=$('#footerPlayer'),audio=$('#persistentAudio'),playerArtwork=$('#playerArtwork'),playerTitle=$('#playerTitle'),playerRelease=$('#playerRelease'),playerPlaybackStatus=$('#playerPlaybackStatus'),playerToggle=$('#playerToggle'),playerPrev=$('#playerPrev'),playerNext=$('#playerNext'),playerSeek=$('#playerSeek'),playerCurrent=$('#playerCurrent'),playerDuration=$('#playerDuration'),playerClose=$('#playerClose'),notificationButton=$('#notificationButton'),notificationBadge=$('#notificationBadge'),notificationDrawer=$('#notificationDrawer'),notificationBackdrop=$('#notificationBackdrop'),notificationClose=$('#notificationClose'),drawerContent=$('#drawerContent'),drawerUnreadCount=$('#drawerUnreadCount'),playerQueueButton=$('#playerQueueButton'),playerQueueCount=$('#playerQueueCount'),queueDrawer=$('#queueDrawer'),queueBackdrop=$('#queueBackdrop'),queueClose=$('#queueClose'),queueContent=$('#queueContent'),queueDrawerCount=$('#queueDrawerCount'),queueClear=$('#queueClear'),quickButton=$('#chatQuickButton'),quickMenu=$('#chatQuickMenu'),chatPopup=$('#agentChatPopup'),chatToggle=$('#agentChatToggle'),chatPopupClose=$('#agentChatClose'),chatPopupNew=$('#agentChatNew'),chatPopupMessages=$('#agentChatPopupMessages'),chatPopupState=$('#agentChatPopupState');
@@ -3920,7 +3920,9 @@
         (/\{(?:reference-)?image-(?:ref-)?[a-f0-9]{32}\}/i.test(design)||/\b(?:create|generate|make|draw|render|design)\b[^.!?\n]{0,100}\b(?:images?|photos?|pictures?|illustrations?)\b/i.test(design));
       if(previousId&&design&&(canvasKind==='space_eq'||roomImageEdit))canvasKind='custom';
       const pickedLyrics=resourceInputs.artist_inputs?.lyrics_ids??selectedProject?.project?.artist_inputs?.lyrics_ids??previousScene?.artist_inputs?.lyrics_ids;
-      const lyricSection=canvasKind==='custom'&&!reading&&!editingImage&&!pickedLyrics?canvasLyricSection(design):null;
+      // A checkpoint or song title in feedback can mention a chorus without requesting lyrics.
+      const lyricSection=selectedProject?(selectedProject.project.lyric_section||null):
+        canvasKind==='custom'&&!reading&&!editingImage&&!pickedLyrics&&!action.draftRef?.fromFeedback?canvasLyricSection(design):null;
       if(lyricSection&&previousId){
         const target=canvasTrackTarget(design);
         const targetMatches=!target||(canvasCurrentTrack(target)?String(st.track?.id??'')===String(trackId??''):
@@ -6049,11 +6051,11 @@
     read:id=>api('canvas-projects.php?edit_draft='+id),reveal:()=>{syncChatImageDraftLimit();setChatFooterHidden(false);},
     write:payload=>secureJsonPost('canvas-projects.php',payload,false),review:id=>openCanvasWorkspace({draft:id}),
     ready:()=>!listeningRoomRequest,
-    start:async(id,text,key,owner)=>{
+    start:async(id,text,key,owner,fromFeedback)=>{
       const action=directListeningRoomCommand(text);
       if(action?.kind!=='revise')return;
       popupEntry('user',text);
-      await handleListeningRoomCommand({...action,draftRef:{id,key,owner}});
+      await handleListeningRoomCommand({...action,draftRef:{id,key,owner,fromFeedback}});
     }
   });
   form.onsubmit=submitAgentChat;if(quickButton)quickButton.onclick=e=>{e.stopPropagation();quickMenu?.hidden?openQuickMenu():closeQuickMenu()};if(chatToggle)chatToggle.onclick=()=>chatPopup?.hidden?openChatPopup():closeChatPopup();if(chatPopupClose)chatPopupClose.onclick=closeChatPopup;if(chatPopupNew)chatPopupNew.onclick=()=>{popupHistoryEpoch++;st.conversationId='';localStorage.removeItem('stonefellow.agent.conversation');popupEntries=[];popupHistoryLoaded=true;renderPopupEntries();input.focus()};if(orb)orb.onclick=()=>{if(document.body.classList.contains('artist-home-chat-hidden')){document.body.classList.remove('artist-home-chat-hidden');syncAgentDockLayout()}chatPopup?.hidden?openChatPopup():closeChatPopup()};if(agentInterrupt)agentInterrupt.onclick=interruptVoicePlayback;bindChatCommandMenu();document.addEventListener('click',e=>{if(quickMenu&&!quickMenu.hidden&&!quickMenu.contains(e.target)&&e.target!==quickButton)closeQuickMenu()});bind();bindAgentVisibilityMenu();syncAuthMenu();syncAgentDockLayout();

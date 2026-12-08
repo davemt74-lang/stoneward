@@ -72,11 +72,13 @@ function sf_checkpoint_add_note(array $request):void {
         throw new InvalidArgumentException('Choose a song from this checkpoint.');
     $db->beginTransaction();
     try{
-        sf_agent_scene_history_lock_account($db,(int)$row['user_id']);$row=sf_checkpoint_authorize($request);
+        if($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')$db->prepare('UPDATE agent_scene_history SET id=id WHERE id=?')->execute([$row['id']]);
+        else sf_agent_scene_history_lock_account($db,(int)$row['user_id']);
+        $row=sf_checkpoint_authorize($request);
         $notes=json_decode($row['checkpoint_notes']??'[]',true,8,JSON_THROW_ON_ERROR);
         foreach($notes as $note)if($note['nonce']===$request['nonce']){$db->commit();return;}
         if(count($notes)>=100)throw new InvalidArgumentException('This checkpoint has reached its feedback limit.');
-        $notes[]=['nonce'=>$request['nonce'],'text'=>trim($text),'seconds'=>$at,'track'=>$track,'created'=>gmdate('c')];
+        $notes[]=['nonce'=>$request['nonce'],'text'=>trim($text),'seconds'=>$at,'track'=>$track,'checkpoint'=>$row['checkpoint_name'],'created'=>gmdate('c')];
         $db->prepare('UPDATE agent_scene_history SET checkpoint_notes=? WHERE id=?')->execute([json_encode($notes,JSON_THROW_ON_ERROR),$row['id']]);
         $db->commit();
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}

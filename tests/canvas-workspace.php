@@ -115,3 +115,21 @@ try{sf_checkpoint_share(2,$nextId,false);throw new RuntimeException('Foreign lin
 sf_checkpoint_share(1,$nextId,false);
 try{sf_checkpoint_add_note($note);throw new RuntimeException('Closed link accepted');}catch(InvalidArgumentException){}
 check(count(sf_canvas_workspace_version(1,$nextId)['notes'])===1,'Closing guest access preserves owner feedback');
+require_once $root.'/api/canvas-feedback-edits.php';
+$apply=['action'=>'apply_feedback','id'=>$nextId,'target'=>$nextId,'note'=>$note['nonce'],'operation'=>str_repeat('3',32),'text'=>'/edit Change artwork','revision'=>0];
+rejected(fn()=>sf_feedback_edit(2,$apply),InvalidArgumentException::class,'Only the comment owner can apply it');
+rejected(fn()=>sf_feedback_edit(1,array_replace($apply,['target'=>$foreign['id']])),SfCanvasProjectConflict::class,'Cannot apply checkpoint feedback to another account or project');
+$d=sf_canvas_edit_draft_change(1,$nextId,'draft_save',['revision'=>0,'text'=>'/edit Earlier wording']);
+rejected(fn()=>sf_feedback_edit(1,$apply),SfCanvasProjectConflict::class,'Concurrent save forces a fresh combined preview');
+$apply['revision']=$d['revision'];$apply['text']='/edit Earlier wording. Change artwork';
+sf_feedback_edit(1,$apply);sf_feedback_edit(1,$apply);
+$d=sf_canvas_edit_draft(1,$nextId);
+check(count($d['choices'])===1&&$d['choices'][0]['text']===$apply['text']&&$d['revision']===$apply['revision']+1,'Retry saves the exact combined draft once');
+$resolve=['action'=>'resolve_feedback','id'=>$nextId,'target'=>$nextId,'note'=>$note['nonce'],'application'=>$apply['operation']];
+rejected(fn()=>sf_feedback_edit(1,$resolve),SfCanvasProjectConflict::class,'Original checkpoint cannot close its own feedback');
+$v5=sf_agent_scene_history_save(1,['canvas_kind'=>'custom','title'=>'Updated result','track_id'=>'','html'=>'<p>Result</p>','css'=>''],$nextId)['id'];
+$unrelated=sf_agent_scene_history_save(1,['canvas_kind'=>'custom','title'=>'Separate branch','track_id'=>'','html'=>'<p>Sibling</p>','css'=>''],$rootId)['id'];
+rejected(fn()=>sf_feedback_edit(1,array_replace($resolve,['target'=>$unrelated])),SfCanvasProjectConflict::class,'Sibling revision cannot resolve the comment');
+check((int)sf_feedback_counts(1,(string)$rootId)[$rootId]===1&&sf_feedback_counts(2,(string)$rootId)===[],'Legacy and new comments are counted only for their owner');
+$resolve['target']=$v5;sf_feedback_edit(1,$resolve);sf_feedback_edit(1,$resolve);
+check((int)sf_feedback_counts(1,(string)$rootId)[$rootId]===0&&sf_canvas_workspace_version(1,$nextId)['notes'][0]['resolved_in']===$v5,'Resolution links original note to exact descendant and decrements count once');

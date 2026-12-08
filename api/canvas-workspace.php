@@ -171,8 +171,9 @@ function sf_canvas_workspace_restore(int $uid,int $id,string $request):int {
 // Current saves carry a host-assigned lineage key. Walk only older rows lacking it;
 // an orphaned legacy version remains accessible as its own project.
 function sf_canvas_family_query():string {
+    $length=sf_db()->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'json_array_length':'JSON_LENGTH';
     return "WITH RECURSIVE owned AS (
-        SELECT id,title,previous_id,access_root_id,checkpoint_name,(track_id<>'' OR music_inputs IS NOT NULL OR playlist_inputs IS NOT NULL) AS has_music,(checkpoint_notes IS NOT NULL) AS has_feedback,(edit_draft_json IS NOT NULL) AS has_draft,resume_at,created_at,workflow_required
+        SELECT id,title,previous_id,access_root_id,checkpoint_name,(track_id<>'' OR music_inputs IS NOT NULL OR playlist_inputs IS NOT NULL) AS has_music,(checkpoint_notes IS NOT NULL) AS has_feedback,COALESCE($length(checkpoint_notes),0)-feedback_resolved_count AS open_feedback,(edit_draft_json IS NOT NULL) AS has_draft,resume_at,created_at,workflow_required
         FROM agent_scene_history WHERE user_id=?
     ), legacy(id,root) AS (
         SELECT s.id,COALESCE(parent.access_root_id,s.id) FROM owned s
@@ -257,10 +258,10 @@ function sf_canvas_project_cards(int $uid,array $options):array {
             WHERE p.user_id=? AND f.id=f.root AND COALESCE(CAST(JSON_EXTRACT(p.project_json,'$.previous_id') AS SIGNED),0)=0 GROUP BY f.root
         ), tools AS (
             SELECT f.root,MAX(CASE WHEN s.has_music=1 THEN s.id END) AS music_version,
-                SUM(s.has_feedback) AS reviewed_versions
+                SUM(s.has_feedback) AS reviewed_versions,SUM(s.open_feedback) AS open_feedback
             FROM family f JOIN owned s ON s.id=f.id GROUP BY f.root
         ) SELECT r.root AS id,COALESCE(k.label_key,r.root) AS label_key,l.project_name,COALESCE(l.pinned,0) AS pinned,
-            COALESCE(l.archived,0) AS archived,t.music_version,t.reviewed_versions,COALESCE(l.project_name,s.title,r.title) AS title,r.updated_at,r.target,r.title AS target_title,
+            COALESCE(l.archived,0) AS archived,t.music_version,t.reviewed_versions,t.open_feedback,COALESCE(l.project_name,s.title,r.title) AS title,r.updated_at,r.target,r.title AS target_title,
             r.next_action,r.request_id,r.draft_count,r.draft_id,r.version_count,r.approval_count,r.checkpoint_count
             FROM ranked r LEFT JOIN owned s ON s.id=r.root LEFT JOIN project_keys k ON k.root=r.root LEFT JOIN tools t ON t.root=r.root
             LEFT JOIN canvas_project_labels l ON l.user_id=? AND l.project_key=COALESCE(k.label_key,r.root)
@@ -281,7 +282,7 @@ function sf_canvas_project_cards(int $uid,array $options):array {
     $q=sf_db()->prepare($sql);$q->execute($args);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
     $more=count($rows)>24;if($more)array_pop($rows);
     foreach($rows as &$row){
-        foreach(['id','label_key','music_version','pinned','archived','reviewed_versions','target','draft_count','draft_id','has_draft','version_count','approval_count','checkpoint_count'] as $field)if(isset($row[$field]))$row[$field]=(int)$row[$field];
+        foreach(['id','label_key','music_version','pinned','archived','reviewed_versions','open_feedback','target','draft_count','draft_id','has_draft','version_count','approval_count','checkpoint_count'] as $field)if(isset($row[$field]))$row[$field]=(int)$row[$field];
     }unset($row);
     $last=end($rows);
     return ['items'=>$rows,'next'=>$more?($versions?(string)$last['id']:$last['pinned'].'~'.$last['updated_at'].'~'.$last['id']):null];

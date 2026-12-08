@@ -28,6 +28,11 @@ function sf_canvas_edit_draft_store(int $uid,array $draft,array $choices,bool $r
     $draft['choices']=$choices;$draft['revision']++;return $draft;
 }
 
+function sf_canvas_edit_draft_validate_text(mixed $text):void {
+    if(!is_string($text)||strlen($text)>1048576||!preg_match('/^\s*\/edit\s+\S/iu',$text)||preg_match('/[\x00-\x08\x0a-\x1f\x7f]/u',$text))
+        throw new InvalidArgumentException('Enter a single-line /edit instruction for this version.');
+}
+
 function sf_canvas_edit_draft_change(int $uid,int $id,string $action,array $request):array {
     sf_agent_scene_history_ensure_schema();$db=sf_db();
     $db->beginTransaction();
@@ -43,17 +48,17 @@ function sf_canvas_edit_draft_change(int $uid,int $id,string $action,array $requ
         switch($action){
             case 'draft_save':
                 $text=$request['text']??null;
-                if(!is_int($expected)||$expected<0||$expected>$draft['revision']||!is_string($text)||strlen($text)>1048576||
-                    !preg_match('/^\s*\/edit\s+\S/iu',$text)||preg_match('/[\x00-\x08\x0a-\x1f\x7f]/u',$text))
-                    throw new InvalidArgumentException('Enter a single-line /edit instruction for this version.');
+                sf_canvas_edit_draft_validate_text($text);
+                if(!is_int($expected)||$expected<0||$expected>$draft['revision'])throw new InvalidArgumentException('Invalid draft revision.');
                 if($expected<$draft['retired_revision'])
                     throw new SfCanvasDraftRetired('This draft was sent, discarded or resolved on another device.');
                 if(in_array($text,array_column($choices,'text'),true))break;
                 if(!$choices&&$expected<$draft['revision'])
                     throw new SfCanvasDraftRetired('This edit was already sent or discarded. Reopen the project to continue.');
+                $feedback=$expected===$draft['revision']&&count($choices)===1&&!empty($choices[0]['from_feedback']);
                 if($expected===$draft['revision']&&count($choices)<=1)$choices=[];
                 if(count($choices)>=8)throw new SfCanvasProjectConflict('Choose a saved text before adding another edit.');
-                $choices[]=['key'=>bin2hex(random_bytes(16)),'text'=>$text];
+                $choices[]=['key'=>bin2hex(random_bytes(16)),'text'=>$text]+($feedback?['from_feedback'=>true]:[]);
                 break;
             case 'draft_resolve':
             case 'draft_discard':
@@ -67,7 +72,7 @@ function sf_canvas_edit_draft_change(int $uid,int $id,string $action,array $requ
                 $draft=sf_canvas_edit_draft($uid,$latest);$choices=$draft['choices'];
                 if(in_array($selected['text'],array_column($choices,'text'),true))break;
                 if(count($choices)>=8)throw new SfCanvasProjectConflict('Choose a saved text on the latest version first.');
-                $choices[]=['key'=>bin2hex(random_bytes(16)),'text'=>$selected['text']];break;
+                $choices[]=['key'=>bin2hex(random_bytes(16))]+$selected;break;
             case 'submitted':
             case 'retry':
                 if($selected){
