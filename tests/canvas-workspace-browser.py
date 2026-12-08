@@ -33,6 +33,14 @@ const deleteSavedCanvas=(id,signal)=>secureJsonPost('agent-scene.php',{action:'d
 with tempfile.TemporaryDirectory(prefix='canvas-workspace-') as temp:
     site = Path(temp)
     saved, *_ = gallery.seed_gallery(site)
+    # PHP's development server serves static MP3s without HTTP byte ranges.
+    # Use Stoneward's actual published media route for the timestamp seek.
+    catalog_path = site / 'data/catalog.json'
+    catalog = json.loads(catalog_path.read_text())
+    asset = json.loads((site / 'managed.json').read_text())
+    fixture.cli(site, f"sf_media_attach({int(asset['id'])},'track','song-1','primary_audio',['public_visible'=>true]);")
+    next(t for t in catalog if t['id']=='song-1')['audio'] = 'api/media.php?id='+asset['uuid']
+    catalog_path.write_text(json.dumps(catalog))
     for entry in ('stonefellow-v120.php', 'index.php', 'version.php', 'checkpoint-review.php'):
         shutil.copy2(ROOT / entry, site / entry)
     (site / 'workspace.html').write_text(shell + '<script>' + adapter + '</script>')
@@ -179,10 +187,19 @@ with tempfile.TemporaryDirectory(prefix='canvas-workspace-') as temp:
                     workspace.get_by_role('button',name='Projects',exact=True).click()
                     renamed.get_by_role('button',name='Checkpoint feedback').click()
                     workspace.get_by_role('button',name='Version details').click()
+                    page.evaluate("""() => {
+                        const media=document.getElementById('persistentAudio');
+                        window.reviewStarts=[];
+                        media.addEventListener('playing',()=>window.reviewStarts.push(media.currentTime));
+                    }""")
                     with page.expect_response(lambda r:r.url.endswith('/api/agent-scene.php?id='+str(saved['source_id']))) as version_response:
                         workspace.get_by_role('button',name='Open version at 0:02').first.click()
                     assert int(version_response.value.json()['scene']['id']) == int(saved['source_id'])
-                    page.wait_for_function("!document.getElementById('persistentAudio').paused && document.getElementById('persistentAudio').currentTime >= 2")
+                    try:
+                        page.wait_for_function("window.reviewStarts.some(seconds=>Math.abs(seconds-2)<0.5)",timeout=12000)
+                    except Exception:
+                        print(page.evaluate("""() => ({starts:reviewStarts,time:persistentAudio.currentTime,paused:persistentAudio.paused,track:playerTitle.textContent,status:playerPlaybackStatus.textContent})"""),flush=True)
+                        raise
                     expect(workspace).to_have_count(0)
                     # Restore the display name for the next viewport.
                     page.reload()

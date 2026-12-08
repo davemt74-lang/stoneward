@@ -116,7 +116,7 @@
         catch(e){if(!run.signal.aborted)probe.textContent='Stream check failed. '+(e.message||'');}
       }),action('Play / replay song',()=>options.playTrack(selected(),0)),
       action('Play as playlist',()=>options.playTracks(id,tracks,select.selectedIndex)),probe,result,
-      action('Copy playback report',s=>copyReport(report(),s)));
+      action('Copy playback report',s=>copyReport(report(),s,'Playback')));
       for(const playlist of v.playlists||[]){
         const queue=options.tracks({ids:playlist.ids});
         if(queue.length)body.append(action('Play playlist · '+playlist.title,()=>options.playTracks(id,queue,0,playlist.title)));
@@ -212,11 +212,11 @@
       }catch(e){if(alive(signal))status.textContent=e.message||'Could not load projects.';}
       finally{if(alive(signal))busy=false;}
     }
-    async function copyReport(data,signal){
+    async function copyReport(data,signal,kind='Project'){
       if(!alive(signal))return;
       const report=JSON.stringify({build:options.build,...data},null,2);
-      try{await navigator.clipboard.writeText(report);if(alive(signal))status.textContent='Project report copied.';}
-      catch(_){if(alive(signal))window.prompt('Copy project report',report);}
+      try{await navigator.clipboard.writeText(report);if(alive(signal))status.textContent=kind+' report copied.';}
+      catch(_){if(alive(signal))window.prompt('Copy '+kind.toLowerCase()+' report',report);}
     }
     function publication(row,item,refresh){
       if(item.status!=='withdrawn')row.append(action('Preview as guest',async s=>{
@@ -269,8 +269,8 @@
           for(const note of v.notes){
             const row=element('article'),at=Number(note.seconds),time=Math.floor(at/60)+':'+String(at%60).padStart(2,'0');
             row.append(element('p',note.text),action(note.track?'Open version at '+time:'Open version',async()=>{
-              close();const playback=note.track?options.playNote(note.track,at):null;
-              await options.openScene(Number(id));await playback;
+              if(note.track&&!await options.playNote(note.track,at))throw Error('Could not play the marked time. You can still open this version.');
+              if(current===instance){close();await options.openScene(Number(id));}
             }));body.append(row);
           }
         }

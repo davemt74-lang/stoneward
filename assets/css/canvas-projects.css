@@ -52,3 +52,5 @@
 .sf-checkpoint-review :is(button,select,input,textarea){font:inherit;min-height:44px;padding:.4rem .6rem;box-sizing:border-box}
 .sf-checkpoint-review textarea{min-height:6rem}.sf-checkpoint-review iframe{width:100%;height:clamp(16rem,55vh,36rem);border:0}
 .sf-checkpoint-review audio{max-width:100%}
+
+.sf-checkpoint-review #visual canvas{display:block;width:100%;height:clamp(16rem,55vh,36rem);background:#0b1020}

@@ -39,7 +39,11 @@
         $('comment').value='';nonce=crypto.randomUUID().replaceAll('-','');status.textContent='Feedback saved to this checkpoint.';}
       catch(error){status.textContent=error.message;}finally{submit.disabled=false;}
     };
-    if(data.scene.canvas_kind==='space_eq')$('visual').textContent='Space EQ · playback feedback';
+    if(data.scene.canvas_kind==='space_eq'){
+      const canvas=document.createElement('canvas');canvas.setAttribute('aria-label','Space EQ checkpoint preview');canvas.setAttribute('role','img');
+      $('visual').append(canvas);const observer=new ResizeObserver(()=>SFPublicAgentCanvas.drawSpacePreview(canvas));
+      observer.observe(canvas);controller.signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
+    }
     else await SFCanvasGallery.mountGalleryPreview(data,$('visual'),{signal:controller.signal,readAsset:id=>request({asset:id}),caption:'Checkpoint preview'});
     status.textContent='Version #'+credentials.id;form.hidden=false;
   }catch(error){status.textContent=error.message||'Checkpoint unavailable.';}
