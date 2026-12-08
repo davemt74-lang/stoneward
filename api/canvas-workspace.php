@@ -169,7 +169,7 @@ function sf_canvas_workspace_restore(int $uid,int $id,string $request):int {
 // an orphaned legacy version remains accessible as its own project.
 function sf_canvas_family_query():string {
     return "WITH RECURSIVE owned AS (
-        SELECT id,title,previous_id,access_root_id,checkpoint_name,resume_at,created_at,workflow_required
+        SELECT id,title,previous_id,access_root_id,checkpoint_name,(edit_draft_json IS NOT NULL) AS has_draft,resume_at,created_at,workflow_required
         FROM agent_scene_history WHERE user_id=?
     ), legacy(id,root) AS (
         SELECT s.id,COALESCE(parent.access_root_id,s.id) FROM owned s
@@ -193,9 +193,10 @@ function sf_canvas_project_cards(int $uid,array $options):array {
     if($versions){
         $root=filter_var($options['root']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if(!$root)throw new InvalidArgumentException('Choose a project.');
-        $sql.=" SELECT s.id,s.title,s.checkpoint_name,s.created_at FROM family f JOIN owned s ON s.id=f.id
+        $sql.=" SELECT s.id,s.title,s.checkpoint_name,s.has_draft,s.created_at FROM family f JOIN owned s ON s.id=f.id
                 WHERE f.root=CAST(? AS SIGNED) AND (LOWER(s.title) LIKE LOWER(?) ESCAPE '!' OR LOWER(s.checkpoint_name) LIKE LOWER(?) ESCAPE '!')";
         array_push($args,$root,$term,$term);
+        if(($options['drafts']??'')==='1')$sql.=' AND s.has_draft=1';
         if(($options['checkpoints']??'')==='1')$sql.=' AND s.checkpoint_name IS NOT NULL';
         if($before!==''){
             if(!filter_var($before,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]))throw new InvalidArgumentException('Invalid version page.');
@@ -223,12 +224,12 @@ function sf_canvas_project_cards(int $uid,array $options):array {
                  (j.request_id IS NULL AND scene.workflow_required=1))))
         ), events AS (
             SELECT f.root,s.id AS target,s.title,s.checkpoint_name,COALESCE(s.resume_at,s.created_at) AS activity,
-                1 AS is_version,0 AS is_approval,'edit' AS next_action,NULL AS request_id,1 AS priority
+                s.has_draft,1 AS is_version,0 AS is_approval,'edit' AS next_action,NULL AS request_id,1 AS priority
             FROM family f JOIN owned s ON s.id=f.id
             UNION ALL
             SELECT root,CASE WHEN status IN ('approved','awaiting_approval') THEN id
                 ELSE COALESCE(original_scene_id,scene_id,id) END,
-                title,NULL,activity,0,CASE WHEN status IN ('approved','awaiting_approval') THEN 1 ELSE 0 END,
+                title,NULL,activity,0,0,CASE WHEN status IN ('approved','awaiting_approval') THEN 1 ELSE 0 END,
                 CASE WHEN status IN ('approved','awaiting_approval') THEN 'approval'
                     WHEN request_state='review' THEN 'image_review'
                     WHEN state IN ('testing','reviewing','needs_repair','repairing','ready') OR
@@ -240,6 +241,7 @@ function sf_canvas_project_cards(int $uid,array $options):array {
         ), ranked AS (
             SELECT e.*,ROW_NUMBER() OVER(PARTITION BY root ORDER BY priority DESC,activity DESC,target DESC) AS choice,
                 MAX(activity) OVER(PARTITION BY root) AS updated_at,
+                SUM(has_draft) OVER(PARTITION BY root) AS draft_count,MAX(CASE WHEN has_draft=1 THEN target END) OVER(PARTITION BY root) AS draft_id,
                 SUM(is_version) OVER(PARTITION BY root) AS version_count,
                 SUM(is_approval) OVER(PARTITION BY root) AS approval_count,
                 COUNT(checkpoint_name) OVER(PARTITION BY root) AS checkpoint_count,
@@ -247,7 +249,7 @@ function sf_canvas_project_cards(int $uid,array $options):array {
                      THEN 1 ELSE 0 END) OVER(PARTITION BY root) AS matches
             FROM events e
         ) SELECT r.root AS id,COALESCE(s.title,r.title) AS title,r.updated_at,r.target,r.title AS target_title,
-            r.next_action,r.request_id,r.version_count,r.approval_count,r.checkpoint_count
+            r.next_action,r.request_id,r.draft_count,r.draft_id,r.version_count,r.approval_count,r.checkpoint_count
             FROM ranked r LEFT JOIN owned s ON s.id=r.root WHERE r.choice=1 AND r.matches=1";
         array_push($args,$uid,$term,$term);
         if(isset($options['card'])){
@@ -264,7 +266,7 @@ function sf_canvas_project_cards(int $uid,array $options):array {
     $q=sf_db()->prepare($sql);$q->execute($args);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
     $more=count($rows)>24;if($more)array_pop($rows);
     foreach($rows as &$row){
-        foreach(['id','target','version_count','approval_count','checkpoint_count'] as $field)if(isset($row[$field]))$row[$field]=(int)$row[$field];
+        foreach(['id','target','draft_count','draft_id','has_draft','version_count','approval_count','checkpoint_count'] as $field)if(isset($row[$field]))$row[$field]=(int)$row[$field];
     }unset($row);
     $last=end($rows);
     return ['items'=>$rows,'next'=>$more?($versions?(string)$last['id']:$last['updated_at'].'~'.$last['id']):null];

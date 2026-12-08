@@ -1,5 +1,5 @@
 (() => {
-  window.STONEFELLOW_APP_BUILD='1.3.336';
+  window.STONEFELLOW_APP_BUILD='1.3.337';
   const cfg=window.STONEFELLOW_CONFIG||{},site=window.STONEFELLOW_SITE||{},artistHomepageEnabled=!!site.artistHomepageEnabled,homepageTemplate='agent_canvas',fanCommunityEnabled=!!site.fanCommunityEnabled; let releases=window.STONEFELLOW_RELEASES||[], shows=[], catalog=(window.STONEFELLOW_CATALOG||[]).map(x=>({...x,mood:x.mood||[],themes:x.themes||[],credits:x.credits||[]}));
   const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
   const orb=$('#agentOrb'),msg=$('#agentMessage'),status=$('#agentState'),agentInterrupt=$('#agentInterrupt'),chatFooter=$('.chat-footer'),mainCanvas=$('#dynamicCanvas'),starters=$('#starterActions'),input=$('#chatInput'),form=$('#chatForm'),voice=$('#voiceButton'),menu=$('#menuPanel'),splash=$('#splashScreen'),footerPlayer=$('#footerPlayer'),audio=$('#persistentAudio'),playerArtwork=$('#playerArtwork'),playerTitle=$('#playerTitle'),playerRelease=$('#playerRelease'),playerPlaybackStatus=$('#playerPlaybackStatus'),playerToggle=$('#playerToggle'),playerPrev=$('#playerPrev'),playerNext=$('#playerNext'),playerSeek=$('#playerSeek'),playerCurrent=$('#playerCurrent'),playerDuration=$('#playerDuration'),playerClose=$('#playerClose'),notificationButton=$('#notificationButton'),notificationBadge=$('#notificationBadge'),notificationDrawer=$('#notificationDrawer'),notificationBackdrop=$('#notificationBackdrop'),notificationClose=$('#notificationClose'),drawerContent=$('#drawerContent'),drawerUnreadCount=$('#drawerUnreadCount'),playerQueueButton=$('#playerQueueButton'),playerQueueCount=$('#playerQueueCount'),queueDrawer=$('#queueDrawer'),queueBackdrop=$('#queueBackdrop'),queueClose=$('#queueClose'),queueContent=$('#queueContent'),queueDrawerCount=$('#queueDrawerCount'),queueClear=$('#queueClear'),quickButton=$('#chatQuickButton'),quickMenu=$('#chatQuickMenu'),chatPopup=$('#agentChatPopup'),chatToggle=$('#agentChatToggle'),chatPopupClose=$('#agentChatClose'),chatPopupNew=$('#agentChatNew'),chatPopupMessages=$('#agentChatPopupMessages'),chatPopupState=$('#agentChatPopupState');
@@ -1229,7 +1229,7 @@
     const canvasPermissionsMenu=document.getElementById('menuCanvasPermissions');if(canvasPermissionsMenu)canvasPermissionsMenu.hidden=!canvasOwner();
     window.SFPublicAgentCanvas?.syncSceneAccess?.();
     syncCanvasCodingModelMenu();
-    canvasProjects()?.setOwner();window.SFCanvasWorkspace?.syncOwner(canvasOwner());
+    canvasProjects()?.setOwner();window.SFCanvasWorkspace?.syncOwner(canvasOwner());window.SFCanvasEditDrafts?.sync();
   }
   async function loadAuth(force=false){
     if(st.auth.loaded&&!force)return st.auth;
@@ -2739,6 +2739,7 @@
       popupEntry('notice','Shorten this draft before sending. Start with “Let’s build” for a longer canvas brief.');return;
     }
     if(chatImageDraftLimit>0)input.maxLength=chatImageDraftLimit;
+    if(input.readOnly||window.SFCanvasEditDrafts?.send())return;
     voiceInteractionStarted=true;
     command(input.value).catch(err=>say('I could not process that message. '+err.message));
   }
@@ -3282,6 +3283,7 @@
     listeningRoomRequest=null;
     listeningRoom=null;
     listeningRoomOwner=null;
+    window.SFCanvasEditDrafts?.clear();
   }
   function closeListeningRoom(forget=true){
     cancelGalleryOpen();
@@ -3392,9 +3394,19 @@
       read:(query,signal)=>api('canvas-projects.php?'+new URLSearchParams(query),undefined,signal),
       write:(payload,signal)=>secureJsonPost('canvas-projects.php',payload,false,signal),
       review:proposal=>canvasProjects()?.review(proposal),
-      canEdit:id=>listeningRoom?.id===Number(id)||!input.value.replace(/^\s*\/edit\b/i,'').trim()||window.confirm('Replace the current chat draft to edit this version?'),
+      canEdit:(id,text)=>(text===undefined?listeningRoom?.id===Number(id):input.value===text)||!input.value.replace(/^\s*\/edit\b/i,'').trim()||window.confirm('Replace the current chat draft to edit this version?'),
       reviewImages:requestId=>handleListeningRoomCommand({kind:'image_review',requestId}),
-      openScene:async (id,resumeRequest,edit=false)=>{const owner=canvasOwner();if(!window.SFPublicAgentCanvas?.active?.())await navigate('home');if(owner===canvasOwner())await handleListeningRoomCommand({kind:'restore',id:Number(id),resumeRequest,freshEdit:edit&&listeningRoom?.id!==Number(id),editActive:edit?()=>owner===canvasOwner():undefined});},
+      openScene:async (id,resumeRequest,edit=false,editDraft=null)=>{
+        const owner=canvasOwner();
+        if(editDraft){input.readOnly=true;window.SFCanvasEditDrafts?.sync();}
+        try{
+          if(!window.SFPublicAgentCanvas?.active?.())await navigate('home');
+          if(owner===canvasOwner())await handleListeningRoomCommand({kind:'restore',id:Number(id),resumeRequest,editDraft,
+            freshEdit:edit&&listeningRoom?.id!==Number(id),editActive:edit?()=>owner===canvasOwner():undefined});
+        }finally{
+          if(editDraft){input.readOnly=false;window.SFCanvasEditDrafts?.sync();}
+        }
+      },
       publications:(q,page,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'mine',q,page,limit:24}),undefined,signal),
       preview:(id,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'preview',id}),undefined,signal),
       renderPreview:(detail,host,signal)=>window.SFCanvasGallery.mountGalleryPreview(detail,host,{signal}),
@@ -3439,7 +3451,7 @@
       if(!projects)throw new Error('Refresh the page to load project approval.');
       const {proposal_id:reuseId,...project}=details;
       let approved;
-      try{approved=await projects.prepare(project,{signal:request.signal,reuseId});}
+      try{approved=await projects.prepare(project,{signal:request.signal,reuseId,draftRef:request.draftRef});}
       catch(error){if(error.name==='AbortError'){stage.setSceneCoding?.('idle');request.abort();}throw error;}
       if(!requestActive())return {state:'canceled'};
       details={...approved.project,project_managed:true,proposal_id:approved.id};
@@ -3770,6 +3782,7 @@
     const editActive=action.kind==='restore'&&action.editActive;
     await loadAuth(true);
     if(editActive&&!editActive())return;
+    if(action.draftRef&&(action.draftRef.id!==listeningRoom?.id||action.draftRef.owner!==canvasOwner()))return;
     if(!st.auth.authenticated||!st.auth.user?.id){
       popupEntry('notice','Sign in to create or reopen your private canvases.');return;
     }
@@ -3843,6 +3856,7 @@
     }
     const request=new AbortController();
     listeningRoomRequest=request;
+    request.draftRef=action.draftRef;
     const owner=String(st.auth.user.id);
     listeningRoomOwner=owner;
     const requestActive=()=>listeningRoomRequest===request&&!request.signal.aborted&&
@@ -4026,6 +4040,7 @@
       }
       setCanvasImageEditDraft(null);
       listeningRoom=scene;
+      window.SFCanvasEditDrafts?.sync();
       canvasProjects.current?.complete?.(request.sceneBuild?.payload.proposal_id);
       selectCanvasId(owner,scene.canvas_kind==='space_eq'?null:scene.id);
       stage.closePage?.(true);
@@ -4034,10 +4049,11 @@
       if(editActive){
         setChatFooterHidden(false);
         closeQuickMenu();
-        const draft=action.freshEdit?'':input.value;
+        if(action.editDraft){input.value=action.editDraft.choices[0].text;window.SFCanvasEditDrafts?.bind(action.editDraft);}
+        const draft=action.editDraft?input.value:action.freshEdit?'':input.value;
         if(!/^\/edit(?:\s|$)/i.test(draft.trimStart()))input.value='/edit '+draft;
         else if(draft.trim().toLowerCase()==='/edit')input.value='/edit ';
-        syncChatImageDraftLimit();
+        syncChatImageDraftLimit();window.SFCanvasEditDrafts?.sync();
         input.focus({preventScroll:true});
         input.setSelectionRange(input.value.length,input.value.length);
         return;
@@ -6009,6 +6025,17 @@
   bindChatImagePicker();
   bindChatMusicPicker();
   bindChatResourcePicker();
+  window.SFCanvasEditDrafts?.mount({
+    input,owner:canvasOwner,scene:()=>listeningRoom&&!isGalleryScene()&&window.SFPublicAgentCanvas?.sceneActive?.()?Number(listeningRoom.id):null,
+    write:payload=>secureJsonPost('canvas-projects.php',payload,false),review:id=>openCanvasWorkspace({draft:id}),
+    ready:()=>!listeningRoomRequest,
+    start:async(id,text,key,owner)=>{
+      const action=directListeningRoomCommand(text);
+      if(action?.kind!=='revise')return;
+      popupEntry('user',text);
+      await handleListeningRoomCommand({...action,draftRef:{id,key,owner}});
+    }
+  });
   form.onsubmit=submitAgentChat;if(quickButton)quickButton.onclick=e=>{e.stopPropagation();quickMenu?.hidden?openQuickMenu():closeQuickMenu()};if(chatToggle)chatToggle.onclick=()=>chatPopup?.hidden?openChatPopup():closeChatPopup();if(chatPopupClose)chatPopupClose.onclick=closeChatPopup;if(chatPopupNew)chatPopupNew.onclick=()=>{popupHistoryEpoch++;st.conversationId='';localStorage.removeItem('stonefellow.agent.conversation');popupEntries=[];popupHistoryLoaded=true;renderPopupEntries();input.focus()};if(orb)orb.onclick=()=>{if(document.body.classList.contains('artist-home-chat-hidden')){document.body.classList.remove('artist-home-chat-hidden');syncAgentDockLayout()}chatPopup?.hidden?openChatPopup():closeChatPopup()};if(agentInterrupt)agentInterrupt.onclick=interruptVoicePlayback;bindChatCommandMenu();document.addEventListener('click',e=>{if(quickMenu&&!quickMenu.hidden&&!quickMenu.contains(e.target)&&e.target!==quickButton)closeQuickMenu()});bind();bindAgentVisibilityMenu();syncAuthMenu();syncAgentDockLayout();
   function updateVoiceReplyToggle(){if(!voiceReplyToggle)return;voiceReplyToggle.textContent=voiceRepliesEnabled?'Voice on':'Voice off';voiceReplyToggle.setAttribute('aria-pressed',String(voiceRepliesEnabled));voiceReplyToggle.title=voiceRepliesEnabled?'Mute spoken Agent replies':'Enable spoken Agent replies'}
   updateVoiceReplyToggle();

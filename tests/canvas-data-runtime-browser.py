@@ -456,6 +456,8 @@ def run(page, width):
     assert markers.first.get_attribute('data-event') == 'test001'
     assert markers.first.locator('title').text_content() == 'Near Helena, Montana · M3.2 · 8.1 km · reviewed'
     refresh = frame.get_by_role('button', name='Refresh earthquake data')
+    if width != 390:
+        refresh.focus()
     activate_refresh = refresh.tap if width == 390 else refresh.click
     for renders, earthquake_state in enumerate(('stale', 'expired'), start=2):
         activate_refresh()

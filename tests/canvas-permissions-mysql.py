@@ -215,6 +215,24 @@ echo json_encode(['saved'=>sf_canvas_project_cards(1,['tab'=>'projects','q'=>'Ph
             pending = project['pending']['items']
             check(len(pending) == 1 and pending[0]['id'] == -project['proposal'] and pending[0]['next_action'] == 'approval',
                   'Native MariaDB keeps unsigned saved IDs distinct from standalone pending proposals')
+            draft_worker = work / 'draft-worker.php'
+            draft_worker.write_text(app_setup + """
+require_once SF_ROOT.'/api/canvas-edit-drafts.php';
+sf_agent_scene_history_ensure_schema();fgets(STDIN);
+echo json_encode(sf_canvas_edit_draft_change(1,(int)getenv('SF_PERMISSION_SCENE'),'draft_save',['text'=>$argv[1],'revision'=>0]));
+""")
+            edits = ['/edit Phone', '/edit Desktop']
+            writers = [subprocess.Popen([PHP, str(draft_worker), text], env=env, stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for text in edits]
+            for writer in writers:
+                writer.stdin.write('go\n')
+                writer.stdin.flush()
+            for writer in writers:
+                output, error = writer.communicate(timeout=15)
+                assert writer.returncode == 0, output + error
+            draft = app_probe("require_once SF_ROOT.'/api/canvas-edit-drafts.php';echo json_encode(sf_canvas_edit_draft(1,(int)getenv('SF_PERMISSION_SCENE')));")
+            check(draft['revision'] == 2 and sorted(c['text'] for c in draft['choices']) == sorted(edits),
+                  'Independent MariaDB workers preserve both edit drafts at the same starting revision')
             for test, variable in [
                 ('canvas-stories-public', 'SF_TEST_STORY_DB_CONFIG'),
                 ('canvas-stories-flow', 'SF_TEST_STORY_DB_CONFIG'),

@@ -12,7 +12,7 @@
     const head=element('header'),heading=element('h2','My Canvas Projects'),nav=element('nav'),body=element('section');
     const status=element('p');status.setAttribute('role','status');
     const form=element('form'),search=element('input');search.type='search';search.placeholder='Search projects';search.setAttribute('aria-label','Search projects');
-    let tab='projects',familyId=null,marksOnly=false,scope=new AbortController(),busy=false,previewController=null;
+    let tab='projects',familyId=null,marksOnly=false,draftsOnly=false,scope=new AbortController(),busy=false,previewController=null;
     const alive=signal=>current?.dialog===dialog&&owner===options.owner()&&!signal.aborted;
     function action(text,fn){
       const button=element('button',text);button.type='button';
@@ -63,10 +63,46 @@
         return options.openScene(live.target,live.next_action==='review'?live.request_id:undefined);
       }));
       if(item.version_count){
-        const browse=onlyMarks=>{familyId=item.id;marksOnly=onlyMarks;search.value='';return list('project_versions');};
+        const browse=(onlyMarks,onlyDrafts=false)=>{familyId=item.id;marksOnly=onlyMarks;draftsOnly=onlyDrafts;search.value='';return list('project_versions');};
+        if(item.draft_count)row.append(action('Resume draft',()=>item.draft_count===1?draftPanel(item.draft_id):browse(false,true)));
         row.append(action('Version history',()=>browse(false)));
         if(item.checkpoint_count)row.append(action('Named checkpoints',()=>browse(true)));
       }
+    }
+    async function draftPanel(id){
+      const signal=reset();form.hidden=true;
+      try{
+        const {draft,latest_id:latest}=await options.read({edit_draft:id},signal);
+        if(!alive(signal))return;
+        body.append(action('Back to projects',()=>list('projects')),element('h3','Edit draft · '+draft.title),element('p','Version #'+id));
+        const conflict=draft.choices.length>1;
+        if(conflict)body.append(element('p','These edits were saved from different drafts. Choose the text to keep.'));
+        if(!draft.choices.length){body.append(element('p','There is no saved edit draft for this version.'));return;}
+        if(latest!==id)body.append(element('p','A newer version is available (#'+latest+').'));
+        async function resume(target,s){
+          if(!options.canEdit(target.id,target.choices[0].text))return;
+          if(!alive(s))return;
+          close();return options.openScene(target.id,undefined,true,target);
+        }
+        for(const choice of draft.choices){
+          const row=element('article');row.append(element('pre',choice.text));
+          const args={id,revision:draft.revision,key:choice.key};
+          if(conflict)row.append(action('Keep this text',async s=>{
+            await options.write({action:'draft_resolve',...args},s);if(alive(s))await draftPanel(id);
+          }));
+          else{
+            row.append(action(latest===id?'Continue editing':'Continue on original',s=>resume(draft,s)));
+            if(latest!==id)row.append(action('Copy draft to latest',async s=>{
+              const result=await options.write({action:'draft_copy',...args,target:latest},s);if(!alive(s))return;
+              if(result.draft.choices.length>1)await draftPanel(latest);else await resume(result.draft,s);
+            }));
+          }
+          row.append(action('Discard this text',async s=>{
+            if(!confirm('Discard this saved edit text?'))return;
+            await options.write({action:'draft_discard',...args},s);if(alive(s))await draftPanel(id);
+          }));body.append(row);
+        }
+      }catch(e){if(alive(signal))status.textContent=e.message||'Could not open the saved edit.';}
     }
     async function editVersion(id,signal){
       if(!options.canEdit(id))return;
@@ -80,15 +116,16 @@
       for(const node of nav.children)node.setAttribute('aria-pressed',String(node.dataset.tab===key));
       busy=true;status.textContent='Loading…';
       try{
-        const params={tab:key,q:search.value.trim(),...(before?{before}:{}),...(key==='project_versions'?{root:familyId,checkpoints:marksOnly?'1':'0'}:{})};
+        const params={tab:key,q:search.value.trim(),...(before?{before}:{}),...(key==='project_versions'?{root:familyId,checkpoints:marksOnly?'1':'0',drafts:draftsOnly?'1':'0'}:{})};
         const data=key==='published'?await options.publications(params.q,Number(before)||1,signal):await options.read(params,signal);
         if(!alive(signal))return;
         body.querySelector('[data-more]')?.remove();
-        if(key==='project_versions'&&!before)body.append(action('Back to projects',()=>{search.value='';return list('projects');}),element('h3',marksOnly?'Named checkpoints':'Version history'));
+        if(key==='project_versions'&&!before)body.append(action('Back to projects',()=>{search.value='';return list('projects');}),element('h3',draftsOnly?'Saved edit drafts':marksOnly?'Named checkpoints':'Version history'));
         for(const item of data.items){
           const row=element('article');row.append(element('h3',item.title||label(item.request_kind)||'Canvas plan'));
           row.append(element('small',[label(item.workflow_state||item.status||item.state||item.canvas_kind),stamp(item.updated_at||item.created_at||item.submitted_at)].filter(Boolean).join(' · ')));
           if(key==='projects')projectCard(row,item);
+          if(key==='project_versions'&&item.has_draft)row.append(action('Resume draft',()=>draftPanel(item.id)));
           if(key==='project_versions'&&item.checkpoint_name)row.append(element('p','Checkpoint · '+item.checkpoint_name));
           if(key==='saved'||key==='project_versions')row.append(action('Version details',()=>version(item.id)));
           if(key==='approval')row.append(action('Review brief',async s=>{
@@ -197,7 +234,7 @@
         }));
       }catch(e){if(alive(signal))status.textContent=e.message||'Could not open version.';}
     }
-    dialog.showModal();if(initial.id)void version(initial.id);else void list(initial.tab||'projects');
+    dialog.showModal();if(initial.draft)void draftPanel(initial.draft);else if(initial.id)void version(initial.id);else void list(initial.tab||'projects');
   }
   window.SFCanvasWorkspace=Object.freeze({open,syncOwner(owner){if(current&&current.owner!==owner)current.close();},close(){current?.close();}});
 })();

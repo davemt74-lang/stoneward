@@ -20,6 +20,10 @@ Open **My Canvas Projects** from the user menu or enter `/projects` in chat. Sav
 
 Open Version details to follow parent and child revisions, compare their saved inputs, restore a copy, preview a submitted version without personal grants, or withdraw a submission. Private deletion and public withdrawal are independent. A committed private remix belongs to its owner. Copy project report includes recorded usage, aggregate resource counts and the last workflow step. Full source and private prompts are excluded.
 
+In the editor, type an `/edit` instruction and tap **Save edit draft**. Open **My Canvas Projects → Resume draft** on either device to restore that exact text. Saving and reopening use zero Active Tokens. **Send** uses the account’s usual project approval and planning settings.
+
+Each saved version keeps its own private draft. If a newer version exists, **Continue on original** keeps the original parent. **Copy draft to latest** leaves the original in place. When devices save different text from the same starting revision, both copies remain available for review. **Keep this text** selects the version to continue with.
+
 ## Independent publication review
 
 Admin → Canvas Gallery offers **Download verification input** for the exact submission. On a separate nonprivileged review machine, check out the deployed revision, install Python Playwright, Chromium and OpenSSL, and run:

@@ -11,6 +11,12 @@ try{
     require_once __DIR__.'/canvas-projects-core.php';
     require_once __DIR__.'/canvas-feedback-core.php';
     if($method==='GET'){
+        if(isset($_GET['edit_draft'])){
+            require_once __DIR__.'/canvas-edit-drafts.php';
+            $id=filter_var($_GET['edit_draft'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if(!$id)throw new InvalidArgumentException('Choose a saved version.');
+            sf_json_response(['ok'=>true,'draft'=>sf_canvas_edit_draft($uid,$id),'latest_id'=>sf_canvas_edit_draft_latest($uid,$id)]);
+        }
         if(isset($_GET['tab'])||isset($_GET['version'])||isset($_GET['report'])){
             require_once __DIR__.'/canvas-workspace.php';
             if(isset($_GET['report'])){
@@ -50,6 +56,11 @@ try{
     $request=json_decode($body,true,12);
     if(!is_array($request)||array_is_list($request))throw new InvalidArgumentException('Use a valid canvas project request.');
     $action=$request['action']??'';
+    if(in_array($action,['draft_save','draft_resolve','draft_copy','draft_discard'],true)){
+        require_once __DIR__.'/canvas-edit-drafts.php';
+        if(!is_int($request['id']??null)||$request['id']<1)throw new InvalidArgumentException('Choose a saved version.');
+        sf_json_response(['ok'=>true,'draft'=>sf_canvas_edit_draft_change($uid,$request['id'],$action,$request)]);
+    }
     if(in_array($action,['checkpoint','remember_edit'],true)){
         require_once __DIR__.'/canvas-workspace.php';
         sf_canvas_workspace_mark($uid,$request);sf_json_response(['ok'=>true]);
@@ -76,6 +87,7 @@ try{
     if($action==='propose'){
         if(!is_array($request['project']??null))throw new InvalidArgumentException('Describe a canvas project.');
         $project=sf_canvas_project_bind_playlists($uid,sf_canvas_project_normalize($request['project']));
+        if(array_key_exists('draft_version',$request)&&(!isset($request['request_id'])||isset($request['reuse_id'])))throw new InvalidArgumentException('Send the saved edit through its original request.');
         if(isset($request['reuse_id'])){
             if(!is_int($request['reuse_id'])||$request['reuse_id']<1)throw new InvalidArgumentException('Choose a canvas project.');
             $reuse=sf_canvas_project_reuse($uid,$request['reuse_id'],$project);
@@ -83,7 +95,8 @@ try{
         }
         if(isset($request['request_id'])){
             require_once __DIR__.'/canvas-project-ideas.php';
-            $result=sf_canvas_project_ideas_plan($user,$request);
+            if(isset($request['draft_version'])){require_once __DIR__.'/canvas-edit-drafts.php';$result=sf_canvas_edit_draft_plan($user,$request);}
+            else $result=sf_canvas_project_ideas_plan($user,$request);
             if(isset($result['project']))$result['proposal']=$result['project'];
             sf_json_response(['ok'=>true,'preferences'=>sf_canvas_project_preferences($uid)]+$result,($result['state']??'')==='processing'?202:200);
         }

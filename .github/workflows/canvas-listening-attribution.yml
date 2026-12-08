@@ -84,6 +84,8 @@ jobs:
       - name: Actual main, footer and synchronized playback in WebKit
         if: matrix.browser == 'webkit'
         run: python tests/listening-telemetry-browser.py
+      - name: Cross-device Canvas edit drafts and conflict resolution
+        run: python tests/canvas-edit-drafts-browser.py
       - name: Actual independent playback
         env:
           SF_CANVAS_HEADLESS_SHELL: '1'

@@ -41,3 +41,6 @@
 .sf-canvas-workspace section button {margin:.25rem .25rem .25rem 0}
 .sf-canvas-workspace pre {white-space:pre-wrap;overflow-wrap:anywhere}
 .sf-canvas-workspace iframe {width:100%;min-height:16rem;border:0}
+
+#canvasEditDraftTools:not([hidden]) {display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding:.2rem .5rem}
+#canvasEditDraftTools button {min-height:44px;border:1px solid var(--line2,#777);border-radius:.5rem;background:var(--surface,#19191e);color:inherit;font:inherit;padding:.35rem .7rem}
