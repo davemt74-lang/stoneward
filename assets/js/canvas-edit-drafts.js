@@ -15,7 +15,7 @@
       const id=options.scene();
       panel.hidden=!owner||!id||!/^\s*\/edit\s+\S/i.test(input.value);
       if(bound&&bound.id!==id){bound=null;status.textContent='';}
-      button.disabled=busy;
+      button.disabled=busy||input.readOnly;
     }
     function bind(draft){
       const choice=draft.choices[0];
@@ -23,7 +23,7 @@
       status.textContent='';sync();
     }
     async function save(send){
-      sync();if(busy||panel.hidden)return;
+      sync();if(busy||input.readOnly||panel.hidden)return;
       const account=owner,id=options.scene(),text=input.value;
       const active=()=>account===options.owner()&&id===options.scene();
       busy=true;button.disabled=true;
@@ -52,7 +52,11 @@
       if(!bound||!/^\s*\/edit(?:\s|$)/i.test(input.value))return false;
       if(bound.id!==options.scene()||owner!==options.owner())return false;
       void save(true);return true;
-    },submitted(ref){if(owner===ref.owner&&bound?.key===ref.key)bound=null;},clear(){if(bound&&/^\s*\/edit\b/i.test(input.value))input.value='';bound=null;status.textContent='';panel.hidden=true;}};
+    },submitted(ref){
+      if(owner!==ref.owner||bound?.key!==ref.key)return;
+      if(input.value===bound.text)input.value='';
+      bound=null;status.textContent='';sync();
+    },clear(){if(bound&&/^\s*\/edit\b/i.test(input.value))input.value='';bound=null;status.textContent='';panel.hidden=true;}};
     sync();
   }
   window.SFCanvasEditDrafts={mount,sync:()=>editor?.sync(),bind:d=>editor?.bind(d),send:()=>editor?.send(),submitted:ref=>editor?.submitted(ref),clear:()=>editor?.clear()};

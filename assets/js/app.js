@@ -2739,7 +2739,7 @@
       popupEntry('notice','Shorten this draft before sending. Start with “Let’s build” for a longer canvas brief.');return;
     }
     if(chatImageDraftLimit>0)input.maxLength=chatImageDraftLimit;
-    if(window.SFCanvasEditDrafts?.send())return;
+    if(input.readOnly||window.SFCanvasEditDrafts?.send())return;
     voiceInteractionStarted=true;
     command(input.value).catch(err=>say('I could not process that message. '+err.message));
   }
@@ -3394,9 +3394,19 @@
       read:(query,signal)=>api('canvas-projects.php?'+new URLSearchParams(query),undefined,signal),
       write:(payload,signal)=>secureJsonPost('canvas-projects.php',payload,false,signal),
       review:proposal=>canvasProjects()?.review(proposal),
-      canEdit:(id,text)=>((text===undefined||input.value===text)&&listeningRoom?.id===Number(id))||!input.value.replace(/^\s*\/edit\b/i,'').trim()||window.confirm('Replace the current chat draft to edit this version?'),
+      canEdit:(id,text)=>(text===undefined?listeningRoom?.id===Number(id):input.value===text)||!input.value.replace(/^\s*\/edit\b/i,'').trim()||window.confirm('Replace the current chat draft to edit this version?'),
       reviewImages:requestId=>handleListeningRoomCommand({kind:'image_review',requestId}),
-      openScene:async (id,resumeRequest,edit=false,editDraft=null)=>{const owner=canvasOwner();if(!window.SFPublicAgentCanvas?.active?.())await navigate('home');if(owner===canvasOwner())await handleListeningRoomCommand({kind:'restore',id:Number(id),resumeRequest,editDraft,freshEdit:edit&&listeningRoom?.id!==Number(id),editActive:edit?()=>owner===canvasOwner():undefined});},
+      openScene:async (id,resumeRequest,edit=false,editDraft=null)=>{
+        const owner=canvasOwner();
+        if(editDraft){input.readOnly=true;window.SFCanvasEditDrafts?.sync();}
+        try{
+          if(!window.SFPublicAgentCanvas?.active?.())await navigate('home');
+          if(owner===canvasOwner())await handleListeningRoomCommand({kind:'restore',id:Number(id),resumeRequest,editDraft,
+            freshEdit:edit&&listeningRoom?.id!==Number(id),editActive:edit?()=>owner===canvasOwner():undefined});
+        }finally{
+          if(editDraft){input.readOnly=false;window.SFCanvasEditDrafts?.sync();}
+        }
+      },
       publications:(q,page,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'mine',q,page,limit:24}),undefined,signal),
       preview:(id,signal)=>api('canvas-gallery.php?'+galleryQuery({action:'preview',id}),undefined,signal),
       renderPreview:(detail,host,signal)=>window.SFCanvasGallery.mountGalleryPreview(detail,host,{signal}),
@@ -6022,7 +6032,7 @@
     start:async(id,text,key,owner)=>{
       const action=directListeningRoomCommand(text);
       if(action?.kind!=='revise')return;
-      popupEntry('user',text);input.value='';window.SFCanvasEditDrafts?.sync();
+      popupEntry('user',text);
       await handleListeningRoomCommand({...action,draftRef:{id,key,owner}});
     }
   });

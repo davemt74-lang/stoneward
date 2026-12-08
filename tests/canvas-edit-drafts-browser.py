@@ -129,8 +129,19 @@ def exercise(site, base, browser):
     latest = cli('sf_agent_scene_history_save(1,' + SCENE + ',' + str(orig) + ")['id']")
     button(dialog, 'Back to projects').click()
     button(dialog, 'Resume draft').click()
-    expect(button(dialog, 'Continue on original')).to_be_visible()
+    button(dialog, 'Continue on original').click()
+    expect(desktop.locator('#chatInput')).to_have_value(b)
+    rejected_text = '/edit Move the chorus earlier'
+    desktop.locator('#chatInput').fill(rejected_text)
+    button(desktop, 'Send message').click()
+    expect(desktop.get_by_text('Start a new canvas for that song to use its lyrics. A revision keeps the original song.', exact=True)).to_be_attached()
+    expect(desktop.locator('#chatInput')).to_have_value(rejected_text)
+    assert cli(f"sf_canvas_edit_draft(1,{orig})['choices'][0]['text']") == rejected_text
+    save(desktop, b)
+    dialog = open_card(desktop, 'Resume draft')
     button(dialog, 'Copy draft to latest').click()
+    expect(dialog).to_have_count(0)
+    expect(desktop.locator('#chatInput')).to_be_editable()
     expect(desktop.locator('#chatInput')).to_have_value(b)
     save(desktop, '/edit New version text')
     assert cli(f"sf_canvas_edit_draft(1,{orig})['choices'][0]['text']") == b
