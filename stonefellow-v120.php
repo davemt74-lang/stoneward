@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 define('SF_ROOT', __DIR__);
-define('SF_BUILD', '1.3.337');
+define('SF_BUILD', '1.3.338');
 require_once __DIR__.'/api/bootstrap.php';
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
@@ -371,7 +371,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
 <?php endif; ?>
       <button type="button" data-quick-action="newsletter">Newsletter</button>
     </nav>
-    <div id="canvasEditDraftTools" hidden><button type="button">Save edit draft</button><span role="status"></span></div>
+    <div id="canvasEditDraftTools" hidden><button type="button">Save edit draft</button><button type="button" data-review-drafts hidden>Review saved edits</button><span role="status"></span></div>
     <form id="chatForm" class="chatbar" autocomplete="off">
       <button id="chatQuickButton" class="chat-action plus" type="button" aria-label="Open slash commands" aria-controls="chatQuickMenu" aria-expanded="false">+</button>
       <button id="agentChatToggle" class="chat-action chat-toggle" type="button" aria-label="Open Agent Chat" aria-expanded="false" aria-controls="agentChatPopup" title="Open Agent Chat">▤</button>

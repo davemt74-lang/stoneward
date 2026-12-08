@@ -88,7 +88,8 @@
           const row=element('article');row.append(element('pre',choice.text));
           const args={id,revision:draft.revision,key:choice.key};
           if(conflict)row.append(action('Keep this text',async s=>{
-            await options.write({action:'draft_resolve',...args},s);if(alive(s))await draftPanel(id);
+            const {draft:updated}=await options.write({action:'draft_resolve',...args},s);
+            if(alive(s)){window.SFCanvasEditDrafts?.reviewed(updated);await draftPanel(id);}
           }));
           else{
             row.append(action(latest===id?'Continue editing':'Continue on original',s=>resume(draft,s)));
@@ -99,7 +100,8 @@
           }
           row.append(action('Discard this text',async s=>{
             if(!confirm('Discard this saved edit text?'))return;
-            await options.write({action:'draft_discard',...args},s);if(alive(s))await draftPanel(id);
+            const {draft:updated}=await options.write({action:'draft_discard',...args},s);
+            if(alive(s)){window.SFCanvasEditDrafts?.reviewed(updated);await draftPanel(id);}
           }));body.append(row);
         }
       }catch(e){if(alive(signal))status.textContent=e.message||'Could not open the saved edit.';}

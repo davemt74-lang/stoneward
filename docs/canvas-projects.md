@@ -22,6 +22,8 @@ Open Version details to follow parent and child revisions, compare their saved i
 
 In the editor, type an `/edit` instruction and tap **Save edit draft**. Open **My Canvas Projects → Resume draft** on either device to restore that exact text. Saving and reopening use zero Active Tokens. **Send** uses the account’s usual project approval and planning settings.
 
+Typing a Canvas edit also saves a pending copy on this device immediately and syncs it after a short pause. **Saved on this device** means the server has yet to confirm. **Edit draft saved** confirms that the draft is available on your other devices. An interrupted tab can recover pending edits in the installed offline shell and reconnect automatically. Signing out removes pending local copies for that account.
+
 Each saved version keeps its own private draft. If a newer version exists, **Continue on original** keeps the original parent. **Copy draft to latest** leaves the original in place. When devices save different text from the same starting revision, both copies remain available for review. **Keep this text** selects the version to continue with.
 
 ## Independent publication review

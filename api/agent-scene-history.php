@@ -102,6 +102,7 @@ function sf_agent_scene_history_ensure_schema(): void {
         'artist_inputs'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL','playlist_inputs'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL','playlist_manifest'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL','direct_music_inputs'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL','workflow_required'=>($sqlite?'INTEGER':'TINYINT(1)').' NOT NULL DEFAULT 0',
         'edit_draft_json'=>($sqlite?'TEXT':'MEDIUMTEXT').' NULL',
         'edit_draft_revision'=>'INTEGER NOT NULL DEFAULT 0',
+        'edit_draft_retired_revision'=>'INTEGER NOT NULL DEFAULT 0',
         'checkpoint_name'=>($sqlite?'TEXT':'VARCHAR(80)').' NULL',
         'resume_at'=>($sqlite?'TEXT':'VARCHAR(40)').' NULL',
         'access_root_id'=>($sqlite?'INTEGER':'BIGINT UNSIGNED').' NULL',

@@ -30,7 +30,7 @@ ok40(!str_contains($sw,'/api/')&&!str_contains($sw,'/admin/'),'service worker ha
 ok40(str_contains($sw,"req.mode==='navigate'")&&str_contains($sw,"fetch(req).catch"),'navigation is network-first with offline fallback');
 ok40(str_contains($sw,'await fetch(new Request(req,{cache:')&&str_contains($sw,'c.match(req)')&&!str_contains($sw,'c.match(req,{ignoreSearch:true})'),'version-query static assets are fetched first and fallback only to exact cached URL');
 ok40(str_contains($sw,"!/no-store/i.test"),'service worker refuses to persist no-store responses');
-ok40(str_contains($offline,'Nothing private is cached for offline use.'),'offline shell explicitly states private data is not cached');
+ok40(str_contains($offline,'Private Canvas edits typed on this device')&&str_contains($offline,'offlineEditDraft" hidden'),'offline shell explains local draft recovery and starts with the editor hidden');
 ok40(str_contains($offline,'Try again'),'offline shell provides a keyboard-accessible retry action');
 
 ok40(str_contains($shell,'sf_pwa_shell_head($pwaSplash')&&str_contains($pwaShell,'rel="manifest" href="manifest.webmanifest"'),'public shell links the web manifest');
