@@ -115,6 +115,8 @@ try{
     }
     throw new InvalidArgumentException('Choose a supported canvas project action.');
 }catch(SfCanvasProjectApprovalRequired $error){sf_json_response(['ok'=>false,'error'=>'canvas_project_approval_required','message'=>$error->getMessage()],409);
+}catch(SfCanvasDraftUnavailable $error){sf_json_response(['ok'=>false,'error'=>'canvas_draft_unavailable','message'=>$error->getMessage()],422);
+}catch(SfCanvasDraftRetired $error){sf_json_response(['ok'=>false,'error'=>'canvas_draft_retired','message'=>$error->getMessage()],409);
 }catch(SfCanvasProjectConflict $error){sf_json_response(['ok'=>false,'error'=>'canvas_project_conflict','message'=>$error->getMessage()],409);
 }catch(InvalidArgumentException|DomainException $error){sf_json_response(['ok'=>false,'error'=>'invalid_canvas_project','message'=>$error->getMessage()],422);
 }catch(Throwable $error){

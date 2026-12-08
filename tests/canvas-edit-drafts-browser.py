@@ -45,9 +45,9 @@ def exercise(site, base, browser):
     def button(scope, name):
         return scope.get_by_role('button', name=name, exact=True)
 
-    def open_card(page, action):
+    def open_card(page, action, title='Draft handoff'):
         dialog = workspace(page)
-        card = dialog.get_by_role('article').filter(has=page.get_by_role('heading', name='Draft handoff', exact=True))
+        card = dialog.get_by_role('article').filter(has=page.get_by_role('heading', name=title, exact=True))
         button(card, action).click()
         return dialog
 
@@ -165,11 +165,100 @@ def exercise(site, base, browser):
     print('PASS concurrent texts survive reload, stale resolution rejected, version copy preserves both branches, owner and report boundaries', flush=True)
 
 
+    title = 'Phone recovery'
+    recovery_id = cli('sf_agent_scene_history_save(1,' + SCENE.replace('Draft handoff', title) + ")['id']")
+    before = counts()
+    phone = device(375)
+    desktop = device(1440)
+    field = phone.locator('#chatInput')
+    state = phone.locator('#canvasEditDraftTools [role=status]')
+    open_card(phone, 'Continue editing', title)
+    expect(field).to_have_value('/edit ')
+    first = '/edit Keep  the café sign 🎵'
+    field.fill(first)
+    expect(state).to_have_text('Edit draft saved.')
+    phone.reload(wait_until='domcontentloaded')
+    expect(field).to_have_value(first)
+    dialog = open_card(desktop, 'Resume draft', title)
+    button(dialog, 'Continue editing').click()
+    expect(desktop.locator('#chatInput')).to_have_value(first)
+
+    # Install the production worker on the loopback fixture before going offline.
+    phone.evaluate("""async () => {
+        await navigator.serviceWorker.register('service-worker.js');
+        await navigator.serviceWorker.ready;
+        if (!navigator.serviceWorker.controller) await new Promise(resolve =>
+            navigator.serviceWorker.addEventListener('controllerchange', resolve, {once:true}));
+    }""")
+    phone.context.set_offline(True)
+    phone_text = '/edit Put the moon above the café'
+    desktop_text = '/edit Put the moon below the title'
+    field.fill(phone_text)
+    expect(state).to_have_text('Saved on this device')
+    assert cli(f"sf_canvas_edit_draft(1,{recovery_id})['choices'][0]['text']") == first
+    desktop.locator('#chatInput').fill(desktop_text)
+    expect(desktop.locator('#canvasEditDraftTools [role=status]')).to_have_text('Edit draft saved.')
+    phone.reload(wait_until='domcontentloaded')
+    offline = phone.locator('#pendingEdit')
+    expect(offline).to_have_value(phone_text)
+    phone_text += ' 🌙'
+    offline.fill(phone_text)
+    phone.context.set_offline(False)
+    phone.wait_for_selector('#chatInput', state='attached')
+    def choices():
+        return cli(f"sf_canvas_edit_draft(1,{recovery_id})['choices']")
+    for _ in range(100):
+        if len(choices()) == 2:
+            break
+        phone.wait_for_timeout(100)
+    assert {c['text'] for c in choices()} == {phone_text, desktop_text}
+    assert counts() == before
+    dialog = open_card(desktop, 'Resume draft', title)
+    expect(dialog.locator('pre')).to_have_text([desktop_text, phone_text])
+    button(dialog.get_by_role('article').filter(has_text=desktop_text), 'Keep this text').click()
+    button(dialog, 'Continue editing').click()
+    phone.reload(wait_until='domcontentloaded')
+    expect(field).to_have_value(desktop_text)
+    phone.context.set_offline(True)
+    field.fill('/edit Stale offline update after send')
+    expect(state).to_have_text('Saved on this device')
+    button(desktop, 'Send message').click()
+    approval = desktop.locator('[data-project-id]').filter(has=button(desktop, 'Approve project'))
+    expect(button(approval, 'Approve project')).to_be_visible()
+    phone.context.set_offline(False)
+    expect(field).to_have_value('')
+    assert choices() == []
+    assert counts() == [before[0], before[1], before[2]+1, before[3]+1, before[4]]
+    button(approval,'Cancel').click()
+    desktop.context.close()
+
+    # A delayed device must also respect discard, even after a new draft exists.
+    field.fill('/edit Fresh after submission')
+    expect(state).to_have_text('Edit draft saved.')
+    phone.context.set_offline(True)
+    field.fill('/edit Stale offline update after discard')
+    desktop = device(1440)
+    dialog = open_card(desktop, 'Resume draft', title)
+    desktop.once('dialog', lambda prompt: prompt.accept())
+    button(dialog, 'Discard this text').click()
+    expect(dialog.get_by_text('There is no saved edit draft for this version.')).to_be_visible()
+    button(dialog,'Close').click()
+    open_card(desktop,'Continue editing',title)
+    desktop.locator('#chatInput').fill('/edit A new draft')
+    expect(desktop.locator('#canvasEditDraftTools [role=status]')).to_have_text('Edit draft saved.')
+    phone.context.set_offline(False)
+    expect(field).to_have_value('')
+    assert [c['text'] for c in choices()] == ['/edit A new draft']
+    print('PASS automatic save, interrupted reload, real offline shell edits, reconciliation, zero-cost recovery and stale send/discard protection', flush=True)
+    phone.context.close()
+    desktop.context.close()
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='canvas-edit-drafts-') as temp:
         site = Path(temp)
         fixture.seed(site)
-        for entry in ('stonefellow-v120.php', 'index.php', 'version.php'):
+        for entry in ('stonefellow-v120.php', 'index.php', 'version.php', 'service-worker.js', 'offline.html'):
             shutil.copy2(ROOT / entry, site / entry)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))

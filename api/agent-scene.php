@@ -127,7 +127,11 @@ try{
         if($id===false)throw new InvalidArgumentException('Choose a listening room.');
         $scene=sf_agent_scene_saved($userId,$id);
         if($scene===null)sf_json_response(['ok'=>false,'error'=>'scene_not_found','message'=>'Listening room not found.'],404);
-        $respond(['ok'=>true,'scene'=>$scene,'design_source'=>sf_agent_scene_request_design_source($userId,$id)],200);
+        $draftBase=sf_db()->prepare('SELECT edit_draft_revision FROM agent_scene_history WHERE user_id=? AND id=? AND edit_draft_json IS NULL');
+        $draftBase->execute([$userId,$id]);
+        $revision=$draftBase->fetchColumn();
+        $respond(['ok'=>true,'scene'=>$scene,'draft_revision_if_empty'=>$revision===false?null:(int)$revision,
+            'design_source'=>sf_agent_scene_request_design_source($userId,$id)],200);
     }
     $requestLimit=2*1024*1024;
     $body=file_get_contents('php://input',false,null,0,$requestLimit+1);

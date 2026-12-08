@@ -1,5 +1,5 @@
 (() => {
-  window.STONEFELLOW_APP_BUILD='1.3.337';
+  window.STONEFELLOW_APP_BUILD='1.3.338';
   const cfg=window.STONEFELLOW_CONFIG||{},site=window.STONEFELLOW_SITE||{},artistHomepageEnabled=!!site.artistHomepageEnabled,homepageTemplate='agent_canvas',fanCommunityEnabled=!!site.fanCommunityEnabled; let releases=window.STONEFELLOW_RELEASES||[], shows=[], catalog=(window.STONEFELLOW_CATALOG||[]).map(x=>({...x,mood:x.mood||[],themes:x.themes||[],credits:x.credits||[]}));
   const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
   const orb=$('#agentOrb'),msg=$('#agentMessage'),status=$('#agentState'),agentInterrupt=$('#agentInterrupt'),chatFooter=$('.chat-footer'),mainCanvas=$('#dynamicCanvas'),starters=$('#starterActions'),input=$('#chatInput'),form=$('#chatForm'),voice=$('#voiceButton'),menu=$('#menuPanel'),splash=$('#splashScreen'),footerPlayer=$('#footerPlayer'),audio=$('#persistentAudio'),playerArtwork=$('#playerArtwork'),playerTitle=$('#playerTitle'),playerRelease=$('#playerRelease'),playerPlaybackStatus=$('#playerPlaybackStatus'),playerToggle=$('#playerToggle'),playerPrev=$('#playerPrev'),playerNext=$('#playerNext'),playerSeek=$('#playerSeek'),playerCurrent=$('#playerCurrent'),playerDuration=$('#playerDuration'),playerClose=$('#playerClose'),notificationButton=$('#notificationButton'),notificationBadge=$('#notificationBadge'),notificationDrawer=$('#notificationDrawer'),notificationBackdrop=$('#notificationBackdrop'),notificationClose=$('#notificationClose'),drawerContent=$('#drawerContent'),drawerUnreadCount=$('#drawerUnreadCount'),playerQueueButton=$('#playerQueueButton'),playerQueueCount=$('#playerQueueCount'),queueDrawer=$('#queueDrawer'),queueBackdrop=$('#queueBackdrop'),queueClose=$('#queueClose'),queueContent=$('#queueContent'),queueDrawerCount=$('#queueDrawerCount'),queueClear=$('#queueClear'),quickButton=$('#chatQuickButton'),quickMenu=$('#chatQuickMenu'),chatPopup=$('#agentChatPopup'),chatToggle=$('#agentChatToggle'),chatPopupClose=$('#agentChatClose'),chatPopupNew=$('#agentChatNew'),chatPopupMessages=$('#agentChatPopupMessages'),chatPopupState=$('#agentChatPopupState');
@@ -2039,7 +2039,7 @@
     const clearHistory=$('#privacyClearHistory',canvas);if(clearHistory)clearHistory.onclick=async()=>{if(!confirm('Clear your identifiable Stonefellow listening history and Continue Listening progress?'))return;try{await secureJsonPost('privacy.php',{action:'clear_history',confirmed:true});st.personalization.loaded=false;say('Listening history cleared.',()=>renderPrivacyCenter())}catch(x){say(x.message)}};
     const reset=$('#privacyResetPersonalization',canvas);if(reset)reset.onclick=async()=>{if(!confirm('Reset listening history and track-feedback signals used for personalization? Favorites, playlists and purchases will stay saved.'))return;try{await secureJsonPost('privacy.php',{action:'reset_personalization',confirmed:true});st.personalization.loaded=false;say('Personalization signals reset.',()=>renderPrivacyCenter())}catch(x){say(x.message)}};
     const search=$('#privacyClearSearch',canvas);if(search)search.onclick=async()=>{if(!confirm('Remove your account identity from saved search and discovery analytics?'))return;try{await secureJsonPost('privacy.php',{action:'clear_search_activity',confirmed:true});say('Search and discovery activity anonymized.',()=>renderPrivacyCenter())}catch(x){say(x.message)}};
-    const agentClear=$('#privacyClearAgent',canvas);if(agentClear)agentClear.onclick=async()=>{if(!confirm('Permanently delete your Stonefellow Agent conversation history and saved canvas scenes?'))return;try{closeListeningRoom();await secureJsonPost('privacy.php',{action:'clear_agent_history',confirmed:true});popupHistoryEpoch++;window.SFPublicAgentCanvas?.setSceneWorkflow?.(null);stopListeningRoomBuild.pending=null;canvasProjects.current?.clearHistory?.();popupEntries=[];popupHistoryLoaded=true;st.conversationId='';localStorage.removeItem('stonefellow.agent.conversation');renderPopupEntries();say('Agent conversations and canvas scenes cleared.',()=>renderPrivacyCenter())}catch(x){say(x.message)}};
+    const agentClear=$('#privacyClearAgent',canvas);if(agentClear)agentClear.onclick=async()=>{if(!confirm('Permanently delete your Stonefellow Agent conversation history and saved canvas scenes?'))return;try{closeListeningRoom();await secureJsonPost('privacy.php',{action:'clear_agent_history',confirmed:true});window.SFCanvasEditDrafts?.forget();popupHistoryEpoch++;window.SFPublicAgentCanvas?.setSceneWorkflow?.(null);stopListeningRoomBuild.pending=null;canvasProjects.current?.clearHistory?.();popupEntries=[];popupHistoryLoaded=true;st.conversationId='';localStorage.removeItem('stonefellow.agent.conversation');renderPopupEntries();say('Agent conversations and canvas scenes cleared.',()=>renderPrivacyCenter())}catch(x){say(x.message)}};
     const close=$('#privacyCloseForm',canvas);if(close)close.onsubmit=async e=>{e.preventDefault();const fd=new FormData(close),status=$('#privacyCloseStatus',canvas);if(String(fd.get('confirmation')||'')!=='DELETE'){status.textContent='Type DELETE exactly.';return}if(!confirm('Permanently close this Stonefellow account? This cannot be undone from the site.'))return;status.textContent='Closing account…';try{await secureJsonPost('privacy.php',{action:'close_account',current_password:fd.get('current_password'),confirmation:fd.get('confirmation'),confirmed:true});localStorage.removeItem('stonefellow.agent.conversation');localStorage.removeItem('stonefellow.auth');location.href=new URL('./',document.baseURI).href}catch(x){status.textContent=x.message}};
   }
   function renderProfileForm(){
@@ -3232,6 +3232,7 @@
       if(stage.showScene?.(scene,{standard,focus:false})){
         listeningRoom=scene;
         listeningRoomOwner=owner;
+        window.SFCanvasEditDrafts?.open(null,response.draft_revision_if_empty);
         if(workflow){
           stage.setSceneWorkflow?.({...workflow,phase:'coding',silent:true});
           stage.setSceneCandidateCode?.(scene);
@@ -3268,7 +3269,7 @@
       window.SFPublicAgentCanvas?.closeScene?.(false);
     }
   }
-  function clearListeningRoom(){
+  function clearListeningRoom(preserveDraftPointer=false){
     if(isGalleryScene()){
       const url=new URL(location.href);
       if(url.searchParams.get('view')==='canvas-gallery'&&url.searchParams.get('id')===listeningRoom.gallery_id&&url.searchParams.get('open')==='1'){
@@ -3283,14 +3284,14 @@
     listeningRoomRequest=null;
     listeningRoom=null;
     listeningRoomOwner=null;
-    window.SFCanvasEditDrafts?.clear();
+    window.SFCanvasEditDrafts?.clear(preserveDraftPointer);
   }
-  function closeListeningRoom(forget=true){
+  function closeListeningRoom(forget=true,preserveDraftPointer=false){
     cancelGalleryOpen();
     const owner=canvasOwner();
     const hadRoom=!!(listeningRoom||listeningRoomRequest||(forget&&selectedCanvasId(owner)));
     if(forget)selectCanvasId(owner,null);
-    clearListeningRoom();
+    clearListeningRoom(preserveDraftPointer);
     window.SFPublicAgentCanvas?.closeScene?.(forget);
     window.SFPublicAgentCanvas?.closeSceneHistory?.();
     window.SFPublicAgentCanvas?.setSceneCoding?.('idle');
@@ -4049,11 +4050,11 @@
       if(editActive){
         setChatFooterHidden(false);
         closeQuickMenu();
-        if(action.editDraft){input.value=action.editDraft.choices[0].text;window.SFCanvasEditDrafts?.bind(action.editDraft);}
+        if(action.editDraft){input.value=action.editDraft.choices[0].text;}
         const draft=action.editDraft?input.value:action.freshEdit?'':input.value;
         if(!/^\/edit(?:\s|$)/i.test(draft.trimStart()))input.value='/edit '+draft;
         else if(draft.trim().toLowerCase()==='/edit')input.value='/edit ';
-        syncChatImageDraftLimit();window.SFCanvasEditDrafts?.sync();
+        syncChatImageDraftLimit();window.SFCanvasEditDrafts?.open(action.editDraft,response.draft_revision_if_empty);
         input.focus({preventScroll:true});
         input.setSelectionRange(input.value.length,input.value.length);
         return;
@@ -6026,7 +6027,8 @@
   bindChatMusicPicker();
   bindChatResourcePicker();
   window.SFCanvasEditDrafts?.mount({
-    input,owner:canvasOwner,scene:()=>listeningRoom&&!isGalleryScene()&&window.SFPublicAgentCanvas?.sceneActive?.()?Number(listeningRoom.id):null,
+    input,owner:canvasOwner,scene:()=>listeningRoomOwner===canvasOwner()&&listeningRoom&&!isGalleryScene()&&window.SFPublicAgentCanvas?.sceneActive?.()?Number(listeningRoom.id):null,
+    read:id=>api('canvas-projects.php?edit_draft='+id),reveal:()=>{syncChatImageDraftLimit();setChatFooterHidden(false);},
     write:payload=>secureJsonPost('canvas-projects.php',payload,false),review:id=>openCanvasWorkspace({draft:id}),
     ready:()=>!listeningRoomRequest,
     start:async(id,text,key,owner)=>{
@@ -6415,7 +6417,7 @@
     };
     updateConversationButton();
   }else{voice.title='Original voice recognition is unavailable; Speech Engine pilot may be available in Account Settings';showTranscript('Original voice recognition is not supported here. You can still use chat or an enabled Speech Engine pilot.','waiting')}
-  window.addEventListener('pagehide',()=>{closeListeningRoom(false);if(st.conversationOn)stopConversation()});
+  window.addEventListener('pagehide',()=>{closeListeningRoom(false,true);if(st.conversationOn)stopConversation()});
   window.addEventListener('pageshow',event=>{if(event.persisted)void loadAuth(true).then(restoreActiveCanvas);});
   document.addEventListener('stonefellow:navigation',event=>{
     if(event.detail?.view==='builder'){
