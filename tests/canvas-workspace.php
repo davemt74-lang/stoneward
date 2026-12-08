@@ -98,3 +98,20 @@ $active=$card($rootId);
 check($active['next_action']==='review'&&$active['target']===$branchId&&$active['request_id']===$reviewKey,'Review resumes the original build request even when its candidate is a later revision');
 $db->prepare("UPDATE canvas_build_jobs SET state='applied' WHERE user_id=1 AND request_id=?")->execute([$reviewKey]);
 check($card($rootId)['next_action']==='edit'&&$card($rootId)['target']===$nextId,'An applied build returns to editing without starting another review');
+require_once $root.'/api/canvas-project-tools.php';
+$rename=['id'=>$rootId,'field'=>'project_name','expected'=>null,'value'=>'Winter release'];
+sf_canvas_project_label(1,$rename);
+check($card($rootId)['title']==='Winter release'&&sf_canvas_workspace_version(1,$rootId)['title']!=='Winter release','Project title does not rename saved versions');
+try{sf_canvas_project_label(2,$rename);throw new RuntimeException('Foreign rename accepted');}catch(InvalidArgumentException){}
+try{sf_canvas_project_label(1,array_replace($rename,['value'=>'Stale title']));throw new RuntimeException('Stale rename accepted');}catch(SfCanvasProjectConflict){}
+sf_canvas_project_label(1,['id'=>$rootId,'field'=>'archived','value'=>1,'expected'=>0]);
+check(sf_canvas_project_cards(1,['tab'=>'projects','q'=>'Winter release'])['items']===[]&&sf_canvas_project_cards(1,['tab'=>'projects','archived'=>'1'])['items'][0]['id']===$rootId,'Archive removes only the active card');
+sf_canvas_workspace_mark(1,['action'=>'checkpoint','id'=>$nextId,'name'=>'Before chorus edit','expected'=>null]);
+$share=sf_checkpoint_share(1,$nextId,true);
+$note=['id'=>$nextId,'key'=>$share['key'],'text'=>'Artwork changes early','seconds'=>0,'track'=>'','nonce'=>str_repeat('2',32)];
+sf_checkpoint_add_note($note);sf_checkpoint_add_note($note);
+check(count(sf_canvas_workspace_version(1,$nextId)['notes'])===1,'Repeated comment saves once to original version');
+try{sf_checkpoint_share(2,$nextId,false);throw new RuntimeException('Foreign link revocation accepted');}catch(InvalidArgumentException){}
+sf_checkpoint_share(1,$nextId,false);
+try{sf_checkpoint_add_note($note);throw new RuntimeException('Closed link accepted');}catch(InvalidArgumentException){}
+check(count(sf_canvas_workspace_version(1,$nextId)['notes'])===1,'Closing guest access preserves owner feedback');

@@ -61,6 +61,11 @@ try{
         if(!is_int($request['id']??null)||$request['id']<1)throw new InvalidArgumentException('Choose a saved version.');
         sf_json_response(['ok'=>true,'draft'=>sf_canvas_edit_draft_change($uid,$request['id'],$action,$request)]);
     }
+    if(in_array($action,['project_label','share_checkpoint','close_checkpoint'],true)){
+        require_once __DIR__.'/canvas-project-tools.php';
+        if($action==='project_label'){sf_canvas_project_label($uid,$request);sf_json_response(['ok'=>true]);}
+        sf_json_response(['ok'=>true]+sf_checkpoint_share($uid,(int)($request['id']??0),$action==='share_checkpoint'));
+    }
     if(in_array($action,['checkpoint','remember_edit'],true)){
         require_once __DIR__.'/canvas-workspace.php';
         sf_canvas_workspace_mark($uid,$request);sf_json_response(['ok'=>true]);

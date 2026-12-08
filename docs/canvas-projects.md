@@ -44,3 +44,9 @@ For submissions with images, download each verifier image beside the input JSON,
 The Projects tab groups versions by their saved edit lineage. Selecting another canvas as source material leaves it in its own project. Continue editing opens the saved version with the edit composer ready. The project remembers a version selected with Edit this version. A newer saved revision becomes the default. An outstanding build review or approval takes priority and opens the original request. Opening an approval leaves it pending until the owner acts.
 
 Use Version history to edit an earlier branch or name a checkpoint. A checkpoint labels an existing private version without making a copy or spending tokens. Search for the name in Projects, or open Named checkpoints on its card. Version details supports renaming, removing the label, comparing related revisions and restoring a separate copy.
+
+Use **Organize project** on a project card to rename, pin, or archive it. Archived projects keep their versions, checkpoints, drafts, and approvals. Open **Archived → Return to projects** to bring the card back.
+
+**Test playback** opens the most recent music version in the project. Choose a song, check its stream, replay it, or play the selection as a playlist. The panel reports the published duration, observed position, and recent completion and playlist advancement events. Copy playback report keeps the diagnostic tied to the selected song.
+
+Open **Version details → Copy checkpoint review link** on a named checkpoint. Anyone with the link can preview the version and send timestamped comments. Comments stay with their original version and appear under **Checkpoint feedback** on the project card. Closing the link ends guest access and preserves feedback. The isolated preview has no owner account data. Space EQ supports song review without a visualizer in the guest page.

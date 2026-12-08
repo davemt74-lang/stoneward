@@ -114,8 +114,8 @@ function sf_canvas_workspace_version(int $uid,int $id):array {
         'review'=>$workflow['state']??(($scene['workflow_required']??false)?(sf_canvas_build_workflow_verified_derivative($uid,$scene)?'verified derivative':'awaiting verification'):'no recorded review')];
     $fields=['id','title','created_at','previous_id','canvas_kind'];
     $mark=sf_db()->prepare(sf_canvas_family_query().'
-        SELECT s.checkpoint_name,(SELECT MAX(other.id) FROM family other WHERE other.root=f.root) AS latest_id
-        FROM owned s JOIN family f ON f.id=s.id WHERE s.id=?');
+        SELECT s.checkpoint_name,s.checkpoint_notes,(s.review_key IS NOT NULL) AS shared,(SELECT MAX(other.id) FROM family other WHERE other.root=f.root) AS latest_id
+        FROM agent_scene_history s JOIN family f ON f.id=s.id WHERE s.id=?');
     $mark->execute([$uid,$id]);$metadata=$mark->fetch(PDO::FETCH_ASSOC);
     $scene['checkpoint_name']=$metadata['checkpoint_name']??null;$scene['latest_id']=(int)($metadata['latest_id']??$id);
     $fields[]='checkpoint_name';$fields[]='latest_id';
@@ -137,7 +137,10 @@ function sf_canvas_workspace_version(int $uid,int $id):array {
     $charges->execute([$uid,$id]);$charge=$charges->fetch(PDO::FETCH_ASSOC);
     $summary['token_settlement']=isset($charge['active_tokens_used'])?'build usage recorded':($charge['state']??'no recorded build charge');
     if($summary['active_tokens_recorded']===null&&isset($charge['active_tokens_used']))$summary['active_tokens_recorded']=(int)$charge['active_tokens_used'];
-    return array_intersect_key($scene,array_flip($fields))+['details'=>$details,'children'=>$children->fetchAll(PDO::FETCH_ASSOC),'publications'=>$publications,'report'=>$summary,'workflow_request'=>$workflow['request_id']??null];
+    require_once __DIR__.'/canvas-project-tools.php';
+    return array_intersect_key($scene,array_flip($fields))+['tracks'=>sf_checkpoint_tracks($scene),
+        'playlists'=>array_map(static fn($list)=>['title'=>$list['title'],'ids'=>array_values(array_column(array_filter($list['items'],static fn($i)=>$i['available']),'track_id'))],$scene['playlist_manifest']['playlists']??[]),
+        'notes'=>json_decode($metadata['checkpoint_notes']??'[]',true,8,JSON_THROW_ON_ERROR),'shared'=>!empty($metadata['shared']),'details'=>$details,'children'=>$children->fetchAll(PDO::FETCH_ASSOC),'publications'=>$publications,'report'=>$summary,'workflow_request'=>$workflow['request_id']??null];
 }
 
 function sf_canvas_workspace_restore(int $uid,int $id,string $request):int {
@@ -169,7 +172,7 @@ function sf_canvas_workspace_restore(int $uid,int $id,string $request):int {
 // an orphaned legacy version remains accessible as its own project.
 function sf_canvas_family_query():string {
     return "WITH RECURSIVE owned AS (
-        SELECT id,title,previous_id,access_root_id,checkpoint_name,(edit_draft_json IS NOT NULL) AS has_draft,resume_at,created_at,workflow_required
+        SELECT id,title,previous_id,access_root_id,checkpoint_name,(track_id<>'' OR music_inputs IS NOT NULL OR playlist_inputs IS NOT NULL) AS has_music,(checkpoint_notes IS NOT NULL) AS has_feedback,(edit_draft_json IS NOT NULL) AS has_draft,resume_at,created_at,workflow_required
         FROM agent_scene_history WHERE user_id=?
     ), legacy(id,root) AS (
         SELECT s.id,COALESCE(parent.access_root_id,s.id) FROM owned s
@@ -193,10 +196,11 @@ function sf_canvas_project_cards(int $uid,array $options):array {
     if($versions){
         $root=filter_var($options['root']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if(!$root)throw new InvalidArgumentException('Choose a project.');
-        $sql.=" SELECT s.id,s.title,s.checkpoint_name,s.has_draft,s.created_at FROM family f JOIN owned s ON s.id=f.id
+        $sql.=" SELECT s.id,s.title,s.checkpoint_name,s.has_draft,s.has_feedback,s.created_at FROM family f JOIN owned s ON s.id=f.id
                 WHERE f.root=CAST(? AS SIGNED) AND (LOWER(s.title) LIKE LOWER(?) ESCAPE '!' OR LOWER(s.checkpoint_name) LIKE LOWER(?) ESCAPE '!')";
         array_push($args,$root,$term,$term);
         if(($options['drafts']??'')==='1')$sql.=' AND s.has_draft=1';
+        if(($options['feedback']??'')==='1')$sql.=' AND s.has_feedback=1';
         if(($options['checkpoints']??'')==='1')$sql.=' AND s.checkpoint_name IS NOT NULL';
         if($before!==''){
             if(!filter_var($before,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]))throw new InvalidArgumentException('Invalid version page.');
@@ -248,28 +252,39 @@ function sf_canvas_project_cards(int $uid,array $options):array {
                 MAX(CASE WHEN LOWER(title) LIKE LOWER(?) ESCAPE '!' OR LOWER(checkpoint_name) LIKE LOWER(?) ESCAPE '!'
                      THEN 1 ELSE 0 END) OVER(PARTITION BY root) AS matches
             FROM events e
-        ) SELECT r.root AS id,COALESCE(s.title,r.title) AS title,r.updated_at,r.target,r.title AS target_title,
+        ), project_keys AS (
+            SELECT f.root,-CAST(MIN(p.id) AS SIGNED) AS label_key FROM canvas_projects p JOIN family f ON f.id=p.scene_id
+            WHERE p.user_id=? AND f.id=f.root AND COALESCE(CAST(JSON_EXTRACT(p.project_json,'$.previous_id') AS SIGNED),0)=0 GROUP BY f.root
+        ), tools AS (
+            SELECT f.root,MAX(CASE WHEN s.has_music=1 THEN s.id END) AS music_version,
+                SUM(s.has_feedback) AS reviewed_versions
+            FROM family f JOIN owned s ON s.id=f.id GROUP BY f.root
+        ) SELECT r.root AS id,COALESCE(k.label_key,r.root) AS label_key,l.project_name,COALESCE(l.pinned,0) AS pinned,
+            COALESCE(l.archived,0) AS archived,t.music_version,t.reviewed_versions,COALESCE(l.project_name,s.title,r.title) AS title,r.updated_at,r.target,r.title AS target_title,
             r.next_action,r.request_id,r.draft_count,r.draft_id,r.version_count,r.approval_count,r.checkpoint_count
-            FROM ranked r LEFT JOIN owned s ON s.id=r.root WHERE r.choice=1 AND r.matches=1";
-        array_push($args,$uid,$term,$term);
+            FROM ranked r LEFT JOIN owned s ON s.id=r.root LEFT JOIN project_keys k ON k.root=r.root LEFT JOIN tools t ON t.root=r.root
+            LEFT JOIN canvas_project_labels l ON l.user_id=? AND l.project_key=COALESCE(k.label_key,r.root)
+            WHERE r.choice=1 AND (r.matches=1 OR LOWER(l.project_name) LIKE LOWER(?) ESCAPE '!')";
+        array_push($args,$uid,$term,$term,$uid,$uid,$term);
+        if(!isset($options['card'])){$sql.=' AND COALESCE(l.archived,0)=CAST(? AS SIGNED)';$args[]=(int)(($options['archived']??'')==='1');}
         if(isset($options['card'])){
             $card=filter_var($options['card'],FILTER_VALIDATE_INT);
             if(!$card)throw new InvalidArgumentException('Choose a project.');
             $sql.=' AND r.root=CAST(? AS SIGNED)';$args[]=$card;
         }
         if($before!==''){
-            if(!is_string($before)||!preg_match('/^([0-9T:.+Z-]{10,40})~(-?[1-9][0-9]{0,17})$/D',$before,$parts))throw new InvalidArgumentException('Invalid project page.');
-            $sql.=' AND (r.updated_at<? OR (r.updated_at=? AND r.root<CAST(? AS SIGNED)))';array_push($args,$parts[1],$parts[1],$parts[2]);
+            if(!is_string($before)||!preg_match('/^(?:([01])~)?([0-9T:.+Z-]{10,40})~(-?[1-9][0-9]{0,17})$/D',$before,$parts))throw new InvalidArgumentException('Invalid project page.');
+            $sql.=' AND (COALESCE(l.pinned,0)<CAST(? AS SIGNED) OR (COALESCE(l.pinned,0)=CAST(? AS SIGNED) AND (r.updated_at<? OR (r.updated_at=? AND r.root<CAST(? AS SIGNED)))))';array_push($args,(int)$parts[1],(int)$parts[1],$parts[2],$parts[2],$parts[3]);
         }
-        $sql.=' ORDER BY r.updated_at DESC,r.root DESC LIMIT 25';
+        $sql.=' ORDER BY pinned DESC,r.updated_at DESC,r.root DESC LIMIT 25';
     }
     $q=sf_db()->prepare($sql);$q->execute($args);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
     $more=count($rows)>24;if($more)array_pop($rows);
     foreach($rows as &$row){
-        foreach(['id','target','draft_count','draft_id','has_draft','version_count','approval_count','checkpoint_count'] as $field)if(isset($row[$field]))$row[$field]=(int)$row[$field];
+        foreach(['id','label_key','music_version','pinned','archived','reviewed_versions','target','draft_count','draft_id','has_draft','version_count','approval_count','checkpoint_count'] as $field)if(isset($row[$field]))$row[$field]=(int)$row[$field];
     }unset($row);
     $last=end($rows);
-    return ['items'=>$rows,'next'=>$more?($versions?(string)$last['id']:$last['updated_at'].'~'.$last['id']):null];
+    return ['items'=>$rows,'next'=>$more?($versions?(string)$last['id']:$last['pinned'].'~'.$last['updated_at'].'~'.$last['id']):null];
 }
 
 function sf_canvas_workspace_mark(int $uid,array $input):void {
@@ -289,7 +304,7 @@ function sf_canvas_workspace_mark(int $uid,array $input):void {
             $name=$name===''?null:$name;
             if($row['checkpoint_name']!==$name){
                 if($row['checkpoint_name']!==$input['expected'])throw new SfCanvasProjectConflict('This checkpoint changed. Reopen the version before renaming it.');
-                $db->prepare('UPDATE agent_scene_history SET checkpoint_name=? WHERE user_id=? AND id=?')->execute([$name,$uid,$id]);
+                $db->prepare('UPDATE agent_scene_history SET checkpoint_name=?,review_key=CASE WHEN ? IS NULL THEN NULL ELSE review_key END WHERE user_id=? AND id=?')->execute([$name,$name,$uid,$id]);
             }
         }else{
             $at=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP');
