@@ -92,7 +92,7 @@ function sf_agent_song_intake_dir(int $adminId):string {
     if($adminId<1)throw new InvalidArgumentException('Administrator required.');
     return SF_ROOT.'/storage/agent-song-drafts/'.$adminId;
 }
-function sf_agent_song_intake_list(int $adminId,?string $directory=null):array {
+function sf_agent_song_intake_list(int $adminId,?string $directory=null,?int $limit=100):array {
     $dir=$directory??sf_agent_song_intake_dir($adminId);
     if(!is_dir($dir))return [];
     $records=[];
@@ -102,7 +102,7 @@ function sf_agent_song_intake_list(int $adminId,?string $directory=null):array {
         $records[]=$r;
     }
     usort($records,static fn($a,$b)=>strcmp((string)($b['created_at']??''),(string)($a['created_at']??'')));
-    return array_slice($records,0,100);
+    return $limit===null?$records:array_slice($records,0,max(0,$limit));
 }
 /** An exact-revision, single-transition preflight; no catalog writer or public URL. */
 function sf_agent_song_intake_prepare(int $adminId,string $key,string $expectedHash,

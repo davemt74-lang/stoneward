@@ -169,13 +169,39 @@ function sf_admin_pod_handoffs(): array {
 }
 
 
+/** Serialize the read, ID allocation and write, including media artwork edits. */
+function sf_admin_release_lock() {
+    $dir=dirname(SF_ADMIN_RELEASES_FILE);
+    if(!is_dir($dir)&&!mkdir($dir,0770,true)&&!is_dir($dir))throw new RuntimeException('Release storage unavailable.');
+    $lock=fopen($dir.'/.releases.lock','c');
+    if(!$lock||!flock($lock,LOCK_EX))throw new RuntimeException('Unable to lock release data.');
+    if(is_file(SF_ADMIN_RELEASES_FILE)){
+        $rows=json_decode((string)file_get_contents(SF_ADMIN_RELEASES_FILE),true);
+        if(!is_array($rows))throw new RuntimeException('Release data is unreadable. No releases were saved.');
+    }
+    return $lock;
+}
+
+function sf_admin_new_release_id(string $title,array $rows):string {
+    $used=array_fill_keys(array_column($rows,'id'),true);
+    $base=sf_admin_slug($title,'release');
+    $id=$base;
+    for($i=2;isset($used[$id]);++$i){
+        $suffix='-'.$i;
+        $id=rtrim(substr($base,0,80-strlen($suffix)),'-').$suffix;
+    }
+    return $id;
+}
+
 function sf_admin_releases(): array {
     if (!is_file(SF_ADMIN_RELEASES_FILE)) return [];
     $d=json_decode((string)file_get_contents(SF_ADMIN_RELEASES_FILE),true); return is_array($d)?array_values($d):[];
 }
 function sf_admin_write_releases(array $rows): void {
     sf_write_json(SF_ADMIN_RELEASES_FILE,array_values($rows));
-    $json=json_encode(array_values($rows),JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+    // The generated script is accessible to visitors. Keep private plans in Admin.
+    $public=array_filter($rows,static fn($row)=>($row['state']??'published')==='published'&&($row['public_visible']??true));
+    $json=json_encode(array_values($public),JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
     if($json===false) throw new RuntimeException('Could not encode releases.');
     if(file_put_contents(SF_ROOT.'/assets/js/releases.js',"window.STONEFELLOW_RELEASES = ".$json.";\n",LOCK_EX)===false) throw new RuntimeException('Could not write release JavaScript.');
 }

@@ -16,7 +16,7 @@ const merch=read('admin/api/products.php');
 
 assert(api.includes("if(($_SERVER['REQUEST_METHOD']??'')==='GET')")&&api.includes('sf_admin_require_auth(false)'),
   'Private Catalog entries have an authenticated read-only listing.');
-assert(api.includes('sf_agent_song_intake_list((int)$me[\'id\'])')
+assert(api.includes('sf_agent_song_intake_list((int)$me[\'id\'],limit:null)')
   &&api.includes("if(($draft['status']??'')==='published')continue"),
   'Private listing is scoped to owner and excludes already-public tracks.');
 assert(catalog.includes('Private Catalog drafts')&&catalog.includes('data-draft-review')

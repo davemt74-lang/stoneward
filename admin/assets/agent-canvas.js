@@ -1001,7 +1001,7 @@
   }
   async function openSongDraft(requestKey){
     const c=ctx();if(!c||!requestKey)throw new Error('Private song draft is missing.');
-    const result=await c.api('agent-song-intake.php');
+    const result=await c.api('agent-song-intake.php?draft='+encodeURIComponent('sd_'+requestKey));
     const draft=(result.drafts||[]).find(d=>d.request_key===requestKey);
     if(!draft)throw new Error('Private song draft was not found. Use Admin Agent Chat to review saved drafts.');
     if(draft.status==='published')throw new Error('This song is already published. Open its Catalog record to manage audio revisions.');

@@ -24,7 +24,7 @@ async function renderCalendar(){
 }
 function templateOptions(selected='single_release'){return Object.keys(state.templates||{}).map(x=>'<option value="'+x+'" '+(x===selected?'selected':'')+'>'+esc(label(x))+'</option>').join('')}
 function entityOptions(){
- const all=[...(ctx.app.releases||[]).map(x=>({type:'release',id:x.id,label:'Release · '+x.title})),...(ctx.app.shows||[]).map(x=>({type:'show',id:x.id,label:'Show · '+(x.title||x.venue||x.id)}))];
+ const all=[...(ctx.app.releases||[]).map(x=>({type:'release',id:x.id,label:'Release · '+x.title})),...(ctx.app.catalog||[]).filter(x=>x.state!=='deleted').map(x=>({type:'track',id:x.id,label:'Song · '+x.title})),...(ctx.app.shows||[]).map(x=>({type:'show',id:x.id,label:'Show · '+(x.title||x.venue||x.id)}))];
  return '<option value="">No primary entity</option>'+all.map(x=>'<option value="'+esc(x.type+':'+x.id)+'">'+esc(x.label)+'</option>').join('');
 }
 function planEditor(p){
@@ -64,5 +64,14 @@ function bindMilestoneDrag(){
  const rows=$$('[data-milestone]',canvas);rows.forEach(row=>{row.ondragstart=e=>e.dataTransfer.setData('calendar/milestone',row.dataset.milestone);row.ondragover=e=>e.preventDefault();row.ondrop=async e=>{e.preventDefault();const from=Number(e.dataTransfer.getData('calendar/milestone')||0),to=Number(row.dataset.milestone||0);if(!from||from===to)return;const ms=[...(state.plan.milestones||[])],fi=ms.findIndex(x=>Number(x.id)===from),ti=ms.findIndex(x=>Number(x.id)===to);if(fi<0||ti<0)return;const [m]=ms.splice(fi,1);ms.splice(ti,0,m);try{for(let i=0;i<ms.length;i++)await api('operating-calendar.php',{action:'save_milestone',milestone:{...ms[i],sort_order:i,blocking:Number(ms[i].blocking)>0}});state.plan=(await api('operating-calendar.php?id='+state.plan.id)).plan;say('Milestone order updated.');renderPlan()}catch(x){alert(x.message)}}});
 }
 async function deletePlan(){if(!confirm('Delete this operating plan and all of its milestones? Source release/show/campaign dates are not affected.'))return;try{await api('operating-calendar.php',{action:'delete_plan',id:Number(state.plan.id),confirmed:true});say('Operating plan deleted.');renderCalendar()}catch(e){alert(e.message)}}
-window.SFOperatingCalendar={renderCalendar,openPlan};
+async function planSingle(title){
+ await openView('calendar');
+ if(ctx.app.view!=='calendar'||!$('#newOperatingPlan'))return;
+ planEditor(null);
+ const form=$('#operatingPlanForm');
+ form.elements.namedItem('name').value=title;
+ $('.notice',form).textContent='Only the song title is copied. Choose a target date and save the plan to create milestones. Your recording stays private.';
+ form.elements.namedItem('target_at').focus();
+}
+window.SFOperatingCalendar={renderCalendar,openPlan,planSingle};
 })();

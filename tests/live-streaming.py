@@ -360,6 +360,7 @@ def verify_artist_signup(pw,site,base,engine):
         b.close()
 
 if __name__=='__main__':
+    from admin_song_intake import verify_intake
     from playwright.sync_api import sync_playwright
     with tempfile.TemporaryDirectory(prefix='stoneward-stream-') as tmp:
         site=Path(tmp)
@@ -367,6 +368,7 @@ if __name__=='__main__':
         with server(site) as base:
             verify_http(site,base,asset)
             with sync_playwright() as pw:
+                verify_intake(pw,seed,server,launch,Client)
                 verify_admin(pw,base)
                 browser_flow(pw,site,base,'chromium',1440,920)
                 browser_flow(pw,site,base,'chromium',390,844)

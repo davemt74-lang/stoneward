@@ -19,7 +19,8 @@ if(($_SERVER['REQUEST_METHOD']??'')==='GET'){
     $me=sf_admin_require_auth(false);
     header('Cache-Control: private, no-store');
     $rows=[];
-    foreach(sf_agent_song_intake_list((int)$me['id']) as $draft){
+    // Published receipts must not crowd older, still-active drafts out of Catalog.
+    foreach(sf_agent_song_intake_list((int)$me['id'],limit:null) as $draft){
         if(($draft['status']??'')==='published')continue;
         $rows[]=['id'=>$draft['id'],'request_key'=>$draft['request_key'],
             'payload_hash'=>$draft['payload_hash'],'title'=>$draft['title'],
@@ -63,7 +64,7 @@ try{
         if(!preg_match('/^[a-f0-9]{32}$/D',$key))throw new InvalidArgumentException('Invalid private song draft.');
         $revision=(string)($body['expected_hash']??'');
         $draft=null;
-        foreach(sf_agent_song_intake_list($owner) as $item)
+        foreach(sf_agent_song_intake_list($owner,limit:null) as $item)
             if(($item['request_key']??'')===$key){$draft=$item;break;}
         if(!$draft||($draft['status']??'')!=='draft')
             throw new RuntimeException('This private draft is no longer editable. Refresh Catalog.');
@@ -101,7 +102,7 @@ try{
         throw new InvalidArgumentException('Auto-publish requires explicit public confirmation and rights approval.');
     $id=(int)($body['asset_id']??0);
     $asset=sf_media_catalog_authorized_asset(sf_media_asset($id),$owner);
-    foreach(sf_agent_song_intake_list($owner) as $existing){
+    foreach(sf_agent_song_intake_list($owner,limit:null) as $existing){
         if((int)($existing['asset_id']??0)!==$id)continue;
         if(($existing['status']??'')==='published')
             throw new RuntimeException('This song already has a public Catalog entry; open its Catalog record.');

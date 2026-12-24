@@ -12,9 +12,8 @@ git -C "$root" archive --format=tar HEAD | tar -xf - -C "$stage/site"
 rm -rf "$stage/site/.github" "$stage/site/tests" "$stage/site/scripts"
 # Source updates must never overwrite the host's configuration or user data.
 rm -rf "$stage/site/storage" "$stage/site/uploads" "$stage/site/data"
-# This is the host's generated catalog, paired with data/catalog.json.
-# Replacing it with the repository sample would hide existing imported songs.
-rm -f "$stage/site/assets/js/catalog.js"
+# The host generates these lists from its own catalog and release data.
+rm -f "$stage/site/assets/js/catalog.js" "$stage/site/assets/js/releases.js"
 rm -f "$stage/site/config/store.php" "$stage/site/config/database.php" \
  "$stage/site/config/secrets.php" "$stage/site/config/app-secret.php" "$stage/site/.env" "$stage/site/.env.local"
 # The separate ElevenLabs Node gateway must not be published under the PHP web root.
@@ -48,7 +47,7 @@ for file in index.php upgrade.php admin/index.php api/bootstrap.php config/store
 done
 (cd "$stage/site" && zip -X -q -r "$out/stonefellow-deploy.zip" .)
 unzip -tqq "$out/stonefellow-deploy.zip"
-if unzip -Z1 "$out/stonefellow-deploy.zip" | grep -E '^(storage/|uploads/|data/|assets/js/catalog\.js$|config/(store|database|secrets|app-secret)\.php$|\.env($|\.))' >/dev/null; then
+if unzip -Z1 "$out/stonefellow-deploy.zip" | grep -E '^(storage/|uploads/|data/|assets/js/(catalog|releases)\.js$|config/(store|database|secrets|app-secret)\.php$|\.env($|\.))' >/dev/null; then
   echo 'Host configuration or runtime data found in deployment ZIP.' >&2; exit 1
 fi
 (unzip -p "$out/stonefellow-deploy.zip" DEPLOY-MANIFEST.txt | grep -Fx "Source commit: $(git -C "$root" rev-parse HEAD)")

@@ -9,7 +9,9 @@ $me=sf_admin_require_auth($method==='POST');
 $owner=(int)$me['id'];
 header('Cache-Control: private, no-store');
 if($method==='GET'){
-    $drafts=sf_agent_song_intake_list($owner);
+    $id=(string)($_GET['draft']??'');
+    $drafts=$id===''?sf_agent_song_intake_list($owner):array_values(array_filter(
+        sf_agent_song_intake_list($owner,limit:null),static fn($d)=>($d['id']??'')===$id));
     foreach($drafts as &$draft){
         $audio=sf_media_asset((int)($draft['asset_id']??0));
         $artwork=empty($draft['artwork_asset_id'])?null:sf_media_asset((int)$draft['artwork_asset_id']);
@@ -33,7 +35,7 @@ try{
         $key=(string)($body['request_key']??'');
         if(!preg_match('/^[a-f0-9]{32}$/D',$key))throw new InvalidArgumentException('Invalid song draft ID.');
         $match=null;
-        foreach(sf_agent_song_intake_list($owner) as $candidate){
+        foreach(sf_agent_song_intake_list($owner,limit:null) as $candidate){
             if(($candidate['request_key']??'')===$key){$match=$candidate;break;}
         }
         if($match===null)throw new RuntimeException('Song draft was not found for this administrator.');

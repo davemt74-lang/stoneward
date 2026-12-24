@@ -189,7 +189,26 @@ function sf_media_delete_asset(int $id): bool {$asset=sf_media_asset($id);if(!$a
         if((int)$q->fetchColumn()>0)throw new RuntimeException('This PNG is used as an edit mask. Preserve it to keep image-edit history intact.');
     }
     $paths=[(string)$asset['stored_path']];foreach((array)$asset['variants'] as $v)if(!empty($v['path']))$paths[]=(string)$v['path'];$q=sf_db()->prepare('DELETE FROM media_assets WHERE id=?');$q->execute([$id]);if($q->rowCount())foreach($paths as $p){$abs=realpath(SF_ROOT.'/'.ltrim($p,'/'));$root=realpath(SF_ROOT.'/storage/media');if($abs&&$root&&str_starts_with($abs,$root.DIRECTORY_SEPARATOR))@unlink($abs);}return $q->rowCount()>0;}
-function sf_media_list(string $category='',string $q='',int $limit=300): array {sf_media_ensure_schema();$where=['1=1'];$args=[];if($category!==''){$where[]='category=?';$args[]=$category;}if($q!==''){$where[]='(title LIKE ? OR original_name LIKE ? OR caption LIKE ?)';$like='%'.$q.'%';array_push($args,$like,$like,$like);}$sql='SELECT a.*,(SELECT COUNT(*) FROM media_links l WHERE l.asset_id=a.id) link_count FROM media_assets a WHERE '.implode(' AND ',$where).' ORDER BY a.id DESC LIMIT '.max(1,min(1000,$limit));$st=sf_db()->prepare($sql);$st->execute($args);$rows=$st->fetchAll();foreach($rows as &$r){$r['technical']=sf_media_decode($r['technical_json']??'',[]);$r['variants']=sf_media_decode($r['variants_json']??'',[]);}unset($r);return $rows;}
+function sf_media_list(string $category='',string $q='',int $limit=300,array $matchingAssetIds=[]): array {
+    sf_media_ensure_schema();
+    $where=['1=1'];$args=[];
+    if($category!==''){$where[]='category=?';$args[]=$category;}
+    if($q!==''){
+        // Match related song names before limiting the result set. Never use a client-supplied ID list.
+        $match='title LIKE ? OR original_name LIKE ? OR caption LIKE ?';
+        $like='%'.$q.'%';array_push($args,$like,$like,$like);
+        if($matchingAssetIds)$match.=" OR (category='audio' AND a.id IN (".implode(',',array_map('intval',$matchingAssetIds)).'))';
+        $where[]='('.$match.')';
+    }
+    $sql='SELECT a.*,(SELECT COUNT(*) FROM media_links l WHERE l.asset_id=a.id) link_count FROM media_assets a WHERE '.implode(' AND ',$where).' ORDER BY a.id DESC LIMIT '.max(1,min(1000,$limit));
+    $st=sf_db()->prepare($sql);$st->execute($args);$rows=$st->fetchAll();
+    foreach($rows as &$r){
+        $r['technical']=sf_media_decode($r['technical_json']??'',[]);
+        $r['variants']=sf_media_decode($r['variants_json']??'',[]);
+    }
+    unset($r);
+    return $rows;
+}
 function sf_media_public_links(string $entityType,string $entityId): array {
     $rows=sf_media_links($entityType,$entityId);$out=[];
     foreach($rows as $r)if(!empty($r['public_visible'])&&!sf_media_protected_master_asset((int)$r['asset_id']))$out[]=[
@@ -261,8 +280,15 @@ function sf_media_usage(int $assetId): array {
 function sf_media_has_link(string $type,string $id,array $roles=[]): bool {
     sf_media_ensure_schema();$sql='SELECT 1 FROM media_links WHERE entity_type=? AND entity_id=?';$args=[$type,$id];if($roles){$sql.=' AND role IN ('.implode(',',array_fill(0,count($roles),'?')).')';$args=array_merge($args,$roles);}$sql.=' LIMIT 1';$q=sf_db()->prepare($sql);$q->execute($args);return (bool)$q->fetchColumn();
 }
-function sf_media_completeness(): array {
-    sf_media_ensure_schema();$pdo=sf_db();$assets=(int)$pdo->query('SELECT COUNT(*) FROM media_assets')->fetchColumn();$bytes=(int)$pdo->query('SELECT COALESCE(SUM(size_bytes),0) FROM media_assets')->fetchColumn();$unused=(int)$pdo->query('SELECT COUNT(*) FROM media_assets a WHERE NOT EXISTS (SELECT 1 FROM media_links l WHERE l.asset_id=a.id)')->fetchColumn();$broken=0;$brokenRows=[];
+function sf_media_completeness(array $referencedAudioIds=[]): array {
+    sf_media_ensure_schema();$pdo=sf_db();
+    $assets=(int)$pdo->query('SELECT COUNT(*) FROM media_assets')->fetchColumn();
+    $bytes=(int)$pdo->query('SELECT COALESCE(SUM(size_bytes),0) FROM media_assets')->fetchColumn();
+    // Private intake and older Catalog rows may reference an asset without an attachment row.
+    $sql='SELECT COUNT(*) FROM media_assets a WHERE NOT EXISTS (SELECT 1 FROM media_links l WHERE l.asset_id=a.id)';
+    if($referencedAudioIds)$sql.=" AND NOT (a.category='audio' AND a.id IN (".implode(',',array_map('intval',$referencedAudioIds)).'))';
+    $unused=(int)$pdo->query($sql)->fetchColumn();
+    $broken=0;$brokenRows=[];
     foreach($pdo->query('SELECT id,uuid,title,original_name,stored_path FROM media_assets')->fetchAll() as $a){$abs=SF_ROOT.'/'.ltrim((string)$a['stored_path'],'/');if(!is_file($abs)){$broken++;if(count($brokenRows)<100)$brokenRows[]=['asset_id'=>(int)$a['id'],'uuid'=>$a['uuid'],'title'=>$a['title']?:$a['original_name'],'path'=>$a['stored_path']];}}
     $catalog=sf_catalog();$missingTrackAudio=[];$missingTrackArt=[];foreach($catalog as $t){$id=(string)($t['id']??'');if($id==='')continue;if(trim((string)($t['audio']??''))===''&&!(function_exists('sf_track_has_playable_source')&&sf_track_has_playable_source($t)))$missingTrackAudio[]=['id'=>$id,'title'=>(string)($t['title']??$id)];if(trim((string)($t['artwork']??''))===''&&!sf_media_has_link('track',$id,['primary_artwork','artwork']))$missingTrackArt[]=['id'=>$id,'title'=>(string)($t['title']??$id)];}
     $rp=SF_ROOT.'/data/releases.json';$rels=is_file($rp)?json_decode((string)file_get_contents($rp),true):[];$missingRelease=[];foreach((array)$rels as $x){$id=(string)($x['id']??'');$cover=(string)($x['artwork']['cover']??'');if($id!==''&&$cover===''&&!sf_media_has_link('release',$id,['cover']))$missingRelease[]=['id'=>$id,'title'=>(string)($x['title']??$id)];}
