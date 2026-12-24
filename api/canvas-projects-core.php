@@ -131,7 +131,13 @@ function sf_canvas_project_validate_sources(int $uid,array $ids): void {
 }
 function sf_canvas_project_fingerprint(array $project): string {return hash('sha256',json_encode($project,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));}
 function sf_canvas_project_row(array $row): array {
-    $project=sf_canvas_project_normalize(json_decode($row['project_json'],true,8,JSON_THROW_ON_ERROR),false);
+    try{
+        $stored=json_decode($row['project_json'],true,8,JSON_THROW_ON_ERROR);
+        if(!is_array($stored))throw new InvalidArgumentException('Invalid stored canvas project.');
+        $project=sf_canvas_project_normalize($stored,false);
+    }catch(InvalidArgumentException|JsonException $error){
+        throw new SfCanvasSavedSelectionUnavailable('Saved proposal #'.(int)$row['id'].' has unreadable project settings. Create a new proposal to choose its resources again.',0,$error);
+    }
     return ['id'=>(int)$row['id'],'status'=>$row['status'],'title'=>$row['title'],'concept'=>$row['concept'],'project'=>$project,
         'source_scene_ids'=>$project['source_scene_ids'],'source'=>$row['source'],'approval_mode'=>$row['approval_mode'],'request_id'=>$row['request_id'],
         'scene_id'=>$row['scene_id']===null?null:(int)$row['scene_id'],'created_at'=>$row['created_at'],'updated_at'=>$row['updated_at']];
@@ -143,7 +149,13 @@ function sf_canvas_project_get(int $uid,int $id): ?array {
 function sf_canvas_project_list(int $uid,bool $actionable=false): array {
     if($uid<1)return [];sf_canvas_project_ensure_schema();
     $filter=$actionable?" AND status IN ('awaiting_approval','approved')":'';
-    $q=sf_db()->prepare('SELECT * FROM canvas_projects WHERE user_id=?'.$filter.' ORDER BY id DESC LIMIT 30');$q->execute([$uid]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();return array_map('sf_canvas_project_row',$rows);
+    $q=sf_db()->prepare('SELECT * FROM canvas_projects WHERE user_id=?'.$filter.' ORDER BY id DESC LIMIT 30');$q->execute([$uid]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
+    $projects=[];
+    foreach($rows as $row){
+        try{$projects[]=sf_canvas_project_row($row);}
+        catch(SfCanvasSavedSelectionUnavailable){continue;}
+    }
+    return $projects;
 }
 function sf_canvas_project_reuse(int $uid,int $id,array $project): ?array {
     $proposal=sf_canvas_project_get($uid,$id);if(!$proposal)throw new InvalidArgumentException('Canvas project not found.');

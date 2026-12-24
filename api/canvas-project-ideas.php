@@ -23,11 +23,15 @@ function sf_canvas_project_ideas_context(int $owner,?int $currentId=null,string 
     $minimum=count($ids);$limit=max(12,$minimum);
     foreach(sf_agent_scene_history_list($owner) as $row){
         if(!in_array($row['id'],$ids,true))$ids[]=$row['id'];
-        if(count($ids)>=$limit)break;
     }
     $history=[];$historyBytes=0;
     foreach($ids as $id){
-        $scene=sf_agent_scene_history_get($owner,$id);
+        if(count($history)>=$limit)break;
+        try{$scene=sf_agent_scene_history_get($owner,$id);}
+        catch(SfCanvasSavedSelectionUnavailable $error){
+            if($id===$currentId||in_array($id,$selectedIds,true))throw $error;
+            continue;
+        }
         if($scene===null)continue;
         $entry=['id'=>$id,'title'=>sf_agent_public_artist_text($scene['title'],90),
             'current'=>$id===$currentId,'kind'=>$scene['canvas_kind'],'created_at'=>$scene['created_at']];

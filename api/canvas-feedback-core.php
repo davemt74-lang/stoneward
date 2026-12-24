@@ -95,7 +95,9 @@ function sf_canvas_feedback_clear(int $owner): int {
 function sf_canvas_feedback_context(int $owner,int $budget=3200): array {
     $result=[];$used=0;
     foreach(sf_canvas_feedback_export($owner) as $feedback){
-        $target=$feedback['scene_id']!==null?sf_agent_scene_history_get($owner,$feedback['scene_id']):sf_canvas_project_get($owner,$feedback['proposal_id']);
+        try{
+            $target=$feedback['scene_id']!==null?sf_agent_scene_history_get($owner,$feedback['scene_id']):sf_canvas_project_get($owner,$feedback['proposal_id']);
+        }catch(SfCanvasSavedSelectionUnavailable){continue;}
         if($target===null)continue;
         $entry=$feedback+['title'=>sf_agent_public_artist_text($target['title']??'',90)];
         $entry['reason']=sf_agent_public_artist_text($entry['reason'],300);

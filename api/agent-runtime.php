@@ -10,6 +10,8 @@ require_once __DIR__.'/agent-navigation.php';
 require_once __DIR__.'/agent-llm-orchestrator.php';
 require_once __DIR__.'/agent-listening-insights.php';
 
+final class SfProviderHttpError extends RuntimeException {}
+
 function sf_http_json(string $url,array $headers,array $payload,int $timeout=45): array {
     $body=json_encode($payload,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
     if($body===false)throw new RuntimeException('Could not encode provider request.');
@@ -24,8 +26,8 @@ function sf_http_json(string $url,array $headers,array $payload,int $timeout=45)
         $status=200;foreach($http_response_header??[] as $line)if(preg_match('#^HTTP/\S+\s+(\d+)#',$line,$m))$status=(int)$m[1];
     }
     $json=json_decode((string)$raw,true);
-    if(!is_array($json))throw new RuntimeException('Provider returned an invalid response.');
-    if($status<200||$status>=300){$message=(string)($json['error']['message']??$json['message']??('HTTP '.$status));throw new RuntimeException($message);}
+    if($status>=400&&$status<=599){$message=(string)($json['error']['message']??$json['message']??('HTTP '.$status));throw new SfProviderHttpError($message,$status);}
+    if(!is_array($json)||$status<200||$status>=300)throw new RuntimeException('Provider returned an invalid response.');
     return $json;
 }
 function sf_http_binary(string $url,array $headers,array $payload,int $timeout=45): string {

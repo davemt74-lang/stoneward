@@ -163,7 +163,7 @@ PROMPT;
                 $check();
                 $result=$infer!==null?$infer($provider,$system,$message,1600,$check):
                     sf_agent_scene_stream($provider,$system,$message,1600,null,null,false,null,$check);
-                $report=sf_canvas_build_report(json_decode((string)($result['text']??''),true,8),$evidence);
+                $report=sf_canvas_build_report(sf_agent_scene_decode((string)($result['text']??'')),$evidence);
                 break;
             }catch(SfAgentSceneBuildCanceled $error){throw $error;}
             catch(Throwable $error){$last=$error;$result=null;}

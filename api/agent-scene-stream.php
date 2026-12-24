@@ -192,6 +192,11 @@ final class SfAgentSceneStreamParser {
         throw new SfAgentSceneStreamInterrupted(match($code){
             'content_policy_violation','content_filter'=>'provider_refused',
             'server_error','api_error','overloaded_error'=>'provider_busy',
+            'rate_limit_exceeded','rate_limit_error'=>'provider_rate_limit',
+            'insufficient_quota','billing_error'=>'provider_quota',
+            'model_not_found','not_found_error'=>'provider_model_missing',
+            'invalid_api_key','authentication_error'=>'provider_auth',
+            'permission_error'=>'provider_permission',
             default=>'provider_unavailable',
         });
     }
@@ -277,7 +282,7 @@ function sf_agent_scene_stream_curl(string $url,array $headers,string $body,?int
     if($checkCanceled!==null&&$checkCanceled())throw new SfAgentSceneBuildCanceled();
     $connectTimeout=min(10,$timeout??$idleTimeout??10);
     $handle=curl_init($url);
-    if($handle===false)throw new RuntimeException('Listening room provider connection is unavailable.');
+    if($handle===false)throw new SfAgentSceneStreamInterrupted('provider_connection');
     $status=0;$isSse=false;
     $idleExpired=false;
     $canceled=false;
@@ -319,6 +324,7 @@ function sf_agent_scene_stream_curl(string $url,array $headers,string $body,?int
     if($parser->ended())return;
     if($timedOut||$idleExpired)throw new SfAgentSceneStreamInterrupted('timeout');
     if($ok===false&&$status>=200&&$status<300&&$isSse)throw new SfAgentSceneStreamInterrupted('stream_incomplete');
+    if($ok===false&&$status===0)throw new SfAgentSceneStreamInterrupted('provider_connection');
     if($ok===false||$status<200||$status>=300||!$isSse)throw new RuntimeException('Listening room provider connection did not complete.');
 }
 
@@ -335,7 +341,7 @@ function sf_agent_scene_stream_read(string $url,array $headers,string $body,?int
     if($stream===false){
         if($checkCanceled!==null&&$checkCanceled())throw new SfAgentSceneBuildCanceled();
         if($idleWindow!==null&&hrtime(true)-$started>=$idleWindow)throw new SfAgentSceneStreamInterrupted('timeout');
-        throw new RuntimeException('Listening room provider connection is unavailable.');
+        throw new SfAgentSceneStreamInterrupted('provider_connection');
     }
     try{
         if($checkCanceled!==null&&$checkCanceled())throw new SfAgentSceneBuildCanceled();

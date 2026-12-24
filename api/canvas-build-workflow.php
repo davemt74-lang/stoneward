@@ -37,7 +37,11 @@ try{
             $id=$request['scene_id']??null;if(!is_int($id)||$id<1)throw new InvalidArgumentException('Choose the current tested candidate.');$workflow=sf_canvas_build_workflow_apply($user,$requestId,$id);
         }else throw new InvalidArgumentException('Choose a canvas workflow action.');
     }
-    $data=['ok'=>true,'workflow'=>$workflow];$scene=sf_canvas_build_workflow_scene($user,$workflow,$trackId);if($scene!==null)$data['scene']=$scene;
+    $data=['ok'=>true,'workflow'=>$workflow];
+    if($method!=='GET'||($_GET['status_only']??'')!=='1'){
+        $scene=sf_canvas_build_workflow_scene($user,$workflow,$trackId);
+        if($scene!==null)$data['scene']=$scene;
+    }
     $respond($data,in_array($workflow['state'],['reviewing','repairing'],true)?202:200);
 }catch(SfAgentSceneBuildCanceled $error){
     $workflow=is_string($requestId)&&$user&&function_exists('sf_canvas_build_workflow_get')?sf_canvas_build_workflow_get((int)$user['id'],$requestId):null;

@@ -132,7 +132,11 @@ function sf_agent_scene_history_row(array $row): array {
     else unset($row['agent_palette']);
     if(isset($row['music_inputs']))$row['music_inputs']=sf_agent_canvas_music_inputs(json_decode($row['music_inputs'],true,4,JSON_THROW_ON_ERROR));
     else unset($row['music_inputs']);
-    $artist=sf_canvas_resource_artist_inputs(isset($row['artist_inputs'])?json_decode($row['artist_inputs'],true,4,JSON_THROW_ON_ERROR):null);
+    try{
+        $artist=sf_canvas_resource_artist_inputs(isset($row['artist_inputs'])?json_decode($row['artist_inputs'],true,4,JSON_THROW_ON_ERROR):null);
+    }catch(InvalidArgumentException|JsonException $error){
+        throw new SfCanvasSavedSelectionUnavailable('Saved canvas #'.(int)$row['id'].' has an unreadable resource selection. Choose another source or start a new canvas.',0,$error);
+    }
     if($artist!==null)$row['artist_inputs']=$artist;else unset($row['artist_inputs']);
     foreach(['playlist_inputs'=>'sf_canvas_playlists_inputs','playlist_manifest'=>'sf_canvas_playlists_manifest_validate','direct_music_inputs'=>'sf_agent_canvas_music_inputs'] as $field=>$normalize){if(isset($row[$field]))$row[$field]=$normalize(json_decode($row[$field],true,16,JSON_THROW_ON_ERROR));else unset($row[$field]);}
     $attribution=sf_agent_scene_gallery_attribution(isset($row['gallery_attribution'])?json_decode($row['gallery_attribution'],true,8,JSON_THROW_ON_ERROR):null);

@@ -32,7 +32,16 @@ final class SfAgentSceneModelUnavailable extends RuntimeException {
             'output_limit'=>'The text model ran out of space before it finished the canvas.',
             'provider_busy'=>'The text model service was temporarily busy.',
             'provider_refused'=>'The text model declined this canvas request.',
-            default=>'The Coding Agent could not finish the request with the configured text model.',
+            'http_400','http_422'=>'The text model rejected the canvas request settings. Check the selected Coding Model and its supported options.',
+            'http_401','provider_auth'=>'The text model service rejected the configured API credentials. Check the provider key in Admin.',
+            'http_403','provider_permission'=>'The text model service denied access. Check the configured account’s permissions for this model.',
+            'http_404','provider_model_missing'=>'The text model service could not find the requested model or endpoint. Check the model in Admin or choose another configured Coding Model.',
+            'http_402','provider_quota'=>'The text model provider reported a billing or quota limit. Check usage on the provider account.',
+            'http_429','provider_rate_limit'=>'The text model provider limited this request. Check the provider account’s rate and usage limits.',
+            'provider_connection'=>'Stoneward could not connect to the text model service. Check the hosting server’s outbound HTTPS connection.',
+            default=>preg_match('/^http_([45]\d{2})$/D',$reason,$match)
+                ?'The text model service returned HTTP '.$match[1].'.'
+                :'The Coding Agent could not finish the request with the configured text model.',
         };
         parent::__construct($message,0,$previous);
     }
@@ -729,6 +738,7 @@ PROMPT;
 }
 
 function sf_agent_scene_model_failure(RuntimeException $error): string {
+    if($error instanceof SfProviderHttpError)return 'http_'.$error->getCode();
     return $error instanceof SfAgentSceneStreamInterrupted?$error->reason:'provider_unavailable';
 }
 
@@ -757,7 +767,7 @@ function sf_agent_scene_model_result(array $providers,string $system,string $mes
     catch(RuntimeException $error){
         $repair=$canRetry&&$error instanceof SfAgentSceneInvalidOutput;
         $reason=$error instanceof SfAgentSceneInvalidOutput?$error->reason:sf_agent_scene_model_failure($error);
-        $retrySame=$repair||($customStream&&in_array($reason,['output_limit','stream_incomplete','timeout','provider_busy'],true));
+        $retrySame=$repair||($customStream&&in_array($reason,['output_limit','stream_incomplete','timeout','provider_busy','http_500','http_502','http_503','http_504','http_529'],true));
         $remaining=$deadline===null?null:(int)floor(($deadline-hrtime(true))/1_000_000_000);
         if($reason==='provider_refused'||(!$retrySame&&$alternate===null)||($remaining!==null&&$remaining<4))throw $error;
         $limit=$outputLimit;

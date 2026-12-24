@@ -3015,7 +3015,7 @@
   }
   function canvasDebugReason(reason){
     if(typeof reason==='string'&&/^http_[45]\d{2}$/.test(reason))return reason;
-    return ['timeout','stream_incomplete','output_limit','provider_busy','provider_refused','provider_unavailable',
+    return ['timeout','stream_incomplete','output_limit','provider_busy','provider_refused','provider_unavailable','provider_connection','provider_quota','provider_rate_limit','provider_model_missing','provider_auth','provider_permission',
       'invalid_json','invalid_markup','output_too_large','missing_player_slot','invalid_code','invalid_library','account_scope','invalid_image_request','invalid_image_binding',
       'image_provider_unavailable','image_daily_limit','image_account_disabled','image_generation_failed','image_storage_failed','image_generation_disabled',
       'image_already_started'].includes(reason)?reason:undefined;
@@ -3514,7 +3514,7 @@
     const controller=window.SFCanvasBuildWorkflow.create({requestId:build.payload.request_id,project:build.payload,
       getOwner:canvasOwner,active,signal:request.signal,
       post:(payload,options={})=>secureJsonPost('canvas-build-workflow.php',payload,false,options.signal,options.onDelta,undefined,options.onRetry),
-      get:signal=>api('canvas-build-workflow.php?request_id='+encodeURIComponent(build.payload.request_id),undefined,signal),getScene,
+      get:signal=>api('canvas-build-workflow.php?status_only=1&request_id='+encodeURIComponent(build.payload.request_id),undefined,signal),getScene,
       onUpdate:update=>{if(owned()&&stage.active?.()&&(requestActive()||build.stopRequested))stage.setSceneWorkflow?.(update);},
       onCandidate:scene=>{if(active())stage.setSceneCandidateCode?.(scene);},
       onCode:text=>{

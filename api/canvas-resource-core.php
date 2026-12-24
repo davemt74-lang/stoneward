@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+class SfCanvasSavedSelectionUnavailable extends InvalidArgumentException {}
+
 const SF_CUSTOM_CANVAS_BRIEF_MAX_BYTES=16000;
 
 require_once __DIR__.'/agent-canvas-public-commerce.php';
@@ -27,8 +29,10 @@ function sf_canvas_resource_story_scope(mixed $raw): array {
 /** Syntax only. An omitted type and an explicitly empty selection have different meanings. */
 function sf_canvas_resource_artist_inputs(mixed $raw): ?array {
     if($raw===null)return null;
-    if(!is_array($raw)||($raw&&array_is_list($raw))||array_diff(array_keys($raw),['merch_ids','ticket_ids','stories','lyrics_ids','knowledge_ids','production_ids','me_tools','data_sources']))
-        throw new InvalidArgumentException('Choose canvas resources from the picker.');
+    if(!is_array($raw)||($raw&&array_is_list($raw)))
+        throw new InvalidArgumentException('The submitted resource selection has an unreadable format. Reopen the picker and apply your selections again.');
+    if(array_diff(array_keys($raw),['merch_ids','ticket_ids','stories','lyrics_ids','knowledge_ids','production_ids','me_tools','data_sources']))
+        throw new InvalidArgumentException('The submitted selection includes an unsupported resource type. Refresh the canvas editor and reapply your selections.');
     $inputs=[];
     foreach(['merch_ids','ticket_ids','knowledge_ids','production_ids'] as $field){
         if(!array_key_exists($field,$raw))continue;
