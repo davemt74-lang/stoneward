@@ -178,6 +178,9 @@
       await refreshAdminAuth();
       let startupWarning='';
       try{await reloadCore()}catch(e){startupWarning='Some Admin data could not load: '+(e?.message||'Unknown error')+'. The workspace is still accessible. Retry Refresh after checking Operations.';}
+      // Auth and core data can finish while the parser is still loading the view scripts.
+      if(document.readyState==='loading')
+        await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
       const directStripe=new URLSearchParams(window.location.search).has('stripe');
       const directCommerce=new URLSearchParams(window.location.search).get('commerce')==='ops';
       const deep=new URLSearchParams(window.location.search),directView=deep.get('view');

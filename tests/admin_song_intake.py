@@ -2,6 +2,7 @@
 import json
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -86,6 +87,12 @@ def exercise(page, base, admin, site, folder):
     (directory / (other['id'] + '.json')).write_text(json.dumps(other))
     assert drafts() == [draft] and not assets('Foreign')
     assert len(get('agent-song-intake.php?draft='+draft['id'])['drafts']) == 1
+    # A fast auth response can precede Media Library script registration.
+    def slow_module(route):
+        time.sleep(0.6)
+        route.continue_()
+
+    page.route('**/admin/assets/media.js*', slow_module, times=1)
     page.goto(base+'/admin/?view=media')
     page.click('[data-media-category=audio]')
     page.wait_for_selector('[data-media-category=audio].active')
