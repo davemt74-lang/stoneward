@@ -280,8 +280,15 @@ function sf_media_usage(int $assetId): array {
 function sf_media_has_link(string $type,string $id,array $roles=[]): bool {
     sf_media_ensure_schema();$sql='SELECT 1 FROM media_links WHERE entity_type=? AND entity_id=?';$args=[$type,$id];if($roles){$sql.=' AND role IN ('.implode(',',array_fill(0,count($roles),'?')).')';$args=array_merge($args,$roles);}$sql.=' LIMIT 1';$q=sf_db()->prepare($sql);$q->execute($args);return (bool)$q->fetchColumn();
 }
-function sf_media_completeness(): array {
-    sf_media_ensure_schema();$pdo=sf_db();$assets=(int)$pdo->query('SELECT COUNT(*) FROM media_assets')->fetchColumn();$bytes=(int)$pdo->query('SELECT COALESCE(SUM(size_bytes),0) FROM media_assets')->fetchColumn();$unused=(int)$pdo->query('SELECT COUNT(*) FROM media_assets a WHERE NOT EXISTS (SELECT 1 FROM media_links l WHERE l.asset_id=a.id)')->fetchColumn();$broken=0;$brokenRows=[];
+function sf_media_completeness(array $referencedAudioIds=[]): array {
+    sf_media_ensure_schema();$pdo=sf_db();
+    $assets=(int)$pdo->query('SELECT COUNT(*) FROM media_assets')->fetchColumn();
+    $bytes=(int)$pdo->query('SELECT COALESCE(SUM(size_bytes),0) FROM media_assets')->fetchColumn();
+    // Private intake and older Catalog rows may reference an asset without an attachment row.
+    $sql='SELECT COUNT(*) FROM media_assets a WHERE NOT EXISTS (SELECT 1 FROM media_links l WHERE l.asset_id=a.id)';
+    if($referencedAudioIds)$sql.=" AND NOT (a.category='audio' AND a.id IN (".implode(',',array_map('intval',$referencedAudioIds)).'))';
+    $unused=(int)$pdo->query($sql)->fetchColumn();
+    $broken=0;$brokenRows=[];
     foreach($pdo->query('SELECT id,uuid,title,original_name,stored_path FROM media_assets')->fetchAll() as $a){$abs=SF_ROOT.'/'.ltrim((string)$a['stored_path'],'/');if(!is_file($abs)){$broken++;if(count($brokenRows)<100)$brokenRows[]=['asset_id'=>(int)$a['id'],'uuid'=>$a['uuid'],'title'=>$a['title']?:$a['original_name'],'path'=>$a['stored_path']];}}
     $catalog=sf_catalog();$missingTrackAudio=[];$missingTrackArt=[];foreach($catalog as $t){$id=(string)($t['id']??'');if($id==='')continue;if(trim((string)($t['audio']??''))===''&&!(function_exists('sf_track_has_playable_source')&&sf_track_has_playable_source($t)))$missingTrackAudio[]=['id'=>$id,'title'=>(string)($t['title']??$id)];if(trim((string)($t['artwork']??''))===''&&!sf_media_has_link('track',$id,['primary_artwork','artwork']))$missingTrackArt[]=['id'=>$id,'title'=>(string)($t['title']??$id)];}
     $rp=SF_ROOT.'/data/releases.json';$rels=is_file($rp)?json_decode((string)file_get_contents($rp),true):[];$missingRelease=[];foreach((array)$rels as $x){$id=(string)($x['id']??'');$cover=(string)($x['artwork']['cover']??'');if($id!==''&&$cover===''&&!sf_media_has_link('release',$id,['cover']))$missingRelease[]=['id'=>$id,'title'=>(string)($x['title']??$id)];}

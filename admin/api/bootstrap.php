@@ -171,7 +171,9 @@ function sf_admin_pod_handoffs(): array {
 
 /** Serialize the read, ID allocation and write, including media artwork edits. */
 function sf_admin_release_lock() {
-    $lock=fopen(dirname(SF_ADMIN_RELEASES_FILE).'/.releases.lock','c');
+    $dir=dirname(SF_ADMIN_RELEASES_FILE);
+    if(!is_dir($dir)&&!mkdir($dir,0770,true)&&!is_dir($dir))throw new RuntimeException('Release storage unavailable.');
+    $lock=fopen($dir.'/.releases.lock','c');
     if(!$lock||!flock($lock,LOCK_EX))throw new RuntimeException('Unable to lock release data.');
     if(is_file(SF_ADMIN_RELEASES_FILE)){
         $rows=json_decode((string)file_get_contents(SF_ADMIN_RELEASES_FILE),true);

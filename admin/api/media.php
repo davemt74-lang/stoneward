@@ -107,7 +107,7 @@ if($method==='GET'){
     if($mode==='image_placement_history'){
         $type=sf_clean_text($_GET['entity_type']??'',40);$id=sf_clean_text($_GET['entity_id']??'',160);$role=sf_clean_text($_GET['role']??'',60);
         sf_json_response(['ok'=>true]+sf_admin_image_studio_history($type,$id,$role));
-    }if($mode==='dashboard'){$cfg=sf_store_config();$products=[];foreach((array)($cfg['products']??[]) as $id=>$p)$products[]=['id'=>(string)$id,'label'=>(string)($p['label']??$id),'format'=>(string)($p['format']??''),'kind'=>'builder'];if(function_exists('sf_commerce_products'))foreach(sf_commerce_products(false) as $p)$products[]=['id'=>(string)$p['id'],'label'=>(string)$p['title'],'format'=>'merch','kind'=>'merch'];sf_json_response(['ok'=>true,'completeness'=>sf_media_completeness(),'store_products'=>$products,'site'=>sf_site_settings(),'capabilities'=>sf_media_capabilities()]);}
+    }if($mode==='dashboard'){$cfg=sf_store_config();$products=[];foreach((array)($cfg['products']??[]) as $id=>$p)$products[]=['id'=>(string)$id,'label'=>(string)($p['label']??$id),'format'=>(string)($p['format']??''),'kind'=>'builder'];if(function_exists('sf_commerce_products'))foreach(sf_commerce_products(false) as $p)$products[]=['id'=>(string)$p['id'],'label'=>(string)$p['title'],'format'=>'merch','kind'=>'merch'];sf_json_response(['ok'=>true,'completeness'=>sf_media_completeness(array_keys(sf_admin_audio_index((int)$me['id']))),'store_products'=>$products,'site'=>sf_site_settings(),'capabilities'=>sf_media_capabilities()]);}
     $entityType=sf_clean_text($_GET['entity_type']??'',40);$entityId=sf_clean_text($_GET['entity_id']??'',160);
     if($entityType!==''&&$entityId!==''){
         $links=sf_media_links($entityType,$entityId);
@@ -115,9 +115,10 @@ if($method==='GET'){
         sf_json_response(['ok'=>true,'links'=>sf_agent_canvas_reference_admin_assets($links,'asset_id'),'publication'=>$entityType==='track'?sf_track_media_publication_status($entityId):null,'capabilities'=>sf_media_capabilities()]);
     }
     $category=sf_clean_text($_GET['category']??'',40);$q=sf_clean_text($_GET['q']??'',180);
-    $labels=in_array($category,['','audio'],true)?sf_admin_audio_index((int)$me['id']):[];
-    $assets=sf_media_list($category,$q,500,sf_admin_audio_matches($labels,$q));
-    sf_json_response(['ok'=>true,'assets'=>sf_agent_canvas_reference_admin_assets(sf_admin_audio_labels($assets,$labels)),'completeness'=>sf_media_completeness(),'capabilities'=>sf_media_capabilities()]);
+    $labels=sf_admin_audio_index((int)$me['id']);
+    $matches=in_array($category,['','audio'],true)?sf_admin_audio_matches($labels,$q):[];
+    $assets=sf_media_list($category,$q,500,$matches);
+    sf_json_response(['ok'=>true,'assets'=>sf_agent_canvas_reference_admin_assets(sf_admin_audio_labels($assets,$labels)),'completeness'=>sf_media_completeness(array_keys($labels)),'capabilities'=>sf_media_capabilities()]);
 }
 if($method!=='POST')sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);
 $b=sf_request_json();$action=(string)($b['action']??'');

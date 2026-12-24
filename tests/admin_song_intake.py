@@ -73,6 +73,8 @@ def exercise(page, base, admin, site, folder):
     [draft] = drafts()
     assert draft['title'] == name and draft['status'] == 'draft'
     assert len(assets('Test%20Single')) == 1
+    for route in ('media.php?mode=dashboard', 'media.php?category=audio', 'media.php?category=image'):
+        assert get(route)['completeness']['unused_assets'] == 0
     [file] = assets(draft['filename'])
     assert file['library_title'] == name and file['song_draft_id'] == draft['id']
     print('PASS nine scanned files, visible actions at five widths, one private save, filename and title search')
@@ -100,6 +102,8 @@ def exercise(page, base, admin, site, folder):
     with page.expect_response(lambda r: 'media.php?category=audio&q=Test' in r.url):
         page.press('#mediaSearch', 'Enter')
     card = page.locator('.media-asset-card', has_text=name)
+    assert not card.locator('[data-media-delete]').count()
+    assert '1 use' in card.inner_text()
     card.locator('a', has_text='Open draft').click()
     page.wait_for_selector('[data-draft-plan]')
     page.fill('#catalogSearch', 'Unrelated')

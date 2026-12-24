@@ -594,7 +594,7 @@
     const tags=a.technical&&a.technical.normalized_tags||{};
     const audio=a.category==='audio'&&['mp3','wav','wave'].includes(String(a.extension||'').toLowerCase());
     const existing=audio?(app.catalog||[]).find(t=>t.id===a.catalog_track_id||Number(t.media_primary_asset||0)===Number(a.id)||Number(t.media_private_master_asset||0)===Number(a.id)||(t.audio||'').includes('api/media.php?id='+a.uuid)):null;
-    const used=Number(a.link_count||0)+(a.song_draft_id?1:0);
+    const used=Math.max(Number(a.link_count||0),a.catalog_track_id?1:0)+(a.song_draft_id?1:0);
     const catalogAction=audio?(existing?'<button class="secondary" type="button" data-media-open-catalog="'+esc(existing.id)+'">In Catalog</button>':
       a.song_draft_id?'<a class="secondary" href="?view=catalog&amp;draft='+encodeURIComponent(a.song_draft_id)+'">Open draft</a>':
       '<button class="primary media-add-catalog-btn" type="button" data-media-add-catalog="'+a.id+'">Add to Catalog</button>'):'';
