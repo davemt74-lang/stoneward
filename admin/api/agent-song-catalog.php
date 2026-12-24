@@ -13,7 +13,7 @@ try{
     $key=(string)($body['request_key']??'');
     sf_agent_song_catalog_track_id($key);
     $draft=null;
-    foreach(sf_agent_song_intake_list($owner) as $candidate)
+    foreach(sf_agent_song_intake_list($owner,limit:null) as $candidate)
         if(($candidate['request_key']??'')===$key){$draft=$candidate;break;}
     if($draft===null)throw new RuntimeException('Prepared song not found for your account.');
     $previewId=filter_var($body['preview_asset_id']??null,FILTER_VALIDATE_INT);

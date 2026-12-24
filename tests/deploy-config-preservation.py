@@ -33,6 +33,7 @@ with TemporaryDirectory(prefix='sf-deploy-config-') as directory:
         'data/catalog.json': '[{"id":"host-catalog"}]\n',
         'assets/js/fixture.js': 'window.fixture=true;\n',
         'assets/js/catalog.js': 'window.STONEFELLOW_CATALOG=[{id:"repository-sample"}];\n',
+        'assets/js/releases.js': 'window.STONEFELLOW_RELEASES=[];\n',
         '.github/workflows/fixture.yml': 'name: excluded CI\n',
         'tests/fixture.php': '<?php // excluded test\n',
         'speech-gateway/fixture.js': '// separate gateway\n',
@@ -91,10 +92,12 @@ with TemporaryDirectory(prefix='sf-deploy-config-') as directory:
         (host / 'data/catalog.json').write_text('host-catalog')
         (host / 'config/app-secret.php').write_text('host-encryption-key')
         (host / 'assets/js/catalog.js').write_text('host-generated-public-catalog')
+        (host / 'assets/js/releases.js').write_text('host-generated-public-releases')
         archive.extractall(host)
         assert (host / 'config/store.php').read_text() == 'host-custom-configuration'
         assert (host / 'storage/media/production.mp3').read_text() == 'host-production-media'
         assert (host / 'data/catalog.json').read_text() == 'host-catalog'
         assert (host / 'config/app-secret.php').read_text() == 'host-encryption-key'
         assert (host / 'assets/js/catalog.js').read_text() == 'host-generated-public-catalog'
+        assert (host / 'assets/js/releases.js').read_text() == 'host-generated-public-releases'
     print('Deployment source equality, ZIP integrity, root extraction, and host config/media preservation passed')

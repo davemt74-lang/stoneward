@@ -8,6 +8,7 @@ require_once SF_ROOT.'/api/agent-canvas-image-references.php';
 $method=$_SERVER['REQUEST_METHOD']??'GET';
 $me=sf_admin_require_auth($method!=='GET');
 sf_media_ensure_schema();
+require_once __DIR__.'/media-song-labels.php';
 
 function sf_admin_media_link_row(int $linkId,string $entityType='',string $entityId=''): array {
     $sql='SELECT l.*,a.uuid,a.category,a.title,a.original_name,a.variants_json FROM media_links l JOIN media_assets a ON a.id=l.asset_id WHERE l.id=?';$args=[$linkId];
@@ -30,6 +31,7 @@ function sf_admin_media_publish_image(string $entityType,string $entityId,int $l
     if(!isset($allowed[$entityType])||!in_array($role,$allowed[$entityType],true))throw new InvalidArgumentException('Unsupported primary media role.');
     $row=sf_admin_media_link_row($linkId,$entityType,$entityId);if(($row['category']??'')!=='image')throw new InvalidArgumentException('Choose an image asset for this role.');
     $asset=sf_media_asset((int)$row['asset_id']);if(!$asset)throw new InvalidArgumentException('Media asset not found.');
+    if($entityType==='release')$releaseLock=sf_admin_release_lock();
     $variant=in_array($role,['app_icon'],true)?'thumb':'large';$url=sf_media_managed_url($asset,$variant);$now=gmdate('c');
     sf_db()->prepare('UPDATE media_links SET featured=0,public_visible=0,updated_at=? WHERE entity_type=? AND entity_id=? AND role=? AND id<>?')->execute([$now,$entityType,$entityId,$role,$linkId]);
     sf_db()->prepare('UPDATE media_links SET role=?,featured=1,public_visible=1,updated_at=? WHERE id=?')->execute([$role,$now,$linkId]);
@@ -94,14 +96,28 @@ function sf_admin_image_studio_history(string $type,string $id,string $role): ar
 }
 
 if($method==='GET'){
-    $assetId=max(0,(int)($_GET['asset_id']??0));if($assetId){$asset=sf_media_asset($assetId);if(!$asset)sf_json_response(['ok'=>false,'message'=>'Media asset not found.'],404);sf_json_response(['ok'=>true,'asset'=>sf_agent_canvas_reference_admin_assets([$asset])[0],'usage'=>sf_media_usage($assetId),'capabilities'=>sf_media_capabilities()]);}
+    header('Cache-Control: private, no-store');
+    $assetId=max(0,(int)($_GET['asset_id']??0));
+    if($assetId){
+        $asset=sf_media_asset($assetId);
+        if(!$asset)sf_json_response(['ok'=>false,'message'=>'Media asset not found.'],404);
+        if($asset['category']==='audio')$asset=sf_admin_audio_labels([$asset],sf_admin_audio_index((int)$me['id']))[0];
+        sf_json_response(['ok'=>true,'asset'=>sf_agent_canvas_reference_admin_assets([$asset])[0],'usage'=>sf_media_usage($assetId),'capabilities'=>sf_media_capabilities()]);}
     $mode=sf_clean_text($_GET['mode']??'',40);
     if($mode==='image_placement_history'){
         $type=sf_clean_text($_GET['entity_type']??'',40);$id=sf_clean_text($_GET['entity_id']??'',160);$role=sf_clean_text($_GET['role']??'',60);
         sf_json_response(['ok'=>true]+sf_admin_image_studio_history($type,$id,$role));
     }if($mode==='dashboard'){$cfg=sf_store_config();$products=[];foreach((array)($cfg['products']??[]) as $id=>$p)$products[]=['id'=>(string)$id,'label'=>(string)($p['label']??$id),'format'=>(string)($p['format']??''),'kind'=>'builder'];if(function_exists('sf_commerce_products'))foreach(sf_commerce_products(false) as $p)$products[]=['id'=>(string)$p['id'],'label'=>(string)$p['title'],'format'=>'merch','kind'=>'merch'];sf_json_response(['ok'=>true,'completeness'=>sf_media_completeness(),'store_products'=>$products,'site'=>sf_site_settings(),'capabilities'=>sf_media_capabilities()]);}
-    $entityType=sf_clean_text($_GET['entity_type']??'',40);$entityId=sf_clean_text($_GET['entity_id']??'',160);if($entityType!==''&&$entityId!=='')sf_json_response(['ok'=>true,'links'=>sf_agent_canvas_reference_admin_assets(sf_media_links($entityType,$entityId),'asset_id'),'publication'=>$entityType==='track'?sf_track_media_publication_status($entityId):null,'capabilities'=>sf_media_capabilities()]);
-    $category=sf_clean_text($_GET['category']??'',40);$q=sf_clean_text($_GET['q']??'',180);sf_json_response(['ok'=>true,'assets'=>sf_agent_canvas_reference_admin_assets(sf_media_list($category,$q,500)),'completeness'=>sf_media_completeness(),'capabilities'=>sf_media_capabilities()]);
+    $entityType=sf_clean_text($_GET['entity_type']??'',40);$entityId=sf_clean_text($_GET['entity_id']??'',160);
+    if($entityType!==''&&$entityId!==''){
+        $links=sf_media_links($entityType,$entityId);
+        if(in_array('audio',array_column($links,'category'),true))$links=sf_admin_audio_labels($links,sf_admin_audio_index((int)$me['id']),'asset_id');
+        sf_json_response(['ok'=>true,'links'=>sf_agent_canvas_reference_admin_assets($links,'asset_id'),'publication'=>$entityType==='track'?sf_track_media_publication_status($entityId):null,'capabilities'=>sf_media_capabilities()]);
+    }
+    $category=sf_clean_text($_GET['category']??'',40);$q=sf_clean_text($_GET['q']??'',180);
+    $labels=in_array($category,['','audio'],true)?sf_admin_audio_index((int)$me['id']):[];
+    $assets=sf_media_list($category,$q,500,sf_admin_audio_matches($labels,$q));
+    sf_json_response(['ok'=>true,'assets'=>sf_agent_canvas_reference_admin_assets(sf_admin_audio_labels($assets,$labels)),'completeness'=>sf_media_completeness(),'capabilities'=>sf_media_capabilities()]);
 }
 if($method!=='POST')sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);
 $b=sf_request_json();$action=(string)($b['action']??'');
@@ -157,7 +173,11 @@ try{
     }
     if($action==='update_asset'){$a=sf_media_update_asset((int)($b['id']??0),(array)($b['asset']??[]));sf_log_admin_action((int)$me['id'],'media_metadata_updated','media_asset',(string)$a['id']);sf_json_response(['ok'=>true,'asset'=>sf_agent_canvas_reference_admin_assets([$a])[0]]);}
     if($action==='update_link'){$id=(int)($b['id']??0);$patch=(array)($b['link']??[]);$row=sf_admin_media_link_row($id);if(($row['entity_type']??'')==='photo_gallery'&&array_key_exists('role',$patch)&&!in_array((string)$patch['role'],['cover','photo'],true))throw new InvalidArgumentException('Photo gallery media role must be cover or photo.');$consequential=false;if(in_array((string)($row['entity_type']??''),['video_feature','photo_gallery'],true)){foreach(['public_visible','download_allowed'] as $k)if(array_key_exists($k,$patch)&&((int)!empty($patch[$k]))!==(int)!empty($row[$k]))$consequential=true;if($consequential&&empty($b['confirmed'])){if(($row['entity_type']??'')==='video_feature')throw new RuntimeException('Changing Video Hub media visibility requires explicit Admin confirmation.');throw new RuntimeException('Changing governed public media visibility requires explicit Admin confirmation.');}}sf_media_update_link($id,$patch);if($consequential){$isVideo=($row['entity_type']??'')==='video_feature';$auditAction=$isVideo?'video_media_visibility_changed':'governed_media_visibility_changed';$brainKind=$isVideo?'video_media_visibility':'governed_media_visibility';$request=$isVideo?'Change Video Hub media visibility':'Change governed public media visibility';sf_log_admin_action((int)$me['id'],$auditAction,(string)$row['entity_type'],(string)$row['entity_id'],['link_id'=>$id,'role'=>$row['role'],'public_visible'=>array_key_exists('public_visible',$patch)?!empty($patch['public_visible']):!empty($row['public_visible']),'download_allowed'=>array_key_exists('download_allowed',$patch)?!empty($patch['download_allowed']):!empty($row['download_allowed'])]);if(function_exists('sf_agent_brain_log'))sf_agent_brain_log((int)$me['id'],'admin_media',$brainKind,['route'=>'universal_media','action'=>'update_media_visibility','context_profile'=>'catalog','needs_llm'=>false,'requires_confirmation'=>true,'status'=>'completed','request'=>$request,'response'=>'Public media visibility updated for '.$row['role'].'.']);}sf_json_response(['ok'=>true]);}
-    if($action==='delete_asset'){$id=(int)($b['id']??0);$ok=sf_media_delete_asset($id);if($ok)sf_log_admin_action((int)$me['id'],'media_deleted','media_asset',(string)$id);sf_json_response(['ok'=>$ok]);}
+    if($action==='delete_asset'){
+        $id=(int)($b['id']??0);
+        if((sf_media_asset($id)['category']??'')==='audio'&&isset(sf_admin_audio_index((int)$me['id'])[$id]))
+            throw new InvalidArgumentException('This recording is still in use by a song or private draft.');
+        $ok=sf_media_delete_asset($id);if($ok)sf_log_admin_action((int)$me['id'],'media_deleted','media_asset',(string)$id);sf_json_response(['ok'=>$ok]);}
     if($action==='publish_track_master'){
         if(empty($b['confirmed']))throw new RuntimeException('Publishing a private original requires explicit confirmation.');
         $trackId=sf_clean_text($b['track_id']??'',160);$linkId=(int)($b['link_id']??0);

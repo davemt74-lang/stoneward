@@ -119,3 +119,25 @@ body:has(.media-image-batch-dialog[open]) { overflow:hidden; }
 .media-image-batch-error { color:#efb5a6; }
 .media-image-batch-review-choice { display:flex;align-items:center;gap:8px;min-height:44px;margin:6px 0;font-size:.8rem; }
 @media(max-width:620px) { .media-image-batch-actions button { flex:1 1 160px; }.media-image-batch-actions label { width:100%;min-height:44px; }.media-image-batch-controls button { flex:1 1 130px; }.media-image-batch-controls label { flex-basis:100%; }.media-image-batch-item { grid-template-columns:64px minmax(0,1fr);gap:8px;padding:9px; }.media-image-batch-item > img { width:64px;height:64px; }.media-image-batch-panel > header { padding:12px;gap:8px; }.media-image-batch-panel h2 { font-size:1.2rem; }.media-image-batch-body { padding:12px; } }
+
+/* Keep each song's save action visible without horizontal scrolling. */
+.scan-recordings{display:grid;gap:12px;margin:16px 0;grid-template-columns:minmax(0,1fr)}
+.scan-recording{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) minmax(0,.87fr);gap:10px 20px;padding:18px;border:1px solid var(--line);background:var(--panel)}
+.scan-recording>*{min-width:0}
+.scan-recording label,.scan-recording .file-list{font-size:.78rem;line-height:1.4;overflow-wrap:anywhere}
+.scan-recording .file-list{white-space:normal;margin-top:8px;color:var(--muted)}
+.scan-recording .table-input{width:100%;max-width:100%;min-width:0;display:block;margin-top:6px}
+.scan-recording .scan-price{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+.scan-recording .scan-price input{margin:0;flex:1 1 76px}
+.scan-recording .scan-vinyl{max-width:none;min-height:32px}
+.scan-recording .scan-actions{min-width:0;overflow-wrap:anywhere;align-self:center}
+.scan-recording .scan-actions button{width:100%;min-height:42px;white-space:normal;font-size:.82rem}
+.scan-recording .scan-song-status{margin:7px 0 0;max-width:none;text-align:center}
+.scan-recording .scan-metadata-detail{grid-column:1/-1;border-top:1px solid var(--line);margin:0;padding-top:10px}
+.scan-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:8px 14px}
+.scan-fields label{min-width:0}
+.media-song-role{display:block;color:var(--accent);font-size:.8rem;margin:3px 0}
+.media-asset-main strong,.media-asset-main small{overflow-wrap:anywhere}
+.media-asset-actions a.secondary{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+@media(max-width:1210px){.scan-recording{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.scan-recording{grid-template-columns:minmax(0,1fr);padding:14px}.scan-recording .table-input{font-size:16px}.scan-recording .scan-vinyl{min-height:38px}}

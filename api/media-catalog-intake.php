@@ -108,12 +108,18 @@ function sf_media_catalog_missing_fields(array $draft):array {
     return $missing;
 }
 
+/** Use the reviewed public title for the library name, never the private source filename. */
+function sf_media_catalog_copy_name(string $title):string {
+    $name=trim((string)preg_replace('/[^\pL\pM\pN ._()\x27-]+/u',' ',$title)," .");
+    return ($name!==''?sf_clean_text($name,180):'Song').' - Listening copy.mp3';
+}
+
 /**
  * Hosting-safe MP3 listening copy: strip private ID3 metadata without exposing
  * the original file, even when the host has no FFmpeg executable. MP3 frames
  * retain their original bitrate; this is a metadata-free remux, not a transcode.
  */
-function sf_media_catalog_remux_mp3_preview(array $master,int $owner,string $key):array {
+function sf_media_catalog_remux_mp3_preview(array $master,int $owner,string $key,string $title=''):array {
     $master=sf_media_catalog_authorized_asset($master,$owner);
     if($owner<1||!preg_match('/^[a-f0-9]{32}$/D',$key))
         throw new InvalidArgumentException('A verified, administrator-owned song is required.');
@@ -186,7 +192,7 @@ function sf_media_catalog_remux_mp3_preview(array $master,int $owner,string $key
             if(!rename($tmp,$target)){@unlink($tmp);throw new RuntimeException('Could not save listening MP3.');}
         }
     }finally{fclose($in);}
-    $preview=sf_media_register_existing_file($relative,'Stonefellow listening copy.mp3',$owner);
+    $preview=sf_media_register_existing_file($relative,sf_media_catalog_copy_name($title),$owner);
     if((int)$preview['id']===(int)$master['id']
         ||hash_equals((string)$preview['sha256'],(string)$master['sha256'])
         ||sf_media_protected_master_asset((int)$preview['id']))
@@ -195,7 +201,7 @@ function sf_media_catalog_remux_mp3_preview(array $master,int $owner,string $key
 }
 
 /** Transcode a protected source into a lower-bitrate MP3, or remux MP3 safely. */
-function sf_media_catalog_transcoded_preview(array $master,int $owner,string $key):array {
+function sf_media_catalog_transcoded_preview(array $master,int $owner,string $key,string $title=''):array {
     $master=sf_media_catalog_authorized_asset($master,$owner);
     if($owner<1||!preg_match('/^[a-f0-9]{32}$/D',$key))
         throw new InvalidArgumentException('A verified, owned song is required.');
@@ -203,7 +209,7 @@ function sf_media_catalog_transcoded_preview(array $master,int $owner,string $ke
     foreach(['/usr/bin/ffmpeg','/usr/local/bin/ffmpeg'] as $binary)
         if(is_file($binary)&&is_executable($binary)){$ffmpeg=$binary;break;}
     if($ffmpeg===''||!function_exists('proc_open')||in_array('proc_open',array_map('trim',explode(',',(string)ini_get('disable_functions'))),true))
-        return sf_media_catalog_remux_mp3_preview($master,$owner,$key);
+        return sf_media_catalog_remux_mp3_preview($master,$owner,$key,$title);
     $token=hash('sha256',$master['sha256'].'|'.$owner.'|'.$key.'|public-mp3-128k-v1');
     $relative='storage/media/listening/'.substr($token,0,2).'/'.$token.'.mp3';
     $target=SF_ROOT.'/'.$relative;$source=SF_ROOT.'/'.ltrim((string)$master['stored_path'],'/');
@@ -217,14 +223,14 @@ function sf_media_catalog_transcoded_preview(array $master,int $owner,string $ke
             '-ar','44100','-ac','2','-b:a','128k','-f','mp3',$tmp];
         $pipes=[];$process=@proc_open($command,[0=>['pipe','r'],1=>['file','/dev/null','w'],
             2=>['file','/dev/null','w']],$pipes);
-        if(!is_resource($process))return sf_media_catalog_remux_mp3_preview($master,$owner,$key);
+        if(!is_resource($process))return sf_media_catalog_remux_mp3_preview($master,$owner,$key,$title);
         fclose($pipes[0]);$exit=proc_close($process);
         if($exit!==0||!is_file($tmp)||(filesize($tmp)?:0)<1000){@unlink($tmp);
-            return sf_media_catalog_remux_mp3_preview($master,$owner,$key);}
+            return sf_media_catalog_remux_mp3_preview($master,$owner,$key,$title);}
         chmod($tmp,0600);
         if(!rename($tmp,$target)){@unlink($tmp);throw new RuntimeException('Could not store converted listening audio.');}
     }
-    $preview=sf_media_register_existing_file($relative,'Stonefellow listening copy.mp3',$owner);
+    $preview=sf_media_register_existing_file($relative,sf_media_catalog_copy_name($title),$owner);
     if((int)$preview['id']===(int)$master['id']
         ||hash_equals((string)$preview['sha256'],(string)$master['sha256'])
         ||sf_media_protected_master_asset((int)$preview['id']))
@@ -281,7 +287,7 @@ function sf_media_catalog_publish_draft(int $owner,string $key,string $expectedH
         if((int)$preview['id']===(int)$master['id']
             &&(sf_media_protected_master_asset((int)$master['id'])
                 ||!empty($draft['digital_purchase_enabled'])||!empty($draft['pod_eligible'])))
-            $preview=sf_media_catalog_transcoded_preview($master,$owner,$key);
+            $preview=sf_media_catalog_transcoded_preview($master,$owner,$key,(string)$draft['title']);
         $split=(int)$preview['id']!==(int)$master['id'];
         if($split&&hash_equals((string)$preview['sha256'],(string)$master['sha256']))
             throw new RuntimeException('Separate listening preview must differ from the private original.');

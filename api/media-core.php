@@ -189,7 +189,26 @@ function sf_media_delete_asset(int $id): bool {$asset=sf_media_asset($id);if(!$a
         if((int)$q->fetchColumn()>0)throw new RuntimeException('This PNG is used as an edit mask. Preserve it to keep image-edit history intact.');
     }
     $paths=[(string)$asset['stored_path']];foreach((array)$asset['variants'] as $v)if(!empty($v['path']))$paths[]=(string)$v['path'];$q=sf_db()->prepare('DELETE FROM media_assets WHERE id=?');$q->execute([$id]);if($q->rowCount())foreach($paths as $p){$abs=realpath(SF_ROOT.'/'.ltrim($p,'/'));$root=realpath(SF_ROOT.'/storage/media');if($abs&&$root&&str_starts_with($abs,$root.DIRECTORY_SEPARATOR))@unlink($abs);}return $q->rowCount()>0;}
-function sf_media_list(string $category='',string $q='',int $limit=300): array {sf_media_ensure_schema();$where=['1=1'];$args=[];if($category!==''){$where[]='category=?';$args[]=$category;}if($q!==''){$where[]='(title LIKE ? OR original_name LIKE ? OR caption LIKE ?)';$like='%'.$q.'%';array_push($args,$like,$like,$like);}$sql='SELECT a.*,(SELECT COUNT(*) FROM media_links l WHERE l.asset_id=a.id) link_count FROM media_assets a WHERE '.implode(' AND ',$where).' ORDER BY a.id DESC LIMIT '.max(1,min(1000,$limit));$st=sf_db()->prepare($sql);$st->execute($args);$rows=$st->fetchAll();foreach($rows as &$r){$r['technical']=sf_media_decode($r['technical_json']??'',[]);$r['variants']=sf_media_decode($r['variants_json']??'',[]);}unset($r);return $rows;}
+function sf_media_list(string $category='',string $q='',int $limit=300,array $matchingAssetIds=[]): array {
+    sf_media_ensure_schema();
+    $where=['1=1'];$args=[];
+    if($category!==''){$where[]='category=?';$args[]=$category;}
+    if($q!==''){
+        // Match related song names before limiting the result set. Never use a client-supplied ID list.
+        $match='title LIKE ? OR original_name LIKE ? OR caption LIKE ?';
+        $like='%'.$q.'%';array_push($args,$like,$like,$like);
+        if($matchingAssetIds)$match.=" OR (category='audio' AND a.id IN (".implode(',',array_map('intval',$matchingAssetIds)).'))';
+        $where[]='('.$match.')';
+    }
+    $sql='SELECT a.*,(SELECT COUNT(*) FROM media_links l WHERE l.asset_id=a.id) link_count FROM media_assets a WHERE '.implode(' AND ',$where).' ORDER BY a.id DESC LIMIT '.max(1,min(1000,$limit));
+    $st=sf_db()->prepare($sql);$st->execute($args);$rows=$st->fetchAll();
+    foreach($rows as &$r){
+        $r['technical']=sf_media_decode($r['technical_json']??'',[]);
+        $r['variants']=sf_media_decode($r['variants_json']??'',[]);
+    }
+    unset($r);
+    return $rows;
+}
 function sf_media_public_links(string $entityType,string $entityId): array {
     $rows=sf_media_links($entityType,$entityId);$out=[];
     foreach($rows as $r)if(!empty($r['public_visible'])&&!sf_media_protected_master_asset((int)$r['asset_id']))$out[]=[
