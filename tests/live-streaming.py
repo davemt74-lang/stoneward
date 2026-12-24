@@ -152,6 +152,31 @@ def launch(pw,engine):
         if executable and Path(executable).is_file():options['executable_path']=executable
     return getattr(pw,engine).launch(**options)
 
+def verify_header(page):
+    # Exercise the actual CSS env() values, including rotation without a reload.
+    session=page.context.new_cdp_session(page)
+    initial=page.viewport_size
+    try:
+        for width,height,top,side in [(414,896,44,0),(896,414,0,44),(390,844,59,0),(390,844,0,0)]:
+            page.set_viewport_size({'width':width,'height':height})
+            session.send('Emulation.setSafeAreaInsetsOverride',{'insets':{'top':top,'left':side,'right':side}})
+            page.evaluate('window.scrollTo(0,0)')
+            ok=page.evaluate("""([top,side])=>{
+                const box=s=>document.querySelector(s).getBoundingClientRect();
+                const header=box('.mast');
+                const controls=[...document.querySelectorAll('.mast button, .mast input')]
+                    .map(el=>el.getBoundingClientRect()).filter(r=>r.width);
+                return controls.length>=3 && controls.every(r=>r.top>=top && r.bottom<=header.bottom &&
+                    r.left>=side && r.right<=innerWidth-side) &&
+                    header.height===top+(innerWidth<=700?54:57) && box('#hero').top===header.bottom &&
+                    parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)>=header.bottom;
+            }""",[top,side])
+            check(ok,f'header and featured song clear the safe area at {width}px, top {top}px, sides {side}px')
+    finally:
+        session.send('Emulation.setSafeAreaInsetsOverride',{'insets':{}})
+        session.detach()
+        page.set_viewport_size(initial)
+
 def browser_flow(pw,site,base,engine,width,height):
     tag=engine+' '+str(width)+'px'
     browser=launch(pw,engine)
@@ -166,6 +191,7 @@ def browser_flow(pw,site,base,engine,width,height):
             setActionHandler(k,h){window.actions[k]=h},setPositionState(v){window.lastPosition=v}
         }});''')
         page.goto(base)
+        if engine=='chromium' and width<700:verify_header(page)
         click=page.click
         js=page.evaluate
         wait=page.wait_for_function
