@@ -43,6 +43,8 @@ jobs:
           command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           python3 -m pip install playwright==1.57.0
           python3 -m playwright install --with-deps chromium
+      - name: Live Streaming library, guest excerpts, queue and account transitions
+        run: python3 tests/live-streaming.py
       - name: Real MP3 decode, quarter-track recovery and full completion
         env:
           CHROMIUM_EXECUTABLE: /nonexistent/use-playwright-chromium

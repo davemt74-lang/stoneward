@@ -1,0 +1,63 @@
+<?php
+declare(strict_types=1);
+
+function sf_stream_art(mixed $value): string {
+    if(is_array($value))$value=$value['cover']??'';
+    return is_string($value)?trim($value):'';
+}
+
+/** Preserve release order and project only public display fields, never production originals. */
+function sf_streaming_catalog(): array {
+    $releases=[];$published=[];$byTitle=[];$allTitles=[];$tracks=[];$ids=[];
+    foreach(sf_seo_release_rows() as $row){
+        $title=(string)($row['title']??'');
+        $allTitles[$title]=true;
+        if(($row['state']??'published')!=='published'||($row['public_visible']??true)===false)continue;
+        $id=(string)($row['id']??'');
+        if($id==='')continue;
+        $byTitle[$title]=$id;
+        $published[$id]=['id'=>$id,'title'=>$title,'artwork'=>sf_stream_art($row['artwork']??''),
+            'type'=>(string)($row['type']??'album'),'date'=>(string)($row['release_date']??''),
+            'featured'=>(string)($row['featured_track_id']??''),'ids'=>array_map('strval',(array)($row['track_ids']??[]))];
+    }
+    foreach(sf_public_catalog() as $track){
+        $id=(string)($track['id']??'');
+        if($id===''||isset($ids[$id])||!sf_track_has_playable_source($track))continue;
+        $title=trim((string)($track['release']??''));
+        $rid=(string)($track['release_id']??'');
+        if($rid===''&&$title!=='')$rid=$byTitle[$title]??'';
+        if(($rid!==''&&!isset($published[$rid]))||($rid===''&&$title!==''&&isset($allTitles[$title])))continue;
+        $album=$published[$rid]??null;
+        $audio=(string)($track['audio']??'');
+        if(!sf_track_is_vp3_source($track)){
+            if($audio===($track['private_master_audio']??null))continue;
+            if(preg_match('~^/?(assets|uploads)/.+\.(mp3|wav|wave)$~iD',$audio)){
+                $audio='api/streaming-file.php?file='.rawurlencode(rawurldecode(ltrim($audio,'/')));
+            }
+        }
+        $t=['id'=>$id,'title'=>(string)($track['title']??$id),'duration'=>max(0,(int)($track['duration']??0)),
+            'release'=>$album['title']??$title,'releaseId'=>$rid,'date'=>($album['date']??'')?:($track['release_date']??$track['year']??''),
+            'artwork'=>sf_stream_art($track['artwork']??'')?:($album['artwork']??''),'audio'=>$audio];
+        if(sf_track_is_vp3_source($track))$t['audio_source']=$track['audio_source'];
+        $tracks[]=$t;$ids[$id]=true;
+        if($rid!=='')$published[$rid]['ids'][]=$id;
+    }
+    foreach($published as $release){
+        $release['ids']=array_values(array_filter(array_unique($release['ids']),fn($id)=>isset($ids[$id])));
+        if($release['ids'])$releases[]=$release;
+    }
+    $artist=[];
+    try{
+        // The approval inventory enforces current publication, owner and revision checks.
+        require_once __DIR__.'/canvas-playlists-core.php';
+        sf_canvas_playlists_ensure_schema();
+        if(sf_db()->query("SELECT 1 FROM canvas_artist_playlists WHERE status='published' LIMIT 1")->fetchColumn()){
+            foreach(sf_canvas_playlists_inventory(0) as $list){
+                $songs=[];
+                foreach($list['items'] as $item)if($item['available']&&isset($ids[$item['track_id']]))$songs[]=$item['track_id'];
+                if($songs)$artist[]=['id'=>$list['ref'],'title'=>$list['title'],'ids'=>$songs];
+            }
+        }
+    }catch(Throwable $e){error_log('Streaming artist playlists unavailable: '.get_class($e));}
+    return compact('tracks','releases','artist');
+}

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 define('SF_ROOT', __DIR__);
-define('SF_BUILD', '1.3.341');
+define('SF_BUILD', '1.3.346');
 require_once __DIR__.'/api/bootstrap.php';
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
@@ -70,6 +70,11 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
   <title><?=sf_h((string)$seo['title'])?></title>
 <?php foreach((array)$seo['json_ld'] as $structured): ?>  <script type="application/ld+json" data-seo-jsonld="1"><?=json_encode($structured,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?></script>
 <?php endforeach; ?>
+<?php if($siteSettings['homepage_template']==='live_streaming'&&!$themePreview&&
+    in_array($_GET['view']??'',['','home','music','releases','release','track','search'],true)){
+    require __DIR__.'/api/streaming-home.php';
+    exit;
+} ?>
   <link rel="stylesheet" href="assets/css/site.css?v=<?=rawurlencode(SF_BUILD)?>">
   <link rel="stylesheet" href="assets/css/pwa-shell.css?v=<?=rawurlencode(SF_BUILD)?>">
   <link rel="stylesheet" href="assets/css/agent-song-capture.css?v=<?=rawurlencode(SF_BUILD)?>">
@@ -121,14 +126,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
 <a class="skip-link" href="#mainContent">Skip to main content</a>
   <div id="a11yStatus" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 <?php if($siteSettings['announcement_enabled'] && $siteSettings['announcement_text']!==''): ?><div class="site-announcement"><?=sf_h($siteSettings['announcement_text'])?></div><?php endif; ?>
-<?php if($showLaunch): ?>
-  <dialog class="sf-pwa-launch" data-pwa-launch="<?=(int)$pwaSplash['revision']?>" aria-labelledby="pwa-launch-title">
-    <h2 id="pwa-launch-title"><?=sf_h($launchSplash['title']?:'Welcome to Stonefellow')?></h2>
-<?php if($launchSplash['message']!==''): ?>    <p><?=sf_h($launchSplash['message'])?></p>
-<?php endif; sf_pwa_shell_art($launchSplash,$launchFrame); ?>
-    <form method="dialog"><button type="submit" autofocus>Continue</button></form>
-  </dialog>
-<?php endif; ?>
+<?php if($showLaunch): require __DIR__.'/api/launch-dialog.php'; endif; ?>
   <header class="topbar">
     <a class="wordmark" href="./" id="homeLink" aria-label="Stonefellow home"><?php if(!empty($siteSettings['media_logo'])): ?><img src="<?=sf_h($siteSettings['media_logo'])?>" alt="Stonefellow"><?php else: ?>STONEFELLOW<?php endif; ?></a>
     <div class="header-actions">

@@ -24,10 +24,14 @@ $changes=[
     'privacy_text'=>$body['privacy_text']??'',
     'terms_text'=>$body['terms_text']??'',
 ];
+if(array_key_exists('guest_song_previews',$body)){
+    if(!is_bool($body['guest_song_previews']))sf_json_response(['ok'=>false,'error'=>'invalid_guest_song_previews','message'=>'Guest previews must be on or off.'],422);
+    $changes['guest_song_previews']=$body['guest_song_previews'];
+}
 if(array_key_exists('orb_song_moments_enabled',$body)){
     if(!is_bool($body['orb_song_moments_enabled']))sf_json_response(['ok'=>false,'error'=>'invalid_orb_song_moments_setting','message'=>'Orb Song Moments must be on or off.'],422);
     $changes['orb_song_moments_enabled']=$body['orb_song_moments_enabled'];
 }
 $site=sf_site_settings_update($changes);
-sf_log_admin_action((int)sf_current_user()['id'],'site_settings_updated','site','public',['splash'=>$site['splash_enabled'],'artist_homepage'=>$site['artist_homepage_enabled'],'homepage_template'=>$site['homepage_template'],'fan_community'=>$site['fan_community_enabled'],'orb_song_moments'=>$site['orb_song_moments_enabled'],'announcement'=>$site['announcement_enabled'],'maintenance'=>$site['maintenance_enabled']]);
+sf_log_admin_action((int)sf_current_user()['id'],'site_settings_updated','site','public',['splash'=>$site['splash_enabled'],'artist_homepage'=>$site['artist_homepage_enabled'],'homepage_template'=>$site['homepage_template'],'guest_song_previews'=>$site['guest_song_previews'],'fan_community'=>$site['fan_community_enabled'],'orb_song_moments'=>$site['orb_song_moments_enabled'],'announcement'=>$site['announcement_enabled'],'maintenance'=>$site['maintenance_enabled']]);
 sf_json_response(['ok'=>true,'site'=>$site,'csrf'=>sf_admin_csrf()]);

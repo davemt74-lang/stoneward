@@ -18,8 +18,8 @@ const admin=read('admin/assets/admin.js');
 
 check('Public template is opt-in and defaults to classic',()=>{
   assert.match(settings,/site\.homepage_template','classic'/);
-  assert.match(settings,/'homepage_template'.*'agent_canvas'/);
-  assert.match(settings,/\['classic','agent_canvas'\]/);
+  assert.match(settings,/'homepage_template'=>sf_homepage_template\(\)/);
+  assert.match(settings,/\['classic','agent_canvas','live_streaming'\]/);
   assert.match(settings,/Invalid homepage template/);
 });
 check('Admin selector persists the homepage template through the existing settings endpoint',()=>{

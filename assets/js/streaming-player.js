@@ -1,0 +1,237 @@
+/* One queue and one media element for browsing, playlist dialogs and the lock screen. */
+(() => {
+  'use strict';
+  function create({audio, catalog, preview, update, tick, notify, signIn}) {
+    const lifecycle = window.StonefellowPlaybackLifecycle.create();
+    const provider = window.SFVP3Music;
+    let order = [...catalog], original = [...catalog], index = 0;
+    let shuffled = false, repeat = 'off', locked = false, resumeAt = 0, waiting = false;
+    let restore = null, networkRetry = false, vp3 = null, wantsPlay = false;
+    const track = () => order[index];
+    const external = () => !!track()?.audio_source || !localSource(track()?.audio);
+    const position = () => locked ? resumeAt : restore ? resumeAt : audio.currentTime || 0;
+    const duration = () => {
+      const actual = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : track()?.duration || 0;
+      return preview() && actual >= 59.8 ? 60 : actual;
+    };
+    function localSource(value) {
+      if (!value) return false;
+      try {
+        const url = new URL(value, document.baseURI);
+        return ['api/media.php','api/streaming-file.php'].some(path => {
+          const base = new URL(path, document.baseURI);
+          return base.origin === url.origin && base.pathname === url.pathname;
+        });
+      } catch { return false; }
+    }
+    function source() {
+      const url = new URL(track().audio, document.baseURI);
+      if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Unsupported audio');
+      if (localSource(url)) url.searchParams.set('listen',preview() ? 'preview' : 'full');
+      return url.href;
+    }
+    function state() {
+      return {track:track(), order, index, shuffled, repeat, locked, waiting, playing:!audio.paused && !audio.ended && !locked,
+        preview:preview(), restricted:preview() && external(), position:position(), duration:duration()};
+    }
+    const sync = window.StonefellowPlaybackLifecycle.bindMediaSession({
+      audio, getTrack:track, getActions:() => ({
+        play:() => play(), pause, seekto:d => seek(d.seekTime),
+        seekbackward:d => seek(position() - (d.seekOffset || 10)),
+        seekforward:d => seek(position() + (d.seekOffset || 10)),
+        previoustrack:() => step(-1), nexttrack:() => step(1)
+      })
+    });
+    function publish() { sync(); update(state()); tick(state()); }
+    function cancel() {
+      restore?.cancel(); restore=null; waiting=false;
+      vp3?.cancelPending();
+      return lifecycle.begin(position());
+    }
+    function pause() {
+      if (restore) resumeAt = position();
+      wantsPlay = false;
+      cancel(); audio.pause(); publish();
+    }
+    function unload() {
+      cancel(); vp3?.stop(); audio.pause();
+      audio.removeAttribute('src'); audio.removeAttribute('crossorigin'); audio.load();
+    }
+    function cutoff(at=60) {
+      if (locked) return;
+      wantsPlay=false; locked=true; resumeAt=at;
+      cancel(); audio.pause();
+      // A decoder may report a slightly longer duration than the final complete MP3 frame.
+      if (at>0 && audio.currentTime>at) audio.currentTime=at;
+      publish(); signIn(at>0);
+    }
+    function seek(seconds) {
+      if (!track() || !Number.isFinite(seconds) || locked) return;
+      const at = Math.max(0, Math.min(duration(),seconds));
+      if (preview() && at>=60) { cutoff(); return; }
+      if (restore || !audio.getAttribute('src')) {
+        if (restore) { cancel(); play(at); }
+        else { resumeAt=at; tick({...state(),position:at}); }
+        return;
+      }
+      audio.currentTime=at;
+      lifecycle.remember(lifecycle.token(),at);
+      sync();
+    }
+    function fail(message) {
+      wantsPlay=false; waiting=false; audio.pause(); publish(); notify(message);
+    }
+    function vp3Player() {
+      return vp3 ||= provider.create({
+        audio, isActive:() => provider.supports(track()) && !preview(),
+        resolveSource:async (song,signal) => {
+          const response = await fetch('api/vp3-music-source.php?'+new URLSearchParams({track_id:song.id}),{signal,cache:'no-store'});
+          if (!response.ok) throw new Error('Provider unavailable');
+          return response.json();
+        },
+        isLooping:() => repeat==='one',
+        onError:error => {
+          if (provider.supports(track()) && error.retryable===false) fail('This recording is unavailable. Try another song.');
+        }
+      });
+    }
+    async function play(at=null, retry=false) {
+      if (!track()) return;
+      if (preview() && locked) { signIn(resumeAt>0); return; }
+      if (preview() && external()) { cutoff(0); return; }
+      if (!retry) networkRetry=false;
+      const same = !!audio.getAttribute('src') && !audio.error && !audio.ended;
+      const target = at ?? (resumeAt || (same ? position() : 0));
+      if (preview() && target>=60) { cutoff(); return; }
+      locked=false; wantsPlay=true;
+      const token=cancel();
+      const current = () => lifecycle.isCurrent(token) && wantsPlay;
+      waiting=true; resumeAt=target;
+      lifecycle.remember(token,target);
+      try {
+        if (provider.supports(track())) {
+          publish();
+          const player=vp3Player();
+          if (retry) await player.recover(target);
+          else await player.play(track(),{position:target,restart:target===0 && !player.state()?.confirmation_required,isCurrent:current});
+        } else {
+          const url=source();
+          const reload=retry || !same || audio.src!==url;
+          if (reload) {
+            audio.pause(); audio.src=url; audio.load();
+          }
+          if (target>0 && (reload || Math.abs(audio.currentTime-target)>.25)) {
+            restore=window.StonefellowPlaybackLifecycle.restorePosition({
+              audio,position:target,isCurrent:current,
+              onRestored:()=>{ restore=null; resumeAt=0; void play(); },
+              onFailure:()=>{ restore=null; fail('Could not restore your position. Tap Play to retry.'); }
+            });
+            publish(); restore.check(); return;
+          }
+          resumeAt=0;
+          if (at===0 && !reload) audio.currentTime=0;
+          await audio.play();
+        }
+        if (current()) { waiting=false; resumeAt=0; publish(); }
+      } catch (error) {
+        if (!current()) return;
+        if (audio.error?.code===2 && !networkRetry) { recover(); return; }
+        fail(error.name==='NotAllowedError'?'Tap Play to continue.':'Could not play this song. Tap Play to retry.');
+      }
+    }
+    function recover() {
+      if (!wantsPlay || locked) return;
+      if (networkRetry) { fail('Connection interrupted. Tap Play to retry.'); return; }
+      networkRetry=true;
+      void play(Math.max(position(), lifecycle.position(lifecycle.token())),true);
+    }
+    function start(i) {
+      if (!order[i]) return;
+      unload(); index=i; locked=false; resumeAt=0;
+      publish(); void play(0);
+    }
+    function randomize(rows) {
+      const copy=[...rows];
+      for (let i=copy.length-1;i>0;i--) {
+        const j=Math.floor(Math.random()*(i+1));
+        [copy[i],copy[j]]=[copy[j],copy[i]];
+      }
+      return copy;
+    }
+    function select(rows,i=0) {
+      if (!rows[i]) return;
+      original=[...rows];
+      order=shuffled ? [rows[i],...randomize(rows.filter((_,n)=>n!==i))] : [...rows];
+      start(shuffled?0:i);
+    }
+    function step(delta) {
+      if (!order.length) return;
+      if (delta<0 && !locked && position()>3) { seek(0); return; }
+      start((index+delta+order.length)%order.length);
+    }
+    function shuffle() {
+      const song=track();
+      if (!song) return;
+      shuffled=!shuffled;
+      order=shuffled?[song,...randomize(order.filter((_,i)=>i!==index))]:[...original];
+      index=order.indexOf(song); publish();
+    }
+    function cycle() {
+      repeat=({off:'all',all:'one',one:'off'})[repeat]; publish();
+      notify({off:'Repeat off',all:'Repeat queue',one:'Repeat song'}[repeat]);
+    }
+    function append(song) {
+      if (!song) return;
+      order.push(song);original.push(song);publish();notify('Added to queue');
+    }
+    function remove(i) {
+      if (i<=index || !order[i]) return;
+      const [song]=order.splice(i,1);
+      original.splice(shuffled?original.lastIndexOf(song):i,1);publish();
+    }
+    // Called after changing the authenticated viewer. Always discard the old decoder on a policy change.
+    function changeAccess(before) {
+      if (!track() || before===preview()) return;
+      const at=resumeAt || audio.currentTime || 0;
+      const resume=locked || wantsPlay || !audio.paused;
+      const hadSource=!!audio.getAttribute('src') || resume;
+      unload(); wantsPlay=false; locked=false; resumeAt=0;
+      if (preview() && hadSource && (external()||at>=60)) { cutoff(external()?0:60); return; }
+      resumeAt=at;publish();
+      if (resume) void play(at);
+    }
+    audio.addEventListener('timeupdate',()=>{
+      if (preview() && audio.currentTime>=60 && !locked) { cutoff(); return; }
+      if (!restore && !locked && !audio.seeking && !audio.error) lifecycle.remember(lifecycle.token(),audio.currentTime);
+      tick(state());
+    });
+    audio.addEventListener('seeking',()=>{
+      if (locked && audio.currentTime>60) audio.currentTime=60;
+      else if (preview() && audio.currentTime>=60) cutoff();
+    });
+    audio.addEventListener('error',()=>{
+      if (!track() || !audio.error || !audio.getAttribute('src') || !wantsPlay || locked) return;
+      if (audio.error.code===2) recover();
+      else if (!provider.supports(track())) {
+        if (preview()) cutoff(0);
+        else fail('This recording is unavailable. Try another song.');
+      }
+    });
+    audio.addEventListener('ended',()=>{
+      if (!audio.ended || locked || !track() || !lifecycle.claimEnded(lifecycle.token())) return;
+      if (preview() && (audio.currentTime>=59.8 || (track().duration>60 && audio.currentTime>=59))) { cutoff(); return; }
+      if (repeat==='one') start(index);
+      else if (index+1<order.length) start(index+1);
+      else if (repeat==='all') start(0);
+      else { wantsPlay=false; publish(); }
+    });
+    audio.addEventListener('playing',()=>{
+      if (locked || (preview() && (external() || audio.currentTime>=60))) { audio.pause();return; }
+      wantsPlay=true;waiting=false;publish();
+    });
+    for (const event of ['pause','loadedmetadata','durationchange','seeked']) audio.addEventListener(event,publish);
+    return {state,select,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,
+      toggle:()=>audio.paused && !waiting ? play() : pause()};
+  }
+  window.StonefellowStreamingPlayer={create};
+})();

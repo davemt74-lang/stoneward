@@ -1,0 +1,60 @@
+<?php
+declare(strict_types=1);
+if(!defined('SF_BUILD'))exit;
+require_once __DIR__.'/streaming-catalog.php';
+$music=['tracks'=>[],'releases'=>[],'artist'=>[]];
+try{$music=sf_streaming_catalog();}
+catch(Throwable $e){$music['unavailable']=true;error_log('Streaming catalog: '.get_class($e));}
+$music['previews']=$siteSettings['guest_song_previews'];
+$music['viewer']=$currentUser?['id'=>$currentUser['id'],'display_name'=>$currentUser['display_name']]:null;
+$music['csrf']=sf_user_csrf();
+$music['route']=$initialRoute;
+?>
+  <link rel="stylesheet" href="assets/css/pwa-shell.css?v=<?=SF_BUILD?>">
+  <link rel="stylesheet" href="assets/css/streaming.css?v=<?=SF_BUILD?>">
+  <link rel="preload" as="image" href="assets/images/streaming-sunset.webp">
+</head>
+<body>
+  <a class="skip" href="#music">Skip to music</a>
+  <?php if($showLaunch)require __DIR__.'/launch-dialog.php'; ?>
+  <header class="mast">
+    <button class="brand" data-go="home" aria-label="Stonefellow home"><span class="disc"></span>Stonefellow</button>
+    <label class="search"><span data-icon="search"></span><input id="find" type="search" autocomplete="off" aria-label="Search songs, albums, playlists" placeholder="Search songs, albums, playlists"></label>
+    <div class="account"><button data-action="search" aria-label="Search" class="mobile" data-icon="search"></button>
+      <button id="profile" data-action="account"></button>
+      <button data-action="menu" aria-label="Open navigation" class="mobile" data-icon="menu"></button>
+    </div>
+  </header>
+  <aside id="rail" aria-label="Library"></aside>
+  <main id="music" tabindex="-1">
+    <?php if($siteSettings['announcement_enabled']&&$siteSettings['announcement_text']!==''): ?><p class="announcement"><?=sf_h($siteSettings['announcement_text'])?></p><?php endif; ?>
+    <section id="content"><noscript>Enable JavaScript to play music.</noscript></section>
+  </main>
+  <footer id="player" aria-label="Music player">
+    <audio id="persistentAudio" preload="metadata" playsinline></audio>
+    <div id="playing"></div>
+    <div class="transport">
+      <div class="buttons">
+        <button data-action="shuffle" aria-label="Shuffle" data-icon="shuffle" aria-pressed="false"></button>
+        <button data-action="prev" aria-label="Previous song" data-icon="prev"></button>
+        <button data-action="toggle" id="play" aria-label="Play" data-icon="play"></button>
+        <button data-action="next" aria-label="Next song" data-icon="next"></button>
+        <button data-action="repeat" aria-label="Repeat" data-icon="repeat" aria-pressed="false"></button>
+      </div>
+      <label class="timeline"><span id="position">0:00</span><input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Seek"><span id="duration">0:00</span></label>
+    </div>
+    <div class="extras">
+      <button data-action="queue" data-icon="queue" aria-label="Open queue"></button>
+      <button data-action="mute" data-icon="volume" aria-label="Mute"></button>
+      <input aria-label="Volume" type="range" min="0" max="1" value="1" step=".01" id="volume">
+      <button data-action="expand" data-icon="expand" aria-label="Expand player"></button>
+    </div>
+  </footer>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+  <script type="application/json" id="library"><?=json_encode($music,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS|JSON_INVALID_UTF8_SUBSTITUTE)?></script>
+  <?php foreach(['pwa-shell','player-playback-lifecycle','vp3-music-player','streaming-player','streaming'] as $script): ?>
+  <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>"></script>
+  <?php endforeach; ?>
+</body>
+</html>

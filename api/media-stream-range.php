@@ -32,6 +32,10 @@ function sf_media_stream_mp3(array $source, string $method): int {
         fclose($file);
         return 404;
     }
+    if(function_exists('sf_guest_preview_required')&&sf_guest_preview_required()){
+        require_once __DIR__.'/guest-preview.php';
+        sf_send_guest_preview($file,($source['mime']??'')==='audio/wav'?'wav':'mp3');
+    }
     $size=(int)$stat['size'];
     if(session_status()===PHP_SESSION_ACTIVE&&!session_write_close()){
         fclose($file);
@@ -54,7 +58,7 @@ function sf_media_stream_mp3(array $source, string $method): int {
         exit;
     }
     http_response_code($range['partial']?206:200);
-    header('Content-Type: audio/mpeg');
+    header(($source['mime']??'')==='audio/wav'?'Content-Type: audio/wav':'Content-Type: audio/mpeg');
     header('Accept-Ranges: bytes');
     header('Cache-Control: private, no-store, no-transform');
     header('Content-Length: '.$range['length']);
