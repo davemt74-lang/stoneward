@@ -217,7 +217,11 @@
       $('#nameField').hidden=existing;form.elements.title.disabled=existing;
       if(!edit)form.querySelector('[type="submit"]').textContent=existing?'Add to playlist':'Create playlist';
     }
-    form.onchange=recount;recount();
+    // WebKit drops the first tap if blur rewrites the button between pointerdown and click.
+    form.onchange=e=>{
+      if(e.target.name==='songs'||e.target.name==='target')recount();
+    };
+    recount();
     form.elements.title.oninput=()=>form.elements.title.setCustomValidity('');
     form.onsubmit=e=>{
       e.preventDefault();

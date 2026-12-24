@@ -144,14 +144,17 @@ def verify_http(site,base,asset):
     check(guest.get(src)[2]==clip,'guest policy can be enabled again')
 
 
-def browser_flow(pw,site,base,engine,width,height):
-    tag=engine+' '+str(width)+'px'
+def launch(pw,engine):
     options={'headless':True}
     if engine=='chromium':
         options['args']=['--no-sandbox','--autoplay-policy=no-user-gesture-required']
         executable=os.environ.get('CHROMIUM_EXECUTABLE','')
         if executable and Path(executable).is_file():options['executable_path']=executable
-    browser=getattr(pw,engine).launch(**options)
+    return getattr(pw,engine).launch(**options)
+
+def browser_flow(pw,site,base,engine,width,height):
+    tag=engine+' '+str(width)+'px'
+    browser=launch(pw,engine)
     try:
         page=browser.new_page(viewport={'width':width,'height':height},is_mobile=width<700,has_touch=width<700,service_workers='block')
         page.set_default_timeout(6500)
@@ -254,6 +257,57 @@ def browser_flow(pw,site,base,engine,width,height):
     finally:
         browser.close()
 
+def verify_artist_signup(pw,site,base,engine):
+    cli(site,"""require_once SF_ROOT.'/api/canvas-playlists-core.php';
+        $actor=['id'=>1,'role'=>'admin'];
+        sf_playlist_create(2,'Another listener private','','private','user',['song-0']);
+        sf_playlist_create(2,'Not approved yet','','public','user',['song-0']);
+        $public=sf_playlist_create(1,'Artist picks','','public','user',['song-1','song-0']);
+        foreach(sf_canvas_playlists_admin_inventory($actor) as $p)if($p['title']==='Artist picks')sf_canvas_playlists_moderate($actor,$p['playlist_id'],'publish',$p['revision_hash']);""")
+    b=launch(pw,engine)
+    try:
+        p=b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,service_workers='block')
+        p.set_default_timeout(10000)
+        errors=[];p.on('pageerror',lambda e: errors.append(str(e)))
+        p.goto(base);html=p.content()
+        check('Artist picks' in html and 'Another listener private' not in html and 'Not approved yet' not in html,'approved artist playlists only')
+        p.click('#content .list-tile')
+        check(p.locator('.song strong').all_text_contents()==['Earth Girl','Daily Delusions'],'artist order preserved')
+        p.click('[data-action=all]')
+        p.wait_for_function('document.querySelector("audio").currentTime>0.15')
+        p.evaluate("window.a=document.querySelector('audio')")
+        p.click('#playing [data-action=expand]')
+        p.click('#sheet [data-action=add]')
+        p.fill('[name=title]','Keep this playlist')
+        p.evaluate('a.currentTime=59.15')
+        p.wait_for_function('a.paused && document.querySelector("#position").textContent==="1:00"')
+        check(p.input_value('[name=title]')=='Keep this playlist','preview cutoff does not clear unsaved playlist')
+        p.tap('#playlist button[type=submit]')
+        p.wait_for_selector('#auth')
+        check('Keep this playlist' in p.locator('#content').inner_text() or p.evaluate("Object.values(localStorage).some(x=>x.includes('Keep this playlist'))"),'first tap saves the draft before sign-in')
+        p.click('#sheet [data-action=register]')
+        p.fill('[name=email]','newlistener@example.invalid')
+        p.fill('[name=display_name]','Free guest')
+        p.fill('[name=password]','viewer-only-234')
+        p.fill('[name=confirm]','viewer-only-234')
+        p.click('#auth [type=submit]')
+        p.wait_for_function('a.duration>75 && a.currentTime>=60 && !a.paused')
+        check(p.evaluate('a.currentTime<64'),'signup from cutoff resumes same song in '+engine)
+        p.click('#play')
+        p.goto(base+'/?view=release&id=release-0')
+        check(p.locator('h1').inner_text()=='Happier Than Hay','release deep link')
+        p.goto(base+'/?view=music')
+        p.click('[data-song=song-3] .row-play')
+        p.wait_for_function('document.querySelector("audio").currentTime>0')
+        p.wait_for_function('document.querySelector("#playing").innerText.includes("Walking Home") && document.querySelector("audio").currentTime>0')
+        check(p.evaluate('!document.querySelector("audio").paused'),'short song advances naturally to next song')
+        check(not errors,'no browser exceptions')
+        (site/'data/catalog.json').write_text('[]')
+        p.goto(base)
+        check('No songs' in p.locator('#content').inner_text() and p.locator('#play').is_disabled(),'empty catalog safe')
+    finally:
+        b.close()
+
 if __name__=='__main__':
     from playwright.sync_api import sync_playwright
     with tempfile.TemporaryDirectory(prefix='stoneward-stream-') as tmp:
@@ -266,4 +320,5 @@ if __name__=='__main__':
                 browser_flow(pw,site,base,'chromium',390,844)
                 if os.environ.get('SF_WEBKIT')=='1':
                     browser_flow(pw,site,base,'webkit',414,896)
+                verify_artist_signup(pw,site,base,'webkit' if os.environ.get('SF_WEBKIT')=='1' else 'chromium')
     print('Live Streaming integration:',passed,'checks passed')
