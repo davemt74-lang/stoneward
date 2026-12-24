@@ -257,6 +257,31 @@ def browser_flow(pw,site,base,engine,width,height):
     finally:
         browser.close()
 
+def verify_admin(pw,base):
+    browser=launch(pw,'chromium')
+    try:
+        page=browser.new_page(viewport={'width':1376,'height':940},service_workers='block')
+        page.set_default_timeout(10000)
+        csrf=page.request.get(base+'/api/auth.php').json()['csrf']
+        result=page.request.post(base+'/api/auth.php',data={'action':'login','email':'artist@example.invalid','password':'fixture-only-password'},headers={'X-CSRF-Token':csrf})
+        check(result.status==200,'administrator session')
+        page.goto(base+'/admin/?view=settings')
+        template=page.locator('select[name=homepage_template]')
+        limit=page.locator('input[name=guest_song_previews]')
+        for key,on in [('classic',False),('live_streaming',False),('live_streaming',True)]:
+            template.select_option(key)
+            limit.set_checked(on)
+            page.click('#siteSettingsForm [type=submit]')
+            page.wait_for_function('document.querySelector("#siteSettingsStatus").textContent.includes("settings saved")')
+            if key=='live_streaming':
+                status=page.locator('#siteSettingsStatus').text_content()
+                check('Live Streaming is active' in status and ('60 seconds' if on else 'full songs') in status,'admin confirmation reflects actual preview policy')
+            page.reload()
+            check(template.input_value()==key and limit.is_checked()==on,'persisted template and preview switch')
+            check((b'streaming.js' in Client(base).get('')[2])==(key=='live_streaming'),'public homepage follows the selection')
+    finally:
+        browser.close()
+
 def verify_artist_signup(pw,site,base,engine):
     cli(site,"""require_once SF_ROOT.'/api/canvas-playlists-core.php';
         $actor=['id'=>1,'role'=>'admin'];
@@ -316,6 +341,7 @@ if __name__=='__main__':
         with server(site) as base:
             verify_http(site,base,asset)
             with sync_playwright() as pw:
+                verify_admin(pw,base)
                 browser_flow(pw,site,base,'chromium',1440,920)
                 browser_flow(pw,site,base,'chromium',390,844)
                 if os.environ.get('SF_WEBKIT')=='1':
