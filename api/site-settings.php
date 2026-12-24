@@ -82,7 +82,10 @@ function sf_site_settings_update(array $data): array {
     if($enabled!==$before || !sf_meta_get('site.splash_revision','')){
         sf_meta_set('site.splash_revision',(string)time());
     }
-    foreach(['guest_song_previews','artist_homepage_enabled','fan_community_enabled','announcement_enabled','maintenance_enabled'] as $key) if(array_key_exists($key,$data)) sf_meta_set('site.'.$key,!empty($data[$key])?'1':'0');
+    foreach(['artist_homepage_enabled','fan_community_enabled','announcement_enabled','maintenance_enabled'] as $key) if(array_key_exists($key,$data)) sf_meta_set('site.'.$key,!empty($data[$key])?'1':'0');
+    if(array_key_exists('guest_song_previews',$data)){
+        sf_meta_set('site.guest_song_previews',$data['guest_song_previews']===true?'1':'0');
+    }
     if(array_key_exists('orb_song_moments_enabled',$data)){
         sf_meta_set('site.orb_song_moments_enabled',$data['orb_song_moments_enabled']===true?'1':'0');
     }

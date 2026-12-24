@@ -1012,7 +1012,7 @@ def exercise_custom_eq_errors(site, base, first, csrf):
     (site / 'model-mode').write_text('unavailable')
     status, _, error = request(first, base, SCENE, method='POST', csrf=csrf, data=eq, accept=NDJSON)
     check(status == 422 and error.get('error') == 'scene_model_unavailable' and 'scene' not in error
-          and error.get('reason') == 'provider_unavailable' and error.get('request_id') == eq['request_id']
+          and error.get('reason') == 'provider_connection' and error.get('request_id') == eq['request_id']
           and any(word in error.get('message', '').lower() for word in ('model', 'provider')),
           'custom EQ provider connection failure returns a readable provider error with a request reference')
     status, _, failed = request(first, base, SCENE + '?request_id=' + eq['request_id'])

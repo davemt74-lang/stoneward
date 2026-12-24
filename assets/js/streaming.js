@@ -69,7 +69,17 @@
   const lists=()=>[...local,...data.artist];
   const player=window.StonefellowStreamingPlayer.create({
     audio,catalog:songs,preview,update:paintPlayer,tick,notify,
-    signIn:clip=>auth('login',clip?'Sign in or create a free account to continue from 1:00.':'Sign in or create a free account to play this recording.')
+    signIn:clip=>{
+      // A preview can finish while the listener is typing. Keep their form intact.
+      if(sheet.open&&modal==='auth')return;
+      if(sheet.open&&modal==='playlist'){
+        sheet.addEventListener('close',()=>{
+          if(player.state().locked&&preview())auth('login','Sign in to continue listening.');
+        },{once:true});
+        return;
+      }
+      auth('login',clip?'Sign in or create a free account to continue from 1:00.':'Sign in or create a free account to play this recording.');
+    }
   });
   const current=()=>player.state().track;
   function art(item){
@@ -277,7 +287,7 @@
       submit.disabled=true;
       try{
         if(!data.csrf)await request();
-        const result=await request({action:reset?'request_password_reset':mode,...Object.fromEntries(new FormData(form))});
+        const result=await request({entry:'live_streaming',action:reset?'request_password_reset':mode,...Object.fromEntries(new FormData(form))});
         if(reset){form.querySelector('[role="alert"]').textContent=result.message;return;}
         setViewer(result.user);notify('Signed in');
       }catch(error){
