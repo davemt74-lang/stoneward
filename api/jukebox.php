@@ -19,6 +19,8 @@ if($audioRequest){
     header('Cross-Origin-Resource-Policy: same-origin');
 }
 if(!sf_installed())sf_json_response(['ok'=>false,'message'=>'Stonefellow installation required.'],503);
+if($action==='stream'&&sf_guest_preview_required())
+    sf_json_response(['ok'=>false,'code'=>'sign_in_required','message'=>'Sign in to play this provider recording.'],403);
 $hostMode=($_GET['host']??'')==='1';
 $post=$method==='POST';
 $followRequest=$post&&$action==='follow';

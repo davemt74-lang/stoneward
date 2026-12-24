@@ -38,7 +38,20 @@
         if(controller.signal.aborted)stop();
       });check();
     }
-    async function status(){return accept(await options.get(controller.signal));}
+    function interrupted(error){
+      return error.name==='TypeError'||[408,409,500,502,503,504].includes(error.status)||
+        (!error.payload&&Number.isInteger(error.status)&&error.status>=200&&error.status<300);
+    }
+    async function status(){
+      for(let attempt=0;;attempt++){
+        check();
+        try{return accept(await options.get(controller.signal));}
+        catch(error){
+          if(!interrupted(error)||attempt>=2)throw error;
+          await pause();
+        }
+      }
+    }
     async function settle(){
       while(pending.has(snapshot?.state)){
         await pause();await status();
@@ -47,7 +60,11 @@
     }
     async function action(name,payload={},stream=false){
       check();
-      const monitor=new AbortController();
+      const monitor=new AbortController(),transport=new AbortController();
+      const stop=()=>{monitor.abort();transport.abort();};
+      controller.signal.addEventListener('abort',stop,{once:true});
+      let confirm;
+      const saved=new Promise(resolve=>{confirm=resolve;});
       const watch=(async()=>{
         while(!monitor.signal.aborted&&active()){
           await new Promise(resolve=>{
@@ -57,21 +74,53 @@
             if(monitor.signal.aborted)stop();
           });
           if(monitor.signal.aborted||!active())break;
-          try{const result=await options.get(monitor.signal);if(!monitor.signal.aborted&&active())accept(result);}
+          try{
+            const result=await options.get(monitor.signal);
+            if(monitor.signal.aborted||!active())break;
+            const current=accept(result);
+            const step=current.steps.find(row=>row.step_id===payload.step_id);
+            if(name==='start'?current.original_scene_id===payload.scene_id:
+                terminal.has(current.state)||(step&&step.state!=='running')){
+              confirm(result);
+              break;
+            }
+          }
           catch(_){/* The primary request carries the result; monitoring never starts more paid work. */}
         }
       })();
+      const body={action:name,request_id:requestId,...payload};
+      const post=()=>options.post(body,{signal:transport.signal,
+        ...(stream?{onDelta:text=>{if(active()&&!transport.signal.aborted)options.onCode?.(text);},
+          onRetry:reason=>{if(active()&&!transport.signal.aborted)options.onRetry?.(reason);}}:{})});
+      const before=snapshot;
       try{
-        const result=await options.post({action:name,request_id:requestId,...payload},{signal:controller.signal,
-          ...(stream?{onDelta:text=>{if(active())options.onCode?.(text);},
-            onRetry:reason=>{if(active())options.onRetry?.(reason);}}:{})});
-        accept(result);
-      }catch(error){
-        if(!active())throw abort();
-        if(![409,502,503,504].includes(error.status)&&error.name!=='TypeError'&&error.status!==undefined)throw error;
-        // Ambiguous results recover by status, never by another model request.
-        await status();
-      }finally{monitor.abort();await watch;}
+        for(let attempt=0;;attempt++){
+          check();
+          let result;
+          try{result=await Promise.race([post(),saved]);}
+          catch(error){
+            check();
+            if(!interrupted(error))throw error;
+            let current;
+            try{current=await status();}
+            catch(readError){
+              if(name!=='start'||readError.status!==404)throw readError;
+            }
+            // A lost response can arrive before or after the server claims a step.
+            // Reuse its original identity only if the saved workflow has not advanced.
+            if(current&&name==='start'&&current.original_scene_id!==payload.scene_id&&current.state!=='canceled')throw error;
+            if(current&&(name==='start'||current.state!==before?.state||
+                current.candidate_scene_id!==before?.candidate_scene_id||
+                current.review_id!==before?.review_id||
+                current.steps.some(step=>step.step_id===payload.step_id)))break;
+            if(attempt===1)throw error;
+            continue;
+          }
+          monitor.abort();
+          accept(result);
+          break;
+        }
+      }finally{stop();controller.signal.removeEventListener('abort',stop);await watch;}
       return settle();
     }
     async function cancel(){

@@ -8,6 +8,8 @@ RewriteEngine On
 # Private application data/config are never web-addressable.
 RewriteRule ^(?:data|config)/ - [F,L,NC]
 RewriteRule ^storage/ - [F,L,NC]
+# Legacy local audio also passes the guest limit. Never forward a caller-supplied path.
+RewriteRule ^((?:assets|uploads)/.+\.(?:mp3|wav|wave))$ api/streaming-file.php?file=$1 [END,B,NC]
 # PWA + SEO/crawler endpoints.
 RewriteRule ^manifest\.webmanifest$ manifest.php [L]
 # SEO/crawler endpoints.
@@ -50,7 +52,7 @@ Header always set Referrer-Policy "strict-origin-when-cross-origin"
 Header always set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
 Header always set Pragma "no-cache"
 Header always set Expires "0"
-Header always set X-Stonefellow-Build "1.3.341"
+Header always set X-Stonefellow-Build "1.3.346"
 </FilesMatch>
 </IfModule>
 

@@ -5,6 +5,8 @@ require_once __DIR__.'/vp3-music-core.php';
 header('Cache-Control: no-store, private');header('X-Content-Type-Options: nosniff');
 if(($_SERVER['REQUEST_METHOD']??'GET')!=='GET'||array_diff(array_keys($_GET),['track_id']))
     sf_json_response(['ok'=>false,'code'=>'method_not_allowed','message'=>'Use a public track identifier.'],405);
+if(function_exists('sf_guest_preview_required')&&sf_guest_preview_required())
+    sf_json_response(['ok'=>false,'code'=>'sign_in_required','message'=>'Sign in to play this provider recording.'],403);
 $id=$_GET['track_id']??null;
 if(!is_string($id)||!preg_match('/^[a-zA-Z0-9_-]{1,100}$/D',$id))sf_json_response(['ok'=>false,'code'=>'source_unavailable','message'=>'This song is unavailable.'],404);
 try{

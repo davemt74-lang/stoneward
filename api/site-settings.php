@@ -34,11 +34,23 @@ function sf_meta_set(string $key,string $value): void {
         $u->execute([$key,$value,$now]);
     }
 }
+const SF_HOME_TEMPLATES = ['classic','agent_canvas','live_streaming'];
+function sf_homepage_template(): string {
+    $value=sf_meta_get('site.homepage_template','classic');
+    return in_array($value,SF_HOME_TEMPLATES,true)?$value:'classic';
+}
+function sf_streaming_previews_enabled(): bool {
+    return sf_meta_get('site.guest_song_previews','0')==='1' && sf_homepage_template()==='live_streaming';
+}
+function sf_guest_preview_required(): bool {
+    return sf_streaming_previews_enabled() && !sf_current_user();
+}
 function sf_site_settings(): array {
     return [
         'splash_enabled'=>sf_meta_get('site.splash_enabled','0')==='1',
         'artist_homepage_enabled'=>sf_meta_get('site.artist_homepage_enabled','0')==='1',
-        'homepage_template'=>sf_meta_get('site.homepage_template','classic')==='agent_canvas'?'agent_canvas':'classic',
+        'homepage_template'=>sf_homepage_template(),
+        'guest_song_previews'=>sf_meta_get('site.guest_song_previews','0')==='1',
         'splash_revision'=>sf_meta_get('site.splash_revision','1'),
         'fan_community_enabled'=>sf_meta_get('site.fan_community_enabled','0')==='1',
         'orb_song_moments_enabled'=>sf_meta_get('site.orb_song_moments_enabled','0')==='1',
@@ -62,6 +74,8 @@ function sf_site_settings(): array {
     ];
 }
 function sf_site_settings_update(array $data): array {
+    if(array_key_exists('homepage_template',$data)&&!in_array($data['homepage_template'],SF_HOME_TEMPLATES,true))
+        throw new InvalidArgumentException('Invalid homepage template.');
     $enabled=!empty($data['splash_enabled']);
     $before=sf_meta_get('site.splash_enabled','0')==='1';
     sf_meta_set('site.splash_enabled',$enabled?'1':'0');
@@ -69,12 +83,14 @@ function sf_site_settings_update(array $data): array {
         sf_meta_set('site.splash_revision',(string)time());
     }
     foreach(['artist_homepage_enabled','fan_community_enabled','announcement_enabled','maintenance_enabled'] as $key) if(array_key_exists($key,$data)) sf_meta_set('site.'.$key,!empty($data[$key])?'1':'0');
+    if(array_key_exists('guest_song_previews',$data)){
+        sf_meta_set('site.guest_song_previews',$data['guest_song_previews']===true?'1':'0');
+    }
     if(array_key_exists('orb_song_moments_enabled',$data)){
         sf_meta_set('site.orb_song_moments_enabled',$data['orb_song_moments_enabled']===true?'1':'0');
     }
     if(array_key_exists('homepage_template',$data)){
         $template=(string)$data['homepage_template'];
-        if(!in_array($template,['classic','agent_canvas'],true)) throw new InvalidArgumentException('Invalid homepage template.');
         sf_meta_set('site.homepage_template',$template);
     }
     foreach(['announcement_text','maintenance_message','seo_title','seo_description'] as $key) if(array_key_exists($key,$data)) sf_meta_set('site.'.$key,sf_clean_text($data[$key],$key==='seo_description'||$key==='maintenance_message'?500:180));

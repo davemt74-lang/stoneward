@@ -71,7 +71,7 @@ function sf_canvas_audio_id(mixed $value): ?string {
 }
 
 /** The path stays internal. Only the current catalog reference can reach this resolver. */
-function sf_canvas_audio_local_file(string $relative,string $rootName,bool $allowRootLink=false): ?array {
+function sf_canvas_audio_local_file(string $relative,string $rootName,bool $allowRootLink=false,bool $allowWave=false): ?array {
     if(str_contains($relative,'\\')||str_contains($relative,"\0"))return null;
     $parts=explode('/',$relative);
     if(in_array('',$parts,true)||in_array('.',$parts,true)||in_array('..',$parts,true))return null;
@@ -90,10 +90,11 @@ function sf_canvas_audio_local_file(string $relative,string $rootName,bool $allo
     if($path===false||!str_starts_with($path,$root.DIRECTORY_SEPARATOR)||!is_file($path)||!is_readable($path))return null;
     $stat=@stat($path);
     if(!$stat||$stat['size']<1)return null;
-    try{$type=sf_media_detect_type($path,'public-listening.mp3');}
+    $wave=$allowWave&&in_array(strtolower(pathinfo($path,PATHINFO_EXTENSION)),['wav','wave'],true);
+    try{$type=sf_media_detect_type($path,$wave?'public-listening.wav':'public-listening.mp3');}
     catch(InvalidArgumentException){return null;}
-    if(($type['category']??'')!=='audio'||($type['extension']??'')!=='mp3')return null;
-    return ['path'=>$path,'size'=>(int)$stat['size'],'mime'=>'audio/mpeg','device'=>$stat['dev'],'inode'=>$stat['ino']];
+    if(($type['category']??'')!=='audio'||!in_array($type['extension']??'',$wave?['wav','wave']:['mp3'],true))return null;
+    return ['path'=>$path,'size'=>(int)$stat['size'],'mime'=>$wave?'audio/wav':'audio/mpeg','device'=>$stat['dev'],'inode'=>$stat['ino']];
 }
 
 /** Resolve an existing public listening MP3 without granting access to an original. */

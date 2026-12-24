@@ -9,7 +9,7 @@ if(sf_media_protected_master_asset((int)$asset['id'])){
     $viewer=sf_current_user();
     if(!$viewer||($viewer['role']??'')!=='admin'){http_response_code(404);exit('Media not available.');}
 }
-$publicCacheAllowed=false;$admin=false;$u=null;try{$u=sf_current_user();$admin=$u&&($u['role']??'')==='admin';}catch(Throwable $e){}
+$trackAudio=false;$publicCacheAllowed=false;$admin=false;$u=null;try{$u=sf_current_user();$admin=$u&&($u['role']??'')==='admin';}catch(Throwable $e){}
 if(!$admin){
     $query=sf_db()->prepare('SELECT entity_type,entity_id,download_allowed FROM media_links WHERE asset_id=? AND public_visible=1');
     $query->execute([(int)$asset['id']]);
@@ -24,6 +24,7 @@ if(!$admin){
         }
         if($type==='story_entry'&&!sf_story_published_ready((string)$link['entity_id']))continue;
         $viewAllowed=true;
+        if($type==='track')$trackAudio=true;
         $canDownload=!empty($link['download_allowed']);
         $downloadAllowed=$downloadAllowed||$canDownload;
         // A story or membership grant is rechecked on every request.
@@ -40,6 +41,16 @@ if(($_GET['palette']??null)==='1'&&!$download){
     if($palette&&!sf_media_artwork_source_matches($asset))$palette=null;
     if($palette)unset($palette['sha256']);
     sf_json_response(['ok'=>true,'palette'=>$palette]);
+}
+// Enforce limits after the existing published-link and protected-original decisions.
+if($trackAudio && (str_starts_with(strtolower($mime),'audio/')||($asset['category']??'')==='audio')){
+    $publicCacheAllowed=false;
+    if(!$u&&function_exists('sf_streaming_previews_enabled')&&sf_streaming_previews_enabled()){
+        require_once __DIR__.'/guest-preview.php';
+        $input=@fopen($file,'rb');
+        if(!$input){http_response_code(404);exit;}
+        sf_send_guest_preview($input,(string)$asset['extension']);
+    }
 }
 // Authorization is complete. Long/overlapping mobile Range requests must not hold the PHP session lock.
 if(session_status()===PHP_SESSION_ACTIVE&&!session_write_close()){

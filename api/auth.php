@@ -26,11 +26,23 @@ if($action==='register'){
     if($pw!==$confirm) sf_json_response(['ok'=>false,'message'=>'Passwords do not match.'],422);
     if(sf_user_by_email($email)) sf_json_response(['ok'=>false,'message'=>'An account already exists for that email.'],409);
     $planId=(int)($body['plan_id']??0);
+    // Signing up from the music player never selects a paid offer. No published
+    // starter plan is a valid state for a site that only offers free listening.
+    $listenerSignup=!$planId&&($body['entry']??'')==='live_streaming'&&sf_homepage_template()==='live_streaming';
+    if($listenerSignup){
+        foreach(sf_packages(true) as $offer){
+            if(($offer['monthly_price_cents']??null)===0){$planId=(int)$offer['id'];break;}
+        }
+    }
     $now=gmdate('c');
     $q=sf_db()->prepare("INSERT INTO users(email,display_name,password_hash,role,status,created_at,updated_at,last_login_at) VALUES(?,?,?,?,?,?,?,NULL)");
     $q->execute([$email,$name,password_hash($pw,PASSWORD_DEFAULT),'user','active',$now,$now]);
     $u=sf_user_by_email($email);
-    try{$entitlement=sf_enroll_user((int)$u['id'],$planId?:null);}catch(Throwable $e){$entitlement=sf_enroll_user((int)$u['id'],null);}
+    if($listenerSignup){
+        $entitlement=$planId?sf_enroll_user((int)$u['id'],$planId):null;
+    }else{
+        try{$entitlement=sf_enroll_user((int)$u['id'],$planId?:null);}catch(Throwable $e){$entitlement=sf_enroll_user((int)$u['id'],null);}
+    }
     $verificationStatus='queued';try{$mail=sf_send_email_verification((int)$u['id'],$email);$verificationStatus=(string)($mail['status']??'queued');}catch(Throwable $e){$verificationStatus='failed';}
     sf_login_user($u);
     sf_log_user_activity((int)$u['id'],'account_created','Created Stonefellow account','account',(string)$u['id']);

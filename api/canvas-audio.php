@@ -33,6 +33,8 @@ try{
     if(!isset($_GET['track_id']))sf_json_response(['ok'=>false,'error'=>'canvas_audio_track_required'],400);
     if(!sf_canvas_audio_context_allows($context,$_GET['track_id']))sf_json_response(['ok'=>false,'error'=>'canvas_audio_unavailable'],404);
     if($action==='stream'){
+        if(function_exists('sf_guest_preview_required')&&sf_guest_preview_required())
+                sf_json_response(['ok'=>false,'code'=>'sign_in_required','message'=>'Sign in to play this provider recording.'],403);
         $playable=sf_canvas_audio_playable_source($_GET['track_id']);
         if(($playable['kind']??null)!=='vp3')sf_json_response(['ok'=>false,'error'=>'canvas_audio_unavailable'],404);
         sf_json_response(['ok'=>true,'source'=>$playable['source']]);

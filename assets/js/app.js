@@ -1,5 +1,5 @@
 (() => {
-  window.STONEFELLOW_APP_BUILD='1.3.341';
+  window.STONEFELLOW_APP_BUILD='1.3.346';
   const cfg=window.STONEFELLOW_CONFIG||{},site=window.STONEFELLOW_SITE||{},artistHomepageEnabled=!!site.artistHomepageEnabled,homepageTemplate='agent_canvas',fanCommunityEnabled=!!site.fanCommunityEnabled; let releases=window.STONEFELLOW_RELEASES||[], shows=[], catalog=(window.STONEFELLOW_CATALOG||[]).map(x=>({...x,mood:x.mood||[],themes:x.themes||[],credits:x.credits||[]}));
   const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
   const orb=$('#agentOrb'),msg=$('#agentMessage'),status=$('#agentState'),agentInterrupt=$('#agentInterrupt'),chatFooter=$('.chat-footer'),mainCanvas=$('#dynamicCanvas'),starters=$('#starterActions'),input=$('#chatInput'),form=$('#chatForm'),voice=$('#voiceButton'),menu=$('#menuPanel'),splash=$('#splashScreen'),footerPlayer=$('#footerPlayer'),audio=$('#persistentAudio'),playerArtwork=$('#playerArtwork'),playerTitle=$('#playerTitle'),playerRelease=$('#playerRelease'),playerPlaybackStatus=$('#playerPlaybackStatus'),playerToggle=$('#playerToggle'),playerPrev=$('#playerPrev'),playerNext=$('#playerNext'),playerSeek=$('#playerSeek'),playerCurrent=$('#playerCurrent'),playerDuration=$('#playerDuration'),playerClose=$('#playerClose'),notificationButton=$('#notificationButton'),notificationBadge=$('#notificationBadge'),notificationDrawer=$('#notificationDrawer'),notificationBackdrop=$('#notificationBackdrop'),notificationClose=$('#notificationClose'),drawerContent=$('#drawerContent'),drawerUnreadCount=$('#drawerUnreadCount'),playerQueueButton=$('#playerQueueButton'),playerQueueCount=$('#playerQueueCount'),queueDrawer=$('#queueDrawer'),queueBackdrop=$('#queueBackdrop'),queueClose=$('#queueClose'),queueContent=$('#queueContent'),queueDrawerCount=$('#queueDrawerCount'),queueClear=$('#queueClear'),quickButton=$('#chatQuickButton'),quickMenu=$('#chatQuickMenu'),chatPopup=$('#agentChatPopup'),chatToggle=$('#agentChatToggle'),chatPopupClose=$('#agentChatClose'),chatPopupNew=$('#agentChatNew'),chatPopupMessages=$('#agentChatPopupMessages'),chatPopupState=$('#agentChatPopupState');
@@ -3015,7 +3015,7 @@
   }
   function canvasDebugReason(reason){
     if(typeof reason==='string'&&/^http_[45]\d{2}$/.test(reason))return reason;
-    return ['timeout','stream_incomplete','output_limit','provider_busy','provider_refused','provider_unavailable',
+    return ['timeout','stream_incomplete','output_limit','provider_busy','provider_refused','provider_unavailable','provider_connection','provider_quota','provider_rate_limit','provider_model_missing','provider_auth','provider_permission',
       'invalid_json','invalid_markup','output_too_large','missing_player_slot','invalid_code','invalid_library','account_scope','invalid_image_request','invalid_image_binding',
       'image_provider_unavailable','image_daily_limit','image_account_disabled','image_generation_failed','image_storage_failed','image_generation_disabled',
       'image_already_started'].includes(reason)?reason:undefined;
@@ -3514,7 +3514,7 @@
     const controller=window.SFCanvasBuildWorkflow.create({requestId:build.payload.request_id,project:build.payload,
       getOwner:canvasOwner,active,signal:request.signal,
       post:(payload,options={})=>secureJsonPost('canvas-build-workflow.php',payload,false,options.signal,options.onDelta,undefined,options.onRetry),
-      get:signal=>api('canvas-build-workflow.php?request_id='+encodeURIComponent(build.payload.request_id),undefined,signal),getScene,
+      get:signal=>api('canvas-build-workflow.php?status_only=1&request_id='+encodeURIComponent(build.payload.request_id),undefined,signal),getScene,
       onUpdate:update=>{if(owned()&&stage.active?.()&&(requestActive()||build.stopRequested))stage.setSceneWorkflow?.(update);},
       onCandidate:scene=>{if(active())stage.setSceneCandidateCode?.(scene);},
       onCode:text=>{
