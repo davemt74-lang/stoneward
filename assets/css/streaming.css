@@ -342,22 +342,23 @@ body:has(#sheet[open]){overflow:hidden}
 }
 
 /* Keep the controls and the artwork independent of the featured song actions. */
-#hero.has-banners{background-image:none}
+#hero.has-banners{background-image:none;padding-left:max(4.4%,calc(12px + var(--left)));padding-right:max(4.4%,calc(12px + var(--right)))}
 #hero.has-banners:before{background:linear-gradient(90deg,#040912ee,rgba(4,9,18,.64) 37%,#04091218 88%),linear-gradient(0deg,#0409128c,transparent 55%)}
 .stream-backdrop,.stream-backdrop img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .stream-backdrop{z-index:-2;overflow:hidden}
-.banner-transport{position:absolute;right:var(--pad);bottom:18px;display:flex;align-items:center;border-radius:30px;color:#fff2dd;background:#060b14c9;border:1px solid #ffeed748}
+.banner-transport{position:absolute;right:calc(var(--pad) + var(--right));bottom:18px;display:flex;align-items:center;border-radius:30px;color:#fff2dd;background:#060b14c9;border:1px solid #ffeed748}
 .banner-transport[hidden]{display:none}
 .banner-transport button{min-width:38px;min-height:38px;padding:0;display:grid;place-items:center;border-radius:50%}
 .banner-transport .i{width:15px;height:15px}
 @media(max-width:950px){
-  .banner-transport{top:12px;bottom:auto;right:12px}
+  .banner-transport{top:12px;bottom:auto;right:calc(12px + var(--right))}
   #hero.banner-controls .eyebrow{padding-right:124px}
   #hero.banner-controls h1{margin-top:14px}
 }
 @media(max-width:520px){
+  #hero.has-banners{padding-left:calc(var(--pad) + var(--left));padding-right:calc(var(--pad) + var(--right))}
   #hero.has-banners:before{background:linear-gradient(90deg,#040912dc,#0409123d 95%),linear-gradient(0deg,#040912bb,transparent 60%)}
-  .banner-transport{top:6px;right:8px}
+  .banner-transport{top:6px;right:calc(8px + var(--right))}
   .banner-transport button{min-width:34px;min-height:34px}
   #hero.banner-controls .eyebrow{padding-right:104px}
 }

@@ -159,6 +159,25 @@ def run(site,base,admin_page,public):
              p.bottom<=box.top||p.left>=box.right||p.top>=box.bottom);
            }"""),width
     check(True,'reduced motion and desktop, tablet and phone layout')
+    session=public.context.new_cdp_session(public)
+    try:
+        for w,h,top,side in [(414,896,44,0),(896,414,0,44),(390,844,59,0),(844,390,0,47)]:
+            public.set_viewport_size({'width':w,'height':h})
+            session.send('Emulation.setSafeAreaInsetsOverride',{'insets':{'top':top,'left':side,'right':side,'bottom':20}})
+            assert public.evaluate("""([top,side])=>{
+                window.scrollTo({top:0,behavior:'instant'});
+                const box=s=>document.querySelector(s).getBoundingClientRect();
+                const controls=Array.from(document.querySelectorAll('.banner-transport button'));
+                return box('#hero').top>=top&&box('#hero .hero-text').left>=side&&controls.length===3&&controls.every(el=>{
+                    const r=el.getBoundingClientRect();
+                    return r.top>=box('.mast').bottom&&r.left>=side&&r.right<=innerWidth-side&&r.bottom<box('#player').top&&
+                      el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                });
+            }""",[top,side]),(w,h,top,side)
+        check(True,'banner transport clears the phone notch and remains tappable through rotation')
+    finally:
+        session.send('Emulation.setSafeAreaInsetsOverride',{'insets':{}})
+        session.detach()
     # The streaming library owns history and privacy. Exercise both switches independently.
     csrf=public.request.get(base+'/api/auth.php').json()['csrf']
     assert public.request.post(base+'/api/auth.php',data={'action':'login','email':'listener@example.invalid',
