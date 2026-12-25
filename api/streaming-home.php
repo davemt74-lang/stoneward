@@ -23,6 +23,48 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
     $music['route']=['view'=>'playlist','id'=>sf_clean_text($_GET['playlist'],180)];
 }
 ?>
+  <script>
+    // Resolve the streaming palette before first paint, independently of the artist site theme.
+    (() => {
+      const key = 'stonefellow.streaming.appearance';
+      const light = matchMedia('(prefers-color-scheme: light)');
+      const preference = value => value === 'day' || value === 'night' ? value : null;
+      let storage = null, choice = null;
+      try {
+        storage = window.localStorage;
+        choice = preference(storage.getItem(key));
+      } catch { /* Private storage may be unavailable. */ }
+
+      function apply() {
+        const mode = choice || (light.matches ? 'day' : 'night');
+        document.documentElement.dataset.streamMode = mode;
+        document.querySelectorAll('meta[name="theme-color"]').forEach(meta => {
+          meta.content = mode === 'day' ? '#ffffff' : '#0c0c0c';
+        });
+        document.querySelectorAll('.appearance button').forEach(button => {
+          button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+        });
+      }
+
+      apply();
+      light.addEventListener?.('change', () => { if (!choice) apply(); });
+      window.addEventListener('storage', event => {
+        if ((event.key !== key && event.key !== null) || event.storageArea !== storage) return;
+        choice = preference(event.newValue);
+        apply();
+      });
+      document.addEventListener('DOMContentLoaded', () => {
+        apply();
+        document.querySelectorAll('.appearance button').forEach(button => {
+          button.addEventListener('click', () => {
+            choice = button.dataset.mode;
+            apply();
+            try { storage?.setItem(key, choice); } catch { /* Keep the choice for this visit. */ }
+          });
+        });
+      });
+    })();
+  </script>
   <link rel="stylesheet" href="assets/css/pwa-shell.css?v=<?=SF_BUILD?>">
   <link rel="stylesheet" href="assets/css/streaming.css?v=<?=SF_BUILD?>">
   <?php if(!$music['banners']): ?><link rel="preload" as="image" href="assets/images/streaming-sunset.webp"><?php endif; ?>
@@ -34,6 +76,10 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
     <button class="brand" data-go="home" aria-label="Stonefellow home"><span class="disc"></span>Stonefellow</button>
     <label class="search"><span data-icon="search"></span><input id="find" type="search" autocomplete="off" aria-label="Search songs, albums, playlists" placeholder="Search songs, albums, playlists"></label>
     <div class="account"><button data-action="search" aria-label="Search" class="mobile" data-icon="search"></button>
+      <div class="appearance" role="group" aria-label="Appearance">
+        <button type="button" data-mode="day" aria-label="Day mode" title="Day mode"><span data-icon="sun"></span><span>Day</span></button>
+        <button type="button" data-mode="night" aria-label="Night mode" title="Night mode"><span data-icon="moon"></span><span>Night</span></button>
+      </div>
       <button id="profile" data-action="account"></button>
       <button data-action="menu" aria-label="Open navigation" class="mobile" data-icon="menu"></button>
     </div>
