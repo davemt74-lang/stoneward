@@ -283,8 +283,14 @@
       ${device?'<button class="outline" data-action="import-device">Import device library</button>':''}${listTiles(lists())}`;
   }
   const empty=message=>`<p class="empty">${esc(message)}</p>`;
+  // Keep focused and pressed controls connected when a library refresh changes nothing.
+  let railMarkup,playlistMarkup;
   function rail(){
-    $('#rail').innerHTML=navigation();
+    const markup=navigation();
+    if(markup!==railMarkup){
+      $('#rail').innerHTML=markup;
+      railMarkup=markup;
+    }
     $('#profile').innerHTML=data.viewer?`<span class="initial">${esc((data.viewer.display_name||'S').slice(0,1))}</span><span>${esc(data.viewer.display_name)}</span>`:'Sign in';
     $('#profile').setAttribute('aria-label',data.viewer?'Account':'Sign in');
   }
@@ -502,7 +508,11 @@
   }
   function render(){
     groups=[];rail();
-    content.innerHTML=page==='home'?home():`<div class="pad subpage">${listing()}</div>`;
+    const markup=page==='home'?home():`<div class="pad subpage">${listing()}</div>`;
+    const playlistView=page==='list'||page==='playlists';
+    if(playlistView&&markup===playlistMarkup)paintLikes();
+    else content.innerHTML=markup;
+    playlistMarkup=playlistView?markup:null;
     if(page==='plans')void pricing?.show($('#pricing'),detail);
     if(page!=='home'||!$('#hero'))banners?.detach();
     updateClocks();paintPlayer(player.state());
