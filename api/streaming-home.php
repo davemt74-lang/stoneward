@@ -10,6 +10,9 @@ $music['viewer']=$currentUser?['id'=>$currentUser['id'],'display_name'=>$current
 $music['csrf']=sf_user_csrf();
 $music['route']=$initialRoute;
 $music['serverTime']=time();
+require_once __DIR__.'/streaming-banners.php';
+try{$music['banners']=sf_stream_banners($music['tracks']);}
+catch(Throwable $e){$music['banners']=[];error_log('Streaming banners unavailable: '.get_class($e));}
 $music['upcoming']=sf_stream_announcements();
 $pins=sf_stream_spotlight();
 $music['featured']=[
@@ -22,7 +25,7 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
 ?>
   <link rel="stylesheet" href="assets/css/pwa-shell.css?v=<?=SF_BUILD?>">
   <link rel="stylesheet" href="assets/css/streaming.css?v=<?=SF_BUILD?>">
-  <link rel="preload" as="image" href="assets/images/streaming-sunset.webp">
+  <?php if(!$music['banners']): ?><link rel="preload" as="image" href="assets/images/streaming-sunset.webp"><?php endif; ?>
 </head>
 <body>
   <a class="skip" href="#music">Skip to music</a>
@@ -63,7 +66,7 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
   <div id="notice" role="status" aria-live="polite"></div>
   <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
   <script type="application/json" id="library"><?=json_encode($music,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS|JSON_INVALID_UTF8_SUBSTITUTE)?></script>
-  <?php foreach(['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming'] as $script): ?>
+  <?php foreach(['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-banners','streaming'] as $script): ?>
   <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>"></script>
   <?php endforeach; ?>
 </body>

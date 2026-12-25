@@ -133,7 +133,7 @@ try{
         $id=(int)($b['id']??0);$requestId=$b['request_id']??null;
         if(!is_string($requestId))throw new InvalidArgumentException('Choose a valid image analysis request.');
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
-        try{$analysis=sf_media_image_analysis_analyze((int)$me['id'],$id,$requestId);}
+        try{$analysis=sf_media_image_analysis_analyze((int)$me['id'],$id,$requestId,musicTags:($b['purpose']??'')==='streaming_banner');}
         catch(InvalidArgumentException $error){throw $error;}
         catch(Throwable $error){
             error_log('[Stonefellow media image analysis] '.get_class($error));

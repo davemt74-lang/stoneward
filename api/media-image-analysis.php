@@ -65,7 +65,7 @@ function sf_image_analysis_provider(): array {
 }
 
 /** Reuse the existing approved visual providers and transport without an additional model call. */
-function sf_image_analysis_infer(array $file,array $provider,?callable $transport=null,bool $suggestProfile=false): array {
+function sf_image_analysis_infer(array $file,array $provider,?callable $transport=null,bool $suggestProfile=false,bool $musicTags=false): array {
     $source=sf_image_analysis_read_file($file);
     if(!in_array($provider['provider']??null,['openai','anthropic'],true)||
         !is_string($provider['model']??null)||trim($provider['model'])===''||
@@ -85,6 +85,10 @@ function sf_image_analysis_infer(array $file,array $provider,?callable $transpor
         .'colors (up to16 short color descriptions), tags (up to30 descriptive search terms), uncertainties (up to12 short limitations). '
         .'Each object is at most120 bytes, each color/tag at most80 bytes and each uncertainty at most240 bytes. '
         .'Include all eight analysis fields, use empty strings or empty lists when evidence is absent, and return no markdown.';
+    if($musicTags){
+        $system.=' For a music banner, start tags with short words for the visual atmosphere, mood, energy and compatible musical genres, '
+            .'then add visual keywords. Base these on composition, light, color and scenery. Never infer any person’s feelings or tastes.';
+    }
     if($suggestProfile){
         $system.=' Also return profile_suggestions separately as a list of at most8 objects with exactly category,value,evidence. '
             .'Allowed categories are interests,creative_preferences,music_preferences,experience_preferences. '
@@ -257,7 +261,7 @@ function sf_media_image_analysis_source(int $assetId): array {
     return $file;
 }
 
-function sf_media_image_analysis_analyze(int $adminId,int $assetId,string $requestId,?callable $transport=null,?array $provider=null,?string $expectedSha256=null): array {
+function sf_media_image_analysis_analyze(int $adminId,int $assetId,string $requestId,?callable $transport=null,?array $provider=null,?string $expectedSha256=null,bool $musicTags=false): array {
     sf_media_image_analysis_require_admin($adminId);
     if(preg_match('/\A[a-f0-9]{32}\z/',$requestId)!==1)throw new InvalidArgumentException('Choose a valid image analysis request.');
     sf_media_image_analysis_ensure_schema();
@@ -283,7 +287,7 @@ function sf_media_image_analysis_analyze(int $adminId,int $assetId,string $reque
         return sf_media_image_analysis_metadata($row);
     }
     try{
-        $result=sf_image_analysis_infer($file,$provider,$transport);
+        $result=sf_image_analysis_infer($file,$provider,$transport,false,$musicTags);
         sf_media_image_analysis_require_admin($adminId);
         $current=sf_media_image_analysis_source($assetId);
         if(!hash_equals($file['sha256'],$current['sha256']))throw new RuntimeException('The image changed during analysis.');

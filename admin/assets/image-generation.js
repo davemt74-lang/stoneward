@@ -94,7 +94,7 @@
     return `<section class="panel imagegen-job" data-imagegen-job="${Number(j.id)}">
       <div class="panel-title"><div><h3>#${Number(j.id)} · ${esc(statusText)}</h3><p>${esc(j.model)} · ${esc(j.size)} · ${esc(j.quality)} · ${esc(j.created_at||'')}</p></div><span class="badge ${j.status==='ready'?'good':j.status==='failed'?'warn':''}">${esc(j.status)}</span></div>
       <div class="imagegen-job-body">${ref?`<div class="imagegen-variation-pair"><figure><img src="${ref}" alt="Source image reference" loading="lazy"><figcaption>Reference ${j.parent_job_id?'· job #'+Number(j.parent_job_id):''}</figcaption></figure>${view?`<figure><img src="${view}" alt="Generated variation" loading="lazy"><figcaption>Variation · job #${Number(j.id)}</figcaption></figure>`:''}</div>`:view?`<a href="${view}" target="_blank" rel="noopener" aria-label="Open full private image"><img src="${view}" alt="Private generated image preview" loading="lazy"></a>`:''}
-      <div><p class="imagegen-prompt">${esc(j.prompt)}</p><small>Provider: OpenAI · ${esc(j.background||'auto')} background ${j.mask_asset_id?'· targeted mask #'+Number(j.mask_asset_id):''} · Original prompt and approvals retained. ${j.prompt_approved_by?'Approved by Admin #'+Number(j.prompt_approved_by):''}</small>
+      <div>${j.extra_reference_uuids?.length?'<p>Additional references</p>'+j.extra_reference_uuids.map(id=>'<img width="72" height="56" loading="lazy" alt="Additional reference" src="'+imageUrl(id)+'">').join(''):''}<p class="imagegen-prompt">${esc(j.prompt)}</p><small>Provider: OpenAI · ${esc(j.background||'auto')} background ${j.mask_asset_id?'· targeted mask #'+Number(j.mask_asset_id):''} · Original prompt and approvals retained. ${j.prompt_approved_by?'Approved by Admin #'+Number(j.prompt_approved_by):''}</small>
       ${j.asset_uuid?`<p><small>Media asset: ${esc(j.asset_uuid)} · ${j.asset_approved_by?'approved':'not approved for use'}</small></p>`:''}
       ${(usage.input_tokens||usage.output_tokens)?`<p><small>Provider-reported input ${fmt(usage.input_tokens)}, output ${fmt(usage.output_tokens)} tokens. Dollar billing is external and is not inferred here.</small></p>`:''}
       ${j.error_code?`<p class="notice">${esc(j.error_code)}. Check provider billing before creating a replacement draft.</p>`:''}
@@ -507,14 +507,14 @@
     };
     $$('[data-imagegen-approve-prompt]',canvas).forEach(btn=>btn.onclick=async()=>{
       const job=state.jobs.find(x=>Number(x.id)===Number(btn.dataset.imagegenApprovePrompt));
-      if(busy||!confirm('Approve this exact prompt, model, background, quality, size'+(job?.source_asset_id?' and reference image':'')+(job?.mask_asset_id?' and targeted edit mask':'')+' for a future paid image request?'))return;
+      if(busy||!confirm('Approve this exact prompt, model, background, quality, size'+(job?.source_asset_id?' and '+(1+(job.extra_reference_uuids?.length||0))+' reference image(s)':'')+(job?.mask_asset_id?' and targeted edit mask':'')+' for a future paid image request?'))return;
       await act('approve_prompt',Number(btn.dataset.imagegenApprovePrompt),'Prompt approved.');
     });
     $$('[data-imagegen-generate]',canvas).forEach(btn=>btn.onclick=async()=>{
       if(busy||!providerReady||!s.enabled){alert('Enable image generation and your OpenAI provider before spending API credits.');return}
       const job=state.jobs.find(x=>Number(x.id)===Number(btn.dataset.imagegenGenerate));
       const quotaNotice=d.today_remaining>0?' This uses one of your '+fmt(d.today_remaining)+' remaining daily request slots.':'';
-      if(!confirm('Start ONE paid OpenAI '+(job?.source_asset_id?'image edit using the approved private reference':'image generation')+' now? Output background: '+(job?.background||'auto')+(job?.mask_asset_id?' · Targeted edit mask included':'')+'.'+quotaNotice+' Dollar cost depends on the provider; do not refresh or retry.'))return;
+      if(!confirm('Start ONE paid OpenAI '+(job?.source_asset_id?'image edit using '+(1+(job.extra_reference_uuids?.length||0))+' approved private reference(s)':'image generation')+' now? Output background: '+(job?.background||'auto')+(job?.mask_asset_id?' · Targeted edit mask included':'')+'.'+quotaNotice+' Dollar cost depends on the provider; do not refresh or retry.'))return;
       await act('generate',Number(btn.dataset.imagegenGenerate),'Generation complete. Review private image before approving.');
     });
     $$('[data-imagegen-approve-asset]',canvas).forEach(btn=>btn.onclick=async()=>{

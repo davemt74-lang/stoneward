@@ -65,6 +65,7 @@
   const libraryURL='api/streaming-library.php';
   const owner=()=>Number(data.viewer?.id||0);
   const first=byId.get(data.featured.track);
+  const banners=window.SFStreamBanners?.create(data.banners,icon);
   let book=null,shared=null,loadingList=false,epoch=0,reading=0,device=null,likedAlbums=[];
   let pending=0,refreshTimer;
   const lists=()=>[...local,...data.artist];
@@ -423,6 +424,7 @@
   function render(){
     groups=[];rail();
     content.innerHTML=page==='home'?home():`<div class="pad subpage">${listing()}</div>`;
+    if(page!=='home'||!$('#hero'))banners?.detach();
     updateClocks();paintPlayer(player.state());
   }
   function go(key,id='',push=true){
@@ -593,6 +595,11 @@
       $('#playing').classList.toggle('preview',s.preview);
       $('#playing').innerHTML=`<button data-action="expand" class="row-body" aria-label="Currently Listening · ${esc(t.title)}">${art(t)}${summary(t,t.teaser?'Release preview':s.restricted?'Sign in to play':s.preview?'Preview · '+(s.locked?'Sign in to continue':'60 sec'):t.release)}</button>${like(t)}`;
       if($('#hero'))$('#hero').innerHTML=hero(t);
+    }
+    if(banners&&$('#hero')){
+      const history=book?.historyEnabled&&book.personalizationEnabled&&book.owner===owner()
+        ?[...new Set(book.history.map(h=>h.track))].slice(0,5):[];
+      banners.update($('#hero'),t.id,!!audio.getAttribute('src')||s.playing||s.waiting,history,owner());
     }
     document.querySelectorAll('[data-action="toggle"]').forEach(b=>{
       const text=s.playing||s.waiting?'Pause':s.locked?'Sign in':'Play';

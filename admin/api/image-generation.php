@@ -84,6 +84,7 @@ try{
         sf_log_admin_action((int)$me['id'],'image_prompt_saved','image_generation_job',(string)$job['id'],
             ['reference_asset_id'=>$reference?(int)$reference['source_asset_id']:null,
              'reference_consent_recorded'=>(bool)$reference,
+             'extra_reference_ids'=>array_column(sf_image_gen_extra_references((int)$job['id'],$reference),'source_asset_id'),
              'background'=>(string)$options['background'],
              'mask_asset_id'=>$options['mask_asset_id']===null?null:(int)$options['mask_asset_id'],
              'mask_consent_recorded'=>(int)($options['mask_asset_id']??0)>0]);
