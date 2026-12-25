@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
-require_once SF_ROOT.'/api/agent-song-intake.php';
+require_once SF_ROOT.'/api/media-catalog-intake.php';
 
 /** Admin-only lookup. Do not copy song or private draft metadata into public assets. */
 function sf_admin_audio_index(int $owner):array {
@@ -46,8 +46,20 @@ function sf_admin_audio_index(int $owner):array {
     foreach(sf_agent_song_intake_list($owner,limit:null) as $draft){
         if($draft['status']==='published')continue;
         $ids=array_merge((array)($draft['imported_asset_ids']??[]),[$draft['asset_id']??0,$draft['candidate_preview_asset_id']??0]);
-        foreach(array_unique($ids) as $asset)
-            $add((int)$asset,(string)($draft['title']??''),'Private draft','',(string)($draft['id']??''));
+        foreach(array_unique($ids) as $asset){
+            $asset=(int)$asset;
+            if($asset<1)continue;
+            $source=$asset===(int)($draft['asset_id']??0);
+            $add($asset,(string)($draft['title']??''),$source?'Private song':'Related audio','',(string)($draft['id']??''));
+            if(!$source||($labels[$asset]['song_draft_id']??null)!==($draft['id']??''))continue;
+            $labels[$asset]['song_draft_status']=$draft['status'];
+            $labels[$asset]['song_release']=(string)($draft['release']??'');
+            // A card can publish only the exact reviewed source, never another file from its folder.
+            if($draft['status']==='draft'&&!sf_media_catalog_missing_fields($draft)
+                &&empty($draft['digital_purchase_enabled'])&&empty($draft['pod_eligible'])){
+                $labels[$asset]['song_revision']=$draft['payload_hash'];
+            }
+        }
     }
     return $labels;
 }

@@ -3,6 +3,7 @@ declare(strict_types=1);
 /** Media Library and folder-scan Catalog opt-in; private unless confirmed. */
 require __DIR__.'/bootstrap.php';
 require_once SF_ROOT.'/api/media-catalog-intake.php';
+require_once __DIR__.'/media-song-labels.php';
 /** Publishing succeeded independently of optional history / Brain telemetry. */
 function sf_media_catalog_record_success(int $owner,array $published,string $source):void {
     if(empty($published['changed']))return;
@@ -48,18 +49,18 @@ header('Cache-Control: private, no-store');
 try{
     $body=sf_request_json();
     $action=(string)($body['action']??'');
+    if(in_array($action,['publish_draft','review_publish_draft','publish_asset'],true)
+        &&(($body['confirmed']??false)!==true||($body['rights_confirmed']??false)!==true))
+        throw new InvalidArgumentException('Confirm publishing rights to add this song to the public Catalog.');
     if($action==='publish_draft'){
-        if(empty($body['confirmed']))throw new InvalidArgumentException('Explicit public publication confirmation is required.');
         $previewId=(int)($body['preview_asset_id']??0);
         $result=sf_media_catalog_publish_draft($owner,(string)($body['request_key']??''),
-            (string)($body['expected_hash']??''),!empty($body['rights_confirmed']),
+            (string)($body['expected_hash']??''),true,
             $previewId>0?$previewId:null);
         sf_media_catalog_record_success($owner,$result,'private_draft');
         sf_json_response(['ok'=>true]+$result);
     }
     if($action==='review_publish_draft'){
-        if(empty($body['confirmed'])||empty($body['rights_confirmed']))
-            throw new InvalidArgumentException('Confirm your publishing rights before publishing.');
         $key=(string)($body['request_key']??'');
         if(!preg_match('/^[a-f0-9]{32}$/D',$key))throw new InvalidArgumentException('Invalid private song draft.');
         $revision=(string)($body['expected_hash']??'');
@@ -97,19 +98,16 @@ try{
         sf_media_catalog_record_success($owner,$published,'catalog_review');
         sf_json_response(['ok'=>true]+$published);
     }
-    if($action!=='intake_asset')throw new InvalidArgumentException('Unknown media catalog action.');
-    if(!empty($body['auto_publish'])&&(empty($body['confirmed'])||empty($body['rights_confirmed'])))
-        throw new InvalidArgumentException('Auto-publish requires explicit public confirmation and rights approval.');
+    if(!in_array($action,['intake_asset','publish_asset'],true))throw new InvalidArgumentException('Unknown media catalog action.');
+    // File intake is always private. Publishing is a separate, explicit action in Media Library.
+    $publish=$action==='publish_asset';
     $id=(int)($body['asset_id']??0);
     $asset=sf_media_catalog_authorized_asset(sf_media_asset($id),$owner);
-    foreach(sf_agent_song_intake_list($owner,limit:null) as $existing){
-        if((int)($existing['asset_id']??0)!==$id)continue;
-        if(($existing['status']??'')==='published')
-            throw new RuntimeException('This song already has a public Catalog entry; open its Catalog record.');
-        sf_json_response(['ok'=>true,'created'=>false,'publication'=>'needs_review',
-            'publication_message'=>'This audio already has a private draft. Review that existing draft; no duplicate was created.',
-            'draft'=>['request_key'=>$existing['request_key'],'payload_hash'=>$existing['payload_hash'],
-                'status'=>$existing['status'],'title'=>$existing['title']]]);
+    $existing=sf_admin_audio_index($owner)[$id]??null;
+    if($existing){
+        if($publish)throw new RuntimeException('This recording already belongs to a song. Refresh Media Library to open it.');
+        sf_json_response(['ok'=>true,'created'=>false,'publication'=>'existing','asset_id'=>$id,
+            'title'=>$existing['titles'][0]]);
     }
     $template=sf_admin_template((string)($body['template_id']??''));
     // A single-song upload should not require creating a metadata template.
@@ -120,6 +118,8 @@ try{
     $artworkId=(int)($body['artwork_asset_id']??0);
     $artwork=$artworkId>0?sf_media_catalog_authorized_asset(sf_media_asset($artworkId),$owner,'image'):null;
     $record=sf_media_catalog_intake_record($owner,$body,$asset,$template,$artwork);
+    if($publish&&($missing=sf_media_catalog_missing_fields($record)))
+        throw new InvalidArgumentException('Complete the song details: '.implode(', ',$missing).'.');
     $result=sf_agent_song_intake_save($owner,$record);
     $draft=$result['draft'];
     if($result['created']){
@@ -133,11 +133,11 @@ try{
             'response'=>'Persisted private draft '.$draft['id']]);}
         catch(Throwable $e){error_log('Catalog intake Brain receipt unavailable: '.$e->getMessage());}
     }
-    $response=['ok'=>true,'created'=>$result['created'],
+    $response=['ok'=>true,'created'=>$result['created'],'asset_id'=>$id,
         'draft'=>['request_key'=>$draft['request_key'],'payload_hash'=>$draft['payload_hash'],
             'status'=>$draft['status'],'title'=>$draft['title']],
         'publication'=>'not_published'];
-    if(!empty($body['auto_publish'])){
+    if($publish){
         try{
             $published=sf_media_catalog_publish_draft($owner,(string)$draft['request_key'],
                 (string)$draft['payload_hash'],true);

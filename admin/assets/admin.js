@@ -5,7 +5,7 @@
   const money=c=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format((Number(c)||0)/100);
   const time=s=>{s=Math.max(0,Math.round(Number(s)||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
   const slug=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,80)||'track';
-  const app={csrf:null,templates:[],catalog:[],releases:[],shows:[],crm:{summary:{},contacts:[],community_posts:[],agent_engagements:[]},knowledge:{folders:[],files:[]},knowledgeFolder:'',users:[],packages:[],ai:{providers:{},routing:{}},site:{splash_enabled:false,splash_revision:'1',artist_homepage_enabled:false,fan_community_enabled:false},lifecycle:{email:{},billing:{},outbox:[],webhooks:[],billing_audit:[]},analytics:null,operations:null,dashboard:null,view:'dashboard',scanGroups:[],scanEntries:[],folderName:'',scanTemplate:'',scanRelease:'Unreleased',catalogFilter:'',catalogTrashView:false,catalogNotice:'',missingOnly:false,releaseDraftTracks:[]};
+  const app={csrf:null,templates:[],catalog:[],releases:[],shows:[],crm:{summary:{},contacts:[],community_posts:[],agent_engagements:[]},knowledge:{folders:[],files:[]},knowledgeFolder:'',users:[],packages:[],ai:{providers:{},routing:{}},site:{splash_enabled:false,splash_revision:'1',artist_homepage_enabled:false,fan_community_enabled:false},lifecycle:{email:{},billing:{},outbox:[],webhooks:[],billing_audit:[]},analytics:null,operations:null,dashboard:null,view:'dashboard',scanGroups:[],scanEntries:[],folderName:'',scanTemplate:null,scanRelease:'Unreleased',catalogFilter:'',catalogTrashView:false,catalogNotice:'',missingOnly:false,releaseDraftTracks:[]};
   const canvas=$('#adminCanvas'), viewTitle=$('#viewTitle'), adminApp=$('#adminApp'), folderInput=$('#folderInput');
   // Public and Admin share one owner voice-output preference. Preserve an
   // existing Admin choice only when the shared preference has never been set.
@@ -161,7 +161,7 @@
     // acknowledged public listening-copy publication can resume its queued job.
     const action=body?.action;
     if(path==='agent-song-catalog.php'&&action==='publish_track')return result.track_id||'';
-    if(path==='media-catalog.php'&&result.publication==='published'&&['publish_draft','review_publish_draft','intake_asset'].includes(action))return result.track_id||'';
+    if(path==='media-catalog.php'&&result.publication==='published'&&['publish_draft','review_publish_draft','publish_asset'].includes(action))return result.track_id||'';
     if(path==='media.php'&&action==='publish_track_audio')return result.track?.id||'';
     if(path==='media-health.php'&&action==='relink_track_audio'&&result.verified===true)return result.track_id||'';
     return '';
@@ -334,7 +334,7 @@
     $('#sidebar').classList.remove('open');
     return window.SFImageGenerationAdmin?.open?.()||say('AI Image Studio module unavailable.');
   };
-  window.STONEFELLOW_ADMIN_CONTEXT={app,api,uploadApi,canvas,head,say,esc,slug,money,openView,openCatalogTrack,openSongTimeline,reloadCore,toggleAdminSpeech,updateAdminVoiceControl};
+  window.STONEFELLOW_ADMIN_CONTEXT={app,api,uploadApi,canvas,head,say,esc,slug,money,openView,openCatalogTrack,openSongTimeline,reloadCore,openCatalogPublishReview,openCatalogQuickUpload,bindSongCredits,toggleAdminSpeech,updateAdminVoiceControl};
   function renderDashboard(){
     const d=app.dashboard||{},s=d.stats||{},listening=d.listening||{},notifications=d.notification_analytics||{},search=d.search_analytics||{},library=d.library_analytics||{},crm=d.crm_summary||{},recentNotificationEvents=d.recent_notification_events||[],recentSearchEvents=d.recent_search_events||[],daily=listening.daily||[],topTracks=listening.tracks||[],recentUsers=d.recent_users||[],recentOrders=d.recent_orders||[],recentActivity=d.recent_activity||[],recentListening=d.recent_listening||[],recentBrain=d.recent_brain||[],maxDay=Math.max(1,...daily.map(x=>Number(x.listens||0)));
     canvas.innerHTML=head('STONEFELLOW OPERATIONS','Dashboard','Recent customers, purchases, listening, activity, Agent Brain, catalog health, and launch operations in one place.',`<button class="secondary" id="dashboardRefresh" type="button">Refresh</button>`)+
@@ -493,7 +493,7 @@
   function renderCatalog(){
     const actions='<button class="primary" id="catalogQuickUpload" type="button">Upload Song</button><button class="secondary" data-view="uploads" type="button">Import music</button><button class="secondary" data-view="vp3-music" type="button">Import Music from VP3</button>';
     canvas.innerHTML=head('MASTER CATALOG','Catalog','Every recording and its authoritative Stonefellow metadata.',actions)+
-      `<div id="catalogPublishResult" role="status" aria-live="polite" hidden></div><div id="catalogLifecycleNotice" class="notice" role="status" ${app.catalogNotice?'':'hidden'}>${esc(app.catalogNotice)}</div><div class="toolbar"><input id="catalogSearch" type="search" placeholder="Search title, filename, release, ISRC…" value="${esc(app.catalogFilter)}"></div><section class="panel catalog-private-panel"><div class="panel-title"><div><h2>Private Catalog drafts</h2><p>New songs appear here immediately. Private means not yet in the public listening player.</p></div><button type="button" class="secondary" id="catalogDraftRefresh">Refresh drafts</button></div><div id="catalogDraftList" role="status">Loading saved songs…</div></section><div class="toolbar"><button class="secondary" id="missingToggle" type="button">${app.missingOnly?'Show all':'Show metadata gaps'}</button><button class="secondary" id="catalogTrashToggle" type="button" aria-pressed="${app.catalogTrashView}">${app.catalogTrashView?'Back to songs':'Trash'}</button></div><div id="catalogTable"></div>`;
+      `<div id="catalogPublishResult" role="status" aria-live="polite" hidden></div><div id="catalogLifecycleNotice" class="notice" role="status" ${app.catalogNotice?'':'hidden'}>${esc(app.catalogNotice)}</div><div class="toolbar"><input id="catalogSearch" type="search" placeholder="Search title, filename, release, ISRC…" value="${esc(app.catalogFilter)}"></div><section class="panel catalog-private-panel"><div class="panel-title"><div><h2>Private Catalog drafts</h2><p>These songs are private in Media Library. Use Add to Catalog there to make a song public, or plan a single here.</p></div><button type="button" class="secondary" id="catalogDraftRefresh">Refresh drafts</button></div><div id="catalogDraftList" role="status">Loading saved songs…</div></section><div class="toolbar"><button class="secondary" id="missingToggle" type="button">${app.missingOnly?'Show all':'Show metadata gaps'}</button><button class="secondary" id="catalogTrashToggle" type="button" aria-pressed="${app.catalogTrashView}">${app.catalogTrashView?'Back to songs':'Trash'}</button></div><div id="catalogTable"></div>`;
     bindViewLinks();
     $('#catalogQuickUpload').onclick=openCatalogQuickUpload;
     $('#catalogSearch').oninput=e=>{app.catalogFilter=e.target.value;renderPrivateCatalogRows();renderCatalogRows()};
@@ -504,85 +504,118 @@
     void loadCatalogDrafts();
     void api('catalog.php').then(j=>{if(app.view!=='catalog'||!$('#catalogTable'))return;app.catalog=j.catalog||[];renderCatalogRows()}).catch(e=>say('Catalog refresh unavailable: '+e.message));
   }
+  // Explicitly fill blank credits only. Never replace a template credit or a manual edit.
+  function bindSongCredits(toggle,artist,credits){
+    const copied=new Map();
+    const sync=()=>{
+      for(const input of credits){
+        if(copied.has(input)&&input.value!==copied.get(input))copied.delete(input);
+        if(!toggle.checked){
+          if(copied.has(input))input.value='';
+          copied.delete(input);
+        }else if(!input.value.trim()||copied.has(input)){
+          input.value=artist.value.trim();copied.set(input,input.value);
+        }
+      }
+    };
+    toggle.onchange=sync;artist.oninput=sync;
+    return ()=>{toggle.checked=false;copied.clear()};
+  }
+  function songUploadWarning(file){
+    const limit=Number(app.dashboard?.php?.upload_max_bytes);
+    if(!file||!(limit>0)||file.size<=limit)return '';
+    const size=n=>n>=1048576?Number((n/1048576).toFixed(2))+' MB':Math.ceil(n/1024)+' KB';
+    return file.name+' ('+size(file.size)+') exceeds the server upload limit of '+size(limit)+
+      '. Choose a smaller file or check Settings → Upload Limits.';
+  }
   function openCatalogQuickUpload(){
     document.querySelector('#catalogQuickOverlay')?.remove();
     const previous=document.activeElement;
+    const templates=app.templates||[];
+    const options=templates.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.name)+'</option>').join('');
     const overlay=document.createElement('div');overlay.id='catalogQuickOverlay';overlay.className='catalog-publish-backdrop';
     overlay.innerHTML='<section class="catalog-publish-dialog" role="dialog" aria-modal="true" aria-labelledby="catalogQuickTitle">'+
-      '<div class="catalog-publish-header"><div><small>SONG CATALOG</small><h2 id="catalogQuickTitle">Upload a song</h2></div><button type="button" class="secondary" data-quick-close aria-label="Close">×</button></div>'+
-      '<p>Upload your recording, choose how it will be used, and publish. You can save it privately instead.</p>'+
+      '<div class="catalog-publish-header"><div><small>MEDIA LIBRARY</small><h2 id="catalogQuickTitle">Upload a song</h2></div><button type="button" class="secondary" data-quick-close aria-label="Close">×</button></div>'+
+      '<p>This upload stays private. Choose <strong>Add to Catalog</strong> in Media Library when you want everyone to hear it.</p>'+
       '<form id="catalogQuickForm"><label class="field catalog-publish-copy">Song file · MP3 or WAV<input type="file" name="audio" accept=".mp3,.wav,audio/mpeg,audio/wav" required></label>'+
       '<div class="catalog-publish-fields"><label class="field">Song title<input name="title" maxlength="180" required></label>'+
+      '<label class="field">Metadata template<select name="template_id">'+options+'<option value="">No template</option></select></label>'+
       '<label class="field">Artist<input name="artist_display" maxlength="180" value="Stonefellow" required></label>'+
       '<label class="field">Release / album<input name="release" maxlength="180" value="Unreleased"></label>'+
       '<label class="field">ISRC (optional)<input name="isrc" maxlength="16"></label></div>'+
-      '<label class="check-field catalog-quick-credit-toggle"><input type="checkbox" id="catalogQuickSameCredits"> Use the artist name for songwriting credits and ownership (only if accurate)</label>'+
-      '<div class="catalog-publish-fields"><label class="field">Words by<input name="words_by" maxlength="180" required></label>'+
-      '<label class="field">Music by<input name="music_by" maxlength="180" required></label>'+
-      '<label class="field">Master recording owner<input name="master_owner" maxlength="180" required></label>'+
-      '<label class="field">Composition rights owner<input name="composition_owner" maxlength="180" required></label></div>'+
-      '<div class="catalog-publish-usage"><strong>How should this song be used?</strong>'+
-      '<label class="check-field"><input type="checkbox" name="streaming" checked> Publish to the public streaming player</label>'+
+      '<details class="library-credits"><summary>Songwriting and ownership credits (optional at upload)</summary>'+
+      '<label class="check-field catalog-quick-credit-toggle"><input type="checkbox" id="catalogQuickSameCredits"> Use the artist name for missing credits and rights holders if accurate</label>'+
+      '<div class="catalog-publish-fields"><label class="field">Words by<input name="words_by" maxlength="180"></label>'+
+      '<label class="field">Music by<input name="music_by" maxlength="180"></label>'+
+      '<label class="field">Master recording owner<input name="master_owner" maxlength="180"></label>'+
+      '<label class="field">Composition rights owner<input name="composition_owner" maxlength="180"></label></div></details>'+
+      '<details class="library-credits"><summary>Store options (optional)</summary><p>These choices are reviewed when you add the song to Catalog.</p>'+
+      '<label class="field">Digital download price ($)<input type="number" name="digital_price" min="0" max="1000" step="0.01" value="2.00" required></label>'+
       '<label class="check-field"><input type="checkbox" name="digital_purchase_enabled"> Offer digital downloads</label>'+
-      '<label class="check-field"><input type="checkbox" name="pod_eligible"> Available for vinyl printing</label>'+
-      '<label class="field">Digital download price ($)<input type="number" name="digital_price" min="0" max="1000" step="0.01" value="2.00"></label>'+
-      '<small>For downloads or vinyl, the original remains private. Stonefellow prepares a separate streaming copy automatically when possible.</small></div>'+
-      '<label class="check-field catalog-publish-consent"><input type="checkbox" name="rights_confirmed" required> I confirm I have the necessary rights to use this recording as selected.</label>'+
+      '<label class="check-field"><input type="checkbox" name="pod_eligible"> Available for vinyl printing</label></details>'+
       '<p class="form-error" id="catalogQuickError" role="alert" aria-live="assertive"></p>'+
       '<p class="status-line" id="catalogQuickStatus" role="status" aria-live="polite"></p>'+
-      '<div class="actions catalog-publish-actions"><button type="button" class="secondary" data-quick-close>Cancel</button><button class="primary" type="submit" id="catalogQuickSubmit">Publish song</button></div></form></section>';
+      '<div class="actions catalog-publish-actions"><button type="button" class="secondary" data-quick-close>Cancel</button><button class="primary" type="submit" id="catalogQuickSubmit">Upload to Media Library</button></div></form></section>';
     document.body.appendChild(overlay);
     const close=()=>{overlay.remove();previous?.isConnected&&previous.focus?.()};
     $$('[data-quick-close]',overlay).forEach(b=>b.onclick=close);
     overlay.onclick=e=>{if(e.target===overlay)close()};
     overlay.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();close()}};
-    const form=$('#catalogQuickForm',overlay),streaming=form.elements.streaming;
-    const sync=()=>{const enabled=streaming.checked;for(const name of ['digital_purchase_enabled','pod_eligible']){
-        form.elements[name].disabled=!enabled;if(!enabled)form.elements[name].checked=false;}
-      $('#catalogQuickSubmit',form).textContent=enabled?'Publish song':'Save private song';};
-    streaming.onchange=sync;sync();
-    const fillCredits=()=>{if(!$('#catalogQuickSameCredits',form).checked)return;
-      for(const name of ['words_by','music_by','master_owner','composition_owner'])form.elements[name].value=form.elements.artist_display.value.trim();};
-    $('#catalogQuickSameCredits',form).onchange=fillCredits;
-    form.elements.artist_display.oninput=fillCredits;
+    const form=$('#catalogQuickForm',overlay);
+    const resetCredits=bindSongCredits($('#catalogQuickSameCredits',form),form.elements.artist_display,
+      ['words_by','music_by','master_owner','composition_owner'].map(name=>form.elements[name]));
+    const fillTemplate=()=>{
+      const defaults=templates.find(t=>t.id===form.elements.template_id.value)?.defaults||{};
+      form.elements.artist_display.value=defaults.performing_artist||defaults.artist_display||'Stonefellow';
+      form.elements.words_by.value=defaults.words_by||'';
+      form.elements.music_by.value=defaults.music_by||'';
+      form.elements.master_owner.value=defaults.master_copyright||defaults.artist_legal||'';
+      form.elements.composition_owner.value=defaults.composition_copyright||defaults.artist_legal||'';
+      form.elements.digital_price.value=Number(defaults.price??2).toFixed(2);
+      resetCredits();
+    };
+    form.elements.template_id.onchange=fillTemplate;
+    fillTemplate();
+    let suggestedTitle='';
     form.elements.audio.onchange=()=>{const file=form.elements.audio.files?.[0];
-      if(file&&!form.elements.title.value.trim())form.elements.title.value=file.name.replace(/\.(mp3|wav)$/i,'').replace(/[_-]+/g,' ').trim();};
+      $('#catalogQuickError',form).textContent=songUploadWarning(file);
+      if(file&&(!form.elements.title.value.trim()||form.elements.title.value===suggestedTitle)){
+        suggestedTitle=file.name.replace(/\.(mp3|wav)$/i,'').replace(/[_-]+/g,' ').trim();
+        form.elements.title.value=suggestedTitle;
+      }
+    };
     form.onsubmit=async e=>{
       e.preventDefault();const errors=$('#catalogQuickError',form),status=$('#catalogQuickStatus',form),button=$('#catalogQuickSubmit',form);
       errors.textContent='';const audio=form.elements.audio.files?.[0];if(!audio)return;
+      const warning=songUploadWarning(audio);
+      if(warning){errors.textContent=warning;return}
       if(!/\.(mp3|wav)$/i.test(audio.name)){errors.textContent='Upload an MP3 or WAV song.';return}
-      if(!form.elements.rights_confirmed.checked){errors.textContent='Confirm your publishing rights.';return}
+      if(button.disabled)return;
+      const values=Object.fromEntries(['title','release','artist_display','words_by','music_by','master_owner','composition_owner','isrc','template_id','digital_price']
+        .map(name=>[name,String(form.elements[name].value||'').trim()]));
+      values.pod_eligible=form.elements.pod_eligible.checked;
+      values.digital_purchase_enabled=form.elements.digital_purchase_enabled.checked;
+      if(!values.title||!values.artist_display){errors.textContent='Enter the song title and artist.';return}
+      const isrc=values.isrc.toUpperCase().replace(/[^A-Z0-9]/g,'');
+      if(values.isrc&&!/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(isrc)){errors.textContent='Enter a valid ISRC or leave it blank.';return}
       button.disabled=true;
+      let assetId=0;
       try{
-        status.textContent='Uploading song…';
+        status.textContent='Uploading to Media Library…';
         const fd=new FormData();fd.append('file',audio,audio.name);
         const uploaded=await uploadApi('media-upload.php',fd);
-        if(!Number(uploaded.asset?.id))throw new Error('The upload did not produce a verified song asset.');
-        status.textContent=streaming.checked?'Saving song and publishing…':'Saving private song…';
-        const values=Object.fromEntries(['title','release','artist_display','words_by','music_by','master_owner','composition_owner','isrc','digital_price']
-          .map(name=>[name,String(form.elements[name].value||'').trim()]));
+        assetId=Number(uploaded.asset?.id);
+        if(!assetId||uploaded.asset.category!=='audio')throw new Error('The upload did not return a verified recording.');
         const key=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
-        const result=await api('media-catalog.php',{action:'intake_asset',simple_upload:true,asset_id:Number(uploaded.asset.id),
-          request_key:key,...values,digital_purchase_enabled:form.elements.digital_purchase_enabled.checked,
-          pod_eligible:form.elements.pod_eligible.checked,rights_confirmed:true,
-          auto_publish:streaming.checked,confirmed:streaming.checked});
-        close();openView('catalog');
-        if(result.publication==='published'){
-          try{const fresh=await api('catalog.php');app.catalog=fresh.catalog||[];renderCatalogRows()}catch(_){}
-          const receipt=$('#catalogPublishResult');if(receipt){receipt.hidden=false;receipt.className='catalog-publish-success';
-            receipt.innerHTML='<strong>✓ Published: '+esc(values.title)+'</strong><p>This song is available in the public listening player.</p>'+
-              '<button class="secondary" type="button" id="catalogQuickOpenTrack">Open published track</button>';
-            $('#catalogQuickOpenTrack').onclick=()=>openCatalogTrack(result.track_id);}
-          say('Published '+values.title+' to the public Catalog.');
-        }else{
-          await loadCatalogDrafts();
-          const draft=(app.catalogDrafts||[]).find(item=>item.request_key===result.draft?.request_key);
-          if(streaming.checked&&draft){openCatalogPublishReview(draft);
-            const error=$('#catalogPublishError');if(error)error.textContent='Publication needs review: '+(result.publication_message||'Please review the saved song.');}
-          else say('Song saved privately. You can publish it from Catalog later.');
-        }
-      }catch(error){errors.textContent=error.message||'Song upload could not finish.';status.textContent='Your recording has not been confirmed as published.';}
-      finally{if(button.isConnected){button.disabled=false;sync()}}
+        const result=await api('media-catalog.php',{action:'intake_asset',simple_upload:true,asset_id:assetId,request_key:key,...values});
+        if(!['not_published','existing'].includes(result.publication))throw new Error('Check this recording in Media Library.');
+        if(!button.isConnected)return;
+        close();
+        await window.SFMediaAdmin.showUploadedSong(assetId,result.publication==='existing'?'This recording is already in Media Library. No duplicate was added.':'Saved privately. Choose Add to Catalog to make this song public.');
+      }catch(error){
+        errors.textContent=error.message||'Could not finish the upload.';
+        status.textContent=assetId?'The file is in Media Library. The song details were not saved.':'';
+      }finally{button.disabled=false}
     };
     form.elements.audio.focus();
   }
@@ -622,29 +655,29 @@
       if(d)openCatalogPublishReview(d);
     });
   }
-  function openCatalogPublishReview(d){
+  function openCatalogPublishReview(d,onPublished=null){
     document.querySelector('#catalogPublishOverlay')?.remove();
     const previous=document.activeElement;
     const required=[['title','Song title'],['artist_display','Artist'],['words_by','Words by'],
       ['music_by','Music by'],['master_owner','Master recording owner'],['composition_owner','Composition rights owner']];
-    const fields=[...required,['release','Release / album']];
+    const fields=[...required,['release','Release / album'],['isrc','ISRC (optional)']];
     const overlay=document.createElement('div');overlay.id='catalogPublishOverlay';overlay.className='catalog-publish-backdrop';
     overlay.innerHTML='<section class="catalog-publish-dialog" role="dialog" aria-modal="true" aria-labelledby="catalogPublishTitle">'+
       '<div class="catalog-publish-header"><div><small>PRIVATE SONG · PUBLICATION REVIEW</small><h2 id="catalogPublishTitle">'+esc(d.title)+'</h2></div><button type="button" class="secondary" id="catalogPublishClose" aria-label="Close publication review">×</button></div>'+
-      '<p>Review the song credits and ownership below. Nothing becomes public until you confirm and select <strong>Publish song</strong>.</p>'+
+      '<p>Review the song credits and ownership below. Confirm your rights and select <strong>Add to Catalog</strong> to make the song public.</p>'+
       '<p class="catalog-publish-source">Source: '+esc(d.filename||'Audio file')+' · Template: '+esc(d.template?.name||'Unassigned')+
       ' · Digital price: $'+Number(d.digital_price||0).toFixed(2)+'</p>'+
       '<div class="notice">Choose how this song is used. Public listening is enabled when you publish; digital sales and vinyl are optional. The source master stays private when either is selected.</div>'+
       '<form id="catalogPublishForm"><div class="catalog-publish-fields">'+fields.map(([key,label])=>
         '<label class="field">'+esc(label)+'<input data-catalog-review="'+esc(key)+'" value="'+esc(d.review?.[key]??'')+'" maxlength="180" '+
         (required.some(([k])=>k===key)?'required':'')+' autocomplete="off"></label>').join('')+'</div>'+
-      '<div class="catalog-publish-usage"><label class="check-field"><input type="checkbox" checked disabled> Public listening player (streaming)</label>'+
+      '<label class="check-field"><input type="checkbox" id="catalogReviewSameCredits"> Use the artist name for missing credits and rights holders if accurate</label><div class="catalog-publish-usage"><label class="check-field"><input type="checkbox" checked disabled> Public listening player (streaming)</label>'+
       '<label class="check-field"><input id="catalogPublishDigital" type="checkbox" '+(d.digital_purchase_enabled?'checked':'')+'> Enable digital downloads ($'+Number(d.digital_price||0).toFixed(2)+')</label>'+
       '<label class="check-field"><input id="catalogPublishVinyl" type="checkbox" '+(d.vinyl_print_enabled?'checked':'')+'> Available for vinyl print</label></div>'+
       '<label class="field catalog-publish-copy">Public listening MP3 (optional)<input id="catalogPublishListening" type="file" accept=".mp3,audio/mpeg"><small>Normally no second upload is needed: protected MP3 masters get a separate metadata-clean listening copy, even without FFmpeg. Protected WAV masters need server conversion or a separate listening MP3.</small></label>'+
       '<label class="check-field catalog-publish-consent"><input id="catalogPublishRights" type="checkbox" required> I confirm that I have authority to publish this recording and its composition on Stonefellow.</label>'+
       '<p id="catalogPublishError" class="form-error" role="alert" aria-live="assertive"></p>'+
-      '<div class="actions catalog-publish-actions"><button type="button" class="secondary" id="catalogPublishCancel">Cancel</button><button class="primary" type="submit" id="catalogPublishConfirm">Publish song</button></div></form></section>';
+      '<div class="actions catalog-publish-actions"><button type="button" class="secondary" id="catalogPublishCancel">Cancel</button><button class="primary" type="submit" id="catalogPublishConfirm">Add to Catalog</button></div></form></section>';
     document.body.appendChild(overlay);
     const close=()=>{overlay.remove();if(previous?.isConnected)previous.focus()};
     overlay.querySelector('#catalogPublishClose').onclick=close;
@@ -658,6 +691,8 @@
       if(e.shiftKey&&document.activeElement===items[0]){e.preventDefault();items.at(-1).focus()}
       if(!e.shiftKey&&document.activeElement===items.at(-1)){e.preventDefault();items[0].focus()}
     };
+    bindSongCredits($('#catalogReviewSameCredits',overlay),$('[data-catalog-review="artist_display"]',overlay),
+      ['words_by','music_by','master_owner','composition_owner'].map(key=>$('[data-catalog-review="'+key+'"]',overlay)));
     overlay.querySelector('[data-catalog-review]')?.focus();
     overlay.querySelector('#catalogPublishForm').onsubmit=async e=>{
       e.preventDefault();
@@ -683,7 +718,9 @@
           digital_purchase_enabled:form.querySelector('#catalogPublishDigital').checked,
           pod_eligible:form.querySelector('#catalogPublishVinyl').checked,
           rights_confirmed:true,confirmed:true});
+        if(result.publication!=='published'||!result.track_id)throw new Error('Public availability could not be verified.');
         close();
+        if(onPublished){await onPublished(result,review.title);return}
         // Publication is committed. A refresh failure must never report a false publishing failure.
         let refreshed=false;
         try{const list=await api('catalog.php');app.catalog=list.catalog||[];refreshed=true}
@@ -707,7 +744,7 @@
             d.vinyl_print_enabled=current.vinyl_print_enabled;}
         }catch(_){errors.textContent+=' If a retry reports a changed draft, reopen this review.';}
         errors.scrollIntoView?.({block:'nearest'});}
-      finally{if(button.isConnected){button.disabled=false;button.textContent='Publish song'}}
+      finally{if(button.isConnected){button.disabled=false;button.textContent='Add to Catalog'}}
     };
   }
   function renderCatalogRows(){const host=$('#catalogTable');if(!host)return;const q=app.catalogFilter.toLowerCase().trim();let rows=app.catalog.filter(t=>{if((String(t.state||'published')==='deleted')!==app.catalogTrashView)return false;const m=t.metadata||{},hay=[t.title,t.release,m.isrc,m.words_by,m.music_by,m.pro_affiliation].join(' ').toLowerCase();if(q&&!hay.includes(q))return false;const gaps=metadataGaps(t);if(app.missingOnly==='isrc'&&!gaps.includes('ISRC'))return false;if(app.missingOnly==='writer'&&!gaps.includes('writer'))return false;if(app.missingOnly==='all'&&!gaps.length)return false;return true});if(!rows.length){host.innerHTML=`<div class="empty">${app.catalogTrashView?'Trash is empty.':'No active catalog records match this filter.'}</div>`;return}host.innerHTML=`<table class="data-table"><thead><tr><th>Title</th><th>Release</th><th>ISRC</th><th>Writer / PRO</th><th>Template</th><th>Status</th></tr></thead><tbody>${rows.map(t=>{const m=t.metadata||{},g=metadataGaps(t);return `<tr class="clickable" data-track-id="${esc(t.id)}"><td><strong>${esc(t.title)}</strong><div class="file-list">${time(t.duration)} · ${esc(t.audio||'')}</div></td><td>${esc(t.release||'Unreleased')}</td><td class="mono">${esc(m.isrc||'—')}</td><td>${esc(m.words_by||m.music_by||'—')}<div class="file-list">${esc(m.pro_affiliation||'No PRO')}</div></td><td>${esc(m.template?.name||'Legacy')}</td><td>${g.length?`<span class="badge warn">${esc(g.join(', '))}</span>`:'<span class="badge good">Complete</span>'}</td></tr>`}).join('')}</tbody></table>`;$$('[data-track-id]',host).forEach(r=>r.onclick=()=>renderCatalogEditor(r.dataset.trackId))}
@@ -798,19 +835,28 @@
     catch(err){$('#trackError').textContent=err.message;return}
     try{await api('catalog.php',{id,track:patch});await reloadCore();say('Saved track metadata.');renderCatalogEditor(id)}catch(err){$('#trackError').textContent=err.message}}
 
-  function renderUploads(){const opts=app.templates.map(t=>`<option value="${esc(t.id)}" ${app.scanTemplate===t.id?'selected':''}>${esc(t.name)} · v${t.version}</option>`).join('');canvas.innerHTML=head('PRIVATE SONG INTAKE','Folder Scan & Upload','Scan recordings, choose a metadata template and store options per song, and optionally publish.',`<button class="secondary" id="clearScan" type="button">Clear scan</button>`)+(!app.templates.length?`<div class="notice">Create a metadata template before importing music. <button class="small-button" data-view="templates" type="button">Create template</button></div>`:`<div class="toolbar"><select id="scanTemplate" aria-label="Metadata template">${opts}</select><input id="scanRelease" aria-label="Release or album" placeholder="Release / album (optional)" value="${esc(app.scanRelease)}"></div><div class="drop-zone"><strong>${app.folderName?esc(app.folderName):'Attach your music folder'}</strong><p>MP3 or WAV is enough. Stems are optional. Each recording stays private unless you enable Auto-publish and confirm rights.</p><div class="actions" style="justify-content:center"><button class="primary" id="attachFolder" type="button">Choose folder</button><button class="secondary" id="rememberFolder" type="button" ${'showDirectoryPicker' in window?'':'disabled title="Not supported in this browser"'}>Attach & remember folder</button><button class="secondary" id="scanRemembered" type="button" ${'showDirectoryPicker' in window?'':'disabled'}>Rescan remembered</button></div></div><div id="scanHost"></div>`);bindViewLinks();$('#clearScan').onclick=()=>{if(app.scanGroups.some(g=>g.state==='uploading')){say('Wait for the current private upload to finish.');return}app.scanGroups=[];app.scanEntries=[];app.folderName='';renderUploads()};if(!app.templates.length)return;$('#scanTemplate').onchange=e=>{app.scanTemplate=e.target.value;app.scanGroups.filter(g=>['ready','error'].includes(g.state)).forEach(g=>{g.templateId=e.target.value;g.price=Number((app.templates.find(t=>t.id===e.target.value)?.defaults||{}).price??2)});renderScanGroups()};$('#scanRelease').oninput=e=>app.scanRelease=e.target.value;$('#attachFolder').onclick=()=>folderInput.click();$('#rememberFolder').onclick=rememberFolder;$('#scanRemembered').onclick=scanRemembered;renderScanGroups()}
+  function renderUploads(){const opts=app.templates.map(t=>`<option value="${esc(t.id)}" ${app.scanTemplate===t.id?'selected':''}>${esc(t.name)} · v${t.version}</option>`).join('');canvas.innerHTML=head('PRIVATE SONG INTAKE','Folder Scan & Upload','Select MP3 or WAV recordings and upload the songs you want to Media Library.',`<button class="secondary" id="clearScan" type="button">Clear scan</button>`)+`<div class="toolbar"><select id="scanTemplate" aria-label="Metadata template">${opts}<option value="" ${app.scanTemplate===''?'selected':''}>No template</option></select><input id="scanRelease" aria-label="Release or album" placeholder="Release / album (optional)" value="${esc(app.scanRelease)}"></div><div class="drop-zone"><strong>${app.folderName?esc(app.folderName):'Attach your music folder'}</strong><p>Uploading saves recordings privately. Publish later with Add to Catalog in Media Library.</p><div class="actions" style="justify-content:center"><button class="primary" id="attachFolder" type="button">Choose folder</button><button class="secondary" id="rememberFolder" type="button" ${'showDirectoryPicker' in window?'':'disabled title="Not supported in this browser"'}>Attach & remember folder</button><button class="secondary" id="scanRemembered" type="button" ${'showDirectoryPicker' in window?'':'disabled'}>Rescan remembered</button></div></div><div id="scanHost"></div>`;bindViewLinks();$('#clearScan').onclick=()=>{if(app.scanGroups.some(g=>g.state==='uploading')){say('Wait for the current private upload to finish.');return}app.scanGroups=[];app.scanEntries=[];app.folderName='';renderUploads()};$('#scanTemplate').onchange=e=>{app.scanTemplate=e.target.value;app.scanGroups.filter(g=>['ready','error'].includes(g.state)).forEach(g=>{g.templateId=e.target.value;g.price=Number((app.templates.find(t=>t.id===e.target.value)?.defaults||{}).price??2)});renderScanGroups()};$('#scanRelease').oninput=e=>app.scanRelease=e.target.value;$('#attachFolder').onclick=()=>folderInput.click();$('#rememberFolder').onclick=rememberFolder;$('#scanRemembered').onclick=scanRemembered;renderScanGroups()}
   function normalizedStem(name){let s=name.replace(/\.(mp3|wav|wave)$/i,'');let old='';while(old!==s){old=s;s=s.replace(/[ _-]+(?:master|final|mixdown|24bit|24-bit|16bit|16-bit|44k|48k|96k|hires|hi-res)$/i,'')}return s.trim()||name.replace(/\.[^.]+$/,'')}
   function displayTitle(stem){return stem.replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim().replace(/\b\w/g,m=>m.toUpperCase())}
   async function audioDuration(file){return new Promise(resolve=>{const a=document.createElement('audio'),u=URL.createObjectURL(file),done=v=>{URL.revokeObjectURL(u);resolve(Number.isFinite(v)?v:0)};const timer=setTimeout(()=>done(0),7000);a.preload='metadata';a.onloadedmetadata=()=>{clearTimeout(timer);done(a.duration)};a.onerror=()=>{clearTimeout(timer);done(0)};a.src=u})}
-  async function scanEntries(entries,name='Music folder'){if(app.scanGroups.some(g=>g.state==='uploading')){say('Please wait for the current upload before rescanning.');return}const audio=entries.filter(e=>/\.(mp3|wav|wave)$/i.test(e.file.name));app.folderName=name;if(!audio.length){app.scanGroups=[];renderUploads();say('I did not find any MP3 or WAV files in that folder.');return}say('Scanning '+audio.length+' audio files…');const map=new Map();for(const e of audio){const rel=e.relativePath||e.file.name,parts=rel.split('/'),stem=normalizedStem(parts.pop()),dir=parts.join('/').toLowerCase(),key=(dir?dir+'/':'')+stem.toLowerCase();if(!map.has(key))map.set(key,{id:slug(key)+'-'+Math.random().toString(36).slice(2,7),key,title:displayTitle(stem),files:[],duration:0,isrc:'',mood:[],themes:[],energy:3,podEligible:false,templateId:app.scanTemplate||app.templates[0]?.id||'',price:Number((app.templates.find(t=>t.id===(app.scanTemplate||app.templates[0]?.id))?.defaults||{}).price??2),rightsConfirmed:false,autoPublish:false,artist_display:'',words_by:'',music_by:'',master_owner:'',composition_owner:'',state:'ready',progress:0});map.get(key).files.push(e)}const groups=[...map.values()];for(const g of groups){const wavs=g.files.filter(e=>/\.wav(e)?$/i.test(e.file.name)).sort((a,b)=>b.file.size-a.file.size),mp3s=g.files.filter(e=>/\.mp3$/i.test(e.file.name)).sort((a,b)=>b.file.size-a.file.size);g.masterUid=(wavs[0]||mp3s[0]||g.files[0]).uid;g.previewUid=(mp3s[0]||wavs[0]||g.files[0]).uid;g.duration=await audioDuration((g.files.find(e=>e.uid===g.previewUid)||g.files[0]).file)}app.scanEntries=audio;app.scanGroups=groups;renderUploads();say('Found '+groups.length+' recording group'+(groups.length===1?'':'s')+' from '+audio.length+' audio files. Review and upload each song privately.')}
-  function renderScanGroups(){const host=$('#scanHost');if(!host||!app.scanGroups.length)return;if(!app.templates.length)return;const files=app.scanGroups.reduce((n,g)=>n+g.files.length,0),size=app.scanGroups.reduce((n,g)=>n+g.files.reduce((a,e)=>a+e.file.size,0),0),saved=app.scanGroups.filter(g=>g.state==='private').length;host.innerHTML=`<div class="scan-summary"><span><strong>${app.scanGroups.length}</strong> recordings</span><span><strong>${files}</strong> audio files</span><span><strong>${(size/1024/1024).toFixed(1)} MB</strong> selected</span><span><strong>${saved}</strong> saved privately</span><span><strong>${app.scanGroups.filter(g=>g.state==='published').length}</strong> published</span></div><div class="notice"><strong>Scanning only lists files.</strong> Choose <strong>Add song</strong> on each recording to save it. Check Catalog for earlier uploads. Counts are for this scan only. WAV is preferred for the original. MP3 works too.</div><div class="scan-recordings">${app.scanGroups.map(scanRow).join('')}</div><p class="status-line">Each song requires its own confirmation. Auto-publish is OFF by default. When a master stays private, publishing can create a separate listening MP3. Both files belong to the same song.</p>`;$$('[data-g-template]',host).forEach(i=>i.onchange=()=>{const g=group(i.dataset.gTemplate);g.templateId=i.value;g.price=Number((app.templates.find(t=>t.id===i.value)?.defaults||{}).price??2);renderScanGroups()});$$('[data-g-price]',host).forEach(i=>i.oninput=()=>group(i.dataset.gPrice).price=Math.max(0,Number(i.value)||0));$$('[data-g-rights]',host).forEach(i=>i.onchange=()=>group(i.dataset.gRights).rightsConfirmed=i.checked);$$('[data-g-auto]',host).forEach(i=>i.onchange=()=>group(i.dataset.gAuto).autoPublish=i.checked);$$('[data-g-credit]',host).forEach(i=>i.oninput=()=>group(i.dataset.gCredit)[i.dataset.creditField]=i.value);$$('[data-g-title]',host).forEach(i=>i.oninput=()=>group(i.dataset.gTitle).title=i.value);$$('[data-g-isrc]',host).forEach(i=>i.oninput=()=>group(i.dataset.gIsrc).isrc=i.value);$$('[data-g-master]',host).forEach(i=>i.onchange=()=>group(i.dataset.gMaster).masterUid=i.value);$$('[data-g-preview]',host).forEach(i=>i.onchange=()=>group(i.dataset.gPreview).previewUid=i.value);$$('[data-g-vinyl]',host).forEach(i=>i.onchange=()=>group(i.dataset.gVinyl).podEligible=i.checked);$$('[data-g-upload]',host).forEach(b=>b.onclick=()=>uploadPrivateSong(group(b.dataset.gUpload)));$$('[data-g-open-catalog]',host).forEach(b=>b.onclick=()=>openCatalogTrack(group(b.dataset.gOpenCatalog)?.trackId));$$('[data-g-review]',host).forEach(b=>b.onclick=()=>window.SFAdminAgentCanvas?.openSongDraft?.(group(b.dataset.gReview)?.draftKey).catch(e=>say(e.message)))}
+  async function scanEntries(entries,name='Music folder'){if(app.scanGroups.some(g=>g.state==='uploading')){say('Please wait for the current upload before rescanning.');return}const audio=entries.filter(e=>/\.(mp3|wav|wave)$/i.test(e.file.name));app.folderName=name;if(!audio.length){app.scanGroups=[];renderUploads();say('I did not find any MP3 or WAV files in that folder.');return}say('Scanning '+audio.length+' audio files…');const map=new Map();for(const e of audio){const rel=e.relativePath||e.file.name,parts=rel.split('/'),stem=normalizedStem(parts.pop()),dir=parts.join('/').toLowerCase(),key=(dir?dir+'/':'')+stem.toLowerCase();if(!map.has(key))map.set(key,{id:slug(key)+'-'+Math.random().toString(36).slice(2,7),key,title:displayTitle(stem),files:[],duration:0,isrc:'',mood:[],themes:[],energy:3,podEligible:false,templateId:$('#scanTemplate')?.value??app.templates[0]?.id??'',price:Number((app.templates.find(t=>t.id===($('#scanTemplate')?.value??app.templates[0]?.id))?.defaults||{}).price??2),artist_display:'',words_by:'',music_by:'',master_owner:'',composition_owner:'',state:'ready',progress:0});map.get(key).files.push(e)}const groups=[...map.values()];for(const g of groups){const wavs=g.files.filter(e=>/\.wav(e)?$/i.test(e.file.name)).sort((a,b)=>b.file.size-a.file.size),mp3s=g.files.filter(e=>/\.mp3$/i.test(e.file.name)).sort((a,b)=>b.file.size-a.file.size);g.masterUid=(wavs[0]||mp3s[0]||g.files[0]).uid;g.previewUid=(mp3s[0]||wavs[0]||g.files[0]).uid;g.duration=await audioDuration((g.files.find(e=>e.uid===g.previewUid)||g.files[0]).file)}app.scanEntries=audio;app.scanGroups=groups;renderUploads();say('Found '+groups.length+' recording group'+(groups.length===1?'':'s')+' from '+audio.length+' audio files. Review and upload each song privately.')}
+  function renderScanGroups(){const host=$('#scanHost');if(!host||!app.scanGroups.length)return;const files=app.scanGroups.reduce((n,g)=>n+g.files.length,0),size=app.scanGroups.reduce((n,g)=>n+g.files.reduce((a,e)=>a+e.file.size,0),0),saved=app.scanGroups.filter(g=>g.state==='private'||g.state==='existing').length;host.innerHTML=`<div class="scan-summary"><span><strong>${app.scanGroups.length}</strong> recordings</span><span><strong>${files}</strong> audio files</span><span><strong>${(size/1024/1024).toFixed(1)} MB</strong> selected</span><span><strong>${saved}</strong> in Media Library</span></div><div class="notice"><strong>Scanning only lists files.</strong> Choose <strong>Upload to Media Library</strong> on each song. You can edit the title and credits first.</div><div class="scan-recordings">${app.scanGroups.map(scanRow).join('')}</div><p class="status-line">Each upload stays private until you choose Add to Catalog in Media Library. When a master stays private, publishing can create a separate listening MP3. Both files belong to the same song.</p>`;$$('[data-g-template]',host).forEach(i=>i.onchange=()=>{const g=group(i.dataset.gTemplate);g.templateId=i.value;g.price=Number((app.templates.find(t=>t.id===i.value)?.defaults||{}).price??2);renderScanGroups()});$$('[data-g-price]',host).forEach(i=>i.oninput=()=>group(i.dataset.gPrice).price=Math.max(0,Number(i.value)||0));$$('[data-g-credit]',host).forEach(i=>i.oninput=()=>group(i.dataset.gCredit)[i.dataset.creditField]=i.value);$$('[data-g-title]',host).forEach(i=>i.oninput=()=>group(i.dataset.gTitle).title=i.value);$$('[data-g-isrc]',host).forEach(i=>i.oninput=()=>group(i.dataset.gIsrc).isrc=i.value);$$('[data-g-master]',host).forEach(i=>i.onchange=()=>group(i.dataset.gMaster).masterUid=i.value);$$('[data-g-preview]',host).forEach(i=>i.onchange=()=>group(i.dataset.gPreview).previewUid=i.value);$$('[data-g-vinyl]',host).forEach(i=>i.onchange=()=>group(i.dataset.gVinyl).podEligible=i.checked);$$('[data-g-upload]',host).forEach(b=>b.onclick=()=>uploadPrivateSong(group(b.dataset.gUpload)));$$('[data-g-library]',host).forEach(b=>b.onclick=()=>{
+      const song=group(b.dataset.gLibrary);
+      window.SFMediaAdmin.showUploadedSong(song.assetId,song.message);
+    });
+  }
   function group(id){return app.scanGroups.find(g=>g.id===id)}
-  function scanRow(g){const locked=['uploading','private','published'].includes(g.state),dis=locked?'disabled':'',templateOpts=(app.templates||[]).map(t=>`<option value="${esc(t.id)}" ${t.id===g.templateId?'selected':''}>${esc(t.name)}</option>`).join(''),fileOpts=selected=>g.files.map(e=>`<option value="${esc(e.uid)}" ${e.uid===selected?'selected':''}>${esc(e.file.name)}</option>`).join('');return `<article class="scan-recording" data-scan-row="${esc(g.id)}">
+  function scanRow(g){const locked=['uploading','private','existing'].includes(g.state),dis=locked?'disabled':'',templateOpts=(app.templates||[]).map(t=>`<option value="${esc(t.id)}" ${t.id===g.templateId?'selected':''}>${esc(t.name)}</option>`).join(''),fileOpts=selected=>g.files.map(e=>`<option value="${esc(e.uid)}" ${e.uid===selected?'selected':''}>${esc(e.file.name)}</option>`).join('');return `<article class="scan-recording" data-scan-row="${esc(g.id)}">
       <div class="scan-name"><label>Song title<input class="table-input" data-g-title="${esc(g.id)}" value="${esc(g.title)}" ${dis}></label>
         <div class="file-list">${esc(g.files.map(e=>e.relativePath).join(' · '))}</div></div>
-      <div><label>Metadata template<select class="table-input" data-g-template="${esc(g.id)}" ${dis}>${templateOpts}</select></label><label class="scan-price">Digital price $<input type="number" min="0" step="0.01" class="table-input" data-g-price="${esc(g.id)}" value="${Number(g.price||0).toFixed(2)}" ${dis}></label></div>
-      <div class="scan-options"><label class="scan-vinyl"><input type="checkbox" data-g-vinyl="${esc(g.id)}" ${g.podEligible?'checked':''} ${dis}> Available for vinyl print</label><label class="scan-vinyl"><input type="checkbox" data-g-rights="${esc(g.id)}" ${g.rightsConfirmed?'checked':''} ${dis}> I hold publishing rights</label><label class="scan-vinyl"><input type="checkbox" data-g-auto="${esc(g.id)}" ${g.autoPublish?'checked':''} ${dis}> Auto-publish</label></div>
-      <div class="scan-actions"><button type="button" class="${g.state==='private'?'secondary':'primary'}" data-g-upload="${esc(g.id)}" ${locked?'disabled':''}>${g.state==='published'?'Published':g.state==='private'?'Saved privately':g.state==='uploading'?'Uploading…':'Add song'}</button><p class="scan-song-status" data-g-status="${esc(g.id)}" role="status">${esc(g.message||'Not uploaded')}</p><div class="progress scan-song-progress"><span style="width:${Math.max(0,Math.min(100,g.progress||0))}%" data-g-progress="${esc(g.id)}"></span></div>${g.state==='private'?`<button class="secondary" type="button" data-g-review="${esc(g.id)}">Review / Publish</button>`:g.state==='published'?`<button class="secondary" type="button" data-g-open-catalog="${esc(g.id)}">Open Catalog</button>`:''}</div>
+      <div><label>Metadata template<select class="table-input" data-g-template="${esc(g.id)}" ${dis}>${templateOpts}<option value="" ${!g.templateId?'selected':''}>No template</option></select></label><label class="scan-price">Digital price $<input type="number" min="0" step="0.01" class="table-input" data-g-price="${esc(g.id)}" value="${Number(g.price||0).toFixed(2)}" ${dis}></label></div>
+      <div class="scan-options"><label class="scan-vinyl"><input type="checkbox" data-g-vinyl="${esc(g.id)}" ${g.podEligible?'checked':''} ${dis}> Available for vinyl print</label><small>Optional when published</small></div>
+      <div class="scan-actions">
+        ${g.assetId?`<button type="button" class="secondary" data-g-library="${esc(g.id)}">View in Media Library</button>`:
+          `<button type="button" class="primary" data-g-upload="${esc(g.id)}" ${dis}>${locked?'Uploading…':'Upload to Media Library'}</button>`}
+        <p class="scan-song-status" data-g-status="${esc(g.id)}" role="status">${esc(g.message||'Not uploaded')}</p>
+        <div class="progress scan-song-progress"><span style="width:${Math.max(0,Math.min(100,g.progress||0))}%" data-g-progress="${esc(g.id)}"></span></div>
+      </div>
       <details class="scan-metadata-detail"><summary>Audio files, ISRC &amp; credits · ${g.files.length} file${g.files.length===1?'':'s'} · ${time(g.duration)}</summary>
         <div class="scan-fields"><label>Original<select class="table-input" data-g-master="${esc(g.id)}" ${dis}>${fileOpts(g.masterUid)}</select></label><label>Candidate MP3<select class="table-input" data-g-preview="${esc(g.id)}" ${dis}>${fileOpts(g.previewUid)}</select></label><label>ISRC<input class="table-input mono" data-g-isrc="${esc(g.id)}" value="${esc(g.isrc)}" placeholder="Optional" ${dis}></label>
         ${[['artist_display','Artist'],['words_by','Words by'],['music_by','Music by'],['master_owner','Master owner'],['composition_owner','Composition owner']].map(([field,label])=>`<label>${label}<input class="table-input" data-g-credit="${esc(g.id)}" data-credit-field="${field}" value="${esc(g[field]||'')}" placeholder="Use metadata template" ${dis}></label>`).join('')}</div>
@@ -820,10 +866,25 @@
   function syncSelects(){$$('[data-g-master]').forEach(m=>{const g=group(m.dataset.gMaster);if(g)m.value=g.masterUid});$$('[data-g-preview]').forEach(p=>{const g=group(p.dataset.gPreview);if(g)p.value=g.previewUid})}
   const _renderScanGroups=renderScanGroups;renderScanGroups=function(){_renderScanGroups();setTimeout(syncSelects,0)};
   async function uploadOne(batch,g,e){const fd=new FormData();fd.append('batch_id',batch);fd.append('track_key',slug(g.title));fd.append('relative_path',e.relativePath||e.file.name);fd.append('file',e.file,e.file.name);return uploadApi('upload.php',fd)}
-  async function uploadPrivateSong(g){if(!g||g.state==='private'||g.state==='published'||g.state==='uploading')return;const template=g.templateId||$('#scanTemplate')?.value,release=$('#scanRelease')?.value.trim()||'Unreleased';if(!template){say('Choose a metadata template first.');return}const isrc=String(g.isrc||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(isrc&&!/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(isrc)){g.message='Invalid ISRC. Correct it before uploading.';renderScanGroups();return}if(!g.title.trim()){g.message='Song title is required.';renderScanGroups();return}if(g.autoPublish&&!g.rightsConfirmed){g.message='Confirm publishing rights to Auto-publish.';renderScanGroups();return}if(!window.confirm('Add "'+g.title+'" ('+g.files.length+' audio files)? '+(g.autoPublish?'This WILL become public with your confirmed publishing rights.':'This will remain private until Review / Publish.')))return;
+  async function uploadPrivateSong(g){if(!g||g.assetId||g.state==='uploading')return;
+    for(const entry of g.files){
+      const warning=songUploadWarning(entry.file);
+      if(warning){g.state='error';g.message=warning;renderScanGroups();return}
+    }
+    const template=g.templateId||'',release=$('#scanRelease')?.value.trim()||'Unreleased';const isrc=String(g.isrc||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(isrc&&!/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(isrc)){g.message='Invalid ISRC. Correct it before uploading.';renderScanGroups();return}if(!g.title.trim()){g.message='Song title is required.';renderScanGroups();return}if(!window.confirm('Add "'+g.title+'" ('+g.files.length+' audio files) to Media Library? This upload stays private.'))return;
     g.state='uploading';g.message='Preparing private upload…';g.progress=0;g.requestKey=g.requestKey||Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');g.batch=g.batch||'batch-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);renderScanGroups();
     const status=()=>{const el=$(`[data-g-status="${CSS.escape(g.id)}"]`),progress=$(`[data-g-progress="${CSS.escape(g.id)}"]`);if(el)el.textContent=g.message;if(progress)progress.style.width=g.progress+'%'};
-    try{const ids=new Map();for(let i=0;i<g.files.length;i++){const file=g.files[i];g.message='Uploading '+file.file.name+' ('+(i+1)+'/'+g.files.length+')…';status();const uploaded=await uploadOne(g.batch,g,file);ids.set(file.uid,uploaded.upload.id);g.progress=Math.round((i+1)/g.files.length*85);status()}g.message='Saving metadata template and private song draft…';status();const result=await api('scan-private.php',{batch_id:g.batch,request_key:g.requestKey,template_id:template,release,track:{title:g.title,isrc:g.isrc,upload_ids:[...ids.values()],master_upload_id:ids.get(g.masterUid),preview_upload_id:ids.get(g.previewUid),pod_eligible:g.podEligible,digital_price:Number(g.price||0),artist_display:g.artist_display,words_by:g.words_by,music_by:g.music_by,master_owner:g.master_owner,composition_owner:g.composition_owner}});if(result.publication!=='not_published'||result.draft?.status!=='draft')throw new Error('Server did not confirm private draft status. Please inspect before retrying.');g.draftKey=result.draft.request_key;g.state='private';g.progress=100;g.message='Private draft saved · '+result.draft.template.name;renderScanGroups();if(g.autoPublish){try{const pub=await api('media-catalog.php',{action:'publish_draft',request_key:result.draft.request_key,expected_hash:result.draft.payload_hash,rights_confirmed:true,confirmed:true});await reloadCore();g.state='published';g.trackId=pub.track_id;g.message='Published to Catalog'+(pub.preview_only?' · streaming only':' · store-ready');renderScanGroups();say('Published '+g.title+' to Catalog.');}catch(pubError){g.message='Saved privately; publication needs review: '+pubError.message;renderScanGroups();say(g.message)}}else say('Private song saved: '+g.title+'. Review / Publish when ready.');}catch(err){g.state='error';g.message='Upload stopped: '+err.message;renderScanGroups();say(g.message)}}
+    try{const ids=new Map();for(let i=0;i<g.files.length;i++){const file=g.files[i];g.message='Uploading '+file.file.name+' ('+(i+1)+'/'+g.files.length+')…';status();const uploaded=await uploadOne(g.batch,g,file);ids.set(file.uid,uploaded.upload.id);g.progress=Math.round((i+1)/g.files.length*85);status()}g.message='Saving to Media Library…';status();const result=await api('scan-private.php',{batch_id:g.batch,request_key:g.requestKey,template_id:template,release,track:{title:g.title,isrc:g.isrc,upload_ids:[...ids.values()],master_upload_id:ids.get(g.masterUid),preview_upload_id:ids.get(g.previewUid),pod_eligible:g.podEligible,digital_price:Number(g.price||0),artist_display:g.artist_display,words_by:g.words_by,music_by:g.music_by,master_owner:g.master_owner,composition_owner:g.composition_owner}});
+      const existing=result.publication==='existing';
+      if(!Number(result.asset_id)||(!existing&&(result.publication!=='not_published'||result.draft?.status!=='draft')))
+        throw new Error('Check Media Library before retrying this upload.');
+      g.assetId=Number(result.asset_id);
+      g.state=existing?'existing':'private';
+      g.progress=100;
+      g.message=existing?'Already in Media Library. No duplicate added.':'Saved in Media Library.';
+      renderScanGroups();
+      say(g.title+' · '+g.message);
+    }catch(err){g.state='error';g.message='Upload stopped: '+err.message;renderScanGroups();say(g.message)}}
 
   function openDB(){return new Promise((resolve,reject)=>{const req=indexedDB.open('stonefellow-admin',1);req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('handles'))req.result.createObjectStore('handles')};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
   async function saveHandle(h){const db=await openDB();return new Promise((res,rej)=>{const tx=db.transaction('handles','readwrite');tx.objectStore('handles').put(h,'musicFolder');tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error)})}

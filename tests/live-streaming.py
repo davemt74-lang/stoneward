@@ -57,12 +57,13 @@ def seed(site):
     return asset
 
 @contextlib.contextmanager
-def server(site):
+def server(site, *, upload_limit=None):
     with socket.socket() as s:
         s.bind(('127.0.0.1',0));port=s.getsockname()[1]
     base=f'http://127.0.0.1:{port}'
     with (site/'php.log').open('w') as log:
-        proc=subprocess.Popen([PHP,'-d','session.save_path='+str(site/'sessions'),'-d','display_errors=0','-S','127.0.0.1:'+str(port),'-t',str(site)],stdout=log,stderr=log,start_new_session=True)
+        limits=['-d','upload_max_filesize='+upload_limit] if upload_limit else []
+        proc=subprocess.Popen([PHP,*limits,'-d','session.save_path='+str(site/'sessions'),'-d','display_errors=0','-S','127.0.0.1:'+str(port),'-t',str(site)],stdout=log,stderr=log,start_new_session=True)
         try:
             for _ in range(100):
                 try: urllib.request.urlopen(base+'/version.php',timeout=.5).close(); break
