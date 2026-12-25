@@ -240,7 +240,7 @@ function sf_billing_process_stripe_event(array $event,string $payloadHash=''): v
             }
         }
         elseif(in_array($type,['invoice.paid','invoice.payment_succeeded'],true)){
-            sf_subscription_apply_paid_invoice($obj);
+            sf_subscription_apply_paid_invoice($obj,($event['livemode']??null)===true&&($obj['livemode']??true)===true);
         }
         elseif($type==='invoice.payment_failed'){
             $subId=sf_stripe_subscription_id_from_invoice($obj);$local=sf_billing_find_user_by_provider_subscription($subId);if($local){$uid=(int)$local['user_id'];$grace=gmdate('c',time()+7*86400);$pdo->prepare("UPDATE user_subscriptions SET status='past_due',grace_ends_at=?,last_invoice_id=?,updated_at=? WHERE user_id=?")->execute([$grace,(string)($obj['id']??''),$now,$uid]);sf_billing_log($uid,'invoice_payment_failed','stripe',(string)($obj['id']??''),['grace_ends_at'=>$grace]);sf_billing_notify($uid,'Stonefellow subscription payment needs attention',"We could not complete your Stonefellow subscription payment.\n\nYour account remains in a short grace period through ".$grace.". Open My Account → Manage billing to update your payment method.",'subscription_payment_failed');}

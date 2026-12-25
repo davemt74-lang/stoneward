@@ -15,6 +15,10 @@ function fixture({guest=false,method='main'}={}){
  return {api,manager,audio,observer,reports,attempts,settings,emit,advance,setOwner(value){owner=value;},setContext(value){context=value;},setTrack(value){track=value;}};
 }
 (async()=>{
+ const seek=fixture();seek.audio.paused=false;seek.emit('playing');seek.advance(6);
+ seek.audio.currentTime=24;seek.audio.seeking=true;seek.emit('seeking');await flush();
+ check(seek.reports.at(-2).position_seconds===6&&seek.reports.at(-1).seek_from_seconds===6&&seek.reports.at(-1).position_seconds===24,'Seeking preserves the prior heard range and both endpoints');
+ seek.manager.destroy();
  const wk=fixture();wk.audio.readyState=2;wk.audio.paused=false;wk.advance(1);await flush();
  check(wk.reports.length===0,'A moving clock without a native play cannot create a listening record');
  wk.audio.currentTime=0;wk.emit('playing');wk.audio.seeking=true;wk.audio.currentTime=40;wk.emit('seeking');

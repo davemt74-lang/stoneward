@@ -84,7 +84,7 @@
           play.elapsed+=Math.min(advance/Math.max(play.rate,rate()),elapsed);
         play.position=position;play.clock=now;play.rate=rate();
       }
-      function report(type){if(!play||!play.valid)return;enqueue(play,{action:'event',event_type:type,position_seconds:at(),duration_seconds:duration(),elapsed_played_seconds:play.elapsed,playback_rate:rate()});}
+      function report(type,extra={}){if(!play||!play.valid)return;enqueue(play,{action:'event',event_type:type,position_seconds:at(),duration_seconds:duration(),elapsed_played_seconds:play.elapsed,playback_rate:rate(),...extra});}
       function begin(){
         if(disposed||audio.paused||audio.seeking||settings.isActive?.()===false)return;
         syncOwner();const selected=track();if(!selected)return;
@@ -93,7 +93,7 @@
         const initialEvent=prepared?.resume||number(prepared?.startAt)>0||(prepared?.startAt==null&&at()>.25)?'resume':'start';
         play={id:id(),owner,generation,valid:true,method,track_id:selected.track_id,context:Object.freeze(context),state:'playing',elapsed:0,position:at(),clock:clock(),rate:rate(),lastReport:clock(),auth:null};
         prepared=null;continuation=null;
-        enqueue(play,{action:'begin',event_type:initialEvent,track_id:play.track_id,context:play.context,playback_method:method,
+        enqueue(play,{...(settings.details?.()||{}),action:'begin',event_type:initialEvent,track_id:play.track_id,context:play.context,playback_method:method,
           position_seconds:at(),duration_seconds:duration(),elapsed_played_seconds:0,playback_rate:rate()});
       }
       function playing(){
@@ -123,7 +123,15 @@
       }
       function pause(){if(!play||!play.valid||disposed||audio.ended)return;sample(true);if(settings.isRecovering?.()){if(play.state!=='buffering'){play.state='buffering';report('buffer');}}else if(play.state!=='paused'){play.state='paused';report('pause');}}
       function buffer(){if(!play||!play.valid||disposed)return;sample();if(play.state==='playing'){play.state='buffering';report('buffer');}}
-      function seeking(){if(!play||!play.valid||disposed)return;play.position=at();play.clock=clock();play.state=audio.paused?'paused':'seeking';report('seek');}
+      function seeking(){
+        if(!play||!play.valid||disposed)return;
+        const from=play.position;
+        if(play.state==='playing'&&play.elapsed>0&&clock()-play.lastReport>=1000){
+          report('progress',{position_seconds:from});play.lastReport=clock();
+        }
+        play.position=at();play.clock=clock();play.state=audio.paused?'paused':'seeking';
+        report('seek',{seek_from_seconds:from});
+      }
       function seeked(){if(!play||!play.valid||disposed)return;play.position=at();play.clock=clock();if(audio.paused)play.state='paused';else if(!audio.seeking&&Number(audio.readyState)>=3){play.state='playing';report('playing');}}
       function ended(){
         if(!play||!play.valid||disposed||!audio.ended)return;sample(true);

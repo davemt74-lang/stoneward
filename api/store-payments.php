@@ -144,6 +144,7 @@ function sf_store_stripe_create_order(?array $user,array $customer,array $quote,
     sf_commerce_reserve_order($id,$quote,$uid,(string)$customer['email']);
     try{sf_write_json(SF_ROOT.'/storage/orders/'.$id.'.json',$order);}
     catch(Throwable $e){sf_commerce_release_order_inventory($id,'order_write_failed');throw $e;}
+    if(!$uid&&function_exists('sf_audience_referral'))sf_audience_referral(null,$id);
     // Persist the idempotency mapping *before* talking to Stripe. An ambiguous network failure
     // is recovered with the same order + Stripe idempotency key, never a second order.
     sf_order_request_complete($requestKey,$id);
