@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/streaming-releases.php';
 
 function sf_stream_art(mixed $value): string {
     if(is_array($value))$value=$value['cover']??'';

@@ -5,6 +5,8 @@
   const audio=$('#persistentAudio'), sheet=$('#sheet'), content=$('#content'), search=$('#find');
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const icons={
+    share:'M12 15V2m-5 5 5-5 5 5M5 10H3v11h18V10h-2',
+    clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
     home:'M3 10l9-7 9 7v11h-6v-7H9v7H3z',
     new:'M12 2v20M2 12h20M5 5l14 14M5 19L19 5M9 12l3-3 3 3-3 3z',
     albums:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
@@ -54,21 +56,114 @@
     timer=setTimeout(()=>$('#notice').textContent='',3800);
   }
   const storeKey=()=>`stonefellow:stream:1:${data.viewer?.id||'guest'}`;
+  const libraryURL='api/streaming-library.php';
+  const owner=()=>Number(data.viewer?.id||0);
+  const first=byId.get(data.featured.track);
+  let book=null,shared=null,loadingList=false,epoch=0,reading=0,device=null,likedAlbums=[];
+  let pending=0,refreshTimer;
+  const lists=()=>[...local,...data.artist];
   function readLibrary(){
-    local=[];liked=[];
-    try {
-      const library=JSON.parse(localStorage.getItem(storeKey())||'{}');
-      if(Array.isArray(library.lists))local=library.lists.filter(x=>typeof x?.id==='string'&&typeof x.title==='string'&&Array.isArray(x.ids));
-      if(Array.isArray(library.likes))liked=library.likes.filter(id=>byId.has(id));
-    } catch { notify('Playlists are available for this visit only.'); }
+    book=null;device=null;local=[];liked=[];likedAlbums=[];shared=null;epoch++;reading++;
+    try{
+      const saved=JSON.parse(localStorage.getItem(storeKey())||'{}');
+      const items=(Array.isArray(saved.lists)?saved.lists:[]).filter(x=>typeof x?.id==='string'&&typeof x.title==='string'&&Array.isArray(x.ids));
+      const ids=Array.isArray(saved.likes)?saved.likes.filter(id=>byId.has(id)):[];
+      if(!owner()){local=items;liked=ids;likedAlbums=Array.isArray(saved.albums)?saved.albums:[];}
+      else if(items.length||ids.length)device={lists:items,likes:ids};
+    }catch{notify('Saved playlists on this device could not be read.');}
   }
   function saveLibrary(){
-    try {localStorage.setItem(storeKey(),JSON.stringify({lists:local,likes:liked}));return true;}
-    catch {notify('Storage unavailable. Changes will last for this visit only.');return false;}
+    if(owner())return false;
+    try{localStorage.setItem(storeKey(),JSON.stringify({lists:local,likes:liked,albums:likedAlbums}));return true;}
+    catch{notify('Storage unavailable. Changes will last for this visit only.');return false;}
   }
-  const lists=()=>[...local,...data.artist];
+  async function json(url,body,csrf=data.csrf,signal){
+    const response=await fetch(url,{cache:'no-store',credentials:'same-origin',signal,
+      ...(body?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+        keepalive:!!signal,body:JSON.stringify(body)}:{})});
+    let result;try{result=await response.json();}catch{}
+    if(!response.ok||!result?.ok)throw Object.assign(new Error(result?.message||'Service unavailable. Please try again.'),{status:response.status,payload:result});
+    return result;
+  }
+  function repaintLibrary(){
+    // Refresh the account rail independently of an open form, search, or countdown.
+    if(!sheet.open&&['home','history','playlists','liked','list'].includes(page))render();
+    else{rail();paintPlayer(player.state());paintLikes();}
+  }
+  function paintLikes(){
+    document.querySelectorAll('[data-action="like"],[data-action="like-album"]').forEach(b=>{
+      const ids=b.dataset.action==='like'?liked:likedAlbums;
+      b.setAttribute('aria-pressed',ids.includes(b.dataset.id));
+    });
+  }
+  async function syncLibrary(older=false){
+    if(!owner()||pending||older&&!book?.before)return;
+    const ticket=++reading;
+    try{
+      const r=await json(libraryURL+(older?'?before='+book.before:''));
+      if(ticket!==reading||r.owner!==owner())return;
+      if(older&&r.historyEnabled)r.history=[...book.history,...r.history];
+      if(!older){local=r.lists;liked=r.likes;likedAlbums=r.albums;}
+      data.csrf=r.csrf;book=r;
+      repaintLibrary();
+    }catch(error){
+      if(ticket===reading)notify('Library sync unavailable. Reload to retry.');
+    }
+  }
+  async function mutate(body,url=libraryURL){
+    const currentEpoch=epoch;
+    pending++;reading++;
+    try{
+      const result=await json(url,{...body,owner:owner()});
+      if(currentEpoch!==epoch)throw new Error('Your account changed. Please retry.');
+      return result;
+    }finally{pending--;}
+  }
+  async function saveList(action,old,fields={}){
+    const {playlist}=await mutate({action,id:old?.id,revision:old?.revision,...fields});
+    local=local.filter(x=>x.id!==old?.id);
+    if(playlist)local.unshift(playlist);
+    return playlist;
+  }
+  async function importDevice(){
+    if(!book||!device||pending)return;
+    const saved=device;
+    for(const id of new Set(saved.likes)){
+      if(!liked.includes(id)){await mutate({action:'favorite',id,favorite:true});liked.unshift(id);}
+    }
+    for(const x of saved.lists){
+      const ids=[...new Set(x.ids)];
+      if(ids.some(id=>!byId.has(id)))throw new Error('A device playlist has unavailable songs. The original is still on this device.');
+      if(!local.some(p=>p.title===x.title&&JSON.stringify(ids)===JSON.stringify(p.ids)))
+        await saveList('create',null,{title:x.title,ids});
+    }
+    if(device===saved){localStorage.removeItem(storeKey());device=null;sheet.close();render();notify('Device library saved to your account.');}
+  }
+  async function fetchShared(id){
+    const ticket=epoch;
+    loadingList=true;shared=null;
+    try{
+      const r=await json(libraryURL+'?public_id='+encodeURIComponent(id.slice(5)));
+      if(ticket===epoch&&detail===id)shared=r.playlist;
+    }catch{/* An unpublished or private link shows the same unavailable state. */}
+    finally{
+      if(ticket===epoch&&page==='list'&&detail===id){loadingList=false;render();}
+    }
+  }
+  window.SFListeningTelemetry?.create({
+    getOwner:()=>String(owner()||''),
+    readProtocol:signal=>json('api/listening.php?protocol=2',null,null,signal),
+    post:async(payload,csrf,signal)=>{
+      const result=await json('api/listening.php',payload,csrf,signal);
+      if(owner()&&!document.hidden&&['start','resume','pause','complete','skip'].includes(payload.event_type)){
+        clearTimeout(refreshTimer);
+        refreshTimer=setTimeout(()=>{if(page==='home'||page==='history'&&!book?.before)void syncLibrary();},450);
+      }
+      return result;
+    }
+  });
   const player=window.StonefellowStreamingPlayer.create({
-    audio,catalog:songs,preview,update:paintPlayer,tick,notify,
+    audio,catalog:first?[first,...songs.filter(t=>t!==first)]:songs,preview,update:paintPlayer,tick,notify,
     signIn:clip=>{
       // A preview can finish while the listener is typing. Keep their form intact.
       if(sheet.open&&modal==='auth')return;
@@ -93,16 +188,17 @@
   }
   document.addEventListener('error',e=>{if(e.target instanceof HTMLImageElement)e.target.remove();},true);
   const summary=(t,subtitle)=>`<span class="summary"><strong>${esc(t.title)}</strong><small>${esc(subtitle||t.release||'Single')}</small></span>`;
-  const like=t=>button('like','heart','Like '+t.title,t.id,`aria-pressed="${liked.includes(t.id)}"`);
-  const nav=[['home','Home','home'],['new','New Releases','new'],['albums','Albums','albums'],['songs','Songs','songs'],['liked','Liked Songs','heart']];
+  const like=t=>t.teaser?'':button('like','heart','Like '+t.title,t.id,`aria-pressed="${liked.includes(t.id)}"`);
+  const nav=[['home','Home','home'],['new','New Releases','new'],['albums','Albums','albums'],['songs','Songs','songs'],['liked','Favorites','heart']];
+  if(data.upcoming.length)nav.splice(2,0,['upcoming','Upcoming','clock']);
   const newList=()=>`<button class="outline" data-action="create">${icon('plus')}Add Playlist</button>`;
   function listTiles(items){
     return items.map(p=>`<button class="list-tile" data-go="list" data-id="${esc(p.id)}">${art(fromIds(p.ids)[0]||p)}${summary(p,p.ids.length+' song'+(p.ids.length===1?'':'s'))}${icon('right')}</button>`).join('');
   }
   function navigation(){
-    return `<nav aria-label="Music">${nav.map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}</nav>
+    return `<nav aria-label="Music">${[...nav,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}</nav>
       <div class="section-title"><button data-go="playlists">Playlists</button>${button('create','plus','New playlist')}</div>
-      ${newList()}${listTiles(lists())}`;
+      ${newList()}${device?'<button class="outline" data-action="import-device">Import device library</button>':''}${listTiles(lists())}`;
   }
   const empty=message=>`<p class="empty">${esc(message)}</p>`;
   function rail(){
@@ -123,7 +219,139 @@
   }
   const heading=(title,actions='')=>`<div class="section-title"><h2>${esc(title)}</h2>${actions}</div>`;
   const seeAll=key=>`<button class="see" data-go="${key}">View all ${icon('right')}</button>`;
+  function shareButton(kind,id){
+    return `<button class="outline" data-action="share" data-kind="${kind}" data-id="${esc(id)}">${icon('share')}Share</button>`;
+  }
+  function link(kind,id){
+    const url=new URL('./',document.baseURI);
+    url.searchParams.set('view',kind==='playlist'?'music':kind);
+    url.searchParams.set(kind==='playlist'?'playlist':'id',id);
+    return url.href;
+  }
+  async function share(kind,id){
+    const url=link(kind,id);
+    try{
+      if(navigator.share){await navigator.share({title:'Stonefellow',url});return;}
+    }catch(error){if(error.name==='AbortError')return;}
+    try{await navigator.clipboard.writeText(url);sheet.close();notify('Link copied');}
+    catch{
+      openSheet('link','Copy link',`<input aria-label="Link" value="${esc(url)}" readonly>`);
+      sheet.querySelector('input').select();
+    }
+  }
+  function historyPanel(full){
+    if(!owner())return full?empty('Sign in to see your listening history.')+'<button data-action="login" class="accent">Sign in</button>':'';
+    if(!book)return full?empty('Loading listening history…'):'';
+    if(!book.historyEnabled)return full?empty('Listening history is off in your privacy settings.'):'';
+    const played=fromIds([...new Set(book.history.map(x=>x.track))]);
+    const resume=book.resume.filter(r=>byId.has(r.track));
+    const label={start:'Played',resume:'Resumed',pause:'Paused',complete:'Finished'};
+    const cards=resume.slice(0,full?50:3).map(r=>{
+      const song=byId.get(r.track);
+      return `<button class="list-tile" data-action="resume" data-id="${esc(song.id)}" data-at="${Number(r.position)}">
+        ${art(song)}${summary(song,'Resume at '+time(r.position))}${icon('play')}</button>`;
+    }).join('');
+    const top=cards?heading('Continue listening',full?'':seeAll('history'))+`<div class="tiles">${cards}</div>`:'';
+    if(!full)return top+(played.length?heading('Recently played',seeAll('history'))+rows(played.slice(0,4)):'');
+    return top+heading('Listening history',played.length?'<button class="see" data-action="clear-history">Clear history</button>':'')+
+      (book.history.map(h=>{
+        const t=byId.get(h.track);
+        if(!t)return '';
+        return `<div class="song history-item"><button data-action="resume" data-at="0" data-id="${esc(t.id)}" class="row-body">
+          ${art(t)}${summary(t,(label[h.event]||'Played')+' · '+time(h.position)+' · '+new Date(h.at).toLocaleString())}</button>
+          ${button('more','more','Options for '+t.title,t.id)}</div>`;
+      }).join('')||empty('No listening history yet.'))+(book.before?'<button class="outline" data-action="older">Earlier plays</button>':'');
+  }
+  const startTime=Date.now();
+  const releaseDate=a=>new Date(a.instant*1000).toLocaleString(undefined,{month:'long',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+  const counter=(a,small=false)=>`<div class="countdown${small?' short':''}" data-instant="${a.instant}" role="timer"></div>`;
+  function updateClocks(){
+    const now=data.serverTime+Math.floor((Date.now()-startTime)/1000);
+    for(const clock of document.querySelectorAll('[data-instant]')){
+      const n=Number(clock.dataset.instant)-now;
+      const compact=clock.classList.contains('short');
+      if(n<=0){
+        if(clock.dataset.done)continue;
+        clock.dataset.done='1';
+        clock.textContent='Awaiting publication';
+        if(!compact)clock.insertAdjacentHTML('beforeend',`<a href="${esc(link('release',detail))}">Check availability</a>`);
+        continue;
+      }
+      const units=[Math.floor(n/86400),Math.floor(n/3600)%24,Math.floor(n/60)%60,n%60];
+      const labels=compact?['d','h','m','s']:['Days','Hours','Min','Sec'];
+      if(!clock.children.length)clock.innerHTML=labels.map(label=>`<span><b></b>${label}</span>`).join('');
+      units.forEach((v,i)=>{const el=clock.children[i].firstChild,s=String(v).padStart(2,'0');if(el.textContent!==s)el.textContent=s;});
+    }
+  }
+  function announcements(items){
+    if(!items.length)return '';
+    return `<div class="premieres">${items.map(a=>`<button data-go="album" data-id="${esc(a.id)}">
+      ${art(a)}<span><small>${esc(a.type)} · ${esc(new Date(a.instant*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'}))}</small>
+      <strong>${esc(a.title)}</strong>${counter(a,true)}</span>${icon('right')}</button>`).join('')}</div>`;
+  }
+  function releasePage(a){
+    let playable=0;
+    const clips=a.songs.filter(s=>s.audio).map((s,i)=>({...s,id:'teaser:'+a.id+':'+i,teaser:true,release:a.title,artwork:a.artwork}));
+    const group=groups.push(clips)-1;
+    return `<button class="back" data-go="upcoming">${icon('left')}Upcoming releases</button>
+      <section class="premiere">
+        ${art(a)}
+        <div class="release-copy">
+          <div class="artist-photo">${a.profile?art({artwork:a.profile}):'<span class="disc"></span>'}${esc(a.artist)}</div>
+          <div class="eyebrow">Upcoming ${esc(a.type)}</div><h1>${esc(a.title)}</h1>
+          <time datetime="${new Date(a.instant*1000).toISOString()}">${esc(releaseDate(a))}</time>
+          ${counter(a)}${a.note?`<p>${esc(a.note)}</p>`:''}
+          <div class="hero-actions">${clips.length?`<button class="accent" data-action="select" data-group="${group}" data-index="0">${icon('play')}Play preview</button>`:''}
+          ${shareButton('release',a.id)}</div>
+        </div>
+      </section>
+      <div class="release-bottom">
+        <div>${a.songs.length?heading(a.songs.length===1?'Song':'Tracklist'):''}
+        ${a.songs.map((s,n)=>{
+          const i=s.audio?playable++:-1;
+          return `<div class="teaser"><small>${String(n+1).padStart(2,'0')}</small><strong>${esc(s.title)}</strong>
+            ${i<0?'<small>Coming soon</small>':`<button data-action="select" data-group="${group}" data-index="${i}" data-teaser="${esc(clips[i].id)}" aria-label="Preview ${esc(s.title)}">${icon('play')}Preview</button>`}</div>`;
+        }).join('')}</div>
+        <form id="release-signup" data-release="${esc(a.id)}">
+          <h2>Stay in the loop</h2>
+          <p>Get release news from ${esc(a.artist)} by email.</p>
+          <div><input type="email" name="email" required autocomplete="email" placeholder="Email address" aria-label="Email address">
+          <button class="accent">Sign up</button></div>
+          <label><input name="consent" type="checkbox" required>Subscribe me to the Stonefellow newsletter. I can unsubscribe anytime.</label>
+          <input name="website" tabindex="-1" autocomplete="off" hidden><p role="status"></p>
+        </form>
+      </div>`;
+  }
+  content.addEventListener('submit',async e=>{
+    const form=e.target;
+    if(form.id!=='release-signup')return;
+    e.preventDefault();
+    const submit=form.querySelector('button'),status=form.querySelector('[role=status]');
+    if(submit.disabled)return;
+    submit.disabled=true;status.textContent='Signing up…';
+    try{
+      const result=await json('api/newsletter.php',{action:'signup',release_id:form.dataset.release,
+        email:form.elements.email.value,website:form.elements.website.value,consent:form.elements.consent.checked});
+      status.textContent=result.message||'Thank you for signing up.';
+      form.reset();form.querySelector('div').hidden=true;form.querySelector('label').hidden=true;
+    }catch(error){status.textContent=error.message;submit.disabled=false;}
+  });
+  function trackPage(){
+    const t=byId.get(detail);
+    if(!t)return empty('This song is unavailable.');
+    return `<button class="back" data-go="songs">${icon('left')}Songs</button>
+      <div class="detail">${art(t)}<div><small>Stonefellow · Song</small><h1>${esc(t.title)}</h1>
+        <p>${esc(t.release||'Single')}</p><div class="hero-actions">
+        <button class="accent" data-action="all">${icon('play')}${preview()?'Preview':'Play'}</button>${like(t)}
+        <button class="outline" data-action="add" data-id="${esc(t.id)}">${icon('plus')}Add to Playlist</button>${shareButton('track',t.id)}
+        ${t.releaseId?`<button class="outline" data-go="album" data-id="${esc(t.releaseId)}">View release</button>`:''}
+        </div></div></div>${rows([t])}`;
+  }
   function hero(t){
+    if(t.teaser)return `<div class="hero-text"><div class="eyebrow">${icon('bars')}Release preview</div>
+      <h1>${esc(t.title)}</h1><p>${esc(t.release)}</p>
+      <div class="hero-actions"><button class="accent" data-action="toggle">Play</button>
+      <button class="outline" data-go="upcoming">Upcoming releases</button></div></div>`;
     const active=!!audio.getAttribute('src');
     return `<div class="hero-text"><div class="eyebrow">${icon('bars')}${active?'Currently Listening':'Featured Song'}</div>
       <h1>${esc(t.title)}</h1><p>${esc(t.release||'Single')} &nbsp;·&nbsp; Stonefellow</p>
@@ -133,52 +361,74 @@
   }
   function home(){
     if(data.unavailable)return empty('The music library could not load.')+'<button class="outline" data-action="retry">Try again</button>';
-    if(!songs.length)return empty('No songs have been published yet.');
+    const upcoming=data.upcoming.length?heading('Upcoming releases',seeAll('upcoming'))+announcements(data.upcoming.slice(0,2)):'';
+    if(!songs.length)return upcoming?`<div class="pad">${upcoming}</div>`:empty('No songs have been published yet.');
+    const pin=albums.find(a=>a.id===data.featured.album);
     const discs=recordAlbums.length?recordAlbums:albums;
     return `<div id="hero">${hero(current())}</div><div class="pad">
+      ${upcoming}
+      ${pin?`<button data-go="album" data-id="${esc(pin.id)}" class="featured-album">${art(pin)}<span><small>Featured ${esc(pin.type)}</small><strong>${esc(pin.title)}</strong></span>${icon('right')}</button>`:''}
       ${heading('New Releases',seeAll('new'))}${rows(latest.slice(0,3),'highlights')}
       ${discs.length?heading('Albums',`<div class="arrows">${button('back','left','Scroll albums left')}${button('forward','right','Scroll albums right')}</div>`)+albumTiles(discs,true):''}
-      ${heading('Playlists',newList())}<div class="tiles">${listTiles(lists())||empty('Create a playlist to save your favorite songs on this device.')}</div>
+      ${historyPanel(false)}
+      ${heading('Playlists',newList())}<div class="tiles">${listTiles(lists())||empty('Create a playlist to save your favorite songs.')}</div>
       ${heading('Songs',seeAll('songs'))}${rows(songs.slice(0,8))}</div>`;
   }
   function detailPage(){
-    const album=page==='album', item=(album?albums:lists()).find(i=>i.id===detail);
+    const album=page==='album',upcoming=album&&data.upcoming.find(a=>a.id===detail);
+    if(upcoming)return releasePage(upcoming);
+    const item=(album?albums:lists()).find(i=>i.id===detail)||(!album&&shared?.id===detail?shared:null);
+    if(!item&&!album&&loadingList)return empty('Opening playlist…');
     if(!item)return empty('This collection is unavailable.');
     const items=fromIds(item.ids);
     const canEdit=!album&&local.includes(item);
+    const privateList=canEdit&&item.visibility!=='public';
+    const label=album?item.type:canEdit?(owner()?privateList?'Private playlist':'Public playlist':'On this device'):item===shared?'Shared playlist':'Artist playlist';
     return `<button class="back" data-go="${album?'albums':'playlists'}">${icon('left')}${album?'Albums':'Playlists'}</button>
-      <div class="detail">${art(album?item:items[0]||item)}<div><small>${album?esc(item.type):canEdit?'On this device':'Artist playlist'}</small>
+      <div class="detail">${art(album?item:items[0]||item)}<div><small>${esc(label)}</small>
       <h1>${esc(item.title)}</h1><p>${items.length} song${items.length===1?'':'s'}${item.date?' · '+esc(item.date):''}</p>
       <div class="hero-actions">${items.length?`<button class="accent" data-action="all">${icon('play')}Play all</button>`:''}
-      ${canEdit?`<button class="outline" data-action="edit">Edit playlist</button>`:''}</div></div></div>${rows(items)}`;
+      ${canEdit&&item.canEdit!==false?`<button class="outline" data-action="edit">Edit playlist</button>`:''}
+      ${album&&data.releases.includes(item)?button('like-album','heart','Like '+item.title,item.id,`aria-pressed="${likedAlbums.includes(item.id)}"`):''}
+      ${!privateList?shareButton(album?'release':'playlist',item.id):''}
+      ${canEdit&&owner()?`<button class="outline" data-action="visibility">${privateList?'Make public':'Make private'}</button>`:''}</div></div></div>${rows(items)}`;
   }
   function listing(){
+    if(page==='track')return trackPage();
+    if(page==='upcoming')return heading('Upcoming releases')+(announcements(data.upcoming)||empty('No releases announced yet.'));
+    if(page==='history')return historyPanel(true);
     if(page==='list'||page==='album')return detailPage();
-    if(page==='playlists')return heading('Playlists',newList())+`<div class="tiles">${listTiles(lists())||empty('Create your first playlist on this device.')}</div>`;
+    if(page==='playlists')return heading('Playlists',newList())+`<div class="tiles">${listTiles(lists())||empty('Create your first playlist.')}</div>`;
     if(page==='albums')return heading('Albums')+(albums.length?albumTiles(recordAlbums.length?recordAlbums:albums):empty('No albums available yet.'));
     if(page==='search'){
       const query=search.value.toLowerCase().trim();
       const matches=t=>t.title.toLowerCase().includes(query);
       const albumsFound=albums.filter(matches), listsFound=lists().filter(matches), found=songs.filter(t=>matches(t)||t.release.toLowerCase().includes(query));
       return heading('Search')+(query?
-        ((albumsFound.length?heading('Albums')+albumTiles(albumsFound):'')+
+        (announcements(data.upcoming.filter(matches))+(albumsFound.length?heading('Albums')+albumTiles(albumsFound):'')+
          (listsFound.length?heading('Playlists')+listTiles(listsFound):'')+
          (found.length?heading('Songs')+rows(found):'')||empty('No matches. Try another title.')):empty('Search by song, album or playlist name.'));
     }
     const items=page==='liked'?fromIds(liked):page==='new'?latest:songs;
-    return heading(nav.find(n=>n[0]===page)?.[1]||'Songs')+(items.length?rows(items):empty(page==='liked'?'Tap the heart on a song to save it here.':'No songs available yet.'));
+    const savedAlbums=page==='liked'?albums.filter(a=>likedAlbums.includes(a.id)):[];
+    return heading(page==='liked'?'Liked songs':nav.find(n=>n[0]===page)?.[1]||'Songs')+(items.length?rows(items):empty(page==='liked'?'Tap the heart on a song to save it here.':'No songs available yet.'))+
+      (savedAlbums.length?heading('Liked releases')+albumTiles(savedAlbums):'');
   }
   function render(){
     groups=[];rail();
     content.innerHTML=page==='home'?home():`<div class="pad subpage">${listing()}</div>`;
-    paintPlayer(player.state());
+    updateClocks();paintPlayer(player.state());
   }
   function go(key,id='',push=true){
     sheet.close();page=key;detail=id;
+    loadingList=false;shared=null;
+    if(key==='list'&&/^user-\d+$/.test(id)&&!local.some(p=>p.id===id))void fetchShared(id);
+    if(push&&owner()&&['history','home','liked','playlists','list'].includes(key))void syncLibrary();
     if(page!=='search')search.value='';
     document.body.classList.toggle('searching',page==='search');
     render();window.scrollTo(0,0);
-    if(push)history.pushState({page,detail,query:search.value},'',page==='home'?new URL('./',document.baseURI):`#${page}/${encodeURIComponent(detail)}`);
+    if(push)history.pushState({page,detail,query:search.value},'',page==='home'?new URL('./',document.baseURI):
+      page==='album'?link('release',detail):page==='track'?link('track',detail):new URL(`./#${page}/${encodeURIComponent(detail)}`,document.baseURI));
     if(page==='search')search.focus();else $('#music').focus({preventScroll:true});
   }
   function openSheet(kind,title,body){
@@ -193,19 +443,22 @@
     selected=t;
     openSheet('more',t.title,`<div class="options">
       <button data-action="add" data-id="${esc(t.id)}">${icon('list')}Add to Playlist</button>
+      <button data-action="share" data-kind="track" data-id="${esc(t.id)}">${icon('share')}Share song</button>
       <button data-action="enqueue">${icon('queue')}Add to queue</button>
       <button data-action="like" data-id="${esc(t.id)}">${icon('heart')}${liked.includes(t.id)?'Remove from liked songs':'Like song'}</button>
       ${t.releaseId?`<button data-go="album" data-id="${esc(t.releaseId)}">${icon('albums')}View album</button>`:''}
       </div>`);
   }
   function playlistForm(t=null,edit=null){
+    if(owner()&&!book){notify('Loading your library. Try again in a moment.');void syncLibrary();return;}
     selected=t;
     const chosen=new Set(edit?edit.ids:t?[t.id]:[]);
     const items=[...new Set([...fromIds([...chosen]),...songs])];
     openSheet('playlist',edit?'Edit Playlist':'Add Playlist',`<form id="playlist" data-edit="${esc(edit?.id)}">
       ${t&&local.length?`<label>Add to<select name="target"><option value="">Create new playlist</option>${local.map(p=>`<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('')}</select></label>`:''}
       <label id="nameField">Playlist name<input autocomplete="off" name="title" value="${esc(edit?.title)}" maxlength="80" placeholder="Playlist name" required></label>
-      <p class="note">Saved on this device only</p>
+      <p class="note">${owner()?(edit?.visibility==='public'?'Anyone with the link can see changes.':'Saved to your account'):'Saved on this device only'}</p>
+      <p role="alert"></p>
       <div class="section-title"><small>Add songs</small><small id="count"></small></div>
       <div class="pick">${items.map(x=>`<label>${art(x)}${summary(x)}<input type="checkbox" name="songs" value="${esc(x.id)}" ${chosen.has(x.id)?'checked':''}><span>${icon('check')}</span></label>`).join('')}</div>
       <button type="submit" class="accent">${edit?'Save changes':'Create playlist'}</button>
@@ -223,20 +476,29 @@
     };
     recount();
     form.elements.title.oninput=()=>form.elements.title.setCustomValidity('');
-    form.onsubmit=e=>{
+    form.onsubmit=async e=>{
       e.preventDefault();
       const fields=new FormData(form), value=fields.get('target'), ids=fields.getAll('songs');
       let item=edit||local.find(l=>l.id===value);
-      if(value&&item){
-        item.ids=[...new Set([...item.ids,...ids])];
-      }else{
-        const title=String(fields.get('title')||'').trim();
-        if(!title){form.elements.title.setCustomValidity('Enter a playlist name.');form.reportValidity();return;}
-        if(!item){item={id:'mine-'+Date.now()};local.unshift(item);}
-        Object.assign(item,{title,ids});
-      }
-      const saved=saveLibrary();sheet.close();render();
-      if(saved)notify(`${item.title} saved`);
+      const title=value&&item?item.title:String(fields.get('title')||'').trim();
+      if(!title){form.elements.title.setCustomValidity('Enter a playlist name.');form.reportValidity();return;}
+      const changes={title,ids:value&&item?[...new Set([...item.ids,...ids])]:ids};
+      const submit=form.querySelector('[type=submit]');
+      if(submit.disabled)return;
+      submit.disabled=true;
+      try{
+        let saved;
+        if(owner()){
+          await saveList(item?'edit':'create',item,changes);saved=true;
+        }else{
+          if(!item){item={id:'mine-'+Date.now()};local.unshift(item);}
+          Object.assign(item,changes);saved=saveLibrary();
+        }
+        if(form.isConnected)sheet.close();
+        repaintLibrary();
+        if(saved)notify(`${title} saved`);
+      }catch(error){form.querySelector('[role=alert]').textContent=error.message;}
+      finally{submit.disabled=false;}
     };
   }
   function showQueue(){
@@ -252,7 +514,7 @@
     const t=current();
     if(!t)return;
     openSheet('expanded','Currently Listening',`${art(t)}${summary(t)}
-      <div class="buttons">${like(t)}${button('prev','prev','Previous song')}${button('toggle','play','Play')}${button('next','next','Next song')}${button('add','list','Add to Playlist',t.id)}</div>
+      <div class="buttons">${like(t)}${button('prev','prev','Previous song')}${button('toggle','play','Play')}${button('next','next','Next song')}${t.teaser?'':button('add','list','Add to Playlist',t.id)}</div>
       <div class="buttons">${button('shuffle','shuffle','Shuffle')}${button('queue','queue','Open queue')}${button('repeat','repeat','Repeat')}</div>`);
     sheet.dataset.track=t.id;paintPlayer(player.state());
   }
@@ -269,9 +531,10 @@
   function setViewer(user){
     const before=preview();
     data.viewer=user;
+    window.SFListeningTelemetry?.setOwner();
     sheet.close(); readLibrary();
-    if(page==='list'||page==='liked'){page='home';detail='';}
-    render();player.changeAccess(before);
+    if(page==='list'||page==='liked'||page==='history'){page='home';detail='';}
+    render();player.changeAccess(before);void syncLibrary();
   }
   function auth(mode='login',intro=''){
     const register=mode==='register', reset=mode==='reset';
@@ -302,7 +565,7 @@
   }
   function account(){
     if(!data.viewer){auth();return;}
-    openSheet('account',data.viewer.display_name,`<div class="options"><button data-go="playlists">${icon('list')}Playlists</button><button data-action="logout">Sign out</button></div>`);
+    openSheet('account',data.viewer.display_name,`<div class="options"><button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
   }
   function tick(s){
     const seek=$('#seek'),max=s.duration||1;
@@ -316,12 +579,13 @@
   function paintPlayer(s){
     const t=s.track;
     if(!t){$('#player').querySelectorAll('button,input').forEach(b=>b.disabled=true);$('#playing').textContent='No song selected';return;}
+    if($('#play').disabled)$('#player').querySelectorAll('button,input').forEach(b=>b.disabled=false);
     if(sheet.open&&modal==='expanded'&&sheet.dataset.track!==t.id){expanded();return;}
     const key=[t.id,s.preview,s.locked,liked.includes(t.id),!!audio.getAttribute('src')].join(':');
     if(key!==painted || ($('#hero') && !$('#hero').firstChild)){
       painted=key;
       $('#playing').classList.toggle('preview',s.preview);
-      $('#playing').innerHTML=`<button data-action="expand" class="row-body" aria-label="Currently Listening · ${esc(t.title)}">${art(t)}${summary(t,s.restricted?'Sign in to play':s.preview?'Preview · '+(s.locked?'Sign in to continue':'60 sec'):t.release)}</button>${like(t)}`;
+      $('#playing').innerHTML=`<button data-action="expand" class="row-body" aria-label="Currently Listening · ${esc(t.title)}">${art(t)}${summary(t,t.teaser?'Release preview':s.restricted?'Sign in to play':s.preview?'Preview · '+(s.locked?'Sign in to continue':'60 sec'):t.release)}</button>${like(t)}`;
       if($('#hero'))$('#hero').innerHTML=hero(t);
     }
     document.querySelectorAll('[data-action="toggle"]').forEach(b=>{
@@ -333,6 +597,11 @@
     document.querySelectorAll('[data-action="repeat"]').forEach(b=>{
       b.setAttribute('aria-pressed',s.repeat!=='off');b.title='Repeat '+s.repeat;
       b.dataset.repeat=s.repeat;
+    });
+    document.querySelectorAll('[data-teaser]').forEach(b=>{
+      const active=b.dataset.teaser===t.id&&(s.playing||s.waiting);
+      b.innerHTML=icon(active?'pause':'play')+(active?'Pause':'Preview');
+      b.setAttribute('aria-pressed',active);
     });
     document.querySelectorAll('[data-song]').forEach(row=>{
       const active=row.dataset.song===t.id&&(s.playing||s.waiting);
@@ -358,7 +627,36 @@
     if(!btn||btn.disabled)return;
     const {action,go:dest,id='',group,index}=btn.dataset;
     if(dest){go(dest,id);return;}
-    switch(action){
+    try{switch(action){
+      case 'unsubscribe':
+        btn.disabled=true;
+        try{
+          const result=await json('api/newsletter.php',{action:'unsubscribe',token:unsubscribeToken});
+          unsubscribeToken='';sheet.close();notify(result.message);
+        }catch(error){$('#sheet [role=alert]').textContent=error.message;btn.disabled=false;}
+        break;
+      case 'resume':if(byId.has(id))player.select([byId.get(id)],0,Number(btn.dataset.at));break;
+      case 'share':await share(btn.dataset.kind,id);break;
+      case 'older':await syncLibrary(true);break;
+      case 'clear-history':
+        if(confirm('Clear your listening history and saved positions across all devices?')){
+          await mutate({action:'clear_all'},'api/listening-history.php');
+          window.SFListeningTelemetry?.privacyChanged();await syncLibrary();
+        }
+        break;
+      case 'import-device':
+        if(confirm('Add your saved playlists and likes from this account on this device to your account library?'))await importDevice();
+        break;
+      case 'visibility':{
+        const item=local.find(l=>l.id===detail);
+        if(!item||pending)return;
+        const makePublic=item.visibility!=='public';
+        if(confirm(makePublic?'Make this playlist public? Anyone with its link can see its name, description and songs.':'Make this playlist private? Shared links will stop working.')){
+          await saveList('visibility',item,{visibility:makePublic?'public':'private',confirmed:true});
+          repaintLibrary();notify(makePublic?'Public playlist. Tap Share for a link.':'Playlist is private');
+        }
+        break;
+      }
       case 'select':{
         const t=groups[group]?.[index];
         if(!t)return;
@@ -379,20 +677,32 @@
         btn.innerHTML=icon(audio.muted?'mute':'volume');
         btn.setAttribute('aria-label',audio.muted?'Unmute':'Mute');
         break;
+      case 'like-album':
+        if(!data.releases.some(a=>a.id===id)||pending)return;
+        if(owner())await mutate({action:'favorite',type:'release',id,favorite:!likedAlbums.includes(id)});
+        likedAlbums=likedAlbums.includes(id)?likedAlbums.filter(x=>x!==id):[id,...likedAlbums];
+        if(!owner())saveLibrary();
+        paintLikes();break;
       case 'like':
+        if(!byId.has(id)||pending)return;
+        if(owner())await mutate({action:'favorite',id,favorite:!liked.includes(id)});
         liked=liked.includes(id)?liked.filter(x=>x!==id):[id,...liked];
-        saveLibrary();
+        if(!owner())saveLibrary();
         if(modal==='more')sheet.close();
         if(page==='liked')render();
-        document.querySelectorAll('[data-action="like"]').forEach(b=>b.setAttribute('aria-pressed',liked.includes(b.dataset.id)));
+        paintLikes();
         paintPlayer(player.state());break;
       case 'more':options(byId.get(id));break;
       case 'add':playlistForm(byId.get(id));break;
       case 'create':playlistForm();break;
       case 'edit':playlistForm(null,local.find(l=>l.id===detail));break;
       case 'delete':
-        openSheet('confirm','Delete playlist?',`<p>This removes the playlist from this device.</p><button class="accent" data-action="confirm">Delete playlist</button>`);break;
-      case 'confirm':local=local.filter(l=>l.id!==detail);saveLibrary();go('playlists');break;
+        openSheet('confirm','Delete playlist?',`<p>This removes the playlist from ${owner()?'your account':'this device'}.</p><button class="accent" data-action="confirm">Delete playlist</button>`);break;
+      case 'confirm':
+        if(pending)return;
+        if(owner())await saveList('delete',local.find(l=>l.id===detail));
+        else{local=local.filter(l=>l.id!==detail);saveLibrary();}
+        go('playlists');break;
       case 'enqueue':sheet.close();player.append(selected);break;
       case 'queue':showQueue();break;
       case 'jump':sheet.close();player.start(Number(index));break;
@@ -413,6 +723,10 @@
         catch{btn.disabled=false;btn.textContent='Could not sign out. Retry';}
         break;
       case 'retry':location.reload();break;
+    }}catch(error){
+      if(sheet.open)sheet.close();
+      notify(error.message);
+      if(error.status===409)void syncLibrary();
     }
   });
   search.addEventListener('input',()=>{
@@ -435,16 +749,12 @@
   function route(state) {
     if(state?.page){search.value=state.query||'';go(state.page,state.detail,false);return;}
     const hash=location.hash.slice(1).split('/');
-    if(['albums','album','list','playlists','songs','new','liked','search'].includes(hash[0])){
+    if(['albums','album','list','playlists','songs','new','liked','search','upcoming','history','track'].includes(hash[0])){
       let id='';try{id=decodeURIComponent(hash[1]||'');}catch{}
       go(hash[0],id,false);return;
     }
-    const initial={release:'album',releases:'albums',music:'songs',search:'search',track:'songs'};
+    const initial={release:'album',releases:'albums',music:'songs',search:'search',track:'track',playlist:'list'};
     go(initial[data.route.view]||'home',data.route.id,false);
-    if(data.route.view==='track'){
-      const target=[...document.querySelectorAll('[data-song]')].find(el=>el.dataset.song===data.route.id);
-      if(target){target.scrollIntoView({block:'center'});target.querySelector('button').focus();}
-    }
   }
   window.addEventListener('popstate',e=>route(e.state));
   async function refreshViewer(){
@@ -452,10 +762,18 @@
     try{
       const result=await request();
       if(result.user?.id!=data.viewer?.id)setViewer(result.user);
+      else if(owner())void syncLibrary();
+      if(page==='list'&&shared)void fetchShared(detail);
     }catch{/* Browsing and playback do not depend on an account refresh. */}
   }
   document.addEventListener('visibilitychange',refreshViewer);
   window.addEventListener('pageshow',e=>{if(e.persisted)refreshViewer();});
-  readLibrary();route(history.state);player.publish();
+  readLibrary();route(history.state);player.publish();void syncLibrary();
+  let unsubscribeToken=new URL(location.href).searchParams.get('unsubscribe');
+  if(unsubscribeToken){
+    history.replaceState({page,detail},'',new URL('./',document.baseURI));
+    openSheet('unsubscribe','Stonefellow newsletter','<p>Stop receiving Stonefellow newsletter emails?</p><p role="alert"></p><button class="accent" data-action="unsubscribe">Unsubscribe</button>');
+  }
+  if(data.upcoming.length)setInterval(updateClocks,1000);
   if('serviceWorker' in navigator)navigator.serviceWorker.register('service-worker.js',{updateViaCache:'none'}).catch(()=>{});
 })();

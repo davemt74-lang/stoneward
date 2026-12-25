@@ -111,9 +111,12 @@ function sf_crm_record_user_activity(int $userId,string $eventType,string $title
 function sf_crm_newsletter_signup(string $email,string $name=''): array {
     $email=sf_crm_email($email);$existing=sf_crm_contact_by_email($email);$wasOpted=$existing&&!empty($existing['marketing_opt_in']);$user=sf_user_by_email($email);$userId=$user?(int)$user['id']:null;
     $contact=sf_crm_upsert_contact($email,$name!==''?$name:(string)($user['display_name']??''),'newsletter',$userId,true,$userId?'fan':'lead');
-    $token=bin2hex(random_bytes(24));$hash=hash('sha256',$token);sf_db()->prepare('UPDATE fan_contacts SET unsubscribe_token_hash=?,marketing_opt_in=1,marketing_opt_in_at=COALESCE(marketing_opt_in_at,?),unsubscribed_at=NULL,updated_at=? WHERE id=?')->execute([$hash,gmdate('c'),gmdate('c'),(int)$contact['id']]);
     sf_crm_log_event((int)$contact['id'],$userId,$wasOpted?'newsletter_signup_repeat':'newsletter_signup',$wasOpted?'Confirmed newsletter interest':'Joined the Stonefellow newsletter','newsletter','',[]);
     if(!$wasOpted){
+        // A repeat signup sends no new welcome email. Keep its original link usable.
+        $token=bin2hex(random_bytes(24));
+        sf_db()->prepare('UPDATE fan_contacts SET unsubscribe_token_hash=? WHERE id=? AND marketing_opt_in=1')
+            ->execute([hash('sha256',$token),(int)$contact['id']]);
         try{
             $base=sf_public_base_url();$link=($base!==''?$base:'').'/?view=community&unsubscribe='.rawurlencode($token);
             $body="You’re on the Stonefellow newsletter list.\n\nI’ll use this for Stonefellow music, releases, shows, community updates, and related news.\n\nUnsubscribe anytime: {$link}";

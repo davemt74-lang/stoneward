@@ -1,4 +1,4 @@
-# Live Streaming · Phase 1
+# Live Streaming · Phase 3
 
 Live Streaming is an on-demand music homepage for one artist. Open **Administration → Settings → Public Site**, choose **Live Streaming** in **Public landing page template** and save. The selection works independently of the legacy single-artist plugin checkbox. It affects Home, Music, Search, Releases and song / release links. Other pages keep their existing entry points.
 
@@ -8,7 +8,24 @@ Live Streaming is an on-demand music homepage for one artist. Open **Administrat
 - The player pauses at the preview boundary even with repeat on. Signing in or creating a free account loads the authorized full recording and seeks to 1:00 before continuing. A browser may still require a Play tap. No subscription, token balance or AI request is required to listen.
 - VP3-only streams and other external recordings have no locally enforceable excerpt. With previews on, they require sign-in. Unrecognized encodings do not fall back to the full track. No private master is used to fill a missing public recording.
 - Keep the supplied Apache .htaccess file. It sends legacy audio under assets and uploads through the public file controller. Equivalent routing is required on hosts that ignore .htaccess. Direct CDN copies and files downloaded before the change cannot be recalled. Toggle changes take effect on a fresh page and media request.
-- Liked songs and custom playlists are saved in the current browser, separately for the guest and each listener. Approved artist playlists are read-only. No cross-device sync, chat or ORB in this release.
+- Guests keep favorites and playlists on their device. Signed-in listeners use their existing Stonefellow account. The streaming page contains no agent or chat controls.
+
+## Announce a release
+
+1. In **Admin → Music & Media → Releases**, choose **New release** or open a release. Enter its title, type and date. Choose **Scheduled** and enable **Show a public countdown**. The default time zone is America/Phoenix. The public page shows each visitor their local release time.
+2. Set the time, artist name and message. Upload the cover and a profile image. The regular release cover is the fallback. Only upload promotional images intended for the public.
+3. Use **Add song** for each title. Leave **Title only** selected or choose a listening file from Media Library or upload an MP3 or PCM WAV. Confirm the preview rights and save. The preview endpoint limits everyone to the first 60 seconds, including signed-in fans. Use a separate listening file for a protected master. Keep each original private.
+4. Open **Open countdown** and copy the URL or use **Share**. Release interest appears in the existing CRM contact activity after an explicit newsletter opt-in. The site uses the configured newsletter welcome and unsubscribe flow. This does not schedule a release-day campaign.
+5. At zero the page waits for publication. Add the public songs to the release track order, verify the release and choose **Publish** when ready. The same link then opens the published collection. Disabling the announcement, changing state or hiding the release revokes new requests for the clips. Previously received audio cannot be recalled.
+
+To feature music on the homepage, expand **Live Streaming · Featured song and album** in Releases. Choose published music or select **Automatic**. Pins do not change publication status or listening order in the album.
+
+## Listening and sharing
+
+- **Favorites** holds songs and releases. Signed-in playlists start private. Use **Make public**, confirm and then choose **Share**. **Make private** revokes access through the link. Approved artist playlists are read-only. Use a song’s options menu to share the song. Albums and upcoming releases have their own Share button.
+- Changes sync when opening or returning to the library. If an earlier version saved music locally under the same signed-in account, **Import device library** copies those lists and likes. Guest saves stay separate. A conflicting playlist edit is rejected so an older screen cannot overwrite changes on another device.
+- Recently played, Listening History and Continue listening read the existing history and progress records. With history enabled, resume is available after at least 10 seconds of playback position with at least 10 seconds remaining. Clearing history also removes saved positions. The footer and lock screen control the same audio element.
+- **Performance Intelligence → Song & album listening** shows starts, resumes, finishes, skips and measured listening time for the selected date range. Albums roll up their current songs. Songs on multiple releases contribute to each. Countdown excerpts are separate from catalog listening.
 
 ## Release checks
 
