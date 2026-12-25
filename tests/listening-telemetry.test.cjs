@@ -15,6 +15,16 @@ function fixture({guest=false,method='main'}={}){
  return {api,manager,audio,observer,reports,attempts,settings,emit,advance,setOwner(value){owner=value;},setContext(value){context=value;},setTrack(value){track=value;}};
 }
 (async()=>{
+ const wk=fixture();wk.audio.readyState=2;wk.audio.paused=false;wk.advance(1);await flush();
+ check(wk.reports.length===0,'A moving clock without a native play cannot create a listening record');
+ wk.audio.currentTime=0;wk.emit('playing');wk.audio.seeking=true;wk.audio.currentTime=40;wk.emit('seeking');
+ wk.audio.seeking=false;wk.emit('waiting');wk.emit('seeked');wk.advance(5,0);await flush();
+ check(wk.reports.at(-1).event_type==='seek','A stationary WebKit clock after seek cannot resume measurement');
+ wk.advance(.25);wk.advance(2);wk.audio.paused=true;wk.emit('pause');await flush();
+ check(wk.reports.at(-1).elapsed_played_seconds===2,'WebKit motion re-anchors the existing play without counting a seek or stalled seconds');
+ wk.audio.paused=false;wk.emit('waiting');wk.advance(.25);wk.emit('playing');wk.advance(1);wk.audio.paused=true;wk.emit('pause');await flush();
+ check(wk.reports.filter(x=>x.event_type==='resume').length===1&&wk.reports.filter(x=>x.action==='begin').length===1&&wk.reports.at(-1).elapsed_played_seconds===3,'Late playing after WebKit resume never duplicates the start or resume');
+ wk.manager.destroy();
  const f=fixture();await flush();check(f.reports.length===0,'Metadata/source preparation alone is not a play');
  f.audio.paused=false;f.emit('playing');await flush();check(f.reports.length===1&&f.reports[0].event_type==='start'&&f.reports[0].context.scene_id===7,'Only native playing begins one canonical play with captured scene context');
  const first=f.reports[0];f.setContext({scene_id:8});f.observer.prepare({app:true},{trackId:'song-1'});f.emit('playing');await flush();check(f.reports.length===1,'Repeated synchronized play requests do not duplicate starts or mutate attribution');

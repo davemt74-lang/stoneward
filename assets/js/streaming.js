@@ -301,7 +301,7 @@
           <div class="eyebrow">Upcoming ${esc(a.type)}</div><h1>${esc(a.title)}</h1>
           <time datetime="${new Date(a.instant*1000).toISOString()}">${esc(releaseDate(a))}</time>
           ${counter(a)}${a.note?`<p>${esc(a.note)}</p>`:''}
-          <div class="hero-actions">${clips.length?`<button class="accent" data-action="select" data-group="${group}" data-index="0">${icon('play')}Play preview</button>`:''}
+          <div class="hero-actions">${clips.length?`<button class="accent" data-action="select" data-group="${group}" data-index="0" data-lead-clip="${esc(clips[0].id)}">${icon('play')}Play preview</button>`:''}
           ${shareButton('release',a.id)}</div>
         </div>
       </section>
@@ -456,7 +456,7 @@
     const items=[...new Set([...fromIds([...chosen]),...songs])];
     openSheet('playlist',edit?'Edit Playlist':'Add Playlist',`<form id="playlist" data-edit="${esc(edit?.id)}">
       ${t&&local.length?`<label>Add to<select name="target"><option value="">Create new playlist</option>${local.map(p=>`<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('')}</select></label>`:''}
-      <label id="nameField">Playlist name<input autocomplete="off" name="title" value="${esc(edit?.title)}" maxlength="80" placeholder="Playlist name" required></label>
+      <label id="nameField">Playlist name<input autocomplete="off" name="title" value="${esc(edit?.title)}" maxlength="120" placeholder="Playlist name" required></label>
       <p class="note">${owner()?(edit?.visibility==='public'?'Anyone with the link can see changes.':'Saved to your account'):'Saved on this device only'}</p>
       <p role="alert"></p>
       <div class="section-title"><small>Add songs</small><small id="count"></small></div>
@@ -598,6 +598,11 @@
       b.setAttribute('aria-pressed',s.repeat!=='off');b.title='Repeat '+s.repeat;
       b.dataset.repeat=s.repeat;
     });
+    const lead=$('[data-lead-clip]');
+    if(lead){
+      const active=lead.dataset.leadClip===t.id&&(s.playing||s.waiting);
+      lead.innerHTML=icon(active?'pause':'play')+(active?'Pause preview':'Play preview');
+    }
     document.querySelectorAll('[data-teaser]').forEach(b=>{
       const active=b.dataset.teaser===t.id&&(s.playing||s.waiting);
       b.innerHTML=icon(active?'pause':'play')+(active?'Pause':'Preview');
@@ -660,7 +665,7 @@
       case 'select':{
         const t=groups[group]?.[index];
         if(!t)return;
-        if(t===current()&&audio.getAttribute('src')&&!audio.ended&&!player.state().locked)player.toggle();
+        if(t.id===current()?.id&&audio.getAttribute('src')&&!audio.ended&&!player.state().locked)player.toggle();
         else player.select(groups[group],Number(index));
         break;
       }

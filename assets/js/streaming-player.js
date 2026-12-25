@@ -211,6 +211,11 @@
     }
     audio.addEventListener('timeupdate',()=>{
       if (preview() && audio.currentTime>=60 && !locked) { cutoff(); return; }
+      if (waiting && wantsPlay && !restore && !locked && !audio.paused && !audio.seeking &&
+          !audio.error && audio.readyState>=2 && audio.currentTime>resumeAt+.01) {
+        // WebKit sometimes resumes playback without resolving play() or firing playing again.
+        waiting=false;resumeAt=0;publish();
+      }
       if (!restore && !locked && !audio.seeking && !audio.error) lifecycle.remember(lifecycle.token(),audio.currentTime);
       tick(state());
     });

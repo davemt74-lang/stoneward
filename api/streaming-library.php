@@ -73,7 +73,7 @@ try{
     }
     if(!in_array($action,['create','edit','delete','visibility'],true))throw new InvalidArgumentException('Unknown library action.');
     $ids=$body['ids']??[];
-    $title=sf_clean_text($body['title']??'',80);
+    $title=sf_clean_text($body['title']??'',120);
     if(in_array($action,['create','edit'],true)){
         if($title===''||!is_array($ids)||!array_is_list($ids)||count($ids)>200)
             throw new InvalidArgumentException('Give the playlist a name and choose up to 200 songs.');

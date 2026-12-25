@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -14,7 +15,7 @@ def login(p, base, name):
     }, headers={'X-CSRF-Token': csrf}).ok
 
 
-def verify_phase_three(pw, seed, server, launch, Client, cli):
+def verify_phase_three(pw, seed, server, launch, Client, cli, engine='chromium'):
     with tempfile.TemporaryDirectory(prefix='stone-streaming-') as tmp:
         site = Path(tmp)
         seed(site)
@@ -25,12 +26,12 @@ def verify_phase_three(pw, seed, server, launch, Client, cli):
             assert guest.get('api/streaming-library.php')[0] == 401
             assert user.get('admin/api/streaming.php')[0] == 403
             assert user.json('api/streaming-library.php')['historyEnabled']
-            browser = launch(pw, 'chromium')
+            browser = launch(pw, engine)
             errors = []
 
             def new_page(w=1366, h=920):
                 p = browser.new_page(service_workers='block', viewport={'width': w, 'height': h})
-                p.set_default_timeout(9000)
+                p.set_default_timeout(15000)
                 p.on('pageerror', lambda error: errors.append(str(error)))
                 p.on('dialog', lambda dialog: dialog.accept())
                 return p
@@ -41,7 +42,7 @@ def verify_phase_three(pw, seed, server, launch, Client, cli):
                 verify_public(site, base, new_page, release, admin, guest, user)
                 verify_sync(site, base, new_page, user, admin, guest, cli)
                 assert not errors, errors
-                print('PASS Streaming Phase 3 integration')
+                print('PASS Streaming Phase 3 integration in '+engine)
             except Exception:
                 print(errors, [line[:320] for line in (site/'php.log').read_text().splitlines()
                                if 'Error' in line or 'Fatal' in line or 'Warning' in line][-8:])
@@ -208,8 +209,12 @@ def verify_sync(site, base, new_page, user, admin, guest, cli):
     a.wait_for_function('audio.currentTime>23.5&&!audio.seeking')
     a.click('#play')
     a.wait_for_function('audio.paused')
-    a.wait_for_timeout(750)
-    book = user.json(path)
+    deadline = time.monotonic()+10
+    while True:
+        book = user.json(path)
+        if book['resume'] or time.monotonic()>=deadline:
+            break
+        a.wait_for_timeout(100)
     assert not failures, failures
     assert book['history'] and book['resume'] and 22 <= book['resume'][0]['position'] <= 28, book
     assert admin.json(path)['history'] == []

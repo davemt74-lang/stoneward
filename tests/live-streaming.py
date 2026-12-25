@@ -376,6 +376,7 @@ if __name__=='__main__':
                 browser_flow(pw,site,base,'chromium',1440,920)
                 browser_flow(pw,site,base,'chromium',390,844)
                 if os.environ.get('SF_WEBKIT')=='1':
+                    verify_phase_three(pw,seed,server,launch,Client,cli,engine='webkit')
                     browser_flow(pw,site,base,'webkit',414,896)
                 verify_artist_signup(pw,site,base,'webkit' if os.environ.get('SF_WEBKIT')=='1' else 'chromium')
     print('Live Streaming integration:',passed,'checks passed')
