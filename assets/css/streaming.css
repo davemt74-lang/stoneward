@@ -47,16 +47,20 @@ small,.eyebrow,.section-title>button[data-go],.albums button>span:last-child,#sh
   padding:var(--top) calc(3% + var(--right)) 0 calc(3% + var(--left))}
 /* Keep the white iOS status icons legible in standalone Day mode. */
 .mast:before{content:'';position:absolute;inset:0 0 auto;height:var(--top);background:#0c0c0c;pointer-events:none}
-.brand{flex:none;font:clamp(13px,1.24vw,21px) var(--serif);text-transform:uppercase;letter-spacing:.4em;gap:18px}
-.disc{width:1.55em;height:1.55em;border-radius:50%;background:radial-gradient(circle,#111 19%,transparent 22%),conic-gradient(from -20deg,#595959,#ededed,#737373,#aaa,#fafafa,#595959)}
+.brand{flex:none;font:clamp(13px,1.24vw,21px) var(--serif);text-transform:uppercase;letter-spacing:.4em}
+.brand img{display:block;max-width:min(25vw,275px);max-height:calc(var(--mast-row) - 6px);object-fit:contain}
+.brand img+span{display:none}
+.brand.mono-wordmark{mix-blend-mode:difference;height:calc(var(--mast-row) - 2px);overflow:hidden}
+.brand.mono-wordmark img{max-height:calc(var(--mast-row) * 1.3)}
 .search{border:1px solid var(--edge);background:var(--field);min-width:0;max-width:650px;width:44%;display:flex;align-items:center;gap:12px;padding:0 16px;border-radius:40px}
 .search input{border:none;text-overflow:ellipsis;background:none;min-width:0;width:100%;height:38px;letter-spacing:.035em;font-size:14px;outline:0}
 .search:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 input::placeholder{color:var(--quiet);opacity:1}
 .account{gap:14px;justify-content:end;flex:none}
+.appearance-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 0 16px}
 .appearance{display:flex;align-items:center;position:relative;isolation:isolate;padding-inline:3px}
 .appearance:before{content:'';position:absolute;inset:2px 0;z-index:-1;background:var(--switch);border-radius:24px}
-.appearance button{position:relative;min-height:42px;min-width:34px;padding:0 13px;gap:6px;color:var(--quiet);font-size:13px;font-weight:550;border-radius:22px}
+.appearance button{position:relative;min-height:44px;min-width:34px;padding:0 13px;gap:6px;color:var(--quiet);font-size:13px;font-weight:550;border-radius:22px}
 .appearance .i{width:16px;height:16px;stroke-width:1.9}
 .appearance button:hover{color:var(--ink)}
 .appearance button[aria-pressed=true]{color:var(--button-ink)}
@@ -74,8 +78,9 @@ nav button:hover{background:var(--field)}
 nav button[aria-current]{background:var(--selected);color:var(--accent)}
 #rail .section-title{margin:15px 6px}
 #rail .outline,[data-kind=nav] .outline{width:100%;border-radius:6px;margin-bottom:13px}
-#rail .list-tile small,#rail .list-tile>.i{display:none}
-#rail .list-tile{border:none;padding:8px 5px;gap:12px}
+#rail .list-tile small{display:none}
+#rail .playlist-row{border:none;padding:8px 0 8px 4px;gap:4px}
+#rail .list-tile{gap:10px}
 #rail .list-tile strong{font-size:12px;letter-spacing:.1em;text-transform:uppercase}
 #rail .art{width:49px}
 main{margin-left:var(--rail);padding:var(--mast) 0 calc(var(--player) + var(--bottom) + 42px)}
@@ -105,7 +110,7 @@ button:enabled:hover{--button:var(--button-hover)}
 .pad>.section-title:first-child{margin-top:12px}
 .see,.back{color:var(--quiet);font-size:13px;font-weight:500;gap:2px}
 .see .i,.back .i{width:15px}
-.song,.list-tile{min-width:0;gap:12px;padding:9px 0;border-bottom:1px solid var(--line);width:100%}
+.song,.playlist-row{min-width:0;gap:12px;padding:9px 0;border-bottom:1px solid var(--line);width:100%}
 .song-list,.tiles{border-top:1px solid var(--line)}
 .row-body,.list-tile{gap:16px;flex:1;justify-content:flex-start;min-width:0}
 .row-body{width:100%}
@@ -145,7 +150,13 @@ button:enabled:hover{--button:var(--button-hover)}
 .strip::-webkit-scrollbar{display:none}
 .strip button{flex:0 0 calc((100% + 16px)/var(--count) - 16px);outline-offset:-2px}
 .tiles{grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:0 30px}
+.playlist-row{display:flex;align-items:center}
 .list-tile .summary{flex:1}
+button[data-action=playlist-options]{min-width:42px;min-height:42px;flex:none;border-radius:50%}
+button[data-action=playlist-options]:hover{background:var(--selected)}
+.confirm-actions{display:flex;align-items:center;justify-content:flex-end;gap:18px;flex-wrap:wrap;margin-top:20px}
+#sheet .confirm-actions .accent{margin:0}
+#sheet[data-kind=confirm] p{overflow-wrap:anywhere}
 .detail{display:flex;align-items:center;gap:30px;margin:17px 0 29px;overflow-wrap:anywhere}
 .detail>.art{width:clamp(135px,17vw,290px)}
 .detail h1{font-size:clamp(32px,3.5vw,64px);margin:5px 0 12px}
@@ -198,8 +209,6 @@ body:has(#sheet[open]){overflow:hidden}
 [data-kind=expanded]>.summary strong{font-size:26px;white-space:normal}
 [data-kind=expanded] .buttons{margin-top:12px}
 @media(max-width:1150px){
-  .appearance button{padding:0}
-  .appearance button>span:last-child{display:none}
   .strip{--count:4}
   .highlights .song{padding:0 12px;gap:5px}
   .highlights .row-body{gap:10px}
@@ -214,7 +223,7 @@ body:has(#sheet[open]){overflow:hidden}
   .search{width:37%}
   .mast{gap:10px}
   .account{gap:6px}
-  .brand{letter-spacing:.26em;gap:12px}
+  .brand{letter-spacing:.26em}
   #volume,[data-action=mute]{display:none}
   #player{grid-template-columns:minmax(0,1fr) minmax(310px,44%) auto}
   #hero{min-height:250px}
@@ -228,9 +237,9 @@ body:has(#sheet[open]){overflow:hidden}
   .searching .brand,.searching .search [data-icon=search]{display:none}
   .search input{font-size:16px}
   .mast{padding-left:calc(var(--pad) + var(--left));padding-right:calc(12px + var(--right))}
-  .brand{font-size:14px;letter-spacing:.23em;gap:10px}
+  .brand{font-size:14px;letter-spacing:.23em}
+  .brand img{max-width:min(49vw,235px)}
   .account{gap:1px}
-  .appearance button{min-width:31px}
   #profile{font-size:12px;margin:0 5px}
   #profile span+span{display:none}
   .initial{width:30px;height:30px}
@@ -299,15 +308,13 @@ body:has(#sheet[open]){overflow:hidden}
 }
 @media(max-width:389px){
   .mast{gap:4px}
-  .brand{letter-spacing:.16em;gap:6px}
-  .appearance button{min-width:28px}
+  .brand{letter-spacing:.16em}
   .account button:has(>.i:only-child){min-width:34px}
 }
 @media(max-width:359px){
-  .brand{font-size:11px;letter-spacing:.12em;gap:4px}
+  .brand{font-size:11px;letter-spacing:.12em}
   .mast{padding-inline:calc(10px + var(--left)) calc(8px + var(--right))}
   #profile{margin:0 3px}
-  .appearance button{min-width:26px}
   .account button:has(>.i:only-child){min-width:32px}
   #playing .art{width:37px}
   #playing .row-body{gap:6px}

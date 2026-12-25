@@ -24,6 +24,8 @@
     volume:'M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8M19 5q6 7 0 14',
     mute:'M3 9h4l5-4v14l-5-4H3zM17 9l5 6m0-6-5 6',
     expand:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',close:'M5 5l14 14M5 19 19 5',
+    edit:'M15 5l4 4M4 20l4-1L21 6l-3-3L5 16z',
+    trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
     more:'M5 12h.1M12 12h.1M19 12h.1',check:'M4 12l5 5L20 6',
     bars:'M4 16v-4m5 4V5m6 11V8m5 8v-6',list:'M3 5h18M3 11h10M3 17h7M18 13v8m-4-4h8'
   };
@@ -86,6 +88,31 @@
     try{localStorage.setItem(storeKey(),JSON.stringify({lists:local,likes:liked,albums:likedAlbums}));return true;}
     catch{notify('Storage unavailable. Changes will last for this visit only.');return false;}
   }
+  function deleteDeviceList(item){
+    // Only remove this list from the latest device library. Another tab can add lists or likes.
+    let raw;
+    try{raw=localStorage.getItem(storeKey());}
+    catch{
+      local=local.filter(p=>p.id!==item.id);
+      notify('Storage unavailable. Changes will last for this visit only.');
+      return false;
+    }
+    if(raw){
+      const saved=JSON.parse(raw);
+      const current=saved?.lists?.find(p=>p.id===item.id);
+      if(current&&JSON.stringify(current)!==JSON.stringify(item)){
+        readLibrary();
+        throw Object.assign(new Error('This playlist changed in another tab. Review it before deleting.'),{status:409});
+      }
+      if(current){
+        saved.lists=saved.lists.filter(p=>p.id!==item.id);
+        try{localStorage.setItem(storeKey(),JSON.stringify(saved));}
+        catch{throw new Error('Could not delete the playlist from this device. Try again.');}
+      }
+    }
+    local=local.filter(p=>p.id!==item.id);
+    return true;
+  }
   async function json(url,body,csrf=data.csrf,signal){
     const response=await fetch(url,{cache:'no-store',credentials:'same-origin',signal,
       ...(body?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
@@ -96,7 +123,7 @@
   }
   function repaintLibrary(){
     // Refresh the account rail independently of an open form, search, or countdown.
-    if(!sheet.open&&['home','history','playlists','liked','list'].includes(page))render();
+    if(!sheet.open&&['home','history','playlists','liked','list','search'].includes(page))render();
     else{rail();paintPlayer(player.state());paintLikes();}
   }
   function paintLikes(){
@@ -196,13 +223,43 @@
     return `<span class="art art-${seed}">${src?`<img alt="" loading="lazy" src="${esc(src)}">`:''}</span>`;
   }
   document.addEventListener('error',e=>{if(e.target instanceof HTMLImageElement)e.target.remove();},true);
+  // The header image may already have failed before deferred scripts ran.
+  const logo=$('.brand img');
+  function displayLogo(){
+    if(!logo.naturalWidth){logo.remove();return;}
+    // Blend padded white-on-black wordmarks into both palettes. Leave other artwork intact.
+    if(logo.naturalWidth<2*logo.naturalHeight)return;
+    try{
+      const sample=document.createElement('canvas');
+      const width=120,height=40;
+      sample.width=width;sample.height=height;
+      const ctx=sample.getContext('2d');
+      ctx.drawImage(logo,0,0,width,height);
+      const pixels=ctx.getImageData(0,0,width,height).data;
+      const margin=pixels.length/5; // Only trim if the top and bottom fifths are solid black.
+      let ink=0;
+      for(let i=0;i<pixels.length;i+=4){
+        const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+        if(pixels[i+3]!==255||Math.max(r,g,b)-Math.min(r,g,b)>6)return;
+        if(r>20&&(i<margin||i>=pixels.length-margin))return;
+        if(r>150)ink++;
+      }
+      if(ink>12)logo.closest('.brand').classList.add('mono-wordmark');
+    }catch{ /* If sampling is unavailable, show the original image. */ }
+  }
+  if(logo?.complete)displayLogo();
+  else logo?.addEventListener('load',displayLogo,{once:true});
   const summary=(t,subtitle)=>`<span class="summary"><strong>${esc(t.title)}</strong><small>${esc(subtitle||t.release||'Single')}</small></span>`;
   const like=t=>t.teaser?'':button('like','heart','Like '+t.title,t.id,`aria-pressed="${liked.includes(t.id)}"`);
   const nav=[['home','Home','home'],['new','New Releases','new'],['albums','Albums','albums'],['songs','Songs','songs'],['liked','Favorites','heart']];
   if(data.upcoming.length)nav.splice(2,0,['upcoming','Upcoming','clock']);
   const newList=()=>`<button class="outline" data-action="create">${icon('plus')}Add Playlist</button>`;
+  const playlistMenu=p=>button('playlist-options','more','Options for playlist '+p.title,p.id,'aria-haspopup="dialog"');
+  const findPlaylist=id=>lists().find(p=>p.id===id)||(shared?.id===id?shared:null);
   function listTiles(items){
-    return items.map(p=>`<button class="list-tile" data-go="list" data-id="${esc(p.id)}">${art(fromIds(p.ids)[0]||p)}${summary(p,p.ids.length+' song'+(p.ids.length===1?'':'s'))}${icon('right')}</button>`).join('');
+    return items.map(p=>`<div class="playlist-row">
+      <button class="list-tile" data-go="list" data-id="${esc(p.id)}">${art(fromIds(p.ids)[0]||p)}${summary(p,p.ids.length+' song'+(p.ids.length===1?'':'s'))}</button>
+      ${playlistMenu(p)}</div>`).join('');
   }
   function navigation(){
     return `<nav aria-label="Music">${[...nav,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}</nav>
@@ -306,7 +363,7 @@
       <section class="premiere">
         ${art(a)}
         <div class="release-copy">
-          <div class="artist-photo">${a.profile?art({artwork:a.profile}):'<span class="disc"></span>'}${esc(a.artist)}</div>
+          <div class="artist-photo">${a.profile?art({artwork:a.profile}):''}${esc(a.artist)}</div>
           <div class="eyebrow">Upcoming ${esc(a.type)}</div><h1>${esc(a.title)}</h1>
           <time datetime="${new Date(a.instant*1000).toISOString()}">${esc(releaseDate(a))}</time>
           ${counter(a)}${a.note?`<p>${esc(a.note)}</p>`:''}
@@ -386,7 +443,7 @@
   function detailPage(){
     const album=page==='album',upcoming=album&&data.upcoming.find(a=>a.id===detail);
     if(upcoming)return releasePage(upcoming);
-    const item=(album?albums:lists()).find(i=>i.id===detail)||(!album&&shared?.id===detail?shared:null);
+    const item=album?albums.find(i=>i.id===detail):findPlaylist(detail);
     if(!item&&!album&&loadingList)return empty('Opening playlist…');
     if(!item)return empty('This collection is unavailable.');
     const items=fromIds(item.ids).map(t=>album?onAlbum(t,item):t);
@@ -397,10 +454,11 @@
       <div class="detail">${art(album?item:items[0]||item)}<div><small>${esc(label)}</small>
       <h1>${esc(item.title)}</h1><p>${items.length} song${items.length===1?'':'s'}${item.date?' · '+esc(item.date):''}</p>
       <div class="hero-actions">${items.length?`<button class="accent" data-action="all">${icon('play')}Play all</button>`:''}
-      ${canEdit&&item.canEdit!==false?`<button class="outline" data-action="edit">Edit playlist</button>`:''}
+      ${canEdit&&item.canEdit!==false?`<button class="outline" data-action="edit" data-id="${esc(item.id)}">Edit playlist</button>`:''}
       ${album&&data.releases.includes(item)?button('like-album','heart','Like '+item.title,item.id,`aria-pressed="${likedAlbums.includes(item.id)}"`):''}
       ${!privateList?shareButton(album?'release':'playlist',item.id):''}
-      ${canEdit&&owner()?`<button class="outline" data-action="visibility">${privateList?'Make public':'Make private'}</button>`:''}</div></div></div>${rows(items)}`;
+      ${canEdit&&owner()?`<button class="outline" data-action="visibility">${privateList?'Make public':'Make private'}</button>`:''}
+      ${album?'':playlistMenu(item)}</div></div></div>${rows(items)}`;
   }
   function listing(){
     if(page==='track')return trackPage();
@@ -445,7 +503,8 @@
     modal=kind;
     sheet.dataset.kind=kind;
     sheet.innerHTML=`<div class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2>${button('close','close','Close')}</div>${body}`;
-    if(!sheet.open) sheet.showModal();
+    if(!sheet.open)sheet.showModal();
+    else sheet.querySelector('.sheet-head button').focus();
     sheet.scrollTop=0;
   }
   function options(t){
@@ -458,6 +517,55 @@
       <button data-action="like" data-id="${esc(t.id)}">${icon('heart')}${liked.includes(t.id)?'Remove from liked songs':'Like song'}</button>
       ${t.releaseId?`<button data-go="album" data-id="${esc(t.releaseId)}">${icon('albums')}View album</button>`:''}
       </div>`);
+  }
+  function deleteButton(item){
+    return `<button type="button" data-action="delete" data-id="${esc(item.id)}" data-revision="${esc(item.revision)}">${icon('trash')}Delete playlist</button>`;
+  }
+  function playlistOptions(item){
+    if(!item)return;
+    const owned=local.includes(item),id=esc(item.id);
+    openSheet('playlist-options',item.title,`<div class="options">
+      <button data-go="list" data-id="${id}">${icon('list')}View playlist</button>
+      ${fromIds(item.ids).length?`<button data-action="play-list" data-id="${id}">${icon('play')}Play all</button>`:''}
+      ${owned&&item.canEdit!==false?`<button data-action="edit" data-id="${id}">${icon('edit')}Edit playlist</button>`:''}
+      ${!owned||item.visibility==='public'?`<button data-action="share" data-kind="playlist" data-id="${id}">${icon('share')}Share playlist</button>`:''}
+      ${owned?deleteButton(item):''}</div>`);
+  }
+  function confirmDelete(item,revision){
+    if(!item||revision!==(item.revision||'')){
+      sheet.close();repaintLibrary();notify('This playlist changed. Open it again to review.');return;
+    }
+    const scope=owner()?'your account':'this device';
+    openSheet('confirm','Delete playlist?',`<p>Remove “${esc(item.title)}” from ${scope}? The songs will stay in the catalog.${item.visibility==='public'?' Shared links will stop working.':''}</p>
+      <p role="alert"></p><div class="confirm-actions">
+      <button type="button" data-action="close">Cancel</button>
+      <button type="button" class="accent" data-action="confirm">Delete playlist</button></div>`);
+    const confirm=$('#sheet [data-action=confirm]');
+    $('#sheet .confirm-actions [data-action=close]').focus();
+    // Keep the exact selection and revision, even if the sidebar refreshes during confirmation.
+    confirm.onclick=async()=>{
+      if(confirm.disabled||!confirm.isConnected)return;
+      if(pending){$('#sheet [role=alert]').textContent='Wait for your library to finish saving, then try again.';return;}
+      confirm.disabled=true;
+      try{
+        let saved=true;
+        if(owner())await saveList('delete',item);
+        else saved=deleteDeviceList(item);
+        if(confirm.isConnected)sheet.close();
+        if(page==='list'&&detail===item.id)go('playlists');
+        else repaintLibrary();
+        if(saved)notify(`Deleted “${item.title}”`);
+      }catch(error){
+        if(error.status===409){
+          if(confirm.isConnected)sheet.close();
+          if(owner())void syncLibrary();else repaintLibrary();
+          notify(error.message);
+        }else if(confirm.isConnected){
+          $('#sheet [role=alert]').textContent=error.message;
+          confirm.disabled=false;
+        }else notify(error.message);
+      }
+    };
   }
   function playlistForm(t=null,edit=null){
     if(owner()&&!book){notify('Loading your library. Try again in a moment.');void syncLibrary();return;}
@@ -472,7 +580,7 @@
       <div class="section-title"><small>Add songs</small><small id="count"></small></div>
       <div class="pick">${items.map(x=>`<label>${art(x)}${summary(x)}<input type="checkbox" name="songs" value="${esc(x.id)}" ${chosen.has(x.id)?'checked':''}><span>${icon('check')}</span></label>`).join('')}</div>
       <button type="submit" class="accent">${edit?'Save changes':'Create playlist'}</button>
-      ${edit?'<button type="button" data-action="delete">Delete playlist</button>':''}</form>`);
+      ${edit?deleteButton(edit):''}</form>`);
     const form=$('#playlist');
     function recount() {
       $('#count').textContent=form.querySelectorAll('input:checked').length+' selected';
@@ -546,10 +654,18 @@
     if(page==='list'||page==='liked'||page==='history'){page='home';detail='';}
     render();player.changeAccess(before);void syncLibrary();
   }
+  function appearanceControls(){
+    const mode=document.documentElement.dataset.streamMode;
+    return `<div class="appearance-row"><span>Appearance</span>
+      <div class="appearance" role="group" aria-label="Appearance">
+        <button type="button" data-mode="day" aria-label="Day mode" aria-pressed="${mode==='day'}">${icon('sun')}Day</button>
+        <button type="button" data-mode="night" aria-label="Night mode" aria-pressed="${mode==='night'}">${icon('moon')}Night</button>
+      </div></div>`;
+  }
   function auth(mode='login',intro=''){
     const register=mode==='register', reset=mode==='reset';
     const label=register?'Create free account':reset?'Reset password':'Sign in';
-    openSheet('auth',label,`<form id="auth">
+    openSheet('auth',label,`${appearanceControls()}<form id="auth">
       ${intro?`<p>${esc(intro)}</p>`:''}
       ${register?'<label>Display name<input name="display_name" autocomplete="name" maxlength="100" required></label>':''}
       <label>Email<input type="email" name="email" required autocomplete="email"></label>
@@ -575,7 +691,7 @@
   }
   function account(){
     if(!data.viewer){auth();return;}
-    openSheet('account',data.viewer.display_name,`<div class="options"><button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
+    openSheet('account',data.viewer.display_name,`${appearanceControls()}<div class="options"><button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
   }
   function tick(s){
     const seek=$('#seek'),max=s.duration||1;
@@ -715,14 +831,18 @@
       case 'more':options(byId.get(id));break;
       case 'add':playlistForm(byId.get(id));break;
       case 'create':playlistForm();break;
-      case 'edit':playlistForm(null,local.find(l=>l.id===detail));break;
-      case 'delete':
-        openSheet('confirm','Delete playlist?',`<p>This removes the playlist from ${owner()?'your account':'this device'}.</p><button class="accent" data-action="confirm">Delete playlist</button>`);break;
-      case 'confirm':
-        if(pending)return;
-        if(owner())await saveList('delete',local.find(l=>l.id===detail));
-        else{local=local.filter(l=>l.id!==detail);saveLibrary();}
-        go('playlists');break;
+      case 'playlist-options':playlistOptions(findPlaylist(id));break;
+      case 'play-list':{
+        const item=findPlaylist(id);
+        if(item){sheet.close();player.select(fromIds(item.ids));}
+        break;
+      }
+      case 'edit':{
+        const item=local.find(p=>p.id===id);
+        if(item&&item.canEdit!==false)playlistForm(null,item);
+        break;
+      }
+      case 'delete':confirmDelete(local.find(p=>p.id===id),btn.dataset.revision);break;
       case 'enqueue':sheet.close();player.append(selected);break;
       case 'queue':showQueue();break;
       case 'jump':sheet.close();player.start(Number(index));break;

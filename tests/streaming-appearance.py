@@ -11,8 +11,10 @@ check = fixture['check']
 
 def mode(page, name):
     expect(page.locator('html')).to_have_attribute('data-stream-mode', name)
-    expect(page.locator('.appearance button[aria-pressed=true]')).to_have_attribute('data-mode', name)
-    expect(page.locator('.appearance button[aria-pressed=false]')).to_have_count(1)
+    expect(page.locator('.mast .appearance')).to_have_count(0)
+    if page.locator('#sheet[open]').count():
+        expect(page.locator('#sheet .appearance button[aria-pressed=true]')).to_have_attribute('data-mode', name)
+        expect(page.locator('#sheet .appearance button[aria-pressed=false]')).to_have_count(1)
     expect(page.locator('html')).to_have_css('color-scheme', 'light' if name == 'day' else 'dark')
 
 
@@ -99,12 +101,15 @@ def verify(browser, base):
             playing.addEventListener(e, () => {window.interrupted = true;});
         }
     }""")
+    page.click('#profile')
+    mode(page, 'day')
     night.press('Space')
     mode(page, 'night')
     page.wait_for_function('playing.currentTime > window.position + .2')
     check(page.evaluate("""playing === document.querySelector('audio') && !playing.paused &&
         !window.interrupted && playing.currentSrc === window.source"""),
         'keyboard mode change keeps the same playing track, audio element and position')
+    page.keyboard.press('Escape')
     page.click('#player [data-action=queue]')
     expect(page.locator('.queue-items [aria-current]')).to_contain_text('Daily Delusions')
     check(page.locator('.queue-items .song').count() > 1, 'current song and queue are still available')
@@ -118,7 +123,12 @@ def verify(browser, base):
     page.set_viewport_size({'width': 320, 'height': 720})
     page.tap('[data-action=search]')
     page.fill('#find','Earth Girl')
+    page.tap('#profile')
+    page.fill('#auth [name=email]', 'draft@example.invalid')
     day.tap()
+    mode(page, 'day')
+    expect(page.locator('#auth [name=email]')).to_have_value('draft@example.invalid')
+    page.tap('#sheet [data-action=close]')
     expect(page.locator('#find')).to_have_value('Earth Girl')
     expect(page.locator('#content [data-song]')).to_have_count(1)
     page.tap('[data-action=search]')
@@ -132,9 +142,14 @@ def verify(browser, base):
     check(True, 'touch controls preserve search and appearance across sign-in')
     other = context.new_page()
     other.goto(base)
+    other.click('#profile')
     mode(other, 'day')
+    page.click('#profile')
+    expect(page.locator('#sheet')).to_have_attribute('data-kind', 'account')
     night.click()
+    mode(page, 'night')
     mode(other, 'night')
+    page.keyboard.press('Escape')
     other.close()
     fixture['verify_header'](page)
     check(True, 'open streaming tabs share a device preference')
@@ -147,6 +162,7 @@ def verify(browser, base):
     })""")
     private.goto(base)
     mode(private, 'day')
+    private.click('#profile')
     private.click('[data-mode=night]')
     mode(private, 'night')
     assert not errors, errors
