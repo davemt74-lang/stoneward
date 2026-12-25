@@ -76,6 +76,34 @@ def layout(page):
     check(True, 'header targets, search, account and player fit from 320 to 1440 pixels')
 
 
+def desktop_spacing(page):
+    for width, height in [(971, 700), (1366, 768), (1440, 900), (1920, 1080)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        assert page.evaluate("""() => {
+            const box = node => node.getBoundingClientRect();
+            const links = [...document.querySelectorAll('#rail nav > *')];
+            const sections = [...document.querySelectorAll('#content > .pad > .section-title')];
+            const label = getComputedStyle(links[0]);
+            const player = box(document.querySelector('#player'));
+            return parseFloat(label.fontSize) === 11 && parseFloat(label.lineHeight) <= 14 &&
+                links.every(n => n.scrollWidth <= n.clientWidth && box(n).height >= 36 && box(n).height < 40) &&
+                box(document.querySelector('#rail')).bottom === player.top && player.bottom === innerHeight &&
+                sections.length >= 4 && sections.every(n => {
+                    const prev = n.previousElementSibling;
+                    const gap = box(n).top - box(prev || document.querySelector('#hero')).bottom;
+                    return gap >= (prev ? 23 : 15) && box(n.nextElementSibling).top - box(n).bottom >= 9;
+                });
+        }"""), (width, height)
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.tap('.mast [data-action=menu]')
+    link = page.locator('#sheet nav > button').first
+    expect(link).to_have_css('font-size', '12px')
+    assert link.bounding_box()['height'] >= 44
+    page.tap('#sheet [data-action=close]')
+    page.set_viewport_size({'width': 1440, 'height': 844})
+    check(True, 'Compact desktop links and spaced music sections preserve the larger mobile menu')
+
+
 def verify(browser, base):
     errors = []
     context = browser.new_context(service_workers='block', color_scheme='dark', has_touch=True)
@@ -86,6 +114,7 @@ def verify(browser, base):
     day = page.get_by_role('button', name='Day mode')
     night = page.get_by_role('button', name='Night mode')
     palette(page, 'night')
+    desktop_spacing(page)
     layout(page)
     page.emulate_media(color_scheme='light')
     palette(page, 'day')
@@ -138,6 +167,7 @@ def verify(browser, base):
     page.tap('#auth button[type=submit]')
     expect(page.locator('#profile .initial')).to_be_visible()
     mode(page, 'day')
+    desktop_spacing(page)
     layout(page)
     check(True, 'touch controls preserve search and appearance across sign-in')
     other = context.new_page()
