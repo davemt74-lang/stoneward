@@ -146,6 +146,7 @@ body:has(.media-image-batch-dialog[open]) { overflow:hidden; }
 .media-song-focus{border-color:var(--accent);scroll-margin-block:100px 150px}
 .media-asset-preview[data-format="audio"]{height:54px;aspect-ratio:auto;background:var(--panel-2,var(--panel));border-bottom:1px solid var(--line);color:var(--accent)}
 .media-asset-preview[data-format="audio"] .media-type-icon{font-size:1.45rem;color:inherit}
+.media-asset-preview[data-format="audio"] ~ .media-asset-actions :is(button,a){flex:1 0 auto;white-space:nowrap}
 .media-song-role{overflow-wrap:anywhere}
 .media-song-receipt{margin:0;padding:12px;font-size:.8rem;line-height:1.4;overflow-wrap:anywhere}
 .media-publish-rights{flex:1 0 100%;display:flex;align-items:center;gap:9px;font-size:.8rem;line-height:1.35;padding:8px 0;cursor:pointer}

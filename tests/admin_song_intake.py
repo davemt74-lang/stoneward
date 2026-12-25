@@ -177,6 +177,19 @@ def exercise(page, base, admin, site, folder, guest):
     page.click('#catalogQuickSubmit')
     current = page.locator('.media-song-focus', has_text=direct)
     current.locator('[data-media-rights]').wait_for()
+    for width in (1376, 1024, 414, 390, 320, 1376):
+        page.set_viewport_size({'width': width, 'height': 896})
+        page.wait_for_function('''() => {
+            const card = document.querySelector('.media-song-focus');
+            const buttons = card.querySelectorAll('.media-asset-actions :is(button,a)');
+            const box = card.getBoundingClientRect();
+            return buttons.length >= 4 && [...buttons].every(button => {
+                const r = button.getBoundingClientRect();
+                return r.width > 0 && r.height > 0 && r.height <= 64 &&
+                    r.left >= Math.max(0,box.left) && r.right <= Math.min(innerWidth,box.right) &&
+                    button.scrollWidth <= button.clientWidth + 1;
+            });
+        }''', timeout=3000)
     [private] = drafts()
     assert private['title'] == direct and not public_songs(direct)
     [audio] = assets('Direct%20Library')
