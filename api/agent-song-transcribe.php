@@ -7,6 +7,7 @@ require_once __DIR__.'/story-inference-worker-core.php';
 
 if(($_SERVER['REQUEST_METHOD']??'')!=='POST')sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);
 $user=sf_require_user(false,true);
+sf_require_streaming_agent($user);
 header('Cache-Control: no-store');
 try{
     $meta=sf_song_transcribe_request($_POST,sf_agent_public_catalog());

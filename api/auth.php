@@ -9,7 +9,9 @@ sf_user_session();
 $method=$_SERVER['REQUEST_METHOD']??'GET';
 if($method==='GET'){
     $u=sf_current_user();
-    sf_json_response(['ok'=>true,'authenticated'=>(bool)$u,'user'=>sf_user_public($u),'csrf'=>sf_user_csrf()]);
+    $status=['ok'=>true,'authenticated'=>(bool)$u,'user'=>sf_user_public($u),'csrf'=>sf_user_csrf()];
+    if (($_GET['entry']??'')==='agent') $status['agentAccess']=sf_streaming_agent_allowed($u);
+    sf_json_response($status);
 }
 if($method!=='POST') sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);
 $body=sf_request_json();

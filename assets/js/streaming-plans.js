@@ -1,6 +1,6 @@
 // The player owns navigation and authentication. Load offers only on the pricing page.
 window.SFStreamingPlans = {
-  create({json,request,owner,auth,icon,esc,refreshViewer}){
+  create({json,request,owner,auth,icon,esc,refreshViewer,updateAgent}){
     let active,deliveryUser,deliveryStatus,poll;
     const money=cents=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(cents/100);
     const price=p=>p.monthly_price_cents?money(p.monthly_price_cents)+' / month':'Free';
@@ -20,6 +20,7 @@ window.SFStreamingPlans = {
           if(b[flag])lines.push(label);
         }
       }
+      if(p.membership?.agent_access)lines.push('Agent access');
       if(p.monthly_tokens)lines.unshift(p.monthly_tokens.toLocaleString('en-US')+' Active Tokens per month');
       if(p.trial_days)lines.push(p.trial_days+'-day trial for new accounts'+(p.trial_tokens?' with '+p.trial_tokens.toLocaleString('en-US')+' tokens':''));
       return [...new Set(lines)].map(x=>`<li>${icon('check')}${esc(x)}</li>`).join('');
@@ -91,6 +92,7 @@ window.SFStreamingPlans = {
           if(!live()||run!==revision)return;
           const {plans,account:a,test_mode:test}=info;
           if((a?.id||0)!==owner()){void refreshViewer();return;}
+          updateAgent(a?.agent_access);
           const selected=plans.find(p=>String(p.id)===String(id));
           active.selected=selected;
           const wrongAccount=verifiedId&&a?.id!==verifiedId;
@@ -111,7 +113,7 @@ window.SFStreamingPlans = {
             }
           }else{
             root.innerHTML=`<header><div><h1>Pricing &amp; Plans</h1>
-              <p>Streaming is free. Choose a monthly plan for extra features and AI access.</p></div>${billingLink}</header>
+              <p>Streaming is free. Compare monthly benefits and Agent access.</p></div>${billingLink}</header>
               ${status}${plans.length?`<div class="plan-grid">${plans.map(p=>card(p,a)).join('')}</div>`:
               `<section class="no-plans"><h2>No public packages yet</h2><p>Keep listening for free, or create an account to save your playlists across devices.</p>${!a?action('register','Create a free account',true):''}${music}</section>`}`;
           }

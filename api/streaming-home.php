@@ -6,7 +6,7 @@ $music=['tracks'=>[],'releases'=>[],'artist'=>[]];
 try{$music=sf_streaming_catalog();}
 catch(Throwable $e){$music['unavailable']=true;error_log('Streaming catalog: '.get_class($e));}
 $music['previews']=$siteSettings['guest_song_previews'];
-$music['viewer']=$currentUser?['id'=>$currentUser['id'],'display_name'=>$currentUser['display_name']]:null;
+$music['viewer']=$currentUser?['id'=>$currentUser['id'],'display_name'=>$currentUser['display_name'],'agentAccess'=>$agentAvailable]:null;
 $music['csrf']=sf_user_csrf();
 $music['route']=$initialRoute;
 $music['serverTime']=time();

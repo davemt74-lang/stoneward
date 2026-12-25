@@ -49,7 +49,7 @@ try{
         $resume=[];
         if($historyEnabled)foreach(sf_personalization_continue_listening($owner,50) as $r)
             if(isset($allowed[$r['track_id']]))$resume[]=['track'=>$r['track_id'],'position'=>$r['position_seconds']];
-        $out=['ok'=>true,'owner'=>$owner,'historyEnabled'=>$historyEnabled,'history'=>$events,
+        $out=['ok'=>true,'owner'=>$owner,'agentAccess'=>sf_streaming_agent_allowed($user),'historyEnabled'=>$historyEnabled,'history'=>$events,
             'personalizationEnabled'=>$privacy['personalization_enabled'],
             'resume'=>$resume,'before'=>$history['next_before_id']??null,'csrf'=>sf_user_csrf()];
         if(!isset($_GET['before'])){

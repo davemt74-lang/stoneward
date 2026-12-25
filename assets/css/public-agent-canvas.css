@@ -1128,6 +1128,8 @@ body.sf-agent-canvas-active .topbar{
 body.sf-agent-canvas-active .topbar{z-index:210!important;pointer-events:none;}
 body.sf-agent-canvas-active .topbar .wordmark,
 body.sf-agent-canvas-active .topbar .header-actions{pointer-events:auto;}
+.topbar #homeLink[href="?view=home"]{display:flex;align-items:center;min-height:44px;touch-action:manipulation}
+.topbar #homeLink[href="?view=home"] img{max-height:44px;max-width:min(42vw,190px)}
 body.sf-agent-canvas-active .topbar .header-actions{position:relative;z-index:1;}
 body.sf-agent-canvas-active .menu-details>summary,
 body.sf-agent-canvas-active .notification-button{touch-action:manipulation;}

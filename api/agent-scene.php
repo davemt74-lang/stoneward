@@ -105,6 +105,7 @@ try{
         sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);
     }
     $user=sf_require_user(false,$method==='POST');
+    sf_require_streaming_agent($user);
     $userId=(int)$user['id'];
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     require_once __DIR__.'/agent-runtime.php';

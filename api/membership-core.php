@@ -30,9 +30,37 @@ function sf_membership_ensure_schema(): void {
     }
     $done=true;
 }
+// An absent choice follows the package's token allowances, independently of VIP benefits.
+function sf_package_agent_override(array $package): ?bool {
+    $settings=sf_membership_decode($package['membership_benefits_json']??'');
+    return is_bool($settings['agent_access']??null)?$settings['agent_access']:null;
+}
+function sf_package_includes_agent(array $package): bool {
+    return sf_package_agent_override($package)
+        ?? ((int)($package['monthly_tokens']??0)>0 || (int)($package['trial_tokens']??0)>0);
+}
+// Navigation must never enroll a listener, renew a plan or spend tokens.
+function sf_streaming_agent_allowed(?array $user, ?array $subscription=null): bool {
+    if (empty($user['id'])) return false;
+    if (($user['role']??'')==='admin') return true;
+    try {
+        $sub=$subscription??sf_billing_subscription_row((int)$user['id']);
+        if (empty($sub['package_id']) || !sf_subscription_access_active($sub)) return false;
+        $package=sf_package((int)$sub['package_id']);
+        return !empty($package['is_active']) && sf_package_includes_agent($package);
+    } catch (Throwable $e) {
+        error_log('Stonefellow could not check the Agent package.');
+        return false;
+    }
+}
+function sf_require_streaming_agent(array $user): void {
+    if (sf_homepage_template()==='live_streaming' && !sf_streaming_agent_allowed($user)) {
+        sf_json_response(['ok'=>false,'error'=>'agent_access_required','message'=>'This account needs a current package with Agent access.'],403);
+    }
+}
 function sf_membership_package(array $p): array {
     sf_membership_ensure_schema();$benefits=sf_membership_benefits(sf_membership_decode($p['membership_benefits_json']??'',[]));
-    return ['enabled'=>!empty($p['membership_enabled']),'rank'=>max(0,(int)($p['membership_rank']??0)),'badge'=>(string)($p['membership_badge']??''),'benefits'=>$benefits];
+    return ['agent_access'=>sf_package_includes_agent($p),'enabled'=>!empty($p['membership_enabled']),'rank'=>max(0,(int)($p['membership_rank']??0)),'badge'=>(string)($p['membership_badge']??''),'benefits'=>$benefits];
 }
 function sf_membership_status_active(array $sub): bool {
     return sf_subscription_access_active($sub);

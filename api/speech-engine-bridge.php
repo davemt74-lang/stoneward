@@ -32,6 +32,7 @@ try {
     if($action==='turn'){
         $user=sf_speech_bound_user($cid);
         if(!$user)sf_json_response(['ok'=>false,'error'=>'not_bound'],409);
+        sf_require_streaming_agent($user);
         $message=sf_clean_text($body['message']??'',4000);
         if($message==='')sf_json_response(['ok'=>false,'error'=>'empty_turn'],422);
         // Same policy and persisted Agent Brain path as authenticated text chat.
