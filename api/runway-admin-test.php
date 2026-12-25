@@ -1,0 +1,152 @@
+<?php
+declare(strict_types=1);
+if(!defined('SF_ROOT'))exit;
+
+/** The host supplies the signed-in account. No playback, listener token or simulated event is created. */
+function sf_runway_test_context(?array $user): array {
+    if(($user['role']??'')!=='admin'||($user['status']??'')!=='active')throw new SfRunwayError('Admin access required.');
+    $uid=(int)$user['id'];
+    $profile=sf_privacy_profile($uid);
+    if(!$profile['listening_history_enabled']||!$profile['personalization_enabled'])
+        throw new SfRunwayError('Enable listening history and personalization in your account to test a personal message.');
+    $first=sf_runway_first_name($user['display_name']??'');
+    if($first==='')throw new SfRunwayError('Set a first name in your account display name to test the voice script.');
+    return ['user_id'=>$uid,'first'=>$first,'profile'=>$profile,'epoch'=>sf_listening_playback_epoch($uid)];
+}
+
+// Bind the reviewed speech to this name and privacy epoch without caching the spoken name.
+function sf_runway_test_stamp(array $context,string $id): string {
+    return hash('sha256',implode('|',[$id,$context['user_id'],$context['first'],$context['epoch']]));
+}
+
+function sf_runway_test_valid(?array $job,array $context): bool {
+    return $job&&$job['testOwner']===$context['user_id']&&time()-$job['created']<=86400
+        &&hash_equals($job['stamp'],sf_runway_test_stamp($context,$job['id']));
+}
+
+/** A slow provider call can outlive a rename, role change or history reset. */
+function sf_runway_test_recheck(array $job): void {
+    $q=sf_db()->prepare('SELECT id, display_name, role, status FROM users WHERE id=?');
+    $q->execute([$job['testOwner']]);
+    $user=$q->fetch(PDO::FETCH_ASSOC);
+    $q->closeCursor();
+    if(!$user||!sf_runway_test_valid($job,sf_runway_test_context($user)))
+        throw new SfRunwayError('Your account changed. Refresh and create a new draft.');
+}
+
+function sf_runway_test_tracks(int $uid): array {
+    $catalog=array_column(sf_streaming_catalog(false)['tracks'],null,'id');
+    $recent=[];
+    foreach(sf_personalization_history_page($uid,24)['rows'] as $event){
+        $id=$event['track_id'];
+        if(isset($catalog[$id]))$recent[$id]=$catalog[$id];
+    }
+    if(!$catalog)throw new SfRunwayError('Publish a playable song before testing a personal message.');
+    return [$recent?:$catalog,(bool)$recent];
+}
+
+function sf_runway_test_view(array $job,array $context): array {
+    $view=sf_runway_view($job,true);
+    $view['line']=sf_runway_narration($context['first'],$job['line']);
+    return $view+array_intersect_key($job,array_flip(['writer','track','title','signals']));
+}
+
+function sf_runway_test_studio(array $user,array $state): array {
+    try{
+        $context=sf_runway_test_context($user);
+        [$tracks,$history]=sf_runway_test_tracks($context['user_id']);
+        $preview=null;
+        foreach($state['tests']??[] as $job){
+            if(sf_runway_test_valid($job,$context)){
+                $preview=sf_runway_test_view($job,$context);
+                break;
+            }
+        }
+        $labels=array_map(static fn($t)=>$t['title'].($t['release']!==''?' · '.$t['release']:''),$tracks);
+        return ['tracks'=>(object)$labels,'defaultTrack'=>(string)array_key_first($tracks),'hasHistory'=>$history,
+            'first'=>$context['first'],'job'=>$preview,'reason'=>''];
+    }catch(Throwable $e){
+        // An unavailable personal profile must not block public settings or existing sample clips.
+        return ['tracks'=>(object)[],'defaultTrack'=>'','hasHistory'=>false,'first'=>'','job'=>null,
+            'reason'=>$e instanceof SfRunwayError?$e->getMessage():'Could not load your listening history. Refresh to try again.'];
+    }
+}
+
+/** Write once and retain the exact reviewed text. Only a confirmed start reserves Runway credits. */
+function sf_runway_test_draft(array $user,array $body): array {
+    $context=sf_runway_test_context($user);
+    $uid=$context['user_id'];
+    [$tracks,$history]=sf_runway_test_tracks($uid);
+    $trackId=$body['track']??(string)array_key_first($tracks);
+    if(!is_string($trackId)||!isset($tracks[$trackId]))throw new SfRunwayError('Choose an available song from the list.');
+    $track=$tracks[$trackId];
+    $sources=sf_runway_sources();
+    $key=$body['source']??array_key_first($sources);
+    if(!is_string($key)||!isset($sources[$key]))throw new SfRunwayError('Choose a published banner.');
+    $state=sf_runway_read();
+    foreach($state['tests']??[] as $old){
+        if($old['testOwner']!==$uid)continue;
+        if(!sf_runway_test_valid($old,$context))sf_runway_remove($old['id'],$uid);
+        elseif($old['state']!=='draft')throw new SfRunwayError('Remove your current test before creating another one.');
+    }
+    [$matches]=sf_runway_match($uid,['track'=>$trackId,'playing'=>true]);
+    $scene=$matches[0];
+    $brief=sf_runway_brief($context,$track,[],$scene);
+    $signals=[$history?'Listening history':'Catalog selection'];
+    if($brief['replay'])$signals[]='Previously finished';
+    if($brief['liked_song'])$signals[]='Favorite song';
+    if($brief['liked_album'])$signals[]='Favorite album';
+    $others=$brief['other_recent_songs'];
+    if($others)$signals[]=$others.' other recent '.($others===1?'song':'songs');
+    if($brief['daypart']!=='unspecified')$signals[]=ucfirst($brief['daypart']);
+    if($brief['locale']!=='')$signals[]=$brief['locale'];
+    $id=bin2hex(random_bytes(16));
+    $job=sf_runway_script($brief)+[
+        'id'=>$id,'testOwner'=>$uid,'stamp'=>sf_runway_test_stamp($context,$id),
+        'source'=>$key,'sha'=>$sources[$key]['sha'],'scene'=>$scene,'voice'=>$state['settings']['voice'],
+        'track'=>$trackId,'title'=>$track['title'],'signals'=>$signals,'state'=>'draft','stage'=>'video',
+        'created'=>time(),'progress'=>0,'next'=>0,'audio'=>''];
+    sf_runway_test_recheck($job);
+    sf_runway_update(static function(&$state)use($job,$uid){
+        foreach($state['tests']??[] as $id=>$old){
+            if($old['testOwner']!==$uid)continue;
+            if($old['state']!=='draft')throw new SfRunwayError('A render has started. Refresh to review it.');
+            unset($state['tests'][$id]);
+        }
+        $state['tests'][$job['id']]=$job;
+    });
+    return sf_runway_test_view($job,$context);
+}
+
+/** Never accept script, scene, account, price or voice overrides at confirmation time. */
+function sf_runway_test_render(array $user,string $id,bool $start): array {
+    $context=sf_runway_test_context($user);
+    $job=sf_runway_read()['tests'][$id]??null;
+    if(!sf_runway_test_valid($job,$context))throw new SfRunwayError('Test unavailable. Refresh and create a new draft.');
+    if(!sf_runway_enabled())throw new SfRunwayError('Enable Runway ML and save its API key first.');
+    $image=null;
+    if($job['state']==='draft'){
+        if(!$start)throw new SfRunwayError('Review the script and confirm the render first.');
+        if(!function_exists('curl_init'))throw new SfRunwayError('Runway needs the PHP cURL extension.');
+        $source=sf_runway_source($job['source']);
+        if(!sf_runway_valid($job,$source))throw new SfRunwayError('The banner has changed. Create a new draft.');
+        if(!in_array($job['track'],array_column(sf_streaming_catalog(false)['tracks'],'id'),true))
+            throw new SfRunwayError('This song is no longer available. Create a new draft.');
+        $image=sf_runway_image($source);
+        $job=sf_runway_update(static function(&$state)use($id,$context){
+            $current=$state['tests'][$id]??null;
+            if(!sf_runway_test_valid($current,$context))throw new SfRunwayError('Draft replaced. Review the latest draft.');
+            if($current['state']!=='draft')return $current;
+            if($state['settings']['voice']!==$current['voice'])throw new SfRunwayError('The voice changed. Create a new draft.');
+            if(!sf_runway_room($state))throw new SfRunwayError('The daily render limit or total budget has been reached.');
+            $state['reserved']+=SF_RUNWAY_COST;
+            $state['today']++;
+            $current['state']='queued';
+            $current['created']=time();
+            return $state['tests'][$id]=$current;
+        });
+    }
+    $job=sf_runway_process($job,$image,$context['first']);
+    sf_runway_test_recheck($job);
+    return sf_runway_test_view($job,$context);
+}

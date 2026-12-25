@@ -3,6 +3,12 @@ declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 require_once __DIR__.'/listening-playback-core.php';
 
+/** Never substitute an account email, URL or raw markup for a spoken name. */
+function sf_runway_first_name(string $displayName): string {
+    $first=preg_split('/\s+/u',trim($displayName))[0]??'';
+    return preg_match("/^[\p{L}\p{N}][\p{L}\p{M}\p{N}’'_-]{0,23}$/uD",$first)?$first:'';
+}
+
 /** Resolve the account from an accepted playback. The browser supplies no name, position or script. */
 function sf_runway_play(string $id,int $uid=0,string $token=''): ?array {
     if(!preg_match('/^[a-f0-9]{32}$/D',$id)||!sf_listening_playback_exists())return null;
@@ -15,9 +21,8 @@ function sf_runway_play(string $id,int $uid=0,string $token=''): ?array {
     if(!$profile['listening_history_enabled']||!$profile['personalization_enabled']||
         (int)$p['privacy_epoch']!==sf_listening_playback_epoch((int)$p['user_id']))return null;
     if($p['state']==='ended'&&!$p['completed'])return null;
-    $first=preg_split('/\s+/u',trim($p['display_name']??''))[0]??'';
-    // Never substitute an account email, URL or raw markup for a spoken name.
-    if(!preg_match("/^[\p{L}\p{N}][\p{L}\p{M}\p{N}’'_-]{0,23}$/uD",$first))return null;
+    $first=sf_runway_first_name($p['display_name']??'');
+    if($first==='')return null;
     $p['first']=$first;
     $p['profile']=$profile;
     return $p;
@@ -100,6 +105,20 @@ TEXT;
     return [$motion,$line,'local'];
 }
 
+/** The Admin test and real deliveries share the exact same writer and shot instructions. */
+function sf_runway_script(array $brief): array {
+    [$motion,$line,$writer]=sf_runway_write($brief);
+    $prompt='One continuous five-second shot. '.$motion.
+        ' Preserve the exact reference scene, likeness and composition. Natural motion, clear dark space on the left. No text.';
+    return compact('prompt','line','writer');
+}
+
+function sf_runway_narration(string $first,string $line): string {
+    $speech=$first.', '.$line;
+    if(sf_runway_length($speech)>50)throw new SfRunwayError('Narration is too long.');
+    return $speech;
+}
+
 /** Only the silent visual can be shared. Build several matching shots before rotating among them. */
 function sf_runway_prepare(array $body,int $uid,string $token): array {
     $none=['state'=>'still'];
@@ -171,6 +190,6 @@ function sf_runway_message(string $id,int $uid,string $token): array {
     $job=sf_runway_read()['jobs'][$id]??null;
     if(!$job||!($p=sf_runway_owner($job,$uid,$token)))return $none;
     if(!sf_runway_finished($p,$job['duration']))return ['id'=>$id,'state'=>'waiting','progress'=>100,'stage'=>'voice'];
-    $status['line']=$p['first'].', '.$job['line'];
+    $status['line']=sf_runway_narration($p['first'],$job['line']);
     return $status;
 }

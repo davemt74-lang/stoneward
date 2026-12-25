@@ -11,11 +11,14 @@ if(!in_array($method,['GET','HEAD'],true)){http_response_code(405);exit;}
 try{
     $state=sf_runway_read();
     $id=$_GET['id']??null;
-    $job=is_string($id)?($state['jobs'][$id]??null):null;
+    $job=is_string($id)?($state['jobs'][$id]??$state['tests'][$id]??null):null;
     if(!$job||!sf_runway_enabled()||!sf_runway_complete($job)
         ||!sf_runway_valid($job,sf_runway_source($job['source'])))throw new RuntimeException();
     $public=$state['settings']['mode']!=='off'&&$job['voice']===$state['settings']['voice'];
-    if(isset($job['play'])){
+    if(isset($job['testOwner'])){
+        require_once __DIR__.'/runway-admin-test.php';
+        if(!sf_runway_test_valid($job,sf_runway_test_context(sf_current_user())))throw new RuntimeException();
+    }elseif(isset($job['play'])){
         $uid=(int)(sf_current_user()['id']??0);
         $listener=$uid?sf_runway_owner($job,$uid,$_SESSION['sf_listening_token']??''):null;
         if(!$public||$state['settings']['mode']!=='auto'||!$listener||

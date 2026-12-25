@@ -1,6 +1,17 @@
 # Runway hero video
 
-## Set up a private preview
+## Test a personal message without playing a song
+
+Open **Admin → Agent & Knowledge → AI Providers → Runway ML → Hero video**. You can leave **Streaming hero** on **Admin previews only**. Use the same Admin account you use for listening, with a first name in your display name and both listening history and personalization enabled.
+
+1. Under **Personalized video test**, choose a song and a published hero banner. The first choice is the most recent playable song from your account's last 24 listening events. If none is available, the panel offers a published song and labels that choice. The test never adds listening events, alters playback progress or unlocks a listener's pending message.
+2. Select **Test personalized video** to review the exact **Video prompt** and **Voice script**. The panel shows the writer, voice, scene and account signals used. The test runs the same writing logic as the halfway trigger, with the selected song as the current track and no assumed page visit. Your saved chat provider may charge for drafting. Local writing works without a provider key. No Runway credits are reserved yet.
+3. For a fresh five-second video, enable the Runway ML key, save the voice and limits, then choose **Generate private video** and confirm. A new render reserves an estimated 26 credits from the shared budget. Runway receives the selected image, the reviewed camera prompt and the spoken line with your first name. Changing the saved voice before confirmation requires a new draft.
+4. Follow video and voice progress, then choose **Play with voice**. Returning to the same Admin page resumes a confirmed test. Replay is free of additional generation charges. **Remove test** deletes your local copy. Submitted work can still incur charges.
+
+Only the Admin account that made the test can review its script and media. Each account can keep one test at a time. Drafting again replaces a draft. Remove a started test before making another one. Tests expire after 24 hours and are cleaned up on a subsequent cache update. They stay out of public samples, reusable silent shots and the background worker.
+
+## Set up a public sample
 
 1. Open **Admin → Agent & Knowledge → AI Providers → Runway ML**. Enter the Runway developer API key, enable the provider and save it. **Check connection** reads the organization's API balance. The key uses the existing encrypted provider store.
 2. Leave **Streaming hero** on **Admin previews only**. Choose a preset voice, a daily limit and an overall credit budget. Save the hero settings before previewing.
@@ -33,4 +44,4 @@ No database upgrade is required. PHP cURL handles HTTPS. For best results use a 
 
 The player follows an in-progress message across the streaming pages. Admin previews follow their own task. Closing the page can pause retrieval. Reopen the same scene or select **Resume** in Admin to continue before the remote output expires. For unattended recovery, the optional CLI command `php api/runway-worker.php` can be run from the site root by an existing maintenance scheduler. Each pass checks up to eight due tasks. It can finish the reserved voiceover and cache results. It never selects a new scene or creates a new reservation.
 
-For a local offline test, run `python3 tests/runway-hero.py` and `python3 tests/runway-messages.py` with the same PHP and Playwright dependencies as the streaming tests. The disposable test installation intercepts provider traffic and uses silent fixtures.
+For a local offline test, run `python3 tests/runway-hero.py`, `python3 tests/runway-messages.py` and `python3 tests/runway-personal-preview.py` with the same PHP and Playwright dependencies as the streaming tests. The disposable test installation intercepts provider traffic and uses silent fixtures.
