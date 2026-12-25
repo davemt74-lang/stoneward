@@ -1,0 +1,255 @@
+<?php
+declare(strict_types=1);
+if(!defined('SF_ROOT'))exit;
+require_once __DIR__.'/runway-scenes.php';
+
+const SF_RUNWAY_DIR=SF_ROOT.'/storage/runway';
+const SF_RUNWAY_COST=26; // 5s Gen-4 Turbo plus one line of at most 50 characters.
+const SF_RUNWAY_DEFAULTS=['mode'=>'off','daily'=>2,'budget'=>1000,'voice'=>'Clint'];
+
+/** State lives alongside the private media. Atomic replacements allow lock-free reads. */
+function sf_runway_read(): array {
+    $path=SF_RUNWAY_DIR.'/index.json';
+    if(!is_file($path))return ['settings'=>SF_RUNWAY_DEFAULTS,'jobs'=>[],'reserved'=>0,'today'=>0,'date'=>''];
+    $state=json_decode(file_get_contents($path),true,64,JSON_THROW_ON_ERROR);
+    if(!isset($state['jobs'],$state['settings'],$state['reserved'],$state['today'],$state['date']))
+        throw new SfRunwayError('The saved Runway settings are incomplete. Restore the cache index before rendering.');
+    return $state;
+}
+
+function sf_runway_public(): bool {
+    return is_file(SF_RUNWAY_DIR.'/index.json')&&sf_runway_read()['settings']['mode']!=='off'&&sf_runway_enabled();
+}
+
+/** Only short local operations belong inside this lock. No network calls or transcoding. */
+function sf_runway_update(callable $edit): mixed {
+    if(!is_dir(SF_RUNWAY_DIR)&&!@mkdir(SF_RUNWAY_DIR,0700,true)&&!is_dir(SF_RUNWAY_DIR))
+        throw new SfRunwayError('The Runway cache directory is not writable.');
+    $lock=fopen(SF_RUNWAY_DIR.'/.lock','c');
+    if(!$lock||!flock($lock,LOCK_EX))throw new SfRunwayError('Could not lock the Runway cache.');
+    $tmp=SF_RUNWAY_DIR.'/.next';
+    try{
+        $state=sf_runway_read();
+        if($state['date']!==gmdate('Y-m-d')){$state['date']=gmdate('Y-m-d');$state['today']=0;}
+        $result=$edit($state);
+        $raw=json_encode($state,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        if(file_put_contents($tmp,$raw)!==strlen($raw)||!rename($tmp,SF_RUNWAY_DIR.'/index.json'))
+            throw new SfRunwayError('Could not save the Runway cache.');
+        return $result;
+    }finally{flock($lock,LOCK_UN);fclose($lock);}
+}
+
+function sf_runway_settings(array $body): void {
+    if(!in_array($body['mode']??null,['off','library','auto'],true)
+        ||!in_array($body['voice']??null,SF_RUNWAY_VOICES,true)
+        ||!is_int($body['daily']??null)||$body['daily']<1||$body['daily']>100
+        ||!is_int($body['budget']??null)||$body['budget']<0||$body['budget']>1000000)
+        throw new SfRunwayError('Review your voice, daily limit and credit budget.');
+    if($body['mode']==='auto'&&(!sf_runway_enabled()||($body['confirmed']??null)!==true))
+        throw new SfRunwayError('Enable Runway and confirm automatic rendering before saving.');
+    sf_runway_update(static function(&$state)use($body){
+        $state['settings']=array_intersect_key($body,SF_RUNWAY_DEFAULTS);
+    });
+}
+
+function sf_runway_source(string $key): array {
+    return sf_runway_sources()[$key]??throw new SfRunwayError('That banner is no longer published.');
+}
+
+function sf_runway_valid(array $job,array $source): bool {
+    return $job['sha']===$source['sha'];
+}
+
+function sf_runway_base(array $job): string {
+    return SF_RUNWAY_DIR.'/'.$job['id'];
+}
+
+function sf_runway_complete(array $job): bool {
+    $base=sf_runway_base($job);
+    return $job['state']==='ready'&&is_file($base.'.mp4')&&(!$job['audio']||is_file($base.'.'.$job['audio']));
+}
+
+function sf_runway_view(array $job,bool $admin=false): array {
+    $view=['id'=>$job['id'],'state'=>$job['state'],'progress'=>$job['progress'],'stage'=>$job['stage']];
+    if($admin)$view+=['source'=>$job['source'],'scene'=>$job['scene'],'voice'=>$job['voice'],'message'=>$job['message']??'',
+        'prompt'=>$job['prompt'],'line'=>$job['line']];
+    if($job['state']==='ready'){
+        if(!sf_runway_complete($job))return ['id'=>$job['id'],'state'=>'failed','message'=>'Cached media missing. Remove this clip.']+$view;
+        $url=($admin?'../':'').'api/runway-media.php?id='.$job['id'];
+        $view+=['video'=>$url,'audio'=>$job['audio']?$url.'&voice=1':'','line'=>$job['line']];
+    }
+    return $view;
+}
+
+function sf_runway_admin_state(): array {
+    $state=sf_runway_read();
+    $sources=sf_runway_sources();
+    $jobs=[];
+    foreach(array_reverse($state['jobs']) as $job){
+        $active=isset($sources[$job['source']])&&sf_runway_valid($job,$sources[$job['source']]);
+        $jobs[]=sf_runway_view($job,true)+['active'=>$active];
+    }
+    return ['enabled'=>sf_runway_enabled(),'settings'=>$state['settings'],'voices'=>SF_RUNWAY_VOICES,
+        'sources'=>array_map(static fn($s)=>$s['label'],$sources),'scenes'=>array_map(static fn($s)=>$s[0],sf_runway_scenes()),
+        'reserved'=>$state['reserved'],'today'=>$state['date']===gmdate('Y-m-d')?$state['today']:0,
+        'cost'=>SF_RUNWAY_COST,'jobs'=>$jobs];
+}
+
+/** Match by the actual public image, preset voice and a small, shared vocabulary. */
+function sf_runway_find(array $state,array $source,array $matches,bool $canCreate,bool $readyOnly=false): ?array {
+    foreach($matches as $i=>$scene){
+        // A generic welcome is a last resort, not a reason to skip a custom scene.
+        if($i>0&&$canCreate&&$scene==='welcome')continue;
+        foreach($state['jobs'] as $job){
+            if(!sf_runway_valid($job,$source)||$job['voice']!==$state['settings']['voice']||$job['scene']!==$scene)continue;
+            if(($i===0&&!$readyOnly)||sf_runway_complete($job))return $job;
+        }
+    }
+    return null;
+}
+
+function sf_runway_room(array $state): bool {
+    return ($state['date']!==gmdate('Y-m-d')||$state['today']<$state['settings']['daily'])
+        &&$state['reserved']+SF_RUNWAY_COST<=$state['settings']['budget'];
+}
+
+/** A render is reserved once across all listeners, including simultaneous first requests. */
+function sf_runway_start(array $body,bool $admin,int $uid): array {
+    $none=['state'=>'still'];
+    $state=sf_runway_read();
+    if(!sf_runway_enabled()||(!$admin&&$state['settings']['mode']==='off')){
+        if($admin)throw new SfRunwayError('Enable Runway ML and save its API key first.');
+        return $none;
+    }
+    $key=$body['source']??null;
+    if(!is_string($key))throw new SfRunwayError('Choose a banner.');
+    $source=sf_runway_source($key);
+    if($admin){
+        if(($body['confirmed']??false)!==true||!is_string($body['scene']??null)||!isset(sf_runway_scenes()[$body['scene']]))
+            throw new SfRunwayError('Choose a scene and confirm the render.');
+        $matches=[$body['scene']];
+        $engaged=false;
+    }else [$matches,$engaged]=sf_runway_match($uid,$body);
+    $create=$admin||($uid&&$engaged&&$state['settings']['mode']==='auto');
+    $room=sf_runway_room($state);
+    $job=sf_runway_find($state,$source,$matches,$create&&$room);
+    if($job){
+        if(!$admin&&!sf_runway_complete($job)&&(!$create||!$job['auto']||in_array($job['state'],['ready','failed'],true))){
+            // A failed or private preview must neither block a saved alternative nor trigger a second charge.
+            $job=sf_runway_find($state,$source,$matches,false,true);
+            if(!$job)return $none;
+        }
+        return sf_runway_view($job,$admin);
+    }
+    if(!$create||!$room){
+        if($admin)throw new SfRunwayError('The daily render limit or total budget has been reached.');
+        return $none;
+    }
+    // Validate before reserving. The source bytes never enter the job index.
+    $image=sf_runway_image($source);
+    if(!function_exists('curl_init'))throw new SfRunwayError('Runway needs the PHP cURL extension.');
+    $job=sf_runway_update(static function(&$state)use($source,$matches,$admin,$key){
+        $found=sf_runway_find($state,$source,$matches,true);
+        if($found)return $found;
+        if(!sf_runway_room($state)||(!$admin&&$state['settings']['mode']!=='auto'))return null;
+        $id=bin2hex(random_bytes(16));
+        $state['reserved']+=SF_RUNWAY_COST;
+        $state['today']++;
+        return $state['jobs'][$id]=sf_runway_direction($matches[0])+[
+            'id'=>$id,'source'=>$key,'sha'=>$source['sha'],'voice'=>$state['settings']['voice'],
+            'auto'=>!$admin,'state'=>'queued','progress'=>0,'stage'=>'video','created'=>time(),'next'=>0,'audio'=>''];
+    });
+    if(!$job||(!$admin&&!$job['auto']&&$job['state']!=='ready'))return $none;
+    return sf_runway_step($job['id'],$admin,$image);
+}
+
+function sf_runway_save_job(array $job): void {
+    sf_runway_update(static function(&$state)use($job){
+        if(isset($state['jobs'][$job['id']]))$state['jobs'][$job['id']]=$job;
+    });
+}
+
+function sf_runway_fail(array &$job,string $message): void {
+    $job['state']='failed';
+    $job['message']=$message;
+    sf_runway_save_job($job);
+}
+
+/** Advance just one provider operation. A process crash in a paid POST never causes an automatic resubmit. */
+function sf_runway_advance(array &$job,array $source,?string $image): void {
+    $video=$job['stage']==='video';
+    if(time()-$job['created']>86400)throw new SfRunwayError('Task expired. Review Runway before removing this entry.');
+    if($job['state']==='sending')throw new SfRunwayError('Submission interrupted. Check the Runway dashboard before retrying.');
+    if($job['state']==='queued'){
+        if($video)$image??=sf_runway_image($source);
+        $job['state']='sending';
+        sf_runway_save_job($job);
+        $job['task']=sf_runway_create($job,$video?$image:null);
+        $job['state']='pending';
+        $job['next']=microtime(true)+5;
+        sf_runway_save_job($job);
+        return;
+    }
+    $job['next']=microtime(true)+5;
+    sf_runway_save_job($job);
+    $result=sf_runway_request('tasks/'.$job['task']);
+    $status=$result['status']??'';
+    if(in_array($status,['PENDING','THROTTLED','RUNNING'],true)){
+        $fraction=min(1,max(0,(float)($result['progress']??0)));
+        $job['state']=strtolower($status);
+        $job['progress']=max($job['progress'],(int)round($video?$fraction*75:75+$fraction*24));
+    }elseif($status==='SUCCEEDED'){
+        $url=$result['output'][0]??null;
+        if(!is_string($url))throw new SfRunwayError('Runway returned no playable output.');
+        $base=sf_runway_base($job);
+        $ext=sf_runway_store($url,$base,$video);
+        unset($job['task']);
+        if($video){
+            $job['state']='queued';$job['stage']='voice';$job['progress']=75;$job['next']=0;
+        }else{
+            $job['audio']=sf_runway_mux($base,$ext)?'':$ext;
+            $job['state']='ready';$job['progress']=100;
+        }
+    }else throw new SfRunwayError(in_array($status,['FAILED','CANCELED','CANCELLED'],true)
+        ?'Runway stopped this task. Check its status before starting another render.':'Unexpected Runway task status.');
+    $job['errors']=0;
+    sf_runway_save_job($job);
+}
+
+function sf_runway_step(string $id,bool $admin,?string $image=null): array {
+    $state=sf_runway_read();
+    $job=$state['jobs'][$id]??null;
+    if(!$job||!sf_runway_enabled()||(!$admin&&(!$job['auto']||$state['settings']['mode']!=='auto')))
+        throw new SfRunwayError('Render unavailable.');
+    $source=sf_runway_source($job['source']);
+    if(!sf_runway_valid($job,$source))throw new SfRunwayError('The banner has changed.');
+    if(in_array($job['state'],['failed','ready'],true)||$job['next']>microtime(true))return sf_runway_view($job,$admin);
+    $lock=fopen(sf_runway_base($job).'.lock','c');
+    if(!$lock)throw new SfRunwayError('Could not lock this clip.');
+    try{
+        if(!flock($lock,LOCK_EX|LOCK_NB))return sf_runway_view($job,$admin);
+        $job=sf_runway_read()['jobs'][$id]??throw new SfRunwayError('Render removed.');
+        if(!in_array($job['state'],['ready','failed'],true)&&$job['next']<=microtime(true)){
+            try{sf_runway_advance($job,$source,$image);}
+            catch(SfRunwayTemporary){
+                $job['errors']=($job['errors']??0)+1;
+                if($job['state']==='sending')sf_runway_fail($job,'Submission unconfirmed. Check the Runway dashboard before retrying.');
+                elseif($job['errors']>=5)sf_runway_fail($job,'Cannot retrieve output. Check Runway before starting another render.');
+                else{$job['next']=microtime(true)+10;$job['state']='retrying';sf_runway_save_job($job);}
+            }catch(SfRunwayError $e){sf_runway_fail($job,$e->getMessage());}
+            catch(Throwable){sf_runway_fail($job,'The render stopped. Check Runway and local media storage.');}
+        }
+        return sf_runway_view($job,$admin);
+    }finally{fclose($lock);}
+}
+
+function sf_runway_remove(string $id): void {
+    $job=sf_runway_read()['jobs'][$id]??throw new SfRunwayError('Unknown clip.');
+    $base=sf_runway_base($job);
+    $lock=fopen($base.'.lock','c');
+    if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))throw new SfRunwayError('This clip is being processed. Try again shortly.');
+    try{
+        sf_runway_update(static function(&$state)use($id){unset($state['jobs'][$id]);});
+        foreach(['mp4','wav','mp3','lock'] as $ext)if(is_file($base.'.'.$ext))@unlink($base.'.'.$ext);
+    }finally{fclose($lock);}
+}

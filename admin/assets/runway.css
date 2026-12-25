@@ -1,0 +1,12 @@
+#runwayStudio {min-width:0;overflow-wrap:anywhere}
+#runwayStudio .runway-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:12px;margin:14px 0}
+#runwayStudio .field,#runwayStudio :is(input,select) {width:100%;min-width:0;max-width:100%}
+#runwayStudio .panel-title,#runwayStudio .actions,.runway-row,.runway-status {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#runwayStudio .panel-title,.runway-row {justify-content:space-between}
+#runwayStudio .actions {margin:8px 0}
+#runwayNote,.runway-status {font-size:14px}
+.runway-create,.runway-library,.runway-row {border-top:1px solid #8884;margin-top:15px;padding-top:12px}
+.runway-row p {margin:4px 0;font-size:13px}
+.runway-preview video {width:100%;max-width:780px;aspect-ratio:1584/672;display:block;background:#111;border-radius:10px;margin:14px 0}
+.runway-status progress {max-width:100%}
+.runway-status button {border:1px solid #8887;color:inherit;background:transparent;border-radius:8px;padding:10px;cursor:pointer}

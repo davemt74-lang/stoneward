@@ -3,7 +3,8 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 echo json_encode([
-  'stonefellow'=>'1.3.358',
+  'stonefellow'=>'1.3.360',
+  'streaming_hero_video'=>'Desktop stage, Runway video and narration, activity matching and saved clips',
   'streaming_radio'=>'Continuous catalog stations with song, mood and genre tuning',
   'streaming_lyrics'=>'Published lyrics, approved language versions and public credits',
   'streaming_desktop_spacing'=>'Compact sidebar and responsive spacing between music sections',

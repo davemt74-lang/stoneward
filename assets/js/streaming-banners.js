@@ -11,7 +11,7 @@
     const multiple=images.length>1;
     const motion=matchMedia('(prefers-reduced-motion: reduce)');
     const failed=new Set();
-    let host=null,controls=null,paused=motion.matches,visible=true,timer=0,loading=null;
+    let held=false,host=null,controls=null,paused=motion.matches,visible=true,timer=0,loading=null;
     let order=[],rotation=[],current=-1,context='',turn=0,observer=null;
     if(multiple){
       // Advance through equally relevant images on reload. Only a counter is kept in this tab.
@@ -43,7 +43,7 @@
     }
     function schedule(){
       clearTimeout(timer);
-      if(multiple&&host?.isConnected&&visible&&!document.hidden&&!paused&&loading===null&&order.length>1)
+      if(multiple&&host?.isConnected&&visible&&!document.hidden&&!held&&!paused&&loading===null&&order.length>1)
         timer=setTimeout(()=>advance(1,true),seconds*1000);
     }
     function refresh(){
@@ -68,13 +68,14 @@
       const img=new Image();
       img.alt='';img.decoding='async';
       if(current<0)img.fetchPriority='high';
-      img.style.objectPosition='center '+images[index].focus+'%';
+      img.style.setProperty('--focus',images[index].focus+'%');
       img.onload=async()=>{
         if(img.decode)try{await img.decode();}catch{img.onerror();return;}
         if(loading!==index)return;
         const old=stage.lastElementChild;
         current=index;loading=null;
         stage.append(img);
+        host?.dispatchEvent(new Event('bannerready',{bubbles:true}));
         if(old){
           if(!motion.matches&&img.animate){
             const fade=img.animate([{opacity:0},{opacity:1}],{duration:680,easing:'ease-in-out'});
@@ -128,7 +129,7 @@
       }
       if(remount)refresh();
     }
-    return {update,detach};
+    return {update,detach,source:()=>loading===null?images[current]?.source:null,hold(value){held=value;schedule();}};
   }
   window.SFStreamBanners={create};
 })();

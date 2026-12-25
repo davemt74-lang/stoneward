@@ -49,6 +49,12 @@ jobs:
         run: python3 tests/streaming-banners.py
       - name: Streaming appearance, controls and mobile safe areas
         run: python3 tests/streaming-appearance.py
+      - name: Desktop stage controls and playback continuity
+        run: python3 tests/streaming-stage.py
+      - name: Admin Runway credential storage and access
+        run: python3 tests/runway-api-key.py
+      - name: Runway video, voice, privacy, reuse, budget limits and browser playback
+        run: python3 tests/runway-hero.py
       - name: Site logo, playlist ownership and deletion menus
         run: python3 tests/streaming-playlist-controls.py
       - name: Streaming plans, account verification and simulated monthly checkout
