@@ -5,6 +5,8 @@
   const audio=$('#persistentAudio'), sheet=$('#sheet'), content=$('#content'), search=$('#find');
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const icons={
+    sun:'M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
+    moon:'M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10z',
     share:'M12 15V2m-5 5 5-5 5 5M5 10H3v11h18V10h-2',
     clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
     home:'M3 10l9-7 9 7v11h-6v-7H9v7H3z',

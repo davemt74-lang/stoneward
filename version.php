@@ -3,7 +3,8 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 echo json_encode([
-  'stonefellow'=>'1.3.352',
+  'stonefellow'=>'1.3.353',
+  'streaming_appearance'=>'Day and Night modes with a device preference and neutral player controls',
   'streaming_banners'=>'Published image rotation, private AI reference sets and music matching',
   'catalog_lyrics_editor'=>'Full-song transcription, multilingual admin drafts, daily budget override and track templates',
   'vp3_music_import'=>'ML2C: private artist-site connection, explicit public music import, typed streaming and bounded provider playback receipts',

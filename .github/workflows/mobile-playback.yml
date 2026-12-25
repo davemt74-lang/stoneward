@@ -47,6 +47,8 @@ jobs:
         run: python3 tests/live-streaming.py
       - name: Banner publishing, private AI references, mood matching and player continuity
         run: python3 tests/streaming-banners.py
+      - name: Streaming appearance, controls and mobile safe areas
+        run: python3 tests/streaming-appearance.py
       - name: Admin full-song lyrics, multiple languages, metadata and permissions
         run: python3 tests/catalog-song-editor.py
       - name: Real MP3 decode, quarter-track recovery and full completion
