@@ -184,12 +184,19 @@ const growthPanel=(c,g,days)=>{
 
 async function render(c,userId=0){
   const {canvas,head,api,app,esc,money,$,$$}=c;
-  canvas.innerHTML=head('AUDIENCE + CONVERSION','Listening & Conversion Analytics','Measure listening quality, catalog discovery, notification re-engagement, purchases, and listener conversion.',`<select id="analyticsDays" class="table-input"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="365">1 year</option></select>`)+`<section class="panel"><div class="empty">Loading analytics…</div></section>`;
+  const days=Number($('#analyticsDays')?.value||30);
+  canvas.innerHTML=head('BUSINESS + FAN INTELLIGENCE','Performance Intelligence','Recorded revenue, fan growth, campaign attribution, merch, membership, tickets, lifecycle automation, customer care, and listening quality.',`<select id="analyticsDays" aria-label="Analytics date range" class="table-input"><option value="7" ${days===7?'selected':''}>7 days</option><option value="30" ${days===30?'selected':''}>30 days</option><option value="90" ${days===90?'selected':''}>90 days</option><option value="365" ${days===365?'selected':''}>1 year</option></select>`)+
+    `<section id="musicAnalytics" aria-label="Music analytics"></section>
+    <div id="analyticsOverview"><section class="panel"><div class="empty">Loading overview…</div></section></div>`;
+  const overview=$('#analyticsOverview');
+  $('#analyticsDays').onchange=()=>render(c,userId);
+  window.SFMusicAnalytics?.mount(c,$('#musicAnalytics'),days);
   try{
-    const days=Number($('#analyticsDays')?.value||30),j=await api('analytics.php?days='+days+(userId?'&user_id='+userId:''));
+    const j=await api('analytics.php?days='+days+(userId?'&user_id='+userId:''));
+    if(!overview.isConnected)return;
     app.analytics=j;
     const a=j.overall||{},growth=j.growth||{},tracks=a.tracks||[],users=j.users||[],daily=a.daily||[],sel=j.selected,cv=a.conversion||{},sources=a.sources||[],notifications=j.notification_analytics||{},search=j.search_analytics||{},siteSearch=j.site_search_analytics||{},library=j.library_analytics||{},journey=j.fan_journey_insights||{},verified=j.verified_conversion_intelligence||{};
-    canvas.innerHTML=head('BUSINESS + FAN INTELLIGENCE','Performance Intelligence','Recorded revenue, fan growth, campaign attribution, merch, membership, tickets, lifecycle automation, customer care, and listening quality.',`<select id="analyticsDays" class="table-input"><option value="7" ${days===7?'selected':''}>7 days</option><option value="30" ${days===30?'selected':''}>30 days</option><option value="90" ${days===90?'selected':''}>90 days</option><option value="365" ${days===365?'selected':''}>1 year</option></select>`)+
+    overview.innerHTML=
     `<div class="stats analytics-primary-stats"><div class="stat"><strong>${Number(a.starts||0).toLocaleString()}</strong><span>Listens started</span></div><div class="stat"><strong>${Number(a.completion_rate||0)}%</strong><span>Completion rate</span></div><div class="stat"><strong>${Number(a.skip_rate||0)}%</strong><span>Skip rate</span></div><div class="stat"><strong>${Number(a.repeat_rate||0)}%</strong><span>Repeat rate</span></div></div>
     <section class="panel"><div class="panel-title"><h2>Listener conversion</h2><p>Actions after first listen inside this ${days}-day window</p></div><div class="conversion-grid">${funnel(c,'Favorite',cv.favorite_users,cv.favorite_rate)}${funnel(c,'Playlist',cv.playlist_users,cv.playlist_rate)}${funnel(c,'Saved build',cv.build_users,cv.build_rate)}${funnel(c,'Purchase',cv.purchase_users,cv.purchase_rate)}${funnel(c,'Custom media',cv.custom_media_users,cv.custom_media_rate)}</div><div class="analytics-commerce-strip"><div><span>Paid orders</span><strong>${Number(a.paid_orders||0)}</strong></div><div><span>Revenue</span><strong>${money(a.revenue_cents||0)}</strong></div><div><span>Favorites added</span><strong>${Number(a.favorites_added||0)}</strong></div><div><span>Playlists created</span><strong>${Number(a.playlists_created||0)}</strong></div><div><span>Builds created</span><strong>${Number(a.builds_created||0)}</strong></div></div></section>
     ${verifiedConversionPanel(c,verified)}
@@ -204,10 +211,9 @@ async function render(c,userId=0){
     <section class="panel"><div class="panel-title"><h2>Track performance</h2><p>Listening, retention, saves, and conversion</p></div>${tracks.length?`<div class="table-scroll"><table class="data-table analytics-track-table"><thead><tr><th>Track</th><th>Starts</th><th>Repeat</th><th>Complete</th><th>Skip</th><th>Favorites</th><th>Digital</th><th>Build uses</th></tr></thead><tbody>${tracks.map(t=>`<tr><td><strong>${esc(t.title)}</strong><div class="file-list">${esc(t.release||'')}</div></td><td>${Number(t.listens||0)}</td><td>${Number(t.repeat_starts||0)}</td><td>${Number(t.completion_rate||0)}%</td><td>${Number(t.skip_rate||0)}%</td><td>${Number(t.favorites||0)}</td><td>${Number(t.digital_purchases||0)}</td><td>${Number(t.custom_build_uses||0)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No listens have been recorded yet.</div>'}</section>
     <section class="panel"><div class="panel-title"><h2>Per-user engagement</h2><p>Listening + favorites + playlists + builds + purchases</p></div>${users.length?`<div class="table-scroll"><table class="data-table analytics-user-table"><thead><tr><th>User</th><th>Starts</th><th>Repeat</th><th>Complete</th><th>Skip</th><th>Fav</th><th>Playlists</th><th>Builds</th><th>Orders</th><th>Revenue</th><th></th></tr></thead><tbody>${users.map(u=>`<tr><td><strong>${esc(u.display_name||'User')}</strong><div class="file-list">${esc(u.email||'')}</div></td><td>${Number(u.listens||0)}</td><td>${Number(u.repeat_starts||0)}</td><td>${Number(u.completion_rate||0)}%</td><td>${Number(u.skip_rate||0)}%</td><td>${Number(u.favorites_added||0)}</td><td>${Number(u.playlists_created||0)}</td><td>${Number(u.builds_created||0)}</td><td>${Number(u.paid_orders||0)}</td><td>${money(u.revenue_cents||0)}</td><td><button class="secondary analytics-inspect" data-analytics-user="${u.user_id}" type="button">Inspect</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No identified listener data yet.</div>'}</section>
     ${sel?inspector(c,sel):''}`;
-    $('#analyticsDays').onchange=()=>render(c,userId);
     $$('[data-analytics-user]',canvas).forEach(b=>b.onclick=()=>render(c,Number(b.dataset.analyticsUser)));
   }catch(e){
-    canvas.innerHTML=head('BUSINESS + FAN INTELLIGENCE','Performance Intelligence','Recorded revenue, fan growth, campaign attribution, commerce, membership, ticketing, lifecycle automation, customer care, and listening quality.')+`<div class="empty">${esc(e.message)}</div>`;
+    if(overview.isConnected)overview.innerHTML=`<div class="empty">${esc(e.message)}</div>`;
   }
 }
 window.StonefellowAdminAnalytics={render};

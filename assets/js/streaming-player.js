@@ -19,6 +19,7 @@
     // Install the shared observer before the queue advances on 'ended'.
     window.SFListeningTelemetry?.observeMain(audio,{
       getTrack:()=>track()?.teaser?null:track(), getContext:()=>({app:true}), method:'main',
+      details:()=>({surface:station?'radio':'streaming',release_id:track()?.releaseId||''}),
       isRecovering:()=>!!restore||!!vp3?.isRenewing(),
       canComplete:()=>!track()?.teaser && !(preview() && (track()?.duration>60 || audio.currentTime>=59.8)) &&
         duration()>0 && audio.currentTime>=duration()-2
