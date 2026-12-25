@@ -9,6 +9,16 @@ $music['previews']=$siteSettings['guest_song_previews'];
 $music['viewer']=$currentUser?['id'=>$currentUser['id'],'display_name'=>$currentUser['display_name']]:null;
 $music['csrf']=sf_user_csrf();
 $music['route']=$initialRoute;
+$music['serverTime']=time();
+$music['upcoming']=sf_stream_announcements();
+$pins=sf_stream_spotlight();
+$music['featured']=[
+    'track'=>in_array($pins['track'],array_column($music['tracks'],'id'),true)?$pins['track']:'',
+    'album'=>in_array($pins['album'],array_column($music['releases'],'id'),true)?$pins['album']:''
+];
+if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist'])){
+    $music['route']=['view'=>'playlist','id'=>sf_clean_text($_GET['playlist'],180)];
+}
 ?>
   <link rel="stylesheet" href="assets/css/pwa-shell.css?v=<?=SF_BUILD?>">
   <link rel="stylesheet" href="assets/css/streaming.css?v=<?=SF_BUILD?>">
@@ -53,7 +63,7 @@ $music['route']=$initialRoute;
   <div id="notice" role="status" aria-live="polite"></div>
   <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
   <script type="application/json" id="library"><?=json_encode($music,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS|JSON_INVALID_UTF8_SUBSTITUTE)?></script>
-  <?php foreach(['pwa-shell','player-playback-lifecycle','vp3-music-player','streaming-player','streaming'] as $script): ?>
+  <?php foreach(['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming'] as $script): ?>
   <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>"></script>
   <?php endforeach; ?>
 </body>

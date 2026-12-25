@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 define('SF_ROOT', __DIR__);
-define('SF_BUILD', '1.3.349');
+define('SF_BUILD', '1.3.350');
 require_once __DIR__.'/api/bootstrap.php';
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
@@ -30,6 +30,17 @@ $initialView=sf_clean_text($_GET['view']??'',40);$publicInitialViews=['press','c
 $initialId=sf_clean_text($_GET['id']??'',160);$initialSlug=sf_clean_text($_GET['slug']??'',160);
 $initialRoute=['view'=>$initialView,'id'=>$initialId,'slug'=>$initialSlug];
 $seo=sf_seo_resolve($initialView,$initialId,$initialSlug);if($themePreview){$seo['robots']='noindex,nofollow,noarchive';$seo['canonical']='';}
+if(!$themePreview&&$siteSettings['homepage_template']==='live_streaming'&&$initialView==='release'){
+    require_once __DIR__.'/api/streaming-releases.php';
+    foreach(sf_stream_announcements() as $page)if($page['id']===$initialId){
+        $seo['title']=$page['title'].' · '.$page['artist'];
+        $seo['description']=$page['note']?:'Upcoming '.$page['type'].' from '.$page['artist'].'. Hear previews and join the mailing list.';
+        $seo['canonical']=$appBaseHref.'?view=release&id='.rawurlencode($initialId);
+        $seo['image']=$page['artwork']?sf_seo_abs($page['artwork']):'';
+        $seo['robots']='index,follow';$seo['json_ld']=[];
+        break;
+    }
+}
 $launchSplash=$pwaSplash['launch']??[];
 $showLaunch=($_GET['view']??'')===''&&!$themePreview&&in_array($launchSplash['mode']??'', ['image','code'], true);
 $launchFrame=$showLaunch&&$launchSplash['mode']==='code'?sf_pwa_splash_surface_url('launch',(int)$pwaSplash['revision']):'';
@@ -71,7 +82,8 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
 <?php foreach((array)$seo['json_ld'] as $structured): ?>  <script type="application/ld+json" data-seo-jsonld="1"><?=json_encode($structured,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?></script>
 <?php endforeach; ?>
 <?php if($siteSettings['homepage_template']==='live_streaming'&&!$themePreview&&
-    in_array($_GET['view']??'',['','home','music','releases','release','track','search'],true)){
+    (in_array($_GET['view']??'',['','home','music','releases','release','track','search'],true)||
+     (($_GET['view']??'')==='community'&&!empty($_GET['unsubscribe'])))){
     require __DIR__.'/api/streaming-home.php';
     exit;
 } ?>

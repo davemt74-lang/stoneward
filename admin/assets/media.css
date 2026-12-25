@@ -156,3 +156,14 @@ body:has(.media-image-batch-dialog[open]) { overflow:hidden; }
 .library-credits{margin:14px 0}
 .library-credits summary{cursor:pointer;color:var(--accent);font-size:.86rem}
 .scan-options small{display:block;color:var(--muted);font-size:.74rem;line-height:1.45}
+.stream-spotlight summary{cursor:pointer;color:var(--accent);padding:4px}
+.stream-song,.stream-pictures{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));align-items:end;gap:12px;padding:14px 0;border-top:1px solid var(--line)}
+.stream-art{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.stream-art img{height:64px;width:64px;object-fit:cover}
+.stream-song label,.stream-art label,.stream-song input,.stream-art input,.stream-song select{min-width:0;max-width:100%}
+.stream-art label{flex:1 1 150px}
+.stream-announcement [hidden]{display:none!important}
+.stream-announcement [role=status]{color:var(--accent);overflow-wrap:anywhere}
+#musicPerformance details{border-top:1px solid var(--line);padding:12px 0}
+#musicPerformance summary{cursor:pointer;color:var(--accent)}
+#musicPerformance tr td:not(:first-child){white-space:nowrap}

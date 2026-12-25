@@ -48,6 +48,11 @@ $release=['schema'=>'stonefellow.release.v2','id'=>$id,'title'=>$title,'type'=>s
   'vinyl_side_a_count'=>max(0,min(40,(int)($raw['vinyl_side_a_count']??($old['vinyl_side_a_count']??0)))),
   'vinyl_license_packages'=>sf_vinyl_license_packages($raw['vinyl_license_packages']??($old['vinyl_license_packages']??[])),
   'created_at'=>$old['created_at']??gmdate('c'),'updated_at'=>gmdate('c')];
+require_once __DIR__.'/streaming-release-form.php';
+try{
+    $page=sf_stream_release_form($release,$raw,$old,(int)$me['id']);
+    if($page)$release['stream_page']=$page;
+}catch(InvalidArgumentException|RuntimeException $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage()],422);}
 if($idx===null)$rows[]=$release;else$rows[$idx]=$release;sf_admin_write_releases($rows);
 fclose($releaseLock);
 if($state==='published'){foreach($catalog as &$t){if(in_array((string)($t['id']??''),$trackIds,true)){$t['release']=$title;if(empty($t['artwork'])&&!empty($release['artwork']['cover']))$t['artwork']=$release['artwork']['cover'];}}unset($t);sf_admin_write_catalog($catalog);}

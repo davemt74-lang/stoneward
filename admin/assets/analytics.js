@@ -1,6 +1,22 @@
 (() => {
 'use strict';
 
+function musicPanel(c,report){
+  if(!report?.albums||!report?.tracks)return '';
+  const {esc}=c;
+  const line=r=>`<tr><td><strong>${esc(r.title)}</strong>${r.release?'<div class="file-list">'+esc(r.release)+'</div>':''}</td>
+    <td>${r.starts}</td><td>${r.resumes}</td><td>${r.finishes}</td><td>${r.skips}</td>
+    <td>${Math.floor(r.seconds_heard/60)}m ${r.seconds_heard%60}s</td></tr>`;
+  const table=rows=>`<div class="table-scroll"><table class="data-table"><thead><tr><th>Music</th><th>Starts</th><th>Resumes</th><th>Finishes</th><th>Skips</th><th>Measured time</th></tr></thead><tbody>${rows.map(line).join('')}</tbody></table></div>`;
+  return `<section class="panel" id="musicPerformance"><div class="panel-title"><h2>Song &amp; album listening</h2>
+    <p>All players · selected date range</p></div>
+    <p class="hint">Open an album to see each song. A recording on more than one release contributes to each. Time includes measured playback only.</p>
+    ${report.albums.map(a=>`<details><summary>${esc(a.title)} · ${esc(a.type)} · ${a.starts} starts · ${a.finishes} finishes</summary>
+      ${table([a,...report.tracks.filter(t=>a.songs.includes(t.id))])}</details>`).join('')}
+    <details><summary>All songs (${report.tracks.length})</summary>${table(report.tracks)}</details></section>`;
+}
+
+
 const funnel=(c,label,count,rate)=>`<div class="conversion-card"><small>${c.esc(label)}</small><strong>${Number(rate||0)}%</strong><span>${Number(count||0).toLocaleString()} users</span></div>`;
 
 const trend=(c,rows)=>{
@@ -184,6 +200,7 @@ async function render(c,userId=0){
     ${libraryPanel(c,library)}
     <section class="panel"><div class="panel-title"><h2>Listening quality</h2><p>Starts / completions / skips by day</p></div><div class="analytics-legend"><span><i class="start"></i>Starts</span><span><i class="complete"></i>Completed</span><span><i class="skip"></i>Skipped</span></div>${trend(c,daily)}</section>
     <div class="analytics-two-col"><section class="panel"><div class="panel-title"><h2>Playback sources</h2><p>Where listening starts</p></div>${sources.length?`<div class="source-list">${sources.map(x=>`<div><span>${esc(String(x.source||'player').replaceAll('_',' '))}</span><strong>${Number(x.starts||0)}</strong><em>${Number(x.percent||0)}%</em></div>`).join('')}</div>`:'<div class="empty">No playback sources yet.</div>'}</section><section class="panel"><div class="panel-title"><h2>Engagement totals</h2><p>${days}-day window</p></div><div class="engagement-grid"><div><strong>${Number(a.repeat_starts||0)}</strong><span>Repeat starts</span></div><div><strong>${Number(a.repeat_listeners||0)}</strong><span>Repeat listeners</span></div><div><strong>${Number(a.sessions||0)}</strong><span>Sessions</span></div><div><strong>${Number(a.listeners||0)}</strong><span>Identified listeners</span></div></div></section></div>
+    ${musicPanel(c,a.music)}
     <section class="panel"><div class="panel-title"><h2>Track performance</h2><p>Listening, retention, saves, and conversion</p></div>${tracks.length?`<div class="table-scroll"><table class="data-table analytics-track-table"><thead><tr><th>Track</th><th>Starts</th><th>Repeat</th><th>Complete</th><th>Skip</th><th>Favorites</th><th>Digital</th><th>Build uses</th></tr></thead><tbody>${tracks.map(t=>`<tr><td><strong>${esc(t.title)}</strong><div class="file-list">${esc(t.release||'')}</div></td><td>${Number(t.listens||0)}</td><td>${Number(t.repeat_starts||0)}</td><td>${Number(t.completion_rate||0)}%</td><td>${Number(t.skip_rate||0)}%</td><td>${Number(t.favorites||0)}</td><td>${Number(t.digital_purchases||0)}</td><td>${Number(t.custom_build_uses||0)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No listens have been recorded yet.</div>'}</section>
     <section class="panel"><div class="panel-title"><h2>Per-user engagement</h2><p>Listening + favorites + playlists + builds + purchases</p></div>${users.length?`<div class="table-scroll"><table class="data-table analytics-user-table"><thead><tr><th>User</th><th>Starts</th><th>Repeat</th><th>Complete</th><th>Skip</th><th>Fav</th><th>Playlists</th><th>Builds</th><th>Orders</th><th>Revenue</th><th></th></tr></thead><tbody>${users.map(u=>`<tr><td><strong>${esc(u.display_name||'User')}</strong><div class="file-list">${esc(u.email||'')}</div></td><td>${Number(u.listens||0)}</td><td>${Number(u.repeat_starts||0)}</td><td>${Number(u.completion_rate||0)}%</td><td>${Number(u.skip_rate||0)}%</td><td>${Number(u.favorites_added||0)}</td><td>${Number(u.playlists_created||0)}</td><td>${Number(u.builds_created||0)}</td><td>${Number(u.paid_orders||0)}</td><td>${money(u.revenue_cents||0)}</td><td><button class="secondary analytics-inspect" data-analytics-user="${u.user_id}" type="button">Inspect</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No identified listener data yet.</div>'}</section>
     ${sel?inspector(c,sel):''}`;

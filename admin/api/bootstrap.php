@@ -201,6 +201,8 @@ function sf_admin_write_releases(array $rows): void {
     sf_write_json(SF_ADMIN_RELEASES_FILE,array_values($rows));
     // The generated script is accessible to visitors. Keep private plans in Admin.
     $public=array_filter($rows,static fn($row)=>($row['state']??'published')==='published'&&($row['public_visible']??true));
+    foreach($public as &$item)unset($item['stream_page']);
+    unset($item);
     $json=json_encode(array_values($public),JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
     if($json===false) throw new RuntimeException('Could not encode releases.');
     if(file_put_contents(SF_ROOT.'/assets/js/releases.js',"window.STONEFELLOW_RELEASES = ".$json.";\n",LOCK_EX)===false) throw new RuntimeException('Could not write release JavaScript.');

@@ -362,6 +362,7 @@ def verify_artist_signup(pw,site,base,engine):
 
 if __name__=='__main__':
     from admin_song_intake import verify_intake
+    from streaming_phase_three import verify_phase_three
     from playwright.sync_api import sync_playwright
     with tempfile.TemporaryDirectory(prefix='stoneward-stream-') as tmp:
         site=Path(tmp)
@@ -370,10 +371,12 @@ if __name__=='__main__':
             verify_http(site,base,asset)
             with sync_playwright() as pw:
                 verify_intake(pw,seed,server,launch,Client)
+                verify_phase_three(pw,seed,server,launch,Client,cli)
                 verify_admin(pw,base)
                 browser_flow(pw,site,base,'chromium',1440,920)
                 browser_flow(pw,site,base,'chromium',390,844)
                 if os.environ.get('SF_WEBKIT')=='1':
+                    verify_phase_three(pw,seed,server,launch,Client,cli,engine='webkit')
                     browser_flow(pw,site,base,'webkit',414,896)
                 verify_artist_signup(pw,site,base,'webkit' if os.environ.get('SF_WEBKIT')=='1' else 'chromium')
     print('Live Streaming integration:',passed,'checks passed')

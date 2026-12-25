@@ -109,7 +109,16 @@
         if(continuation&&!audio.paused&&!audio.seeking&&!audio.ended&&Number(audio.readyState)>=3&&at()>continuation.position+.001&&track()?.track_id===continuation.trackId){
           prepared={context:continuation.context,trackId:continuation.trackId,resume:true};begin();return;
         }
-        if(!play||!play.valid)return;sample();
+        if(!play||!play.valid)return;
+        // WebKit can keep advancing at HAVE_CURRENT_DATA after a seek or stall
+        // without another playing event. Re-anchor an existing play on motion.
+        // Never infer a start, count the seek distance or include a buffering gap.
+        if(play.state!=='playing'&&!audio.paused&&!audio.seeking&&!audio.ended&&!audio.error&&
+          Number(audio.readyState)>=2&&settings.isActive?.()!==false&&!settings.isRecovering?.()&&track()?.track_id===play.track_id){
+          const elapsed=(clock()-play.clock)/1000,advance=at()-play.position;
+          if(elapsed>0&&advance>.001&&advance<=elapsed*Math.max(play.rate,rate())+.5){playing();return;}
+        }
+        sample();
         if(play.state==='playing'&&clock()-play.lastReport>=10000){play.lastReport=clock();report('progress');}
       }
       function pause(){if(!play||!play.valid||disposed||audio.ended)return;sample(true);if(settings.isRecovering?.()){if(play.state!=='buffering'){play.state='buffering';report('buffer');}}else if(play.state!=='paused'){play.state='paused';report('pause');}}

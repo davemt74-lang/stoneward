@@ -9,6 +9,8 @@ require_once dirname(__DIR__,2).'/api/fan-conversion-diagnostics.php';
 $me=sf_admin_require_auth(false);sf_ops_ensure_schema();
 $days=max(1,min(3650,(int)($_GET['days']??30)));$userId=max(0,(int)($_GET['user_id']??0));
 $overall=sf_engagement_analytics($days,null);
+require_once SF_ROOT.'/api/streaming-insights.php';
+$overall['music']=sf_stream_music_report($days);
 $fanJourney=sf_fan_journey_diagnostics($overall,sf_fan_discovery_public(sf_catalog()),$days);
 $conversionDiagnostics=sf_87d_admin_conversion_diagnostics(sf_87d_verified_conversion_from_disk($days),sf_87d_intent_aggregate($days));$growth=sf_growth_analytics($days);$growth['agent_brief']=sf_growth_agent_context_from($growth,$days);$notificationAnalytics=sf_notification_analytics($days,null);$searchAnalytics=sf_search_analytics($days,null);$siteSearchAnalytics=sf_site_search_analytics($days,null);$libraryAnalytics=sf_library_admin_analytics(null);$users=(array)($overall['users']??[]);$selected=null;
 if($userId>0){

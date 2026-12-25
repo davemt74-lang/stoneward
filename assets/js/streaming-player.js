@@ -1,19 +1,27 @@
 /* One queue and one media element for browsing, playlist dialogs and the lock screen. */
 (() => {
   'use strict';
-  function create({audio, catalog, preview, update, tick, notify, signIn}) {
+  function create({audio, catalog, preview:needsPreview, update, tick, notify, signIn}) {
     const lifecycle = window.StonefellowPlaybackLifecycle.create();
     const provider = window.SFVP3Music;
     let order = [...catalog], original = [...catalog], index = 0;
     let shuffled = false, repeat = 'off', locked = false, resumeAt = 0, waiting = false;
     let restore = null, networkRetry = false, vp3 = null, wantsPlay = false;
     const track = () => order[index];
+    const preview = () => !track()?.teaser && needsPreview();
     const external = () => !!track()?.audio_source || !localSource(track()?.audio);
     const position = () => locked ? resumeAt : restore ? resumeAt : audio.currentTime || 0;
     const duration = () => {
       const actual = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : track()?.duration || 0;
       return preview() && actual >= 59.8 ? 60 : actual;
     };
+    // Install the shared observer before the queue advances on 'ended'.
+    window.SFListeningTelemetry?.observeMain(audio,{
+      getTrack:()=>track()?.teaser?null:track(), getContext:()=>({app:true}), method:'main',
+      isRecovering:()=>!!restore||!!vp3?.isRenewing(),
+      canComplete:()=>!track()?.teaser && !(preview() && (track()?.duration>60 || audio.currentTime>=59.8)) &&
+        duration()>0 && audio.currentTime>=duration()-2
+    });
     function localSource(value) {
       if (!value) return false;
       try {
@@ -27,7 +35,7 @@
     function source() {
       const url = new URL(track().audio, document.baseURI);
       if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Unsupported audio');
-      if (localSource(url)) url.searchParams.set('listen',preview() ? 'preview' : 'full');
+      if (!track().teaser && localSource(url)) url.searchParams.set('listen',preview() ? 'preview' : 'full');
       return url.href;
     }
     function state() {
@@ -145,10 +153,11 @@
       networkRetry=true;
       void play(Math.max(position(), lifecycle.position(lifecycle.token())),true);
     }
-    function start(i) {
+    function start(i,at=0) {
       if (!order[i]) return;
+      window.SFListeningTelemetry?.prepareMain({app:true},{trackId:order[i].id,restart:true,startAt:at});
       unload(); index=i; locked=false; resumeAt=0;
-      publish(); void play(0);
+      publish(); void play(at);
     }
     function randomize(rows) {
       const copy=[...rows];
@@ -158,11 +167,11 @@
       }
       return copy;
     }
-    function select(rows,i=0) {
+    function select(rows,i=0,at=0) {
       if (!rows[i]) return;
       original=[...rows];
       order=shuffled ? [rows[i],...randomize(rows.filter((_,n)=>n!==i))] : [...rows];
-      start(shuffled?0:i);
+      start(shuffled?0:i,at);
     }
     function step(delta) {
       if (!order.length) return;
@@ -191,7 +200,7 @@
     }
     // Called after changing the authenticated viewer. Always discard the old decoder on a policy change.
     function changeAccess(before) {
-      if (!track() || before===preview()) return;
+      if (!track() || track().teaser || before===preview()) return;
       const at=resumeAt || audio.currentTime || 0;
       const resume=locked || wantsPlay || !audio.paused;
       const hadSource=!!audio.getAttribute('src') || resume;
@@ -202,6 +211,11 @@
     }
     audio.addEventListener('timeupdate',()=>{
       if (preview() && audio.currentTime>=60 && !locked) { cutoff(); return; }
+      if (waiting && wantsPlay && !restore && !locked && !audio.paused && !audio.seeking &&
+          !audio.error && audio.readyState>=2 && audio.currentTime>resumeAt+.01) {
+        // WebKit sometimes resumes playback without resolving play() or firing playing again.
+        waiting=false;resumeAt=0;publish();
+      }
       if (!restore && !locked && !audio.seeking && !audio.error) lifecycle.remember(lifecycle.token(),audio.currentTime);
       tick(state());
     });

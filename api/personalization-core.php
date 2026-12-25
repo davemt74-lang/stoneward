@@ -14,7 +14,14 @@ function sf_personalization_ensure_schema(): void {
     }
     $done=true;
 }
-function sf_release_rows(): array {$path=SF_ROOT.'/data/releases.json';$rows=json_decode((string)@file_get_contents($path),true);return is_array($rows)?$rows:[];}
+function sf_release_rows(): array {
+    $rows=json_decode((string)@file_get_contents(SF_ROOT.'/data/releases.json'),true);
+    if(!is_array($rows))return [];
+    // Shared release projections must never contain private preview source references.
+    foreach($rows as &$row)unset($row['stream_page']);
+    unset($row);
+    return $rows;
+}
 function sf_release_map(): array {$out=[];foreach(sf_release_rows() as $r)if(isset($r['id']))$out[(string)$r['id']]=$r;return $out;}
 function sf_personalization_item_exists(string $type,string $id): bool {if($type==='track')return isset(sf_track_map()[$id]);if($type==='release')return isset(sf_release_map()[$id]);return false;}
 function sf_personalization_set_favorite(int $userId,string $type,string $id,bool $favorite): bool {
