@@ -154,6 +154,21 @@ def guest_conflict(browser, base):
     check(True,'a stale guest confirmation preserves a playlist edited in another tab')
 
 
+def menu_during_refresh(page, selector):
+    # A background sync can finish between pressing and releasing the same button.
+    target = page.locator(selector)
+    target.hover()
+    page.mouse.down()
+    try:
+        with page.expect_response(lambda r: r.url.endswith(library) and r.request.method=='GET') as refresh:
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        assert refresh.value.ok and refresh.value.json()['ok']
+        page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))")
+    finally:
+        page.mouse.up()
+    expect(page.locator('#sheet [data-action=delete]')).to_be_visible()
+
+
 def account_actions(browser, base, user):
     entry = user.json(library, {'action':'create','title':'Shared list','ids':['song-0'],'owner':2})['playlist']
     entry = user.json(library, {'action':'visibility','visibility':'public','confirmed':True,
@@ -172,6 +187,8 @@ def account_actions(browser, base, user):
     target = '#content .playlist-row:has-text("Shared list") '+menu
     page.wait_for_selector(target)
     snap(page,'desktop')
+    menu_during_refresh(page, '#rail .playlist-row:has-text("Shared list") '+menu)
+    page.keyboard.press('Escape')
     page.click('#profile')
     snap(page,'account')
     page.click('#sheet [data-mode=night]')
@@ -188,7 +205,8 @@ def account_actions(browser, base, user):
     check(True,'shared visitors have no delete control and stale account confirmations cannot remove a changed playlist')
     page.reload()
     page.click('#content .list-tile:has-text("Renamed elsewhere")')
-    page.click('.detail '+menu)
+    menu_during_refresh(page, '.detail '+menu)
+    check(True, 'sidebar and playlist menu clicks survive a library refresh during the click')
     page.click('#sheet [data-action=delete]')
     page.click('#sheet [data-action=confirm]')
     expect(page.locator('#content h2').first).to_have_text('Playlists')

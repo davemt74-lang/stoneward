@@ -74,22 +74,31 @@ input::placeholder{color:var(--quiet);opacity:1}
 #profile{font-size:14px;font-weight:550;letter-spacing:.04em}
 #profile span+span{max-width:12ch;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .initial{display:grid;place-items:center;border-radius:50%;background:var(--button);color:var(--button-ink);width:34px;height:34px}
-#rail{inset:var(--mast) auto calc(var(--player) + var(--bottom)) 0;width:var(--rail);border-right:1px solid var(--line);padding:23px 15px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;z-index:2}
+#rail{inset:var(--mast) auto calc(var(--player) + var(--bottom)) 0;width:var(--rail);border-right:1px solid var(--line);padding:16px 15px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;z-index:2}
 nav{display:grid;gap:4px;padding-bottom:20px;border-bottom:1px solid var(--line)}
 a.plans-link,a.agent-link{color:var(--ink);text-decoration:none;display:flex;align-items:center}
 nav :is(button,.plans-link,.agent-link),.section-title>button[data-go=playlists]{font:12px var(--serif);letter-spacing:.18em;text-transform:uppercase;color:var(--ink);justify-content:flex-start}
 nav :is(button,.plans-link,.agent-link){border-radius:7px;padding:0 13px;min-height:45px;gap:17px}
 nav :is(button,.plans-link,.agent-link):hover{background:var(--field)}
 nav :is(button,.plans-link,.agent-link)[aria-current]{background:var(--selected);color:var(--accent)}
-#rail .section-title{margin:15px 6px 6px}
+/* Keep the compact navigation in the desktop rail. The Library sheet uses larger touch targets. */
+#rail nav{gap:3px;padding-bottom:14px}
+#rail nav>:is(button,a),#rail [data-go=playlists],#rail .list-tile strong{font-size:11px;line-height:1.18}
+#rail nav>:is(button,a),#rail [data-go=playlists]{letter-spacing:.14em}
+#rail nav>:is(button,a){min-height:36px;gap:14px}
+#rail nav .i{width:19px;height:19px}
+#rail .section-title{margin:8px 6px 4px 13px}
 .section-title [data-action=create]{width:44px;min-height:44px;border-radius:50%}
 .section-title [data-action=create]:hover{background:var(--selected)}
 #rail .outline,[data-kind=nav] .outline{width:100%;border-radius:6px;margin-bottom:13px}
 #rail .list-tile small{display:none}
-#rail .playlist-row{border:none;padding:8px 0 8px 4px;gap:4px}
+#rail .playlist-row{border:none;padding:5px 0 5px 4px;gap:4px}
 #rail .list-tile{gap:10px}
-#rail .list-tile strong{font-size:12px;letter-spacing:.1em;text-transform:uppercase}
-#rail .art{width:49px}
+#rail .list-tile strong{
+  letter-spacing:.09em;text-transform:uppercase;white-space:normal;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+}
+#rail .art{width:40px}
 main{margin-left:var(--rail);padding:var(--mast) 0 calc(var(--player) + var(--bottom) + 42px)}
 .pad{padding:0 var(--pad)}
 .announcement,.empty{color:var(--quiet);padding:15px 0;margin:0}.announcement{text-align:center}
@@ -136,9 +145,16 @@ button:enabled:hover{--button:var(--button-hover)}
 @media(min-width:971px) and (max-height:960px){
   :root{--player:94px;--mast-row:56px}
   #hero{min-height:clamp(210px,28vh,265px)}
-  .section-title{margin:11px 0 6px}
-  .pad>.section-title:first-child{margin-top:6px}
+  .subpage>.section-title:first-child{margin-top:6px}
   .highlights .art{width:clamp(52px,4.65vw,72px)}
+}
+
+/* Keep headings close to their own content and separate consecutive sections. */
+@media(min-width:971px){
+  .pad>:is(.section-title,.featured-album):not(:first-child){margin-top:clamp(24px,min(2.1vw,3.3vh),38px)}
+  .pad:not(.subpage)>:is(.section-title,.featured-album):first-child{margin-top:clamp(16px,2.2vh,26px)}
+  .pad>.section-title{margin-bottom:clamp(10px,.85vw,16px)}
+  .tiles>[data-action=resume]{padding-block:9px}
 }
 
 .length{font-variant-numeric:tabular-nums;color:var(--quiet);font-size:13px}
