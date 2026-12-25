@@ -53,15 +53,12 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
         choice = preference(event.newValue);
         apply();
       });
-      document.addEventListener('DOMContentLoaded', () => {
+      document.addEventListener('click', event => {
+        const mode = preference(event.target.closest('.appearance button')?.dataset.mode);
+        if (!mode) return;
+        choice = mode;
         apply();
-        document.querySelectorAll('.appearance button').forEach(button => {
-          button.addEventListener('click', () => {
-            choice = button.dataset.mode;
-            apply();
-            try { storage?.setItem(key, choice); } catch { /* Keep the choice for this visit. */ }
-          });
-        });
+        try { storage?.setItem(key, choice); } catch { /* Keep the choice for this visit. */ }
       });
     })();
   </script>
@@ -73,13 +70,14 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
   <a class="skip" href="#music">Skip to music</a>
   <?php if($showLaunch)require __DIR__.'/launch-dialog.php'; ?>
   <header class="mast">
-    <button class="brand" data-go="home" aria-label="Stonefellow home"><span class="disc"></span>Stonefellow</button>
+    <button class="brand" data-go="home" aria-label="Stonefellow home">
+      <?php if(!empty($siteSettings['media_logo'])): ?>
+        <img src="<?=sf_h($siteSettings['media_logo'])?>" alt="Stonefellow" fetchpriority="high">
+      <?php endif; ?>
+      <span>Stonefellow</span>
+    </button>
     <label class="search"><span data-icon="search"></span><input id="find" type="search" autocomplete="off" aria-label="Search songs, albums, playlists" placeholder="Search songs, albums, playlists"></label>
     <div class="account"><button data-action="search" aria-label="Search" class="mobile" data-icon="search"></button>
-      <div class="appearance" role="group" aria-label="Appearance">
-        <button type="button" data-mode="day" aria-label="Day mode" title="Day mode"><span data-icon="sun"></span><span>Day</span></button>
-        <button type="button" data-mode="night" aria-label="Night mode" title="Night mode"><span data-icon="moon"></span><span>Night</span></button>
-      </div>
       <button id="profile" data-action="account"></button>
       <button data-action="menu" aria-label="Open navigation" class="mobile" data-icon="menu"></button>
     </div>
