@@ -190,6 +190,8 @@ function sf_media_delete_asset(int $id): bool {$asset=sf_media_asset($id);if(!$a
         require_once __DIR__.'/image-generation-core.php';sf_image_gen_schema();
         $q=sf_db()->prepare('SELECT COUNT(*) FROM image_generation_references WHERE source_asset_id=?');$q->execute([$id]);
         if((int)$q->fetchColumn()>0)throw new RuntimeException('This image is used as a generation reference. Preserve it to keep variation history intact.');
+        $q=sf_db()->prepare('SELECT COUNT(*) FROM image_generation_extra_references WHERE source_asset_id=?');$q->execute([$id]);
+        if((int)$q->fetchColumn()>0)throw new RuntimeException('This image is part of a saved generation reference set.');
         $q=sf_db()->prepare('SELECT COUNT(*) FROM image_generation_options WHERE mask_asset_id=?');$q->execute([$id]);
         if((int)$q->fetchColumn()>0)throw new RuntimeException('This PNG is used as an edit mask. Preserve it to keep image-edit history intact.');
     }
@@ -274,7 +276,7 @@ function sf_media_entity_label(string $type,string $id): string {
     if($type==='campaign'){sf_campaign_ensure_schema();$q=sf_db()->prepare('SELECT name FROM campaigns WHERE id=?');$q->execute([(int)$id]);$v=$q->fetchColumn();if($v!==false)return (string)$v;}
     if($type==='store'){if(function_exists('sf_commerce_product')){$p=sf_commerce_product($id,false);if($p)return (string)$p['title'];}$cfg=sf_store_config();return (string)($cfg['products'][$id]['label']??$id);}
     if($type==='video_feature'&&function_exists('sf_video_get')){$v=sf_video_get((int)$id,false);if($v)return (string)$v['title'];}if($type==='photo_gallery'&&function_exists('sf_gallery_get')){$g=sf_gallery_get((int)$id,false);if($g)return (string)$g['title'];}
-    if($type==='site')return 'Public site';
+    if($type==='site')return $id==='streaming'?'Streaming banners':'Public site';
     return $id;
 }
 function sf_media_usage(int $assetId): array {

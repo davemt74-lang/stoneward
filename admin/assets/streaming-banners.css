@@ -1,0 +1,70 @@
+/* Scoped to the Streaming Banners tab and its native library dialog. */
+.sb-admin{font-size:.85rem;line-height:1.5;min-width:0;--sb-stroke:color-mix(in srgb,var(--accent) 22%,transparent)}
+.sb-admin h2,.sb-admin h3{margin:0;font-family:Georgia,serif;font-weight:400}
+.sb-admin h2{font-size:clamp(1.6rem,3vw,2rem)}
+.sb-admin h3{font-size:1.32rem}
+.sb-admin fieldset{padding:0;margin:0;border:none;min-inline-size:0}
+.sb-admin .sb-row,.sb-admin .sb-check{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.sb-admin .sb-between,.sb-admin .sb-lead{justify-content:space-between}
+.sb-admin .sb-check{flex-wrap:nowrap;cursor:pointer}
+.sb-admin .sb-check input{width:17px;height:17px;flex:none;accent-color:var(--accent)}
+.sb-admin .hint,.sb-admin small{color:var(--muted);font-size:.8rem;line-height:1.55}
+.sb-admin .hint{margin:5px 0 12px}
+.sb-admin .sb-tools{margin:18px 0}
+.sb-admin button{font-size:.8rem;min-height:38px;line-height:1.35}
+.sb-admin button:disabled{opacity:.5;cursor:default}
+.sb-admin button:focus-visible,.sb-admin input:focus-visible,.sb-admin textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sb-admin :is(input:not([type=checkbox],[type=range]),textarea,select){
+  padding:10px;border:1px solid var(--line2);background:var(--bg);color:var(--ink);min-width:0;font-size:.88rem;
+}
+.sb-admin textarea{width:100%;resize:vertical;line-height:1.5;margin:6px 0}
+.sb-admin #bannerState,.sb-admin [role=status]{color:var(--accent);font-size:.81rem;overflow-wrap:anywhere}
+.sb-admin .sb-preview{isolation:isolate;position:relative;aspect-ratio:3.8/1;min-height:122px;display:grid;align-items:center;overflow:hidden;background:#070b14;color:#ffeed8}
+.sb-admin .sb-preview.phone{aspect-ratio:2/1;max-width:414px;margin:auto}
+.sb-preview img,.sb-preview:before{position:absolute;inset:0;width:100%;height:100%}
+.sb-preview img{object-fit:cover;z-index:-2}
+.sb-preview:before{content:'';z-index:-1;background:linear-gradient(90deg,#050810ea,#05081022)}
+.sb-preview div{padding-left:6%}
+.sb-preview small{display:block;color:inherit;text-transform:uppercase;font-weight:600;letter-spacing:.2em;font-size:.66rem}
+.sb-preview strong{font:400 clamp(1.75rem,4vw,3rem)/1.3 Georgia,serif}
+.sb-admin .sb-caption{margin:10px 0}
+.sb-caption #bannerLabel{overflow-wrap:anywhere;min-width:0;color:var(--muted)}
+.sb-caption .sb-row{gap:0}
+.sb-caption button{padding:6px 10px;min-height:33px}
+.sb-caption [aria-pressed=true]{background:var(--accent);color:var(--bg)}
+#bannerStrip{display:flex;flex-wrap:wrap;gap:9px}
+#bannerStrip button,#bannerChoices button{position:relative;background:var(--bg);padding:3px;border:1px solid var(--line2);color:var(--ink)}
+#bannerStrip button{width:clamp(75px,10vw,132px)}
+#bannerStrip img,#bannerChoices img{display:block;object-fit:cover;aspect-ratio:1.9/1;width:100%}
+#bannerStrip [aria-pressed=true],#bannerChoices [aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+#bannerStrip span,#bannerChoices [aria-pressed=true]:after{position:absolute;bottom:6px;left:6px;background:#080d18d9;color:white;font-size:.7rem;padding:2px 6px}
+#bannerChoices [aria-pressed=true]:after{content:'✓';bottom:auto;top:5px;background:var(--accent);color:var(--bg);font-weight:700}
+#bannerEditor,.sb-options,#bannerStudio{border-block-start:1px solid var(--sb-stroke);margin:18px 0;padding:18px 0 0}
+#bannerEditor>label{margin:12px 0}
+#bannerFocus{accent-color:var(--accent);max-width:45%;flex:1}
+#bannerTagList{gap:6px}
+#bannerTagList button{padding:5px 11px;font-size:.78rem;min-height:30px;border-radius:18px;border:1px solid var(--sb-stroke);background:var(--bg);color:var(--accent);overflow-wrap:anywhere}
+#bannerSeconds{width:74px}
+#bannerStudio{background:color-mix(in srgb,var(--accent) 4%,transparent);padding:14px;border:1px solid var(--sb-stroke)}
+#bannerStudio .sb-row{margin-bottom:12px}
+#bannerStudio .sb-check{margin:12px 0}
+#bannerRefList button{max-width:100%;display:flex;align-items:center;gap:7px;overflow-wrap:anywhere;text-align:left}
+#bannerRefList img{width:52px;height:38px;object-fit:cover}
+#bannerOutput img{display:block;width:min(100%,670px);margin:12px 0}
+#bannerPicker{width:min(830px,94vw);border:1px solid var(--line2);color:var(--ink);background:var(--panel);padding:clamp(14px,2.5vw,26px);max-height:88dvh;box-sizing:border-box}
+#bannerPicker[open]{display:flex;flex-direction:column;gap:14px}
+#bannerPicker::backdrop{background:#02060ed9}
+#bannerPicker #bannerSearch{width:100%}
+#bannerChoices{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(142px,100%),1fr));gap:12px;overflow:auto;min-height:0;padding:3px}
+#bannerChoices button{min-width:0;display:grid;gap:4px;text-align:left}
+#bannerChoices img{aspect-ratio:1.5}
+#bannerChoices span,#bannerChoices small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-inline:4px}
+@media(max-width:620px){
+  .sb-admin .sb-row{gap:7px}
+  .sb-admin .sb-tools button{flex:1 1 130px;padding:8px}
+  .sb-admin .sb-preview:not(.phone){min-height:0}
+  .sb-admin .sb-preview strong{font-size:1.4rem}
+  .sb-admin .sb-preview small{font-size:.55rem}
+  #bannerChoices{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sb-admin :is(input:not([type=checkbox],[type=range]),textarea,select){font-size:16px}
+}

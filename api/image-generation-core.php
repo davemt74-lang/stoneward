@@ -103,6 +103,16 @@ function sf_image_gen_schema(): void {
         purpose VARCHAR(40) NOT NULL DEFAULT 'reference_variation',created_at VARCHAR(40) NOT NULL,
         INDEX idx_image_ref_source(source_asset_id),INDEX idx_image_ref_parent(parent_job_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    // The first reference keeps its original immutable lineage record. Additional sources
+    // share its job, consent, approval and billing lifecycle in the exact order selected.
+    if($sqlite)$pdo->exec('CREATE TABLE IF NOT EXISTS image_generation_extra_references (
+        job_id INTEGER NOT NULL,ordinal INTEGER NOT NULL,source_asset_id INTEGER NOT NULL,
+        source_sha256 TEXT NOT NULL,PRIMARY KEY(job_id,ordinal),UNIQUE(job_id,source_asset_id))');
+    else $pdo->exec("CREATE TABLE IF NOT EXISTS image_generation_extra_references (
+        job_id BIGINT UNSIGNED NOT NULL,ordinal INT NOT NULL,source_asset_id BIGINT UNSIGNED NOT NULL,
+        source_sha256 CHAR(64) NOT NULL,PRIMARY KEY(job_id,ordinal),UNIQUE KEY unique_ref(job_id,source_asset_id),
+        INDEX idx_extra_ref_source(source_asset_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     if($sqlite)$pdo->exec('CREATE TABLE IF NOT EXISTS image_generation_options (
         job_id INTEGER NOT NULL PRIMARY KEY,background TEXT NOT NULL DEFAULT \'auto\',
         mask_asset_id INTEGER NULL,mask_sha256 TEXT NULL,mask_consent_admin_id INTEGER NULL,
@@ -129,14 +139,23 @@ function sf_image_gen_schema(): void {
 function sf_image_gen_jobs(int $limit=150): array {
     sf_image_gen_schema();require_once __DIR__.'/media-core.php';sf_media_ensure_schema();
     $q=sf_db()->query('SELECT j.id,j.request_key,j.created_by,j.prompt,j.model,j.size,j.quality,j.status,j.prompt_approved_by,j.asset_approved_by,j.media_asset_id,j.usage_json,j.provider_request_id,j.error_code,j.created_at,j.updated_at,j.started_at,j.completed_at,a.uuid asset_uuid,r.source_asset_id,r.parent_job_id,s.uuid reference_uuid,s.title reference_title,COALESCE(o.background,\'auto\') background,o.mask_asset_id,m.uuid mask_uuid,c.actual_cost_cents,c.verified_at cost_verified_at,c.invoice_reference FROM image_generation_jobs j LEFT JOIN media_assets a ON a.id=j.media_asset_id LEFT JOIN image_generation_references r ON r.job_id=j.id LEFT JOIN media_assets s ON s.id=r.source_asset_id LEFT JOIN image_generation_options o ON o.job_id=j.id LEFT JOIN media_assets m ON m.id=o.mask_asset_id LEFT JOIN image_generation_cost_reviews c ON c.job_id=j.id ORDER BY j.id DESC LIMIT '.max(1,min(300,$limit)));
-    return array_map(static function(array $row):array {
+    $jobs=$q->fetchAll();
+    $extras=[];
+    if($jobs){
+        $ids=implode(',',array_map('intval',array_column($jobs,'id')));
+        $links=sf_db()->query("SELECT x.job_id,a.uuid FROM image_generation_extra_references x
+            JOIN media_assets a ON a.id=x.source_asset_id WHERE x.job_id IN ($ids) ORDER BY x.ordinal");
+        foreach($links as $link)$extras[$link['job_id']][]=$link['uuid'];
+    }
+    return array_map(static function(array $row)use($extras):array {
+        $row['extra_reference_uuids']=$extras[$row['id']]??[];
         $row['id']=(int)$row['id'];$row['media_asset_id']=$row['media_asset_id']===null?null:(int)$row['media_asset_id'];
         $row['source_asset_id']=$row['source_asset_id']===null?null:(int)$row['source_asset_id'];
         $row['parent_job_id']=$row['parent_job_id']===null?null:(int)$row['parent_job_id'];
         $row['mask_asset_id']=$row['mask_asset_id']===null?null:(int)$row['mask_asset_id'];
         $row['actual_cost_cents']=$row['actual_cost_cents']===null?null:(int)$row['actual_cost_cents'];
         $row['usage']=json_decode((string)$row['usage_json'],true)?:[];unset($row['usage_json']);return $row;
-    },$q->fetchAll());
+    },$jobs);
 }
 function sf_image_gen_options(int $jobId): array {
     sf_image_gen_schema();$q=sf_db()->prepare('SELECT * FROM image_generation_options WHERE job_id=? LIMIT 1');
@@ -151,14 +170,14 @@ function sf_image_gen_reference(int $jobId): ?array {
     return $q->fetch()?:null;
 }
 /** Only images that can pass the generated-asset approval gate are offered to the composer. */
-function sf_image_gen_available_references(): array {
+function sf_image_gen_available_references(string $query='',bool $forPlacement=false): array {
     sf_image_gen_schema();require_once __DIR__.'/media-core.php';
     $approved=[];
     $q=sf_db()->query("SELECT media_asset_id FROM image_generation_jobs WHERE status='ready' AND media_asset_id IS NOT NULL");
     foreach($q->fetchAll() as $row)$approved[(int)$row['media_asset_id']]=true;
-    return array_values(array_filter(sf_media_list('image','',1000),static function(array $asset)use($approved):bool {
+    return array_values(array_filter(sf_media_list('image',$query,1000),static function(array $asset)use($approved,$forPlacement):bool {
         if(!in_array((string)$asset['mime_type'],['image/png','image/jpeg','image/webp'],true)
-            ||(int)$asset['size_bytes']<200||(int)$asset['size_bytes']>10*1024*1024)return false;
+            ||(!$forPlacement&&((int)$asset['size_bytes']<200||(int)$asset['size_bytes']>10*1024*1024)))return false;
         return ($asset['technical']['source']??'')!=='openai_image_generation'||isset($approved[(int)$asset['id']]);
     }));
 }
@@ -197,6 +216,16 @@ function sf_image_gen_reference_candidate(int $assetId,?string $expectedHash=nul
         throw new RuntimeException('Reference image changed after selection. Create a new draft before generating.');
     return ['asset'=>$asset,'path'=>$stored,'sha256'=>$sha,'parent_job_id'=>(int)($asset['technical']['image_job_id']??0)];
 }
+function sf_image_gen_extra_references(int $jobId,?array $first): array {
+    if(!$first||!str_starts_with($first['purpose'],'reference_set:'))return [];
+    $q=sf_db()->prepare('SELECT source_asset_id,source_sha256 FROM image_generation_extra_references WHERE job_id=? ORDER BY ordinal');
+    $q->execute([$jobId]);
+    $rows=$q->fetchAll();
+    if(!$rows||'reference_set:'.(1+count($rows))!==$first['purpose'])
+        throw new RuntimeException('Image reference set is incomplete. Create a new draft.');
+    return $rows;
+}
+
 function sf_image_gen_draft(int $adminId,array $input): array {
     sf_image_gen_schema();$s=sf_image_gen_settings();
     $prompt=sf_clean_text($input['prompt']??'',3000);
@@ -207,6 +236,15 @@ function sf_image_gen_draft(int $adminId,array $input): array {
     $key=strtolower((string)($input['request_key']??''));
     if(!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/',$key))throw new InvalidArgumentException('Missing draft request ID.');
     $sourceAssetId=max(0,(int)($input['reference_asset_id']??0));
+    $ids=$input['reference_asset_ids']??[];
+    if(!is_array($ids)||!array_is_list($ids)||count($ids)>4||
+        array_filter($ids,static fn($v)=>!is_int($v)||$v<1)||count(array_unique($ids))!==count($ids)||
+        ($ids&&$sourceAssetId&&$ids[0]!==$sourceAssetId))
+        throw new InvalidArgumentException('Choose up to four different reference images.');
+    if($ids){
+        if(($input['reference_consent']??false)!==true)throw new InvalidArgumentException('Confirm permission for all reference images.');
+        $sourceAssetId=array_shift($ids);
+    }
     $background=(string)($input['background']??'auto');
     if(!in_array($background,['auto','opaque','transparent'],true))throw new InvalidArgumentException('Invalid image background.');
     $maskAssetId=max(0,(int)($input['mask_asset_id']??0));
@@ -216,13 +254,24 @@ function sf_image_gen_draft(int $adminId,array $input): array {
     if($sourceAssetId>0&&empty($input['reference_consent']))
         throw new InvalidArgumentException('Confirm that you own or have permission to use the reference image with OpenAI.');
     $reference=$sourceAssetId>0?sf_image_gen_reference_candidate($sourceAssetId):null;
+    if($ids&&$maskAssetId)throw new InvalidArgumentException('Only a single reference can be used with a mask.');
+    $extras=[];$sizeBytes=(int)($reference['asset']['size_bytes']??0);
+    foreach($ids as $extraId){
+        $candidate=sf_image_gen_reference_candidate($extraId);
+        $sizeBytes+=(int)$candidate['asset']['size_bytes'];
+        if($sizeBytes>12*1024*1024)throw new InvalidArgumentException('Choose references totaling 12 MB or less.');
+        $extras[$extraId]=$candidate['sha256'];
+    }
     $mask=$maskAssetId>0?sf_image_gen_mask_candidate($maskAssetId,$reference):null;
     $q=sf_db()->prepare('SELECT id,created_by FROM image_generation_jobs WHERE request_key=?');$q->execute([$key]);$old=$q->fetch();
     if($old){
         if((int)$old['created_by']!==$adminId)throw new RuntimeException('Draft request conflict.');
         $existing=sf_image_gen_job((int)$old['id'])?:[];$source=sf_image_gen_reference((int)$old['id']);
         $options=sf_image_gen_options((int)$old['id']);
-        if((int)($source['source_asset_id']??0)!==$sourceAssetId||($existing['prompt']??'')!==$prompt
+        $prior=sf_image_gen_extra_references((int)$old['id'],$source);
+        if(array_column($prior,'source_sha256','source_asset_id')!==$extras||
+            ($reference&&$reference['sha256']!==($source['source_sha256']??''))||
+            (int)($source['source_asset_id']??0)!==$sourceAssetId||($existing['prompt']??'')!==$prompt
             ||($existing['model']??'')!==$model||($existing['size']??'')!==$size||($existing['quality']??'')!==$quality
             ||(string)$options['background']!==$background||(int)($options['mask_asset_id']??0)!==$maskAssetId)
             throw new RuntimeException('Draft retry conflicts with the already saved prompt or reference.');
@@ -235,7 +284,13 @@ function sf_image_gen_draft(int $adminId,array $input): array {
         $id=(int)$pdo->lastInsertId();
         if($reference){
             $r=$pdo->prepare('INSERT INTO image_generation_references(job_id,source_asset_id,parent_job_id,source_sha256,consent_admin_id,consent_at,purpose,created_at) VALUES(?,?,?,?,?,?,?,?)');
-            $r->execute([$id,$sourceAssetId,$reference['parent_job_id']?:null,$reference['sha256'],$adminId,$now,'reference_variation',$now]);
+            $purpose=$extras?'reference_set:'.(1+count($extras)):'reference_variation';
+            $r->execute([$id,$sourceAssetId,$reference['parent_job_id']?:null,$reference['sha256'],$adminId,$now,$purpose,$now]);
+            if($extras){
+                $add=$pdo->prepare('INSERT INTO image_generation_extra_references(job_id,ordinal,source_asset_id,source_sha256) VALUES(?,?,?,?)');
+                $ordinal=1;
+                foreach($extras as $assetId=>$sha)$add->execute([$id,++$ordinal,$assetId,$sha]);
+            }
         }
         $r=$pdo->prepare('INSERT INTO image_generation_options(job_id,background,mask_asset_id,mask_sha256,mask_consent_admin_id,mask_consent_at,created_at) VALUES(?,?,?,?,?,?,?)');
         $r->execute([$id,$background,$maskAssetId?:null,$mask['sha256']??null,$mask?$adminId:null,$mask?$now:null,$now]);
@@ -314,6 +369,8 @@ function sf_image_gen_reserve_job(int $id,int $adminId): array {
     $options=sf_image_gen_options($id);
     if($reference){
         $verified=sf_image_gen_reference_candidate((int)$reference['source_asset_id'],(string)$reference['source_sha256']);
+        foreach(sf_image_gen_extra_references($id,$reference) as $extra)
+            sf_image_gen_reference_candidate((int)$extra['source_asset_id'],$extra['source_sha256']);
         if((int)($options['mask_asset_id']??0)>0)
             sf_image_gen_mask_candidate((int)$options['mask_asset_id'],$verified,(string)$options['mask_sha256']);
     }elseif((int)($options['mask_asset_id']??0)>0)throw new RuntimeException('Edit mask cannot be used without a source image.');
@@ -349,11 +406,20 @@ function sf_image_gen_request(array $job,int $adminId,?callable $transport=null)
     if($reference){
         $source=sf_image_gen_reference_candidate((int)$reference['source_asset_id'],(string)$reference['source_sha256']);
         $bytes=file_get_contents($source['path']);
-        if(!is_string($bytes)||strlen($bytes)!==(int)$source['asset']['size_bytes'])
+        if(!is_string($bytes)||strlen($bytes)!==(int)$source['asset']['size_bytes']||!hash_equals($source['sha256'],hash('sha256',$bytes)))
             throw new RuntimeException('Could not read the verified image reference.');
         // Keep private reference bytes on the server. Only the explicitly
         // approved paid edit sends them over the authenticated TLS request.
         $payload['images']=[['image_url'=>'data:'.$source['asset']['mime_type'].';base64,'.base64_encode($bytes)]];
+        unset($bytes);
+        foreach(sf_image_gen_extra_references((int)$job['id'],$reference) as $extra){
+            $file=sf_image_gen_reference_candidate((int)$extra['source_asset_id'],$extra['source_sha256']);
+            $data=file_get_contents($file['path']);
+            if(!is_string($data)||!hash_equals($extra['source_sha256'],hash('sha256',$data)))
+                throw new RuntimeException('Could not read a verified image reference.');
+            $payload['images'][]=['image_url'=>'data:'.$file['asset']['mime_type'].';base64,'.base64_encode($data)];
+            unset($data);
+        }
         $endpoint='https://api.openai.com/v1/images/edits';
         if((int)($options['mask_asset_id']??0)>0){
             $mask=sf_image_gen_mask_candidate((int)$options['mask_asset_id'],$source,(string)$options['mask_sha256']);

@@ -39,7 +39,8 @@ try{
         sf_json_response(['ok'=>true,'playlist'=>sf_stream_list($playlist,$allowed,false)]);
     }
     if(!$write){
-        $historyEnabled=sf_privacy_listening_history_enabled($owner);
+        $privacy=sf_privacy_profile($owner);
+        $historyEnabled=$privacy['listening_history_enabled'];
         $history=$historyEnabled?sf_personalization_history_page($owner,80,max(0,(int)($_GET['before']??0))):[];
         $events=[];
         foreach($history['rows']??[] as $r)if(isset($allowed[$r['track_id']]))
@@ -49,6 +50,7 @@ try{
         if($historyEnabled)foreach(sf_personalization_continue_listening($owner,50) as $r)
             if(isset($allowed[$r['track_id']]))$resume[]=['track'=>$r['track_id'],'position'=>$r['position_seconds']];
         $out=['ok'=>true,'owner'=>$owner,'historyEnabled'=>$historyEnabled,'history'=>$events,
+            'personalizationEnabled'=>$privacy['personalization_enabled'],
             'resume'=>$resume,'before'=>$history['next_before_id']??null,'csrf'=>sf_user_csrf()];
         if(!isset($_GET['before'])){
             $out['lists']=array_map(static fn($r)=>sf_stream_list($r,$allowed,true),sf_playlist_list($owner));
