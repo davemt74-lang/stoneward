@@ -65,23 +65,25 @@
   }
   // The browser owns the system controls. All transport commands go back to the
   // page's one player so lock-screen actions share its queue and recovery state.
-  function bindMediaSession({audio,getTrack,getActions}){
+  function bindMediaSession({audio,getTrack,getActions,getPresentation=track=>track}){
     const session=navigator.mediaSession;
     if(!session||typeof session.setActionHandler!=='function')return ()=>{};
-    let displayedTrack=null,positionPublished=false;
+    let displayedTrack=null,displayedCover,displayedAlbum,positionPublished=false;
     const installed=new Map();
     const names=['play','pause','seekto','seekbackward','seekforward','previoustrack','nexttrack'];
     function sync(){
       const track=getTrack();
-      const changed=track!==displayedTrack;
+      const display=track?getPresentation(track):null;
+      const changed=track!==displayedTrack||displayedCover!==display?.artwork||displayedAlbum!==display?.release;
       if(changed){
         displayedTrack=track;
+        displayedCover=display?.artwork;displayedAlbum=display?.release;
         let metadata=null;
         if(track&&window.MediaMetadata){
-          const fields={title:track.title,artist:track.metadata?.performing_artist||track.artist||'Stonefellow',album:track.release||''};
+          const fields={title:track.title,artist:track.metadata?.performing_artist||track.artist||'Stonefellow',album:display.release||''};
           try{
-            const artwork=new URL(track.artwork,document.baseURI);
-            if(track.artwork&&['http:','https:'].includes(artwork.protocol))fields.artwork=[{src:artwork.href}];
+            const artwork=new URL(display.artwork,document.baseURI);
+            if(display.artwork&&['http:','https:'].includes(artwork.protocol))fields.artwork=[{src:artwork.href}];
           }catch(_){}
           try{metadata=new MediaMetadata(fields)}catch(_){}
         }

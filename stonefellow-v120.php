@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 define('SF_ROOT', __DIR__);
-define('SF_BUILD', '1.3.350');
+define('SF_BUILD', '1.3.351');
 require_once __DIR__.'/api/bootstrap.php';
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
@@ -340,7 +340,6 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
       <button id="playerToggle" class="player-toggle" type="button" aria-label="Play">▶</button>
       <button id="playerNext" class="player-icon" type="button" aria-label="Next song">›</button>
       <button id="playerQueueButton" class="player-queue-button" type="button" aria-label="Open Up Next queue" aria-expanded="false">Queue <span id="playerQueueCount">0</span></button>
-      <button id="playerMomentsButton" class="player-queue-button sf-player-moments-button" type="button" aria-label="Open Song Moments timeline">Moments <span aria-hidden="true">✧</span></button>
       <div class="player-timeline">
         <span id="playerCurrent">0:00</span>
         <input id="playerSeek" type="range" min="0" max="1000" value="0" aria-label="Song position">
@@ -447,7 +446,6 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
   <script src="assets/js/agent-audio-player-skill.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/agent-song-capture-skill.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/fan-vocal-studio.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/song-moments.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/agent-song-catalog-listening.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/player-playback-lifecycle.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/app.js?v=<?=rawurlencode(SF_BUILD)?>"></script>

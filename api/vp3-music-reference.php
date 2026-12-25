@@ -16,6 +16,8 @@ function sf_track_has_playable_source(array $track): bool {
     return true;
 }
 function sf_public_track_projection(array $track): array {
+    // Published lyric sections are served separately through the Songbook gate.
+    unset($track['lyrics'],$track['lyrics_translations']);
     unset($track['vp3_connection'],$track['vp3_import'],$track['vp3_receipt'],$track['vp3_journal']);
     if(!sf_track_is_vp3_source($track))return $track;
     $source=is_array($track['audio_source']??null)?$track['audio_source']:[];

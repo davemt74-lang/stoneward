@@ -30,6 +30,7 @@ function sf_seo_public_track(string $id): ?array {
     $releaseId=(string)($t['release_id']??'');$release=null;
     if($releaseId!==''){$release=sf_seo_public_release($releaseId);if(!$release)return null;}
     if(!$release&&($t['release']??'')!==''){foreach(sf_seo_release_rows() as $r)if((string)($r['title']??'')===(string)$t['release']&&($r['state']??'published')==='published'&&($r['public_visible']??true)!==false){$release=$r;break;}}
+    unset($t['lyrics_translations']);
     $t['_release']=$release;return $t;
 }
 function sf_seo_public_show(string $id): ?array { if(!function_exists('sf_live_show_by_id'))return null;$s=sf_live_show_by_id($id);if(!$s||($s['public_visible']??true)===false)return null;return $s; }

@@ -85,6 +85,7 @@ function sf_agent_public_catalog(): array {
     foreach(sf_catalog() as $track) {
         $id=(string)($track['id']??'');
         if($id===''||!sf_seo_public_track($id))continue;
+        unset($track['lyrics_translations']);
         $tracks[]=$track;
     }
     return $tracks;

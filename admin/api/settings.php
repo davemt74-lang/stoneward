@@ -3,7 +3,7 @@ declare(strict_types=1);
 require __DIR__.'/bootstrap.php';
 $write=($_SERVER['REQUEST_METHOD']??'GET')!=='GET';
 sf_admin_require_auth($write);
-if(!$write) sf_json_response(['ok'=>true,'site'=>sf_site_settings(),'csrf'=>sf_admin_csrf()]);
+if(!$write) sf_json_response(['ok'=>true,'site'=>sf_site_settings()+['lyrics_budget_override'=>sf_lyrics_budget_override()],'csrf'=>sf_admin_csrf()]);
 $body=sf_request_json();
 if(($body['action']??'')!=='save_site') sf_json_response(['ok'=>false,'error'=>'unknown_action'],400);
 $changes=[
@@ -32,6 +32,13 @@ if(array_key_exists('orb_song_moments_enabled',$body)){
     if(!is_bool($body['orb_song_moments_enabled']))sf_json_response(['ok'=>false,'error'=>'invalid_orb_song_moments_setting','message'=>'Orb Song Moments must be on or off.'],422);
     $changes['orb_song_moments_enabled']=$body['orb_song_moments_enabled'];
 }
+if(array_key_exists('lyrics_budget_override',$body)&&!is_bool($body['lyrics_budget_override']))
+    sf_json_response(['ok'=>false,'message'=>'The lyrics budget override must be on or off.'],422);
 $site=sf_site_settings_update($changes);
+if(isset($body['lyrics_budget_override'])&&sf_lyrics_budget_override()!==$body['lyrics_budget_override']){
+    sf_meta_set('admin.lyrics_budget_override',$body['lyrics_budget_override']?'1':'0');
+    sf_log_admin_action((int)sf_current_user()['id'],'lyrics_budget_override_changed','site','lyrics',['enabled'=>$body['lyrics_budget_override']]);
+}
+$site['lyrics_budget_override']=sf_lyrics_budget_override();
 sf_log_admin_action((int)sf_current_user()['id'],'site_settings_updated','site','public',['splash'=>$site['splash_enabled'],'artist_homepage'=>$site['artist_homepage_enabled'],'homepage_template'=>$site['homepage_template'],'guest_song_previews'=>$site['guest_song_previews'],'fan_community'=>$site['fan_community_enabled'],'orb_song_moments'=>$site['orb_song_moments_enabled'],'announcement'=>$site['announcement_enabled'],'maintenance'=>$site['maintenance_enabled']]);
 sf_json_response(['ok'=>true,'site'=>$site,'csrf'=>sf_admin_csrf()]);
