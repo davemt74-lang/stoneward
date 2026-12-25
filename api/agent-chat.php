@@ -6,6 +6,7 @@ require_once __DIR__.'/agent-orchestration.php';
 require_once __DIR__.'/agent-mission-planner.php';
 require_once __DIR__.'/agent-chat-errors.php';
 $u=sf_require_user(false,true);
+sf_require_streaming_agent($u);
 $b=sf_request_json();
 $client=is_array($b['client_state']??null)?$b['client_state']:[];
 $message=sf_agent_chat_message($b['message']??'',$client);

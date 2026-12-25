@@ -6,6 +6,7 @@ require_once __DIR__.'/agent-voice-validation.php';
 require_once __DIR__.'/ai-token-reservations.php';
 
 $u=sf_require_user(false,true);
+sf_require_streaming_agent($u);
 $b=sf_request_json();$text=sf_clean_text($b['text']??'',1800);
 if($text==='')sf_json_response(['ok'=>false,'message'=>'No speech text supplied.'],422);
 $v=sf_ai_resolve_voice();

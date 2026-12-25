@@ -9,6 +9,7 @@ require_once __DIR__.'/agent-specialist-delegation.php';
 require_once __DIR__.'/agent-feedback-core.php';
 $write=($_SERVER['REQUEST_METHOD']??'GET')!=='GET';
 $user=sf_require_user(false,$write);
+sf_require_streaming_agent($user);
 $userId=(int)$user['id'];
 header('Cache-Control: no-store, private');
 if(!$write){

@@ -237,10 +237,12 @@ def run(site,base,browser,engine):
     p.goto(fields['success_url'])
     expect(p.locator('.plan-step')).to_contain_text('Waiting for confirmation')
     assert row(f'SELECT count(*) FROM token_ledger WHERE user_id={uid}')[0]==0
+    expect(p.locator('#rail .agent-link')).to_have_count(0)
     confirm_payment(base,uid,paid)
     if engine=='webkit':
         p.tap('[data-plan-action=refresh]')
     expect(p.locator('.plan-step')).to_contain_text('Your plan is active',timeout=11000)
+    expect(p.locator('#rail .agent-link')).to_have_count(1)
     assert row(f"SELECT COUNT(*),SUM(delta) FROM token_ledger WHERE user_id={uid} AND entry_type='monthly_grant'")==(1,30000)
     check(True,engine+' payment return grants nothing, signed test invoice and duplicate deliveries credit exactly one month')
     p.tap('#profile')
@@ -267,6 +269,7 @@ def run(site,base,browser,engine):
         expect(guest.locator('.plan-card small')).to_contain_text('Current plan' if expected=='active' else 'Your trial')
         account=guest.request.get(base+'/'+catalog).json()['account']
         assert (account['plan'],account['status'])==(pid,expected)
+        expect(guest.locator('#rail .agent-link')).to_have_count(int(expected=='trialing'))
         if expected=='trialing':
             assert row("SELECT sum(delta) FROM token_ledger WHERE user_id="+str(account['id']))[0]==1200
         guest.close()

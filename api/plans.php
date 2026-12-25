@@ -19,7 +19,7 @@ if($user){
     $account=[
         'id'=>(int)$user['id'],'email'=>$user['email'],'verified'=>!empty($user['email_verified_at']),
         'plan'=>(int)($sub['package_id']??0),'status'=>sf_subscription_effective_status($sub),
-        'managed'=>sf_subscription_provider_linked($sub),
+        'managed'=>sf_subscription_provider_linked($sub),'agent_access'=>sf_streaming_agent_allowed($user,$sub),
     ];
 }
 sf_json_response(['ok'=>true,'plans'=>$rows,'account'=>$account,'csrf'=>sf_user_csrf(),

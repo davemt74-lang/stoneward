@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 define('SF_ROOT', __DIR__);
-define('SF_BUILD', '1.3.355');
+define('SF_BUILD', '1.3.356');
 require_once __DIR__.'/api/bootstrap.php';
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
@@ -23,6 +23,12 @@ if($currentUser){
 $siteSettings=sf_site_settings();$themePreview=!empty($_GET['theme_preview'])&&(($currentUser['role']??'')==='admin');$activeTheme=$themePreview?sf_theme_draft():sf_theme_published();$themeMeta=sf_theme_meta_colors($activeTheme);
 require_once __DIR__.'/api/pwa-shell.php';
 $pwaSplash=sf_pwa_splash_published();
+$streamingSite=!$themePreview && $siteSettings['homepage_template']==='live_streaming';
+$agentAvailable=!$streamingSite || sf_streaming_agent_allowed($currentUser);
+if (!$agentAvailable && in_array($_GET['view']??'', ['agent','agent-chat','agent-brain'],true)) {
+    header('Location: ./?view='.($currentUser?'plans':'home'),true,303);
+    exit;
+}
 $configuredBase=rtrim(sf_public_base_url(),'/');
 $scriptDir=rtrim(str_replace('\\','/',dirname((string)($_SERVER['SCRIPT_NAME']??'/'))),'/');
 $appBaseHref=$configuredBase!==''?$configuredBase.'/':(($scriptDir!==''?$scriptDir:'').'/');
@@ -106,6 +112,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
   <style id="stonefellowTheme"><?=sf_theme_css($activeTheme)?></style>
   <style id="stonefellowBootStyle">
     body.sf-site-booting{background:#000!important;overflow:hidden}
+    .sf-no-agent :is(.agent-stage,.chat-composer-shell,#chatFooterRestore,.menu-atmosphere,#menuShowAgent,#menuCodingModelField,#menuCanvasPermissions,#menuCanvasProjects,[data-view="home"],[data-view="agent-chat"],[data-view="agent-brain"],[data-drawer-tab="brain"]){display:none!important}
     body.sf-site-booting>:not(#sfSiteBoot):not(script){visibility:hidden!important}
     #sfSiteBoot{position:fixed;inset:0;z-index:2147483600;display:grid;place-items:center;background:#000;color:#f7ecd5;font-family:system-ui,-apple-system,sans-serif;transition:opacity .58s ease,visibility .58s ease}
     #sfSiteBoot.is-ready{opacity:0;visibility:hidden;pointer-events:none}
@@ -125,9 +132,9 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
     @media(prefers-reduced-motion:reduce){.sf-boot-orb,.sf-boot-orb:before,.sf-boot-orb:after{animation:none}#sfSiteBoot,#sfBootBar{transition:none}}
   </style>
 </head>
-<body class="<?=sf_h(trim('sf-site-booting sf-agent-canvas-active sf-agent-chatbar-collapsed '.sf_theme_body_classes($activeTheme).' '.(($siteSettings['announcement_enabled'] && $siteSettings['announcement_text']!=='')?'has-announcement ':'').(!empty($siteSettings['media_hero'])?'has-site-hero':'')))?>"<?=!empty($siteSettings['media_hero'])?' style="--site-hero-image:url(\''.sf_h($siteSettings['media_hero']).'\')"':''?>>
+<body class="<?=sf_h(trim('sf-site-booting '.($agentAvailable?'sf-agent-canvas-active ':'sf-no-agent ').'sf-agent-chatbar-collapsed '.sf_theme_body_classes($activeTheme).' '.(($siteSettings['announcement_enabled'] && $siteSettings['announcement_text']!=='')?'has-announcement ':'').(!empty($siteSettings['media_hero'])?'has-site-hero':'')))?>"<?=!empty($siteSettings['media_hero'])?' style="--site-hero-image:url(\''.sf_h($siteSettings['media_hero']).'\')"':''?>>
   <section id="sfSiteBoot" role="status" aria-live="polite" aria-label="Loading Stonefellow">
-    <div class="sf-boot-center"><div class="sf-boot-brand">STONEFELLOW</div><div class="sf-boot-orb" aria-hidden="true"></div><div id="sfBootStatus" class="sf-boot-status">Preparing Agent Canvas</div><div class="sf-boot-track" aria-hidden="true"><div id="sfBootBar"></div></div><button id="sfBootRetry" type="button" hidden onclick="location.reload()">Retry loading</button></div>
+    <div class="sf-boot-center"><div class="sf-boot-brand">STONEFELLOW</div><div class="sf-boot-orb" aria-hidden="true"></div><div id="sfBootStatus" class="sf-boot-status"><?=$agentAvailable?'Preparing Agent Canvas':'Loading Stonefellow'?></div><div class="sf-boot-track" aria-hidden="true"><div id="sfBootBar"></div></div><button id="sfBootRetry" type="button" hidden onclick="location.reload()">Retry loading</button></div>
   </section>
   <script>
     window.StonefellowBoot=(()=>{const layer=document.getElementById('sfSiteBoot'),status=document.getElementById('sfBootStatus'),bar=document.getElementById('sfBootBar'),retry=document.getElementById('sfBootRetry');let completed=false;
@@ -400,7 +407,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
   </footer>
   <button id="chatFooterRestore" class="sf-chat-footer-restore" type="button" aria-label="Show chat footer" title="Show chat footer · zzz on desktop">Chat <span>zzz</span></button>
 
-  <script>window.STONEFELLOW_BUILD=<?=json_encode(SF_BUILD)?>;window.STONEFELLOW_THEME_PREVIEW=<?=json_encode($themePreview)?>;window.STONEFELLOW_VOICE_ENGINE_BOOTSTRAP=<?=json_encode($voiceEngineBootstrap)?>;window.STONEFELLOW_AUTH_BOOTSTRAP=<?=json_encode(['authenticated'=>(bool)$currentUser,'user'=>sf_user_public($currentUser)],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)?>;window.STONEFELLOW_SITE=<?=json_encode(['artistHomepageEnabled'=>(bool)($siteSettings['artist_homepage_enabled']??false),'homepageTemplate'=>$siteSettings['homepage_template']??'classic','fanCommunityEnabled'=>(bool)($siteSettings['fan_community_enabled']??false),'orbSongMomentsEnabled'=>(bool)($siteSettings['orb_song_moments_enabled']??false),'socials'=>['instagram'=>$siteSettings['social_instagram'],'youtube'=>$siteSettings['social_youtube'],'bandcamp'=>$siteSettings['social_bandcamp'],'spotify'=>$siteSettings['social_spotify']],'privacy'=>$siteSettings['privacy_text'],'terms'=>$siteSettings['terms_text'],'appearance'=>['mode'=>$activeTheme['mode'],'preset'=>$activeTheme['preset'],'density'=>$activeTheme['density'],'corner_style'=>$activeTheme['corner_style'],'max_width'=>$activeTheme['max_width']],'media'=>['logo'=>$siteSettings['media_logo']??'','hero'=>$siteSettings['media_hero']??'','social_share'=>$siteSettings['media_social_share']??'','app_icon'=>$siteSettings['media_app_icon']??'','artist_photo'=>$siteSettings['media_artist_photo']??'']],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)?>;</script>
+  <script>window.STONEFELLOW_BUILD=<?=json_encode(SF_BUILD)?>;window.STONEFELLOW_THEME_PREVIEW=<?=json_encode($themePreview)?>;window.STONEFELLOW_VOICE_ENGINE_BOOTSTRAP=<?=json_encode($voiceEngineBootstrap)?>;window.STONEFELLOW_AUTH_BOOTSTRAP=<?=json_encode(['authenticated'=>(bool)$currentUser,'user'=>sf_user_public($currentUser)],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)?>;window.STONEFELLOW_SITE=<?=json_encode(['agentAvailable'=>$agentAvailable,'streamingSite'=>$streamingSite,'artistHomepageEnabled'=>(bool)($siteSettings['artist_homepage_enabled']??false),'homepageTemplate'=>$siteSettings['homepage_template']??'classic','fanCommunityEnabled'=>(bool)($siteSettings['fan_community_enabled']??false),'orbSongMomentsEnabled'=>(bool)($siteSettings['orb_song_moments_enabled']??false),'socials'=>['instagram'=>$siteSettings['social_instagram'],'youtube'=>$siteSettings['social_youtube'],'bandcamp'=>$siteSettings['social_bandcamp'],'spotify'=>$siteSettings['social_spotify']],'privacy'=>$siteSettings['privacy_text'],'terms'=>$siteSettings['terms_text'],'appearance'=>['mode'=>$activeTheme['mode'],'preset'=>$activeTheme['preset'],'density'=>$activeTheme['density'],'corner_style'=>$activeTheme['corner_style'],'max_width'=>$activeTheme['max_width']],'media'=>['logo'=>$siteSettings['media_logo']??'','hero'=>$siteSettings['media_hero']??'','social_share'=>$siteSettings['media_social_share']??'','app_icon'=>$siteSettings['media_app_icon']??'','artist_photo'=>$siteSettings['media_artist_photo']??'']],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)?>;</script>
   <script>window.STONEFELLOW_INITIAL_ROUTE=<?=json_encode($initialRoute,JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;</script>
   <script src="assets/js/config.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script>if(window.STONEFELLOW_CONFIG){window.STONEFELLOW_CONFIG.socials=window.STONEFELLOW_CONFIG.socials||{};for(const [k,v] of Object.entries(window.STONEFELLOW_SITE.socials||{})){if(v)window.STONEFELLOW_CONFIG.socials[k]=v;}}</script>

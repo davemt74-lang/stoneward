@@ -76,11 +76,11 @@ input::placeholder{color:var(--quiet);opacity:1}
 .initial{display:grid;place-items:center;border-radius:50%;background:var(--button);color:var(--button-ink);width:34px;height:34px}
 #rail{inset:var(--mast) auto calc(var(--player) + var(--bottom)) 0;width:var(--rail);border-right:1px solid var(--line);padding:23px 15px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;z-index:2}
 nav{display:grid;gap:4px;padding-bottom:20px;border-bottom:1px solid var(--line)}
-a.plans-link{color:var(--ink);text-decoration:none;display:flex;align-items:center}
-nav :is(button,.plans-link),.section-title>button[data-go=playlists]{font:12px var(--serif);letter-spacing:.18em;text-transform:uppercase;color:var(--ink);justify-content:flex-start}
-nav :is(button,.plans-link){border-radius:7px;padding:0 13px;min-height:45px;gap:17px}
-nav :is(button,.plans-link):hover{background:var(--field)}
-nav :is(button,.plans-link)[aria-current]{background:var(--selected);color:var(--accent)}
+a.plans-link,a.agent-link{color:var(--ink);text-decoration:none;display:flex;align-items:center}
+nav :is(button,.plans-link,.agent-link),.section-title>button[data-go=playlists]{font:12px var(--serif);letter-spacing:.18em;text-transform:uppercase;color:var(--ink);justify-content:flex-start}
+nav :is(button,.plans-link,.agent-link){border-radius:7px;padding:0 13px;min-height:45px;gap:17px}
+nav :is(button,.plans-link,.agent-link):hover{background:var(--field)}
+nav :is(button,.plans-link,.agent-link)[aria-current]{background:var(--selected);color:var(--accent)}
 #rail .section-title{margin:15px 6px 6px}
 .section-title [data-action=create]{width:44px;min-height:44px;border-radius:50%}
 .section-title [data-action=create]:hover{background:var(--selected)}

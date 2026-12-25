@@ -17,6 +17,7 @@ try {
         sf_speech_engine_save_choice($uid,(string)($body['engine']??''));
         sf_json_response(['ok'=>true,'speech_engine'=>sf_speech_engine_public_state($uid)]);
     }
+    sf_require_streaming_agent($u);
     if($action==='start'){
         if(!sf_speech_session_authorized($uid))throw new RuntimeException('Speech Engine is not available for this account.');
         $provider=sf_ai_resolve_voice();$pilot=sf_speech_engine_pilot_config();

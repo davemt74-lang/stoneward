@@ -5,6 +5,7 @@
   const audio=$('#persistentAudio'), sheet=$('#sheet'), content=$('#content'), search=$('#find');
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const icons={
+    agent:'M12 2c0 6 4 10 10 10-6 0-10 4-10 10 0-6-4-10-10-10 6 0 10-4 10-10ZM4 2v4M2 4h4M20 18v4M18 20h4',
     sun:'M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
     moon:'M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10z',
     share:'M12 15V2m-5 5 5-5 5 5M5 10H3v11h18V10h-2',
@@ -122,6 +123,12 @@
     if(!response.ok||!result?.ok)throw Object.assign(new Error(result?.message||'Service unavailable. Please try again.'),{status:response.status,payload:result});
     return result;
   }
+  function updateAgent(allowed){
+    if(!owner()||data.viewer.agentAccess===!!allowed)return;
+    data.viewer.agentAccess=!!allowed;
+    rail();
+    if(sheet.open&&modal==='nav')openSheet('nav','Library',navigation());
+  }
   function repaintLibrary(){
     // Refresh the account rail independently of an open form, search, or countdown.
     if(!sheet.open&&['home','history','playlists','liked','list','search'].includes(page))render();
@@ -142,6 +149,7 @@
       if(older&&r.historyEnabled)r.history=[...book.history,...r.history];
       if(!older){local=r.lists;liked=r.likes;likedAlbums=r.albums;}
       data.csrf=r.csrf;book=r;
+      updateAgent(r.agentAccess);
       repaintLibrary();
     }catch(error){
       if(ticket===reading)notify('Library sync unavailable. Reload to retry.');
@@ -269,7 +277,8 @@
       ${playlistMenu(p)}</div>`).join('');
   }
   function navigation(){
-    return `<nav aria-label="Music">${[...nav,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}${plansLink()}</nav>
+    const agentLink=owner()&&data.viewer.agentAccess?'<a class="agent-link" href="?view=agent">'+icon('agent')+'Agent</a>':'';
+    return `<nav aria-label="Music">${[...nav,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}${agentLink}${plansLink()}</nav>
       <div class="section-title"><button data-go="playlists">Playlists</button>${newList()}</div>
       ${device?'<button class="outline" data-action="import-device">Import device library</button>':''}${listTiles(lists())}`;
   }
@@ -467,7 +476,7 @@
       ${canEdit&&owner()?`<button class="outline" data-action="visibility">${privateList?'Make public':'Make private'}</button>`:''}
       ${album?'':playlistMenu(item)}</div></div></div>${rows(items)}`;
   }
-  const pricing=window.SFStreamingPlans?.create({json,request,owner,auth,icon,esc,refreshViewer});
+  const pricing=window.SFStreamingPlans?.create({json,request,owner,auth,icon,esc,refreshViewer,updateAgent});
   function listing(){
     if(page==='plans'&&!pricing)return empty('Pricing is unavailable. Reload the page to try again.');
     if(page==='plans')return '<section id="pricing" aria-label="Pricing and plans"><p role="status">Loading plans…</p></section>';

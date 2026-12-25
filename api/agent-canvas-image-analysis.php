@@ -6,7 +6,9 @@ require_once __DIR__.'/agent-canvas-image-analysis-core.php';
 header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
 $method=$_SERVER['REQUEST_METHOD']??'GET';
 if(!in_array($method,['GET','POST'],true)){header('Allow: GET, POST');sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);}
-$user=sf_require_user(false,$method==='POST');$owner=(int)$user['id'];
+$user=sf_require_user(false,$method==='POST');
+sf_require_streaming_agent($user);
+$owner=(int)$user['id'];
 if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
 try{
     $body=$method==='POST'?sf_request_json():$_GET;$id=$body['id']??null;
