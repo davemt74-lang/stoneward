@@ -3,6 +3,7 @@ import json
 import shutil
 import sqlite3
 import time
+import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -21,7 +22,7 @@ def verify_intake(pw, seed, server, launch, client):
         folder.mkdir()
         for name in ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'a' * 95]:
             shutil.copy(site / 'assets/audio/brief.mp3', folder / (name + '.mp3'))
-        with server(site) as base:
+        with server(site, upload_limit='2M') as base:
             admin = client(base)
             admin.login('artist')
             browser = launch(pw, 'chromium')
@@ -231,9 +232,18 @@ def exercise(page, base, admin, site, folder, guest):
     assert len(public_songs(raw.stem)) == 1 and not drafts()
     print('PASS generic MP3 upload, private file, explicit Add to Catalog and listener visibility')
 
-    # Upload without a template. A private album should not yield a false publication receipt.
+    # A common 2 MB PHP limit should be explained before starting an oversized upload.
     page.click('#mediaUploadSong')
     page.set_input_files('#catalogQuickForm [name=audio]', str(site/'assets/audio/test.wav'))
+    page.click('#catalogQuickSubmit')
+    assert 'server upload limit of 2 MB' in page.inner_text('#catalogQuickError') and not drafts()
+    # Use four seconds of the same silent fixture for a valid upload without a template.
+    wav = site/'short-sample.wav'
+    with wave.open(str(site/'assets/audio/test.wav'), 'rb') as source, wave.open(str(wav), 'wb') as sample:
+        sample.setparams(source.getparams())
+        sample.writeframes(source.readframes(4 * source.getframerate()))
+    page.set_input_files('#catalogQuickForm [name=audio]', str(wav))
+    assert not page.inner_text('#catalogQuickError')
     page.select_option('#catalogQuickForm [name=template_id]', '')
     title = 'No Template Song'
     page.fill('#catalogQuickForm [name=title]', title)
@@ -276,6 +286,17 @@ def exercise(page, base, admin, site, folder, guest):
             assert 'No duplicate' in focused.inner_text()
         assert len(drafts()) == len(assets('Ready%20Later')) == 1 and not public_songs('Ready Later')
     print('PASS no-template folder scan, repeat upload opens the existing private song')
+
+    large = site/'large-folder'
+    large.mkdir()
+    shutil.copy(site/'assets/audio/test.wav', large/'Oversized.wav')
+    page.goto(base+'/admin/?view=uploads')
+    page.wait_for_selector('#attachFolder')
+    page.set_input_files('#folderInput', str(large))
+    page.click('[data-g-upload]')
+    page.locator('[data-g-status]', has_text='server upload limit of 2 MB').wait_for()
+    assert len(drafts()) == 1 and not assets('Oversized')
+    print('PASS direct and folder limits explained before transfer, smaller WAV accepted')
 
     # Simulate a site with an existing generic ID. Exercise the actual empty-ID form twice.
     previous = get('releases.php', {'release': {'id': 'release', 'title': 'Legacy'}})['release']

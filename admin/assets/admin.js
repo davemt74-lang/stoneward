@@ -521,6 +521,13 @@
     toggle.onchange=sync;artist.oninput=sync;
     return ()=>{toggle.checked=false;copied.clear()};
   }
+  function songUploadWarning(file){
+    const limit=Number(app.dashboard?.php?.upload_max_bytes);
+    if(!file||!(limit>0)||file.size<=limit)return '';
+    const size=n=>n>=1048576?Number((n/1048576).toFixed(2))+' MB':Math.ceil(n/1024)+' KB';
+    return file.name+' ('+size(file.size)+') exceeds the server upload limit of '+size(limit)+
+      '. Choose a smaller file or check Settings → Upload Limits.';
+  }
   function openCatalogQuickUpload(){
     document.querySelector('#catalogQuickOverlay')?.remove();
     const previous=document.activeElement;
@@ -571,6 +578,7 @@
     fillTemplate();
     let suggestedTitle='';
     form.elements.audio.onchange=()=>{const file=form.elements.audio.files?.[0];
+      $('#catalogQuickError',form).textContent=songUploadWarning(file);
       if(file&&(!form.elements.title.value.trim()||form.elements.title.value===suggestedTitle)){
         suggestedTitle=file.name.replace(/\.(mp3|wav)$/i,'').replace(/[_-]+/g,' ').trim();
         form.elements.title.value=suggestedTitle;
@@ -579,6 +587,8 @@
     form.onsubmit=async e=>{
       e.preventDefault();const errors=$('#catalogQuickError',form),status=$('#catalogQuickStatus',form),button=$('#catalogQuickSubmit',form);
       errors.textContent='';const audio=form.elements.audio.files?.[0];if(!audio)return;
+      const warning=songUploadWarning(audio);
+      if(warning){errors.textContent=warning;return}
       if(!/\.(mp3|wav)$/i.test(audio.name)){errors.textContent='Upload an MP3 or WAV song.';return}
       if(button.disabled)return;
       const values=Object.fromEntries(['title','release','artist_display','words_by','music_by','master_owner','composition_owner','isrc','template_id','digital_price']
@@ -856,7 +866,12 @@
   function syncSelects(){$$('[data-g-master]').forEach(m=>{const g=group(m.dataset.gMaster);if(g)m.value=g.masterUid});$$('[data-g-preview]').forEach(p=>{const g=group(p.dataset.gPreview);if(g)p.value=g.previewUid})}
   const _renderScanGroups=renderScanGroups;renderScanGroups=function(){_renderScanGroups();setTimeout(syncSelects,0)};
   async function uploadOne(batch,g,e){const fd=new FormData();fd.append('batch_id',batch);fd.append('track_key',slug(g.title));fd.append('relative_path',e.relativePath||e.file.name);fd.append('file',e.file,e.file.name);return uploadApi('upload.php',fd)}
-  async function uploadPrivateSong(g){if(!g||g.assetId||g.state==='uploading')return;const template=g.templateId||'',release=$('#scanRelease')?.value.trim()||'Unreleased';const isrc=String(g.isrc||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(isrc&&!/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(isrc)){g.message='Invalid ISRC. Correct it before uploading.';renderScanGroups();return}if(!g.title.trim()){g.message='Song title is required.';renderScanGroups();return}if(!window.confirm('Add "'+g.title+'" ('+g.files.length+' audio files) to Media Library? This upload stays private.'))return;
+  async function uploadPrivateSong(g){if(!g||g.assetId||g.state==='uploading')return;
+    for(const entry of g.files){
+      const warning=songUploadWarning(entry.file);
+      if(warning){g.state='error';g.message=warning;renderScanGroups();return}
+    }
+    const template=g.templateId||'',release=$('#scanRelease')?.value.trim()||'Unreleased';const isrc=String(g.isrc||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(isrc&&!/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(isrc)){g.message='Invalid ISRC. Correct it before uploading.';renderScanGroups();return}if(!g.title.trim()){g.message='Song title is required.';renderScanGroups();return}if(!window.confirm('Add "'+g.title+'" ('+g.files.length+' audio files) to Media Library? This upload stays private.'))return;
     g.state='uploading';g.message='Preparing private upload…';g.progress=0;g.requestKey=g.requestKey||Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');g.batch=g.batch||'batch-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);renderScanGroups();
     const status=()=>{const el=$(`[data-g-status="${CSS.escape(g.id)}"]`),progress=$(`[data-g-progress="${CSS.escape(g.id)}"]`);if(el)el.textContent=g.message;if(progress)progress.style.width=g.progress+'%'};
     try{const ids=new Map();for(let i=0;i<g.files.length;i++){const file=g.files[i];g.message='Uploading '+file.file.name+' ('+(i+1)+'/'+g.files.length+')…';status();const uploaded=await uploadOne(g.batch,g,file);ids.set(file.uid,uploaded.upload.id);g.progress=Math.round((i+1)/g.files.length*85);status()}g.message='Saving to Media Library…';status();const result=await api('scan-private.php',{batch_id:g.batch,request_key:g.requestKey,template_id:template,release,track:{title:g.title,isrc:g.isrc,upload_ids:[...ids.values()],master_upload_id:ids.get(g.masterUid),preview_upload_id:ids.get(g.previewUid),pod_eligible:g.podEligible,digital_price:Number(g.price||0),artist_display:g.artist_display,words_by:g.words_by,music_by:g.music_by,master_owner:g.master_owner,composition_owner:g.composition_owner}});

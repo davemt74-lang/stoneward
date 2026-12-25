@@ -210,6 +210,7 @@ sf_json_response([
     'site'=>sf_site_settings(),
     'csrf'=>sf_admin_csrf(),
     'php'=>[
+        'upload_max_bytes'=>sf_media_upload_limit_bytes(),
         'upload_max_filesize'=>ini_get('upload_max_filesize'),
         'post_max_size'=>ini_get('post_max_size'),
         'max_file_uploads'=>ini_get('max_file_uploads'),
