@@ -141,3 +141,17 @@ body:has(.media-image-batch-dialog[open]) { overflow:hidden; }
 .media-asset-actions a.secondary{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
 @media(max-width:1210px){.scan-recording{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.scan-recording{grid-template-columns:minmax(0,1fr);padding:14px}.scan-recording .table-input{font-size:16px}.scan-recording .scan-vinyl{min-height:38px}}
+
+/* Media Library is the handoff between private upload and public listening. */
+.media-song-focus{border-color:var(--accent);scroll-margin-block:100px 150px}
+.media-asset-preview[data-format="audio"]{height:54px;aspect-ratio:auto;background:var(--panel-2,var(--panel));border-bottom:1px solid var(--line);color:var(--accent)}
+.media-asset-preview[data-format="audio"] .media-type-icon{font-size:1.45rem;color:inherit}
+.media-song-role{overflow-wrap:anywhere}
+.media-song-receipt{margin:0;padding:12px;font-size:.8rem;line-height:1.4;overflow-wrap:anywhere}
+.media-publish-rights{flex:1 0 100%;display:flex;align-items:center;gap:9px;font-size:.8rem;line-height:1.35;padding:8px 0;cursor:pointer}
+.media-publish-rights input{flex:none;width:18px;height:18px}
+.media-song-error:not(:empty){width:100%;color:var(--ink);font-size:.8rem;line-height:1.45;overflow-wrap:anywhere}
+.media-song-error:empty{display:none}
+.library-credits{margin:14px 0}
+.library-credits summary{cursor:pointer;color:var(--accent);font-size:.86rem}
+.scan-options small{display:block;color:var(--muted);font-size:.74rem;line-height:1.45}

@@ -3,6 +3,7 @@ declare(strict_types=1);
 /** Per-recording folder intake. Never writes data/catalog.json or a public media link. */
 require __DIR__.'/bootstrap.php';
 require_once SF_ROOT.'/api/agent-song-intake.php';
+require_once __DIR__.'/media-song-labels.php';
 if(($_SERVER['REQUEST_METHOD']??'')!=='POST')sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);
 $me=sf_admin_require_auth(true);
 header('Cache-Control: private, no-store');
@@ -16,7 +17,7 @@ try {
     if(!preg_match('/^[a-z0-9][a-z0-9-]{5,79}$/D',$batch)
         ||!preg_match('/^[a-f0-9]{32}$/D',$key))
         throw new InvalidArgumentException('Invalid private upload session. Rescan the folder.');
-    $template=sf_admin_template($templateId);
+    $template=$templateId===''?['id'=>'quick-song','name'=>'No template','version'=>1,'defaults'=>[]]:sf_admin_template($templateId);
     if(!$template)throw new InvalidArgumentException('Select an existing metadata template.');
     $title=sf_clean_text($track['title']??'',180);
     if($title==='')throw new InvalidArgumentException('This recording needs a title.');
@@ -60,6 +61,11 @@ try {
         $assets[$id]=$asset;
     }
     $master=$assets[$masterId];$preview=$assets[$previewId];
+    $existing=sf_admin_audio_index($owner)[(int)$master['id']]??null;
+    if($existing&&($existing['song_draft_id']??'')!=='sd_'.$key){
+        sf_json_response(['ok'=>true,'created'=>false,'publication'=>'existing',
+            'asset_id'=>(int)$master['id'],'title'=>$existing['titles'][0]]);
+    }
     $sourceFiles=array_values(array_map(static fn($file)=>[
         'name'=>(string)$file['original_name'],
         'relative_path'=>(string)$file['relative_path'],
@@ -117,7 +123,7 @@ try {
     if($result['created'])sf_log_admin_action($owner,'folder_scan_private_draft_created',
         'song_draft',(string)$result['draft']['id'],['asset_id'=>(int)$master['id'],
             'template_id'=>$template['id'],'visibility'=>'private']);
-    sf_json_response(['ok'=>true,'created'=>$result['created'],
+    sf_json_response(['ok'=>true,'created'=>$result['created'],'asset_id'=>(int)$master['id'],
         'draft'=>['id'=>$result['draft']['id'],'request_key'=>$result['draft']['request_key'],
             'payload_hash'=>$result['draft']['payload_hash'],
             'title'=>$result['draft']['title'],'status'=>$persistedStatus,

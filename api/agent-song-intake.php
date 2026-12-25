@@ -158,11 +158,13 @@ function sf_agent_song_intake_save(int $adminId,array $record,?string $directory
             return ['draft'=>$existing,'created'=>false];
         }
         // The same uploaded recording must not silently produce duplicate drafts.
-        foreach(sf_agent_song_intake_list($adminId,$dir) as $existing){
+        $active=0;
+        foreach(sf_agent_song_intake_list($adminId,$dir,null) as $existing){
+            if($existing['status']!=='published')++$active;
             if((int)($existing['asset_id']??0)===(int)$record['asset_id'])
-                throw new RuntimeException('This recording already has a private song draft. Open the existing draft instead of creating a duplicate.');
+                throw new RuntimeException('This recording already exists. Open it in Media Library.');
         }
-        if(count(sf_agent_song_intake_list($adminId,$dir))>=100)
+        if($active>=100)
             throw new RuntimeException('Private draft limit reached. Finish or archive an existing draft first.');
         $created=$record+['created_at'=>gmdate('c'),'payload_hash'=>$hash];
         $json=json_encode($created,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);

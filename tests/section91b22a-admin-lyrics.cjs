@@ -233,9 +233,12 @@ test('the central admin API schedules only successful public audio publications'
   await context.api('media-upload.php',{action:'upload',fixture:{track_id:'private-upload'}});
   await context.api('stem-publishing.php',{action:'publish_private_master',fixture:{track_id:'private-master'}});
   await context.api('media-catalog.php',{action:'intake_asset',fixture:{track_id:'private-draft',publication:'not_published'}});
-  await context.api('media-catalog.php',{action:'intake_asset',fixture:{track_id:'catalog-song',publication:'published'}});
+  await context.api('media-catalog.php',{action:'intake_asset',fixture:{track_id:'unexpected-response',publication:'published'}});
+  await context.api('media-catalog.php',{action:'publish_asset',fixture:{track_id:'catalog-song',publication:'published'}});
+  await context.api('media-catalog.php',{action:'publish_draft',fixture:{track_id:'library-song',publication:'published'}});
+  await context.api('media-catalog.php',{action:'review_publish_draft',fixture:{track_id:'reviewed-song',publication:'published'}});
   await context.api('agent-song-catalog.php',{action:'publish_track',fixture:{track_id:'agent-song'}});
   await context.api('media.php',{action:'publish_track_audio',fixture:{track:{id:'preview-song'}}});
   await context.api('media-health.php',{action:'relink_track_audio',fixture:{track_id:'restored-song',verified:true}});
-  assert.deepEqual(resumed,['catalog-song','agent-song','preview-song','restored-song']);
+  assert.deepEqual(resumed,['catalog-song','library-song','reviewed-song','agent-song','preview-song','restored-song']);
 });

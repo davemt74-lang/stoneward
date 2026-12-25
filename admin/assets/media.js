@@ -177,13 +177,41 @@
     if(!products?.length)return'';
     return '<section class="panel"><div class="panel-title"><div><h2>Store product media</h2><p>Attach reusable product imagery without editing store configuration files.</p></div></div><div class="media-store-grid">'+products.map(p=>'<button type="button" class="media-store-card" data-store-media="'+esc(p.id)+'" data-store-label="'+esc(p.label)+'"><strong>'+esc(p.label)+'</strong><span>'+esc((p.format||'product').toUpperCase())+'</span><small>Manage imagery</small></button>').join('')+'</div></section>';
   }
+  async function showUploadedSong(id,message=''){
+    state.category='audio';state.query='';state.aiOnly=false;
+    state.focusSong={id:Number(id),message};
+    await openView('media');
+  }
   async function renderMediaLibrary(){
+    const focus=state.focusSong;state.focusSong=null;
     try{await loadAssets(state.category,state.query);state.dashboard=await api('media.php?mode=dashboard');state.completeness=state.dashboard.completeness||state.completeness}catch(e){canvas.innerHTML=head('MEDIA LIBRARY','Unavailable',e.message);return}
+    if(focus){
+      // A duplicate upload may point at a recording older than the first page of files.
+      const index=state.assets.findIndex(a=>Number(a.id)===focus.id);
+      if(index>0)state.assets.unshift(...state.assets.splice(index,1));
+      if(index<0)try{
+        const detail=await api('media.php?asset_id='+focus.id);
+        if(detail.asset?.category==='audio')state.assets.unshift(detail.asset);
+      }catch(_){focus.message+=' Refresh to locate the recording.'}
+    }
+    if(app.view!=='media')return;
     const rows=state.aiOnly?state.assets.filter(a=>a.technical?.source==='openai_image_generation'):state.assets,counts={audio:0,image:0,video:0,document:0};rows.forEach(a=>{counts[a.category]=(counts[a.category]||0)+1});const d=state.completeness||{};
-    canvas.innerHTML=head('ASSET MANAGEMENT','Media Library','One reusable asset system for songs, releases, shows, campaigns, store products and the public site.','<button class="secondary" id="mediaOpenImageStudio" type="button">Create with AI</button> <button class="primary" id="mediaUploadLibrary" type="button">Upload media</button>')+
+    canvas.innerHTML=head('ASSET MANAGEMENT','Media Library','Uploads stay private. Use Add to Catalog on a song to publish it in the streaming player.','<button type="button" class="primary" id="mediaUploadSong">Upload Song</button> <button type="button" class="secondary" id="mediaScanSongs">Folder Scan &amp; Upload</button> <button class="secondary" id="mediaOpenImageStudio" type="button">Create with AI</button> <button class="secondary" id="mediaUploadLibrary" type="button">Upload media</button>')+
       '<div class="stats media-stats"><div class="stat"><strong>'+Number(d.assets||rows.length)+'</strong><span>Total assets</span></div><div class="stat"><strong>'+fmtBytes(d.storage_bytes||0)+'</strong><span>Managed storage</span></div><div class="stat"><strong>'+Number(d.unused_assets||0)+'</strong><span>Unused</span></div><div class="stat"><strong>'+(state.capabilities.ffprobe?'FFprobe':'Built-in')+'</strong><span>Audio analyzer</span></div></div><div class="notice media-capability-note">Audio metadata: '+(state.capabilities.ffprobe?'FFprobe available; built-in MP3/WAV fallback also enabled.':'built-in MP3 frame/ID3 and WAV RIFF parser active.')+' Image derivatives: '+(state.capabilities.gd?'enabled via GD.':'original-only; GD is unavailable.')+' Effective upload ceiling: '+esc(state.capabilities.upload_max_label||'server-defined')+'.</div>'+
-      completenessHtml()+mediaHealthHtml()+storeMediaHtml(state.dashboard.store_products||[])+'<section class="panel" id="videoHubPanel"><div class="empty compact">Loading Public Video Hub…</div></section><section class="panel" id="photoGalleriesPanel"><div class="empty compact">Loading Photo Galleries…</div></section>'+
-      '<section class="panel"><div class="panel-title"><div><h2>Asset library</h2><p>Search, inspect usage, edit metadata and remove unused files. Generated images remain private until approved in Image Studio.</p></div></div><div class="toolbar media-toolbar"><input id="mediaSearch" type="search" placeholder="Search song, filename or caption · Enter" value="'+esc(state.query)+'"><div class="media-filters">'+['','audio','image','video','document'].map(k=>'<button type="button" data-media-category="'+k+'" class="'+(state.category===k?'active':'')+'">'+(k||'all')+'</button>').join('')+'<button type="button" id="mediaGeneratedOnly" class="'+(state.aiOnly?'active':'')+'">AI generated</button></div></div>'+imageBatchToolbar()+'<div id="mediaLibraryGrid" class="media-library-grid">'+(rows.length?rows.map(assetCard).join(''):'<div class="empty">No media assets match this filter.</div>')+'</div></section>';
+      '<section class="panel"><div class="panel-title"><div><h2>Asset library</h2><p>Search, inspect usage, edit metadata and remove unused files. Generated images remain private until approved in Image Studio.</p></div></div><div class="toolbar media-toolbar"><input id="mediaSearch" type="search" placeholder="Search song, filename or caption · Enter" value="'+esc(state.query)+'"><div class="media-filters">'+['','audio','image','video','document'].map(k=>'<button type="button" data-media-category="'+k+'" class="'+(state.category===k?'active':'')+'">'+(k||'all')+'</button>').join('')+'<button type="button" id="mediaGeneratedOnly" class="'+(state.aiOnly?'active':'')+'">AI generated</button></div></div>'+imageBatchToolbar()+'<div id="mediaLibraryGrid" class="media-library-grid">'+(rows.length?rows.map(assetCard).join(''):'<div class="empty">No media assets match this filter.</div>')+'</div></section>'+
+      completenessHtml()+mediaHealthHtml()+storeMediaHtml(state.dashboard.store_products||[])+'<section class="panel" id="videoHubPanel"><div class="empty compact">Loading Public Video Hub…</div></section><section class="panel" id="photoGalleriesPanel"><div class="empty compact">Loading Photo Galleries…</div></section>';
+    $('#mediaUploadSong').onclick=ctx.openCatalogQuickUpload;
+    $('#mediaScanSongs').onclick=()=>openView('uploads');
+    if(focus){
+      const card=$('[data-asset-id="'+focus.id+'"]',canvas);
+      if(card){
+        card.classList.add('media-song-focus');
+        const note=document.createElement('div');note.className='notice media-song-receipt';
+        note.setAttribute('role','status');note.textContent=focus.message;
+        card.prepend(note);
+        requestAnimationFrame(()=>card.scrollIntoView({block:'center'}));
+      }else say(focus.message);
+    }
     $('#mediaUploadLibrary').onclick=()=>pickUploadFiles('', '', '');bindMediaHealth();
     $('#mediaOpenImageStudio').onclick=()=>openView('image-generation');
     $('#mediaGeneratedOnly').onclick=()=>{state.aiOnly=!state.aiOnly;if(state.aiOnly)state.category='image';renderMediaLibrary()};
@@ -193,7 +221,8 @@
     bindReferenceGalleryControls(canvas,state.assets);
     $$('[data-media-analyze]',canvas).forEach(button=>button.onclick=()=>editAsset(Number(button.dataset.mediaAnalyze),{analyze:true}));
     $$('[data-media-edit]',canvas).forEach(b=>b.onclick=()=>editAsset(Number(b.dataset.mediaEdit)));
-    $$('[data-media-add-catalog]',canvas).forEach(b=>b.onclick=()=>addCatalogAsset(Number(b.dataset.mediaAddCatalog)));
+    $$('[data-media-add-catalog]',canvas).forEach(b=>b.onclick=()=>addCatalogAsset(Number(b.dataset.mediaAddCatalog),b));
+    $$('[data-media-review-song]',canvas).forEach(b=>b.onclick=()=>addCatalogAsset(Number(b.dataset.mediaReviewSong),b,true));
     $$('[data-media-open-catalog]',canvas).forEach(b=>b.onclick=()=>openCatalogTrack(b.dataset.mediaOpenCatalog));
     $$('[data-media-delete]',canvas).forEach(b=>b.onclick=()=>deleteAsset(Number(b.dataset.mediaDelete)));
     $$('[data-media-preview-ai]',canvas).forEach(b=>b.onclick=()=>window.SFImageGenerationAdmin?.previewByJobId?.(Number(b.dataset.mediaPreviewAi)));
@@ -257,6 +286,7 @@
     });
   }
   function imageBatchToolbar(){
+    if(state.category==='audio')return '';
     return '<section class="media-image-batch-toolbar" aria-label="Batch image analysis"><div><strong>Batch image analysis</strong><p>Analyze selected images or images missing analysis across the managed library. Review the drafts before approving them.</p></div><div class="media-image-batch-actions"><label><input type="checkbox" data-media-batch-visible> Select visible images</label><span data-media-batch-count role="status"></span><button class="secondary" type="button" data-media-batch-clear>Clear selection</button><button class="primary" type="button" data-media-batch-selected>Analyze selected</button><button class="secondary" type="button" data-media-batch-missing>Analyze missing images</button><button class="secondary" type="button" data-media-batch-open>Open saved batch</button></div></section>';
   }
   function bindImageBatchToolbar(root){
@@ -595,41 +625,87 @@
     const audio=a.category==='audio'&&['mp3','wav','wave'].includes(String(a.extension||'').toLowerCase());
     const existing=audio?(app.catalog||[]).find(t=>t.id===a.catalog_track_id||Number(t.media_primary_asset||0)===Number(a.id)||Number(t.media_private_master_asset||0)===Number(a.id)||(t.audio||'').includes('api/media.php?id='+a.uuid)):null;
     const used=Math.max(Number(a.link_count||0),a.catalog_track_id?1:0)+(a.song_draft_id?1:0);
-    const catalogAction=audio?(existing?'<button class="secondary" type="button" data-media-open-catalog="'+esc(existing.id)+'">In Catalog</button>':
-      a.song_draft_id?'<a class="secondary" href="?view=catalog&amp;draft='+encodeURIComponent(a.song_draft_id)+'">Open draft</a>':
-      '<button class="primary media-add-catalog-btn" type="button" data-media-add-catalog="'+a.id+'">Add to Catalog</button>'):'';
-    return '<article class="media-asset-card" data-asset-id="'+a.id+'"><div class="media-asset-preview">'+assetPreview(a)+'</div><div class="media-asset-main"><div class="media-asset-kicker">'+esc(String(a.category||'media').toUpperCase())+' · '+esc(sourceLabel(a))+'</div>'+imageBatchSelectionControl(a)+'<strong>'+esc(a.library_title||a.title||a.original_name)+'</strong>'+(a.song_role?'<span class="media-song-role">'+esc(a.song_role)+'</span>':'')+'<small>'+esc([a.library_title&&a.title!==a.library_title?a.title:'',a.original_name].filter(Boolean).join(' · '))+'</small><p>'+esc(technicalLine(a))+'</p>'+(a.technical?.source==='openai_image_generation'?'<p class="hint">Generated image · approval managed in AI Image Studio · job #'+Number(a.technical.image_job_id||0)+'</p>':'')+(tags.artist||tags.album?'<p>'+esc([tags.artist,tags.album].filter(Boolean).join(' · '))+'</p>':'')+mediaImageAnalysisSummary(a)+referenceGalleryControl(a)+'<div class="media-asset-foot"><span>'+fmtBytes(a.size_bytes)+'</span><span>'+used+' use'+(used===1?'':'s')+'</span></div></div><div class="media-asset-actions">'+catalogAction+(a.category==='image'&&['image/png','image/jpeg','image/webp'].includes(a.mime_type)&&Number(a.size_bytes)<=10*1024*1024?'<button class="secondary" type="button" data-media-vary="'+Number(a.id)+'">Create variation</button>':'')+(a.technical?.source==='openai_image_generation'&&Number(a.technical.image_job_id||0)>0?'<button class="secondary" type="button" data-media-preview-ai="'+Number(a.technical.image_job_id)+'">Preview placements</button>':'')+(a.category==='image'&&['image/png','image/jpeg','image/webp'].includes(a.mime_type)?'<button class="secondary" type="button" data-media-analyze="'+Number(a.id)+'">Analyze image</button>':'')+'<button class="secondary" type="button" data-media-edit="'+a.id+'">Edit</button>'+(!used&&!a.catalog_track_id?'<button class="danger" type="button" data-media-delete="'+a.id+'">Delete</button>':'')+'</div></article>';
+    const trackId=existing?.id||a.catalog_track_id;
+    const draftLink=a.song_draft_id?'<a class="secondary" href="?view=catalog&amp;draft='+encodeURIComponent(a.song_draft_id)+'">Open draft</a>':'';
+    const ready=!!a.song_revision;
+    const related=a.song_draft_id&&a.song_draft_status!=='draft';
+    const catalogAction=!audio?'':trackId?
+      '<button class="secondary" type="button" data-media-open-catalog="'+esc(trackId)+'">In Catalog</button>':
+      related?draftLink:
+      (ready?'<label class="media-publish-rights"><input type="checkbox" data-media-rights> I have the rights to publish this song publicly.</label>':'')+
+      '<button class="primary media-add-catalog-btn" type="button" data-media-add-catalog="'+a.id+'">Add to Catalog</button>'+
+      (ready?'<button class="secondary" type="button" data-media-review-song="'+a.id+'">Review details</button>':'')+
+      draftLink+'<span class="media-song-error" role="alert" data-song-error></span>';
+    return '<article class="media-asset-card" data-asset-id="'+a.id+'"><div class="media-asset-preview" data-format="'+esc(a.category||'')+'">'+assetPreview(a)+'</div><div class="media-asset-main"><div class="media-asset-kicker">'+esc(String(a.category||'media').toUpperCase())+' · '+esc(sourceLabel(a))+'</div>'+imageBatchSelectionControl(a)+'<strong>'+esc(a.library_title||a.title||a.original_name)+'</strong>'+(a.song_role?'<span class="media-song-role">'+esc([a.song_role,a.song_release].filter(Boolean).join(' · '))+'</span>':'')+'<small>'+esc([a.library_title&&a.title!==a.library_title?a.title:'',a.original_name].filter(Boolean).join(' · '))+'</small><p>'+esc(technicalLine(a))+'</p>'+(a.technical?.source==='openai_image_generation'?'<p class="hint">Generated image · approval managed in AI Image Studio · job #'+Number(a.technical.image_job_id||0)+'</p>':'')+(tags.artist||tags.album?'<p>'+esc([tags.artist,tags.album].filter(Boolean).join(' · '))+'</p>':'')+mediaImageAnalysisSummary(a)+referenceGalleryControl(a)+'<div class="media-asset-foot"><span>'+fmtBytes(a.size_bytes)+'</span><span>'+used+' use'+(used===1?'':'s')+'</span></div></div><div class="media-asset-actions">'+catalogAction+(a.category==='image'&&['image/png','image/jpeg','image/webp'].includes(a.mime_type)&&Number(a.size_bytes)<=10*1024*1024?'<button class="secondary" type="button" data-media-vary="'+Number(a.id)+'">Create variation</button>':'')+(a.technical?.source==='openai_image_generation'&&Number(a.technical.image_job_id||0)>0?'<button class="secondary" type="button" data-media-preview-ai="'+Number(a.technical.image_job_id)+'">Preview placements</button>':'')+(a.category==='image'&&['image/png','image/jpeg','image/webp'].includes(a.mime_type)?'<button class="secondary" type="button" data-media-analyze="'+Number(a.id)+'">Analyze image</button>':'')+'<button class="secondary" type="button" data-media-edit="'+a.id+'">Edit</button>'+(!used&&!a.catalog_track_id?'<button class="danger" type="button" data-media-delete="'+a.id+'">Delete</button>':'')+'</div></article>';
   }
-  async function addCatalogAsset(id){
+  async function publishedSong(assetId,result,title){
+    if(result.publication!=='published'||!result.track_id)throw new Error('Publication could not be verified.');
+    const message='Published “'+title+'” to the public streaming player.';
+    // A transient list refresh failure must not turn a committed publication into a retry.
+    say(message);
+    try{
+      const list=await api('catalog.php');app.catalog=list.catalog||[];
+      if(app.view==='media')await showUploadedSong(assetId,message);
+    }catch(_){say(message+' Refresh to see its Catalog entry.')}
+  }
+  async function addCatalogAsset(id,button,reviewOnly=false){
     const asset=state.assets.find(a=>Number(a.id)===id);
-    if(!asset||asset.category!=='audio')return;
+    if(!asset||asset.category!=='audio'||button.disabled)return;
+    const card=button.closest('[data-asset-id]'),error=$('[data-song-error]',card);
+    const consent=$('[data-media-rights]',card);
+    const publishNow=asset.song_revision&&!reviewOnly&&consent?.checked;
+    const controls=$$('button,input',card);controls.forEach(el=>el.disabled=true);
+    error.textContent='';
+    try{
+      if(!asset.song_draft_id){await reviewLibraryAsset(asset);return}
+      if(publishNow){
+        const result=await api('media-catalog.php',{action:'publish_draft',request_key:asset.song_draft_id.slice(3),
+          expected_hash:asset.song_revision,rights_confirmed:true,confirmed:true});
+        await publishedSong(id,result,asset.library_title);return;
+      }
+      const list=await api('media-catalog.php');
+      const draft=list.drafts.find(d=>d.id===asset.song_draft_id&&Number(d.source_asset_id)===id&&d.status==='draft');
+      if(!draft)throw new Error('This recording changed. Refresh Media Library to see the current song.');
+      if(card.isConnected)ctx.openCatalogPublishReview(draft,(result,title)=>publishedSong(id,result,title));
+    }catch(e){
+      error.textContent=e.message;
+      if(consent)consent.checked=false;
+    }finally{controls.forEach(el=>el.disabled=false)}
+  }
+  async function reviewLibraryAsset(asset){
+    const id=Number(asset.id);
     const templates=app.templates||[];
     const images=await api('media.php?category=image').then(r=>r.assets||[]).catch(()=>[]);
     const opts='<option value="">Quick song · no template needed</option>'+templates.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.name)+' · v'+Number(t.version||1)+'</option>').join('');
     const artOpts='<option value="">No artwork yet</option>'+images.map(a=>'<option value="'+Number(a.id)+'">'+esc(a.title||a.original_name)+'</option>').join('');
     const modal=document.createElement('div');modal.className='media-modal media-catalog-modal';
     modal.innerHTML='<div class="media-modal-card"><div class="panel-title"><div><div class="eyebrow">SONG CATALOG</div><h2>Add to Catalog</h2><p>'+esc(asset.original_name)+'</p></div><button class="secondary" type="button" data-catalog-close>Close</button></div>'+
-      '<p class="hint">Assign a metadata template. Saving makes a private song draft. Auto-publish is optional and OFF by default.</p>'+
-      '<form data-catalog-intake-form class="form-grid"><label class="field span2">Metadata template<select name="template_id" required>'+opts+'</select></label>'+
+      '<p class="hint">Confirm credits and rights, then select Add to Catalog to make the song public.</p>'+
+      '<form data-catalog-intake-form class="form-grid"><label class="field span2">Metadata template<select name="template_id">'+opts+'</select></label>'+
       '<label class="field span2">Song title<input name="title" required maxlength="180" value="'+esc(asset.title||asset.original_name.replace(/\.(mp3|wav|wave)$/i,''))+'"></label>'+
       '<label class="field">Release / album<input name="release" value="Unreleased"></label>'+
       '<label class="field">ISRC (optional)<input name="isrc" maxlength="16"></label>'+
-      '<label class="field">Artist<input name="artist_display"></label><label class="field">Words by<input name="words_by"></label>'+
-      '<label class="field">Music by<input name="music_by"></label><label class="field">Master recording owner<input name="master_owner"></label>'+
-      '<label class="field">Composition owner<input name="composition_owner"></label>'+
+      '<label class="field">Artist<input name="artist_display" required maxlength="180"></label>'+
+      '<label class="check-field span3"><input type="checkbox" name="same_credits"> Use the artist name for missing credits and rights holders if accurate</label>'+
+      '<label class="field">Words by<input name="words_by" required maxlength="180"></label>'+
+      '<label class="field">Music by<input name="music_by" required maxlength="180"></label><label class="field">Master recording owner<input name="master_owner" required maxlength="180"></label>'+
+      '<label class="field">Composition owner<input name="composition_owner" required maxlength="180"></label>'+
       '<label class="field">Artwork (optional)<select name="artwork_asset_id">'+artOpts+'</select></label>'+
       '<label class="field">Digital download price ($)<input type="number" name="digital_price" min="0" max="1000" step="0.01" value="2.00" required></label>'+
       '<label class="check-field span3"><input type="checkbox" name="digital_purchase_enabled"> Enable paid digital downloads</label>'+
       '<label class="check-field span3"><input type="checkbox" name="pod_eligible"> Available for vinyl print (requires a distinct private master)</label>'+
-      '<label class="check-field span3"><input type="checkbox" name="rights_confirmed"> I confirm I have authority to publish this recording and its metadata.</label>'+
-      '<label class="check-field span3"><input type="checkbox" name="auto_publish"> Auto-publish to public listening Catalog now</label>'+
-      '<p class="notice span3">Choose streaming, downloads and vinyl. Stonefellow will protect any private master and prepare a separate listening MP3 automatically when possible, including on shared hosting. WAV masters may require a public MP3 upload in Catalog review.</p>'+
-      '<div class="actions span3"><button class="primary" type="submit">Save song</button><button class="secondary" type="button" data-catalog-close>Cancel</button></div>'+
+      '<label class="check-field span3"><input type="checkbox" name="rights_confirmed" required> I confirm I have authority to publish this recording and its metadata.</label>'+
+      '<p class="notice span3">Publishing enables streaming. Downloads and vinyl are optional. If a separate listening MP3 is needed, Stonefellow will create it when possible or ask you for one.</p>'+
+      '<div class="actions span3"><button class="primary" type="submit">Add to Catalog</button><button class="secondary" type="button" data-catalog-close>Cancel</button></div>'+
       '<p class="status-line span3" data-catalog-status role="status"></p></form></div>';
     document.body.appendChild(modal);
     $$('[data-catalog-close]',modal).forEach(b=>b.onclick=()=>modal.remove());
     const form=$('[data-catalog-intake-form]',modal),templateSelect=form.elements.template_id;
+    const resetCredits=ctx.bindSongCredits(form.elements.same_credits,form.elements.artist_display,
+      ['words_by','music_by','master_owner','composition_owner'].map(key=>form.elements[key]));
+    if(templates.length)templateSelect.value=templates[0].id;
     const fillTemplate=()=>{const defaults=templates.find(t=>t.id===templateSelect.value)?.defaults||{};
+      resetCredits();
       for(const field of ['artist_display','words_by','music_by','master_owner','composition_owner']){
         const key=field==='master_owner'?'master_copyright':field==='composition_owner'?'composition_copyright':field;
         form.elements[field].value=defaults[key]||(field==='artist_display'?defaults.performing_artist||'Stonefellow':field.includes('owner')?defaults.artist_legal||'':'');
@@ -638,27 +714,29 @@
     };
     templateSelect.onchange=fillTemplate;fillTemplate();
     form.onsubmit=async e=>{
-      e.preventDefault();const d=new FormData(form),auto=!!form.elements.auto_publish.checked,rights=!!form.elements.rights_confirmed.checked;
-      if(auto&&!rights){$('[data-catalog-status]',form).textContent='Confirm publishing rights before enabling auto-publish.';return;}
-      if(auto&&!window.confirm('Publish "'+d.get('title')+'" to the public listening player and Catalog now? If this is the only audio file, it becomes publicly streamable; paid downloads stay disabled.'))return;
-      const submit=form.querySelector('[type="submit"]'),status=$('[data-catalog-status]',form);submit.disabled=true;status.textContent='Saving private song metadata…';
+      e.preventDefault();
+      const d=new FormData(form),submit=form.querySelector('[type="submit"]'),status=$('[data-catalog-status]',form);
+      if(submit.disabled||!form.elements.rights_confirmed.checked)return;
+      submit.disabled=true;status.textContent='Publishing…';
       const key=form.dataset.requestKey||(form.dataset.requestKey=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join(''));
       try{
-        const input={action:'intake_asset',simple_upload:!d.get('template_id'),asset_id:id,request_key:key,template_id:d.get('template_id'),
+        const input={action:'publish_asset',simple_upload:!d.get('template_id'),asset_id:id,request_key:key,template_id:d.get('template_id'),
           title:d.get('title'),release:d.get('release'),isrc:d.get('isrc'),artist_display:d.get('artist_display'),
           words_by:d.get('words_by'),music_by:d.get('music_by'),master_owner:d.get('master_owner'),
           composition_owner:d.get('composition_owner'),artwork_asset_id:d.get('artwork_asset_id'),
           digital_price:d.get('digital_price'),digital_purchase_enabled:form.elements.digital_purchase_enabled.checked,
           pod_eligible:form.elements.pod_eligible.checked,
-          rights_confirmed:rights,auto_publish:auto,confirmed:auto};
+          rights_confirmed:true,confirmed:true};
         const result=await api('media-catalog.php',input);
         if(result.publication==='published'){
-          status.textContent='Published to the public listening Catalog.';await reloadCore();modal.remove();
-          openCatalogTrack(result.track_id);say('Song published to the public Catalog.');
+          modal.remove();await publishedSong(id,result,d.get('title'));
         }else{
-          status.textContent=result.publication==='needs_review'?'Saved privately. Publication needs review: '+result.publication_message:'Saved as a private Song Draft. Nothing is public.';
-          await reloadCore();modal.remove();openView('catalog');
-          say('Saved as a PRIVATE Catalog draft. Open its Review / Publish controls to make it public.');
+          const saved=await api('media-catalog.php');
+          const draft=saved.drafts.find(d=>d.request_key===result.draft?.request_key);
+          if(!draft)throw new Error('Refresh the song in Media Library before retrying.');
+          modal.remove();
+          ctx.openCatalogPublishReview(draft,(receipt,title)=>publishedSong(id,receipt,title));
+          $('#catalogPublishError').textContent=result.publication_message||'Please review the saved song.';
         }
       }catch(error){status.textContent=error.message||'Could not save song.';submit.disabled=false;}
     };
@@ -678,9 +756,11 @@
   }
   function pickUploadFiles(entityType,entityId,role,onDone=null){
     const def=roles[role]||{accept:'.mp3,.wav,.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.mov,.pdf,.txt,.md,.rtf',multiple:true};const inp=document.createElement('input');inp.type='file';inp.multiple=def.multiple!==false;inp.accept=def.accept;inp.onchange=async()=>{
-      const files=[...(inp.files||[])];if(!files.length)return;const max=Number(state.capabilities.upload_max_bytes||0);if(max){const tooLarge=files.find(f=>f.size>max);if(tooLarge){alert(tooLarge.name+' exceeds the server upload limit of '+(state.capabilities.upload_max_label||fmtBytes(max))+'.');return}}let done=0;
-      for(const file of files){try{say('Uploading '+file.name+'…');const asset=await uploadOne(file,p=>say('Uploading '+file.name+' · '+Math.round(p*100)+'%'));if(entityType&&entityId&&role)await api('media.php',{action:'attach',asset_id:asset.id,entity_type:entityType,entity_id:entityId,role:role,public_visible:false,download_allowed:false});done++}catch(e){alert(e.message);break}}
-      say('Uploaded '+done+' of '+files.length+' media file'+(files.length===1?'':'s')+'.');if(onDone){await onDone()}else if(entityType==='track')await refreshTrackMedia(entityId);else if(entityType&&entityId&&state.entityConfigs.has(entityType+':'+entityId))await refreshEntityMedia(entityType,entityId);else renderMediaLibrary();
+      const files=[...(inp.files||[])];if(!files.length)return;const max=Number(state.capabilities.upload_max_bytes||0);if(max){const tooLarge=files.find(f=>f.size>max);if(tooLarge){alert(tooLarge.name+' exceeds the server upload limit of '+(state.capabilities.upload_max_label||fmtBytes(max))+'.');return}}let done=0,firstSong=0;
+      for(const file of files){try{say('Uploading '+file.name+'…');const asset=await uploadOne(file,p=>say('Uploading '+file.name+' · '+Math.round(p*100)+'%'));if(!entityType&&asset.category==='audio'&&!firstSong)firstSong=Number(asset.id);if(entityType&&entityId&&role)await api('media.php',{action:'attach',asset_id:asset.id,entity_type:entityType,entity_id:entityId,role:role,public_visible:false,download_allowed:false});done++}catch(e){alert(e.message);break}}
+      say('Uploaded '+done+' of '+files.length+' media file'+(files.length===1?'':'s')+'.');if(onDone){await onDone()}else if(entityType==='track')await refreshTrackMedia(entityId);else if(entityType&&entityId&&state.entityConfigs.has(entityType+':'+entityId))await refreshEntityMedia(entityType,entityId);else if(firstSong&&done===files.length&&files.every(f=>/\.(mp3|wav|wave)$/i.test(f.name))){
+        await showUploadedSong(firstSong,done===1?'Located in Media Library.':'Uploaded '+done+' recordings to Media Library.');
+      }else{state.aiOnly=false;state.category='';state.query='';await renderMediaLibrary()}
     };inp.click();
   }
   async function editAsset(id,options={}){
@@ -837,5 +917,5 @@
     const overlay=document.createElement('div');overlay.className='media-modal';const key=entityType+':'+entityId;overlay.innerHTML='<div class="media-modal-card media-entity-manager"><div class="panel-title"><div><div class="eyebrow">'+esc(entityType.toUpperCase())+' MEDIA</div><h2>'+esc(label||entityId)+'</h2><p>Upload, reuse, order and publish media through the central library.</p></div><button class="secondary" type="button" data-media-close>Close</button></div>'+entitySection(entityType,entityId,config)+'</div>';document.body.appendChild(overlay);$('[data-media-close]',overlay).onclick=()=>{state.entityConfigs.delete(key);overlay.remove()};await bindEntityMedia(entityType,entityId,config,overlay);
   }
 
-  window.SFMediaAdmin={renderMediaLibrary,openAsset:editAsset,trackSection,bindTrackMedia,chooseExisting,pickUploadFiles,entitySection,bindEntityMedia,openEntityManager,refreshEntityMedia};
+  window.SFMediaAdmin={renderMediaLibrary,showUploadedSong,openAsset:editAsset,trackSection,bindTrackMedia,chooseExisting,pickUploadFiles,entitySection,bindEntityMedia,openEntityManager,refreshEntityMedia};
 })();

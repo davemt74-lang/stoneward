@@ -8,16 +8,18 @@ const api=read('admin/api/media-catalog.php');
 const core=read('api/media-catalog-intake.php');
 assert(admin.includes('id="catalogQuickUpload"')&&admin.includes('function openCatalogQuickUpload()'),
   'Catalog provides a direct Upload Song flow');
-for(const name of ['audio','title','artist_display','words_by','music_by','master_owner','composition_owner',
-  'streaming','digital_purchase_enabled','pod_eligible','rights_confirmed']){
-  assert(admin.includes('name="'+name+'"'),name+' is collected in one flow');
+const quick=admin.slice(admin.indexOf('function openCatalogQuickUpload()'),admin.indexOf('function metadataGaps('));
+for(const name of ['audio','title','artist_display','words_by','music_by','master_owner','composition_owner','template_id']){
+  assert(quick.includes('name="'+name+'"'),name+' can be collected on upload');
 }
 assert(admin.includes("uploadApi('media-upload.php',fd)")&&admin.includes("action:'intake_asset',simple_upload:true"),
   'Direct upload feeds the existing protected Catalog writer');
-assert(admin.includes('form.elements[name].disabled=!enabled')&&admin.includes("enabled?'Publish song':'Save private song'"),
-  'Private-only choice does not quietly publish audio or enable offers');
-assert(admin.includes('if(result.publication===\'published\')')&&admin.includes('openCatalogPublishReview(draft)'),
-  'Success shows a real receipt; recoverable failures open existing review');
+assert(quick.includes('Upload to Media Library')&&quick.includes('SFMediaAdmin.showUploadedSong(')
+  &&!quick.includes('auto_publish')&&!quick.includes('rights_confirmed')&&!quick.includes("action:'publish"),
+  'Upload sends the resulting file to Media Library and cannot trigger a publication.');
+assert(media.includes("result.publication!=='published'||!result.track_id")&&media.includes('ctx.openCatalogPublishReview(draft')
+  &&media.includes('data-media-review-song')&&api.includes("$publish=$action==='publish_asset'"),
+  'Only explicit Add to Catalog can show a publication receipt and recoverable failures open review.');
 assert(api.includes("'id'=>'quick-song'")&&api.includes("!empty($body['simple_upload'])"),
   'A single song does not require a preconfigured metadata template');
 assert(media.includes('Quick song · no template needed')&&media.includes('simple_upload:!d.get'),

@@ -269,6 +269,19 @@ function sf_media_catalog_publish_draft(int $owner,string $key,string $expectedH
         if(($draft['status']??'')!=='draft')throw new RuntimeException('Use the prepared Catalog review for this song.');
         $missing=sf_media_catalog_missing_fields($draft);
         if($missing)throw new InvalidArgumentException('Complete publication review: '.implode(', ',$missing).'.');
+        // Streaming excludes songs attached by title to a nonpublic release.
+        // Keep the file private instead of issuing a misleading publication receipt.
+        $album=trim((string)($draft['release']??''));
+        if($album!==''&&function_exists('sf_admin_releases')){
+            $hidden=false;
+            foreach(sf_admin_releases() as $release){
+                if(($release['title']??'')!==$album)continue;
+                if(($release['state']??'published')==='published'&&($release['public_visible']??true)!==false
+                    &&(string)($release['id']??'')!==''){$hidden=false;break;}
+                $hidden=true;
+            }
+            if($hidden)throw new InvalidArgumentException('This album is not public. Choose a different release name or publish the album first.');
+        }
         $master=sf_media_catalog_authorized_asset(sf_media_asset((int)$draft['asset_id']),$owner);
         if(!hash_equals((string)$draft['asset_sha256'],(string)$master['sha256']))
             throw new RuntimeException('Private source changed after intake.');

@@ -27,8 +27,10 @@ assert(/function renderCatalog\(\)[\s\S]*?\$\('#catalogDraftRefresh'\)\.onclick=
 assert(catalog.includes('rights_confirmed:true,confirmed:true')&&catalog.includes('id="catalogPublishRights"')
   &&catalog.includes('id="catalogPublishForm"'),
   'Public publication requires explicit consent within the review form.');
-assert(gallery.includes("openView('catalog')")&&gallery.includes('Saved as a PRIVATE Catalog draft'),
-  'Adding a song without Auto-publish immediately opens the Admin Catalog draft view.');
+assert(gallery.includes("openView('media')")&&gallery.includes('media-song-focus')
+  &&catalog.includes('SFMediaAdmin.showUploadedSong(')&&catalog.includes('View in Media Library')
+  &&gallery.includes('data-media-add-catalog')&&gallery.includes('await publishedSong('),
+  'Private uploads can be found and published on the Media Library card.');
 assert(catalog.includes("api('catalog.php').then")&&catalog.includes('renderCatalogRows()'),
   'Admin Catalog refreshes public records from the server after navigation.');
 assert(catalog.includes("$$('[data-g-credit]',host).forEach")

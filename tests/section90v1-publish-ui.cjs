@@ -26,6 +26,7 @@ assert(endpoint.includes('preview_asset_id')&&endpoint.includes('digital_purchas
 assert(core.includes('sf_media_catalog_transcoded_preview')
   &&core.includes("'-b:a','128k'")&&core.includes('sf_media_protected_master_asset'),
   'Protected sources require a separately transcoded or uploaded listening copy.');
-assert(gallery.includes('digital_purchase_enabled')&&gallery.includes('auto_publish'),
-  'Media Gallery intake exposes usage and opt-in publishing.');
+assert(gallery.includes('digital_purchase_enabled')&&gallery.includes("action:'publish_asset'")
+  &&gallery.includes('ctx.openCatalogPublishReview(')&&!gallery.includes('auto_publish'),
+  'Media Library exposes usage choices when explicitly publishing.');
 console.log('Section 90V1 unified publishing UI and privacy: PASS');

@@ -17,14 +17,16 @@ const transfer=read('api/kunaki-media-transfer.php');
 
 assert(gallery.includes('data-media-add-catalog')&&gallery.includes('Add to Catalog')&&gallery.includes('In Catalog'),
   'Each MP3/WAV asset offers one Add to Catalog or existing Catalog action.');
-assert(gallery.includes('name="template_id" required')&&gallery.includes('name="digital_price"')&&gallery.includes('name="auto_publish"'),
-  'Library Song review includes template, digital price, and opt-in auto-publish.');
-assert(gallery.includes('name="rights_confirmed"')&&gallery.includes('window.confirm('),
-  'Publishing requires separately confirmed rights and visible user consent.');
-assert(scanner.includes('data-g-template=')&&scanner.includes('data-g-price=')&&scanner.includes('data-g-auto=')&&scanner.includes('data-g-rights='),
-  'Every scanned song owns its template, sale price, rights, and publishing choice.');
-assert(scanner.includes('autoPublish:false')&&scanner.includes('podEligible:false')&&scanner.includes("api('scan-private.php'"),
-  'Folder import never assumes publicity or vinyl availability.');
+assert(gallery.includes('name="template_id"')&&gallery.includes('name="digital_price"')&&!gallery.includes('name="auto_publish"'),
+  'Library review supports a template and a digital price with no automatic publication.');
+assert(gallery.includes('name="rights_confirmed" required')&&gallery.includes('[data-media-rights]')
+  &&gallery.includes('consent?.checked')&&gallery.includes("action:'publish_asset'"),
+  'Both raw files and complete songs require explicit rights approval.');
+assert(scanner.includes('data-g-template=')&&scanner.includes('data-g-price=')&&!scanner.includes('data-g-auto=')&&!scanner.includes('data-g-rights='),
+  'Scanned songs keep their template and price without publication controls.');
+assert(scanner.includes('Upload to Media Library')&&scanner.includes('podEligible:false')&&scanner.includes("api('scan-private.php'")
+  &&privateScan.includes("'publication'=>'not_published'")&&!privateScan.includes('sf_media_catalog_publish_draft('),
+  'Folder import can only save to Media Library.');
 assert(scanner.includes("api('media-catalog.php',{action:'review_publish_draft'")
   &&intake.includes("if($action==='review_publish_draft')")
   &&intake.includes('sf_media_catalog_publish_draft($owner,$key,')
@@ -32,8 +34,8 @@ assert(scanner.includes("api('media-catalog.php',{action:'review_publish_draft'"
   'Both Media Library and folder intake use the same authoritative Catalog writer after review.');
 assert(privateScan.includes("$metadata['price']=round")&&privateScan.includes("'payload_hash'=>$result['draft']['payload_hash']"),
   'Folder draft retains validated price and exact revision for optional publication.');
-assert(intake.includes('sf_admin_require_auth(true)')&&intake.includes("empty($body['confirmed'])")
-  &&intake.includes("empty($body['rights_confirmed'])")&&publish.includes('hash_equals'),
+assert(intake.includes('sf_admin_require_auth(true)')&&intake.includes("($body['confirmed']??false)!==true")
+  &&intake.includes("($body['rights_confirmed']??false)!==true")&&publish.includes('hash_equals'),
   'Only an authenticated administrator with explicit rights approval and verified file integrity may publish.');
 assert(publish.includes("'audio_publishing_mode'=>$split?'preview_master_split':'preview_only'")
   &&publish.includes("'digital_purchase_enabled'=>$split")&&publish.includes("'podEligible'=>$split"),

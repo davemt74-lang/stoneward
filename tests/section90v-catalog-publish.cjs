@@ -8,7 +8,7 @@ const endpoint=read('admin/api/media-catalog.php');
 const writer=read('api/media-catalog-intake.php');
 const css=read('admin/assets/admin.css');
 
-assert(admin.includes('function openCatalogPublishReview(d)')
+assert(admin.includes('function openCatalogPublishReview(d,onPublished=null)')
     &&admin.includes('catalogPublishOverlay')&&admin.includes('catalogPublishForm'),
     'Catalog publication opens an explicit review dialog instead of a blind confirmation.');
 for(const field of ['title','artist_display','words_by','music_by','master_owner','composition_owner'])
@@ -16,7 +16,8 @@ for(const field of ['title','artist_display','words_by','music_by','master_owner
 assert(admin.includes("if(missing.length)")&&admin.includes('catalogPublishError'),
     'Missing metadata and server errors stay visibly inside the publication form.');
 assert(admin.includes('catalogPublishRights')&&admin.includes('rights_confirmed:true,confirmed:true')
-    &&endpoint.includes("if(empty($body['confirmed'])||empty($body['rights_confirmed']))"),
+    &&endpoint.includes("['publish_draft','review_publish_draft','publish_asset']")
+    &&endpoint.includes("($body['confirmed']??false)!==true||($body['rights_confirmed']??false)!==true"),
     'Publishing requires explicit rights consent in UI and server.');
 assert(endpoint.includes("if($action==='review_publish_draft')")
     &&endpoint.includes('sf_agent_song_intake_normalize($fields,$audio,$owner,$artwork)')
