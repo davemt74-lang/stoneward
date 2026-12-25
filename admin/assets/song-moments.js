@@ -320,7 +320,7 @@
   function render(){const view=state.view;if(!currentView(view))return;const d=state.data||{entries:[],metrics:{},references:{tracks:[]}},all=artistEntries(),pending=all.filter(e=>e.kind==='comment'&&e.status==='pending'),rows=state.tab==='moderation'?all.filter(e=>e.kind==='comment'):
     all.filter(e=>(!state.track||String(e.track_id)===String(state.track))&&e.kind!=='comment').sort((a,b)=>Number(a.at_ms)-Number(b.at_ms));
     stopPreview();
-    canvas.innerHTML=(state.tab==='moderation'
+    canvas.innerHTML=(view.route==='song-moderation'
       ?head('FAN COMMUNITY','Comment Moderation','Review listener comments before approving them.')
       :head('MUSIC / FAN EXPERIENCE','Song Moments','Review timed content.')+
       metrics()+'<div class="sf-moment-admin-tabs"><button data-moment-tab="timeline" class="'+(state.tab==='timeline'?'active':'')+'">Song Timeline Editor</button><button data-moment-tab="moderation" class="'+(state.tab==='moderation'?'active':'')+'">Comment Approval <b>'+pending.length+'</b></button></div>')+

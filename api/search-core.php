@@ -115,7 +115,8 @@ function sf_catalog_search(array $raw,?int $userId=null): array {
     if($p['type']!=='release'){
         foreach(sf_public_catalog() as $idx=>$t){$id=(string)($t['id']??'');if($id==='')continue;
             if($p['mood']!==''&&!in_array($p['mood'],(array)($t['mood']??[]),true))continue;if($p['theme']!==''&&!in_array($p['theme'],(array)($t['themes']??[]),true))continue;if($p['release']!==''&&(string)($t['release']??'')!==$p['release'])continue;if($p['year']>0&&(int)($t['year']??0)!==$p['year'])continue;if($p['energy']>0&&(int)($t['energy']??0)!==$p['energy'])continue;
-            $match=sf_search_score_document($q,sf_search_track_fields($t));if($q!==''&&$match['score']<=0)continue;$popScore=(int)($pop[$id]['score']??0);$personal=0.0;
+            // Only the Songbook gate in sf_search_track_fields may index the canonical words.
+            $match=sf_search_score_document($q,sf_search_track_fields($t+['lyrics'=>$trackMap[$id]['lyrics']??'']));if($q!==''&&$match['score']<=0)continue;$popScore=(int)($pop[$id]['score']??0);$personal=0.0;
             if($profile){$personal=min(28,max(-20,(float)($profile['seed_scores'][$id]??0)*.6));if(isset($profile['favorite_track_ids'][$id]))$personal+=12;}
             $score=(float)$match['score']+$personal+min(16,log(1+$popScore,2)*2.5);$reason=(string)$match['reason'];if($reason===''&&$personal>5)$reason='Fits your listening profile';if($reason===''&&$popScore>0)$reason='Popular with listeners';if($reason==='')$reason='Catalog track';
             $rows[]=['type'=>'track','id'=>$id,'title'=>(string)($t['title']??$id),'release'=>(string)($t['release']??''),'year'=>(int)($t['year']??0),'duration'=>(int)($t['duration']??0),'mood'=>array_values((array)($t['mood']??[])),'themes'=>array_values((array)($t['themes']??[])),'energy'=>(int)($t['energy']??0),'artwork'=>(string)($t['artwork']??''),'score'=>round($score,2),'reason'=>$reason,'popularity'=>$popScore,'personalized'=>$personal>0,'catalog_index'=>$idx];

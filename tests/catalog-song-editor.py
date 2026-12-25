@@ -124,6 +124,71 @@ def run(site,base,page):
         assert db.execute("SELECT COUNT(*) FROM token_ledger WHERE source='lyrics-translation'").fetchone()[0]==3
     check(True,'reopening and reloading completed lyrics makes no extra provider calls')
 
+    release_artwork(site,base,page,admin)
+
+def release_artwork(site,base,page,admin):
+    """Publish an actual managed front cover after track publication, with two songs and a second release."""
+    def artwork_link(name):
+        return int(cli(site,"""
+            $a=sf_media_register_local_copy(SF_ROOT.'/assets/images/"""+name+""".webp','cover.webp',1);
+            $links=sf_media_attach((int)$a['id'],'release','release-0','cover');
+            foreach($links as $link)if((int)$link['asset_id']===(int)$a['id'])echo $link['id'];
+        """))
+    def publish(link):
+        return admin.json('admin/api/media.php',{'action':'publish_entity_image','entity_type':'release',
+            'entity_id':'release-0','link_id':link,'role':'cover','confirmed':True})['url']
+    def check_image(cover):
+        url=base+'/'+cover
+        expect(page.locator('#playing img')).to_have_attribute('src',url)
+        page.wait_for_function("document.querySelector('#playing img')?.naturalWidth>0")
+        page.wait_for_function("url=>navigator.mediaSession.metadata?.artwork[0]?.src===url",arg=url)
+    individual='assets/images/agent-atmosphere-lunar.webp'
+    other='assets/images/streaming-sunset.webp'
+    for song in ['song-0','song-6','song-2']:
+        admin.json('admin/api/catalog.php',{'id':song,'track':{'artwork':individual}})
+    alternate={'id':'compilation','title':'Second record','type':'album','state':'published','public_visible':True,
+        'artwork':{'cover':other},'track_ids':['song-0','song-1']}
+    admin.json('admin/api/releases.php',{'release':alternate})
+    release={'id':'release-0','title':'First record','type':'album','state':'published','public_visible':True,
+        'track_ids':['song-0','song-6','song-7']}
+    admin.json('admin/api/releases.php',{'release':release})
+    first=publish(artwork_link('agent-atmosphere-ember'))
+    admin.json('admin/api/releases.php',{'release':release})
+    admin.json('admin/api/settings.php',{'action':'save_site','homepage_template':'live_streaming'})
+    page.add_init_script("""window.actions={};window.MediaMetadata=class {constructor(fields){Object.assign(this,fields)}};
+        Object.defineProperty(navigator,'mediaSession',{configurable:true,value:{
+          setActionHandler(k,h){window.actions[k]=h},setPositionState(){}
+        }});""")
+    page.goto(base+'/?view=release&id=release-0')
+    page.wait_for_selector('[data-action=all]')
+    data=page.evaluate("JSON.parse(document.querySelector('#library').textContent)")
+    songs={r['id']:r for r in data['tracks']}
+    check(all(songs[k]['artwork']==first for k in release['track_ids']) and songs['song-2']['artwork']==individual,
+        'published front cover wins on every album track and unrelated songs retain their own artwork')
+    page.click('[data-action=all]')
+    check_image(first)
+    page.evaluate('actions.nexttrack({})')
+    expect(page.locator('#playing')).to_contain_text('Last Light')
+    check_image(first)
+    page.click('#playing [data-action=expand]')
+    expect(page.locator('#sheet img').first).to_have_attribute('src',base+'/'+first)
+    page.click('#sheet [data-action=close]')
+    page.evaluate('actions.previoustrack({})')
+    page.click('#content [data-go=albums]')
+    page.click('[data-go=album][data-id=compilation]')
+    page.click('[data-action=all]')
+    check_image(other)
+    check(page.evaluate("navigator.mediaSession.metadata.album")=='Second record',
+        'same song uses the selected release in the sticky, expanded and system players')
+    replacement=publish(artwork_link('streaming-sunset'))
+    page.goto(base+'/?view=release&id=release-0')
+    page.click('[data-action=all]')
+    check_image(replacement)
+    after={r['id']:r for r in admin.json('admin/api/catalog.php')['catalog']}
+    check(first!=replacement and after['song-0']['artwork']==individual and not after['song-7'].get('artwork'),
+          'replacing the front cover updates playback without overwriting individual song art')
+
+
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
         site=Path(directory);setup(site)

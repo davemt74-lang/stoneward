@@ -34,6 +34,12 @@
   const recent=(a,b)=>String(b.date).localeCompare(String(a.date));
   const songs=[...data.tracks].sort(recent);
   const albums=[...data.releases];
+  // Keep explicit front covers separate from artwork borrowed for an empty album tile.
+  const covers=new Map(albums.map(a=>[a.id,a.artwork]));
+  function onAlbum(t,a){
+    if(!t||!covers.has(a.id)||t.releaseId===a.id)return t;
+    return {...t,releaseId:a.id,release:a.title,artwork:covers.get(a.id)||t.songArtwork||'',date:a.date||t.date};
+  }
   for(const t of songs) {
     if(!t.releaseId && t.release){
       const id='legacy:'+t.release;
@@ -45,7 +51,7 @@
   albums.sort(recent);
   for(const album of albums) album.artwork ||= fromIds(album.ids).find(t=>t.artwork)?.artwork || '';
   const recordAlbums=albums.filter(a=>a.type.toLowerCase()!=='single');
-  const latest=albums.map(a=>byId.get(a.ids.includes(a.featured)?a.featured:a.ids[0])).filter(Boolean);
+  const latest=albums.map(a=>onAlbum(byId.get(a.ids.includes(a.featured)?a.featured:a.ids[0]),a)).filter(Boolean);
   for(const t of songs)if(!t.releaseId && !latest.includes(t))latest.push(t);
   latest.sort(recent);
   for(const t of songs)if(latest.length<3&&!latest.includes(t))latest.push(t);
@@ -380,7 +386,7 @@
     const item=(album?albums:lists()).find(i=>i.id===detail)||(!album&&shared?.id===detail?shared:null);
     if(!item&&!album&&loadingList)return empty('Opening playlist…');
     if(!item)return empty('This collection is unavailable.');
-    const items=fromIds(item.ids);
+    const items=fromIds(item.ids).map(t=>album?onAlbum(t,item):t);
     const canEdit=!album&&local.includes(item);
     const privateList=canEdit&&item.visibility!=='public';
     const label=album?item.type:canEdit?(owner()?privateList?'Private playlist':'Public playlist':'On this device'):item===shared?'Shared playlist':'Artist playlist';
@@ -581,7 +587,7 @@
     if(!t){$('#player').querySelectorAll('button,input').forEach(b=>b.disabled=true);$('#playing').textContent='No song selected';return;}
     if($('#play').disabled)$('#player').querySelectorAll('button,input').forEach(b=>b.disabled=false);
     if(sheet.open&&modal==='expanded'&&sheet.dataset.track!==t.id){expanded();return;}
-    const key=[t.id,s.preview,s.locked,liked.includes(t.id),!!audio.getAttribute('src')].join(':');
+    const key=[t.id,t.releaseId,t.artwork,s.preview,s.locked,liked.includes(t.id),!!audio.getAttribute('src')].join(':');
     if(key!==painted || ($('#hero') && !$('#hero').firstChild)){
       painted=key;
       $('#playing').classList.toggle('preview',s.preview);

@@ -9,7 +9,7 @@ function sf_stream_art(mixed $value): string {
 
 /** Preserve release order and project only public display fields, never production originals. */
 function sf_streaming_catalog(): array {
-    $releases=[];$published=[];$byTitle=[];$allTitles=[];$tracks=[];$ids=[];
+    $releases=[];$published=[];$byTitle=[];$allTitles=[];$tracks=[];$ids=[];$memberships=[];
     foreach(sf_seo_release_rows() as $row){
         $title=(string)($row['title']??'');
         $allTitles[$title]=true;
@@ -20,6 +20,7 @@ function sf_streaming_catalog(): array {
         $published[$id]=['id'=>$id,'title'=>$title,'artwork'=>sf_stream_art($row['artwork']??''),
             'type'=>(string)($row['type']??'album'),'date'=>(string)($row['release_date']??''),
             'featured'=>(string)($row['featured_track_id']??''),'ids'=>array_map('strval',(array)($row['track_ids']??[]))];
+        foreach($published[$id]['ids'] as $member)$memberships[$member][]=$id;
     }
     foreach(sf_public_catalog() as $track){
         $id=(string)($track['id']??'');
@@ -28,6 +29,14 @@ function sf_streaming_catalog(): array {
         $rid=(string)($track['release_id']??'');
         if($rid===''&&$title!=='')$rid=$byTitle[$title]??'';
         if(($rid!==''&&!isset($published[$rid]))||($rid===''&&$title!==''&&isset($allTitles[$title])))continue;
+        // The release builder can add an existing single without rewriting its original release_id.
+        // Prefer the saved track sequence over legacy labels, after enforcing visibility above.
+        $owners=$memberships[$id]??[];
+        if($owners){
+            $named=$byTitle[$title]??'';
+            if(in_array($named,$owners,true))$rid=$named;
+            elseif(!in_array($rid,$owners,true))$rid=$owners[0];
+        }
         $album=$published[$rid]??null;
         $audio=(string)($track['audio']??'');
         if(!sf_track_is_vp3_source($track)){
@@ -38,7 +47,8 @@ function sf_streaming_catalog(): array {
         }
         $t=['id'=>$id,'title'=>(string)($track['title']??$id),'duration'=>max(0,(int)($track['duration']??0)),
             'release'=>$album['title']??$title,'releaseId'=>$rid,'date'=>($album['date']??'')?:($track['release_date']??$track['year']??''),
-            'artwork'=>sf_stream_art($track['artwork']??'')?:($album['artwork']??''),'audio'=>$audio];
+            'artwork'=>($album['artwork']??'')?:sf_stream_art($track['artwork']??''),'audio'=>$audio];
+        if(count($owners)>1)$t['songArtwork']=sf_stream_art($track['artwork']??'');
         if(sf_track_is_vp3_source($track))$t['audio_source']=$track['audio_source'];
         $tracks[]=$t;$ids[$id]=true;
         if($rid!=='')$published[$rid]['ids'][]=$id;

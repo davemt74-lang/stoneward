@@ -42,7 +42,9 @@ $ra=is_array($raw['archive']??null)?$raw['archive']:[];$archive=['era'=>sf_clean
 if($archive['reissue_of']===$id)sf_json_response(['ok'=>false,'message'=>'A release cannot be a reissue of itself.'],422);
 if($archive['reissue_of']!==''){$found=false;foreach($rows as $rr)if((string)($rr['id']??'')===$archive['reissue_of']){$found=true;break;}if(!$found)sf_json_response(['ok'=>false,'message'=>'Reissue of must reference an existing release ID.'],422);}
 foreach((array)($ra['media']??[]) as $m){if(!is_array($m))continue;$url=sf_clean_text($m['url']??'',500);if($url==='')continue;$archive['media'][]=['type'=>sf_clean_text($m['type']??'link',40),'title'=>sf_clean_text($m['title']??'Archive item',180),'url'=>$url,'caption'=>sf_clean_text($m['caption']??'',500),'date'=>sf_clean_text($m['date']??'',20)];if(count($archive['media'])>=80)break;}
-$art=is_array($raw['artwork']??null)?$raw['artwork']:[];
+// Publishing a front cover updates the release independently of the editor form.
+$art=is_array($old['artwork']??null)?$old['artwork']:[];
+if(is_array($raw['artwork']??null))$art=array_replace($art,$raw['artwork']);
 $release=['schema'=>'stonefellow.release.v2','id'=>$id,'title'=>$title,'type'=>sf_clean_text($raw['type']??'album',40),'state'=>$state,'release_date'=>sf_clean_text($raw['release_date']??'',20),'catalog_number'=>sf_clean_text($raw['catalog_number']??'',80),'upc_ean'=>sf_clean_text($raw['upc_ean']??'',40),'label'=>sf_clean_text($raw['label']??'',140),'genre'=>sf_clean_text($raw['genre']??'',80),'description'=>sf_clean_text($raw['description']??'',4000),'liner_notes'=>sf_clean_text($raw['liner_notes']??($raw['notes']??''),10000),'credits'=>$credits,'archive'=>$archive,'track_ids'=>$trackIds,'featured_track_id'=>$featured,'digital_price'=>max(0,(float)($raw['digital_price']??10)),'purchasable'=>sf_admin_bool($raw['purchasable']??true),'agent_discoverable'=>sf_admin_bool($raw['agent_discoverable']??true),'public_visible'=>sf_admin_bool($raw['public_visible']??($state==='published')),'artwork'=>['cover'=>sf_clean_text(($art['cover']??'')!==''?$art['cover']:$inheritedCover,300),'back'=>sf_clean_text($art['back']??'',300),'label_a'=>sf_clean_text($art['label_a']??'',300),'label_b'=>sf_clean_text($art['label_b']??'',300),'social_square'=>sf_clean_text($art['social_square']??'',300),'social_story'=>sf_clean_text($art['social_story']??'',300)],'vinyl_enabled'=>sf_admin_bool($raw['vinyl_enabled']??($old['vinyl_enabled']??false)),
   'vinyl_price_cents'=>max(0,min(500000,(int)($raw['vinyl_price_cents']??($old['vinyl_price_cents']??0)))),
   'vinyl_side_a_count'=>max(0,min(40,(int)($raw['vinyl_side_a_count']??($old['vinyl_side_a_count']??0)))),
@@ -55,7 +57,7 @@ try{
 }catch(InvalidArgumentException|RuntimeException $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage()],422);}
 if($idx===null)$rows[]=$release;else$rows[$idx]=$release;sf_admin_write_releases($rows);
 fclose($releaseLock);
-if($state==='published'){foreach($catalog as &$t){if(in_array((string)($t['id']??''),$trackIds,true)){$t['release']=$title;if(empty($t['artwork'])&&!empty($release['artwork']['cover']))$t['artwork']=$release['artwork']['cover'];}}unset($t);sf_admin_write_catalog($catalog);}
+if($state==='published'){foreach($catalog as &$t){if(in_array((string)($t['id']??''),$trackIds,true)){$t['release']=$title;}}unset($t);sf_admin_write_catalog($catalog);}
 sf_log_admin_action((int)$me['id'],$idx===null?'release_created':'release_updated','release',$id,
     ['state'=>$state,'title'=>$title,'track_count'=>count($trackIds)]);
 if(function_exists('sf_agent_brain_log'))sf_agent_brain_log((int)$me['id'],'admin_release','release_save',

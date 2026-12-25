@@ -56,3 +56,34 @@ test('the existing player can run without browser system controls',()=>{
   const {sync}=fixture(undefined);
   assert.doesNotThrow(sync);
 });
+
+test('classic footer and lock screen use the active published release and follow cover changes',()=>{
+  const app=fs.readFileSync('assets/js/app.js','utf8');
+  const track={id:'track',release:'Previous title',artwork:'song.jpg',title:'Demo'};
+  const st={track,playlistPlayback:{}};
+  const releases=[
+    {id:'hidden',state:'draft',title:'Hidden',artwork:{cover:'private.jpg'},track_ids:['track']},
+    {id:'original',title:'Album',track_ids:['track'],artwork:{cover:'front.jpg'}},
+    {id:'another',title:'Collection',track_ids:['track'],artwork:{cover:'other.jpg'}}
+  ];
+  const ctx={st,releases};
+  vm.runInNewContext(app.slice(app.indexOf('  function releaseForTrack('),app.indexOf('  function relatedTracksFor(')),ctx);
+  const session={setActionHandler(){}};
+  const window={MediaMetadata:class {constructor(fields){Object.assign(this,fields)}}};
+  vm.runInNewContext(source,{window,MediaMetadata:window.MediaMetadata,navigator:{mediaSession:session},URL,
+    document:{baseURI:'https://artist.example/'}});
+  const sync=window.StonefellowPlaybackLifecycle.bindMediaSession({audio:new EventTarget(),getTrack:()=>track,
+    getPresentation:ctx.playerPresentation,getActions:()=>({})});
+  sync();
+  assert.equal(ctx.trackArtwork(track),'front.jpg');
+  assert.equal(session.metadata.artwork[0].src,'https://artist.example/front.jpg');
+  st.playlistPlayback.playlistId='release:another';sync();
+  assert.equal(session.metadata.album,'Collection');
+  assert.equal(session.metadata.artwork[0].src,'https://artist.example/other.jpg');
+  releases[2].artwork.cover='replaced.jpg';sync();
+  assert.equal(session.metadata.artwork[0].src,'https://artist.example/replaced.jpg');
+  releases[2].artwork.cover='';sync();
+  assert.equal(ctx.trackArtwork(track),'song.jpg');
+  assert.equal(session.metadata.artwork[0].src,'https://artist.example/song.jpg');
+  assert.equal(track.artwork,'song.jpg');
+});
