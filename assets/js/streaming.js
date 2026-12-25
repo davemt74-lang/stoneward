@@ -442,10 +442,11 @@
         ${t.releaseId?`<button class="outline" data-go="album" data-id="${esc(t.releaseId)}">View release</button>`:''}
         </div></div></div>${rows([t])}`;
   }
-  // Let native scrolling carry the catalog away after the initial reveal.
+  // Only the first desktop wheel gesture belongs to the stage.
   // A manual choice wins for the rest of this visit to Home.
   const desktop=matchMedia('(min-width:971px)');
   const reduceMotion=matchMedia('(prefers-reduced-motion:reduce)');
+  const touchPointer=matchMedia('(pointer:coarse)');
   let stageOpen=false,stageManual=false,lastStageY=0;
   const films=window.SFRunwayStage?.create(banners,async body=>{
     if(!data.csrf)await request();
@@ -474,19 +475,40 @@
   function resetStage(){
     stageManual=false;
     lastStageY=0;
-    $('#music').style.removeProperty('--stage-travel');
     setStage(false);
   }
-  function scrollStage(){
-    if(page!=='home'||stageManual||!desktop.matches||reduceMotion.matches)return;
-    const y=window.scrollY,fromTop=lastStageY<6;
-    lastStageY=y;
-    if(y<=1)setStage(false);
-    // Don't push content down when jumping directly to an item far below the hero.
-    else if(fromTop&&y>=6&&y<innerHeight/2&&$('#hero'))setStage(true);
+  function autoStage(){
+    return page==='home'&&!stageManual&&desktop.matches&&!touchPointer.matches&&!reduceMotion.matches&&!sheet.open;
   }
+  function stageWheel(e){
+    if(!autoStage()||scrollY>1||e.defaultPrevented||!e.cancelable||e.ctrlKey||e.metaKey||e.shiftKey||
+       Math.abs(e.deltaY)<=Math.abs(e.deltaX)||e.target.closest?.('input,textarea,select,[contenteditable]'))return;
+    const hero=$('#hero');
+    if(!hero)return;
+    const rail=e.target.closest?.('#rail');
+    if(rail&&(e.deltaY>0?rail.scrollTop+rail.clientHeight<rail.scrollHeight:rail.scrollTop>0))return;
+    if(e.deltaY<0){
+      if(stageOpen)setStage(false);
+      return;
+    }
+    // Consume the first delta and hold the frame only while its height is
+    // changing. Image crossfades and video playback never block scrolling.
+    if(stageOpen&&!hero.getAnimations?.().some(a=>a.transitionProperty==='min-height'&&a.playState==='running'))return;
+    e.preventDefault();
+    setStage(true);
+  }
+  function scrollStage(){
+    const y=window.scrollY,previous=lastStageY;
+    lastStageY=y;
+    if(!autoStage())return;
+    if(y<=1&&previous>1)setStage(false);
+    // Keyboard and scrollbar movement keep the browser's native scrolling.
+    else if(y>=6&&previous<6&&y<innerHeight/2&&$('#hero'))setStage(true);
+  }
+  window.addEventListener('wheel',stageWheel,{passive:false});
   window.addEventListener('scroll',scrollStage,{passive:true});
   desktop.addEventListener?.('change',resetStage);
+  touchPointer.addEventListener?.('change',resetStage);
   reduceMotion.addEventListener?.('change',resetStage);
   function hero(t){
     const toggle=`<button type="button" class="stage-toggle" data-action="stage" aria-controls="hero" aria-expanded="${stageOpen}">${stageLabel()}</button>`;
@@ -497,8 +519,8 @@
     const active=!!audio.getAttribute('src');
     return `<div class="hero-text"><div class="eyebrow">${icon('bars')}${active?'Currently Listening':'Featured Song'}</div>
       <h1>${esc(t.title)}</h1><p>${esc(t.release||'Single')} &nbsp;·&nbsp; Stonefellow</p>
-      <div class="hero-actions"><button class="accent${active?' stage-play':''}" data-action="toggle">${icon('play')}${preview()?'Preview':'Play'}</button>${toggle}
-      ${like(t)}<button data-action="add" class="${active?'accent':'outline'}" data-id="${esc(t.id)}">${icon('plus')}Add to Playlist</button>
+      <div class="hero-actions"><button class="accent" data-action="toggle">${icon('play')}${preview()?'Preview':'Play'}</button>${toggle}
+      ${like(t)}<button data-action="add" class="${active?'accent':'outline'}" data-id="${esc(t.id)}" aria-label="Add to Playlist" title="Add to Playlist">${icon('plus')}<span>Add to Playlist</span></button>
       ${button('more','more','Song options',t.id)}</div></div>`;
   }
   function home(){
@@ -1102,12 +1124,8 @@
       case 'remove':player.remove(Number(id));showQueue();break;
       case 'expand':expanded();break;
       case 'stage':
-        if(desktop.matches){
-          stageManual=true;
-          // Retain just the distance already scrolled so the stage doesn't jump.
-          $('#music').style.setProperty('--stage-travel',Math.max(0,scrollY)+'px');
-          setStage(!stageOpen);
-        }
+        stageManual=true;
+        setStage(!stageOpen);
         break;
       case 'close':sheet.close();break;
       case 'search':go(page==='search'?'home':'search');break;

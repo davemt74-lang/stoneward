@@ -3,14 +3,14 @@
 ## Set up a private preview
 
 1. Open **Admin → Agent & Knowledge → AI Providers → Runway ML**. Enter the Runway developer API key, enable the provider and save it. **Check connection** reads the organization's API balance. The key uses the existing encrypted provider store.
-2. Leave **Desktop hero** on **Admin previews only**. Choose a preset voice, a daily limit and an overall credit budget. Save the hero settings before previewing.
+2. Leave **Streaming hero** on **Admin previews only**. Choose a preset voice, a daily limit and an overall credit budget. Save the hero settings before previewing.
 3. Choose a published banner and scene. Select **Preview 5-second clip**. Confirm the estimate for new clips. A previously saved match opens without a new charge.
 4. Review the clip and **Play with voice**. The player uses synthetic narration. It does not clone the artist's voice. The script also appears as a caption.
-5. Set **Desktop hero** to **Reuse saved clips only** to make matching saved clips public. Choose **Reuse or generate automatically** to also allow new renders for eligible signed-in listeners. Save, then reload the streaming homepage. Review which images are published before enabling automatic generation.
+5. Set **Streaming hero** to **Reuse saved clips only** to make matching saved clips public. Choose **Reuse or generate automatically** to also allow new renders for eligible signed-in listeners. Save, then reload the streaming homepage. Review which images are published before enabling automatic generation.
 
 ## How it works
 
-The desktop stage opens on the first scroll or with **Open stage**. **Close stage** returns to the compact hero. With reduced motion, expansion and playback are manual. A new clip plays muted once. The song keeps playing independently. No paid requests are made just by loading the homepage.
+Use **Open stage** and **Close stage** on desktop or mobile. On desktop the first downward wheel or trackpad gesture from the top of Home also opens the stage. On mobile, scrolling never opens or closes it. With reduced motion, expansion and playback are manual. A new clip plays muted once. The song keeps playing independently. No paid requests are made just by loading the homepage.
 
 The original published banner is the first frame. When no banners are active, the input is the built-in streaming sunset. Runway receives the public image and a short motion prompt, then a voice preset and script. Gen-4 Turbo is configured for a five-second widescreen shot. The video and voice tasks report progress separately. The meter uses reported progress with 75% allocated to video, then narration and saving. Queue times vary.
 

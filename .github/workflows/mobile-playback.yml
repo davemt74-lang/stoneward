@@ -49,7 +49,7 @@ jobs:
         run: python3 tests/streaming-banners.py
       - name: Streaming appearance, controls and mobile safe areas
         run: python3 tests/streaming-appearance.py
-      - name: Desktop stage controls and playback continuity
+      - name: Desktop scroll, mobile stage controls and playback continuity
         run: python3 tests/streaming-stage.py
       - name: Admin Runway credential storage and access
         run: python3 tests/runway-api-key.py

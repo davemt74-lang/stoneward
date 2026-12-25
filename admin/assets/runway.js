@@ -25,7 +25,7 @@
         <p id="runwayNote" role="status">${data.enabled?'Check your Runway API balance without starting a render.':'Save and enable the Runway ML key above to create clips.'}</p>
         <form id="runwaySettings">
           <div class="runway-fields">
-            <label class="field">Desktop hero<select name="mode">${options({off:'Admin previews only',library:'Reuse saved clips only',auto:'Reuse or generate automatically'},s.mode)}</select></label>
+            <label class="field">Streaming hero<select name="mode">${options({off:'Admin previews only',library:'Reuse saved clips only',auto:'Reuse or generate automatically'},s.mode)}</select></label>
             <label class="field">Voice<select name="voice">${options(Object.fromEntries(data.voices.map(v=>[v,v])),s.voice)}</select></label>
             <label class="field">New clips per day<input type="number" name="daily" required min="1" max="100" value="${s.daily}"></label>
             <label class="field">Total credit budget<input type="number" name="budget" required min="0" max="1000000" value="${s.budget}"></label>

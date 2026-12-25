@@ -289,6 +289,24 @@ def browser_test(site,base,admin,browser):
     assert page.locator('#hero video').evaluate('v=>v.paused')
     page.set_viewport_size({'width':390,'height':844})
     expect(page.locator('#hero video')).to_have_count(0)
+    count=len(calls(site))
+    toggle.click()
+    expect(page.locator('#hero video')).to_be_attached()
+    assert page.locator('#hero video').evaluate('v=>v.paused && v.muted && v.playsInline')
+    for width,height in [(320,568),(390,844),(414,896),(768,1024)]:
+        page.set_viewport_size({'width':width,'height':height})
+        assert page.evaluate("""() => {
+            const box=q=>document.querySelector(q).getBoundingClientRect();
+            const panel=box('.stage-film-controls');
+            return box('#hero .hero-actions').bottom<panel.top && panel.bottom<box('#player').top &&
+                panel.left>=0 && panel.right<=innerWidth;
+        }"""),width
+    page.locator('.stage-film-controls').get_by_text('Play with voice').click()
+    expect(page.locator('.stage-film-controls')).to_contain_text('Mute voice')
+    toggle.click()
+    expect(page.locator('#hero video')).to_have_count(0)
+    assert len(calls(site))==count and page.evaluate('!interrupted && original.currentTime>before')
+    check(True,'manual mobile stage reuses the clip, leaves voice opt-in and keeps the song playing')
     assert not errors and not other,(errors,other)
     check(True,'automatic render from visible banner, paired audio, reduced motion, mobile, no external browser API calls')
     page.close()
