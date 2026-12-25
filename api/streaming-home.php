@@ -101,6 +101,7 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
       <label class="timeline"><span id="position">0:00</span><input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Seek"><span id="duration">0:00</span></label>
     </div>
     <div class="extras">
+      <button data-action="lyrics" data-icon="lyrics" aria-label="Lyrics &amp; Credits" title="Lyrics &amp; Credits" aria-haspopup="dialog"></button>
       <button data-action="queue" data-icon="queue" aria-label="Open queue"></button>
       <button data-action="mute" data-icon="volume" aria-label="Mute"></button>
       <input aria-label="Volume" type="range" min="0" max="1" value="1" step=".01" id="volume">
@@ -110,7 +111,7 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
   <div id="notice" role="status" aria-live="polite"></div>
   <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
   <script type="application/json" id="library"><?=json_encode($music,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS|JSON_INVALID_UTF8_SUBSTITUTE)?></script>
-  <?php foreach(['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-banners','streaming-plans','streaming'] as $script): ?>
+  <?php foreach(['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-radio','streaming-banners','streaming-plans','streaming'] as $script): ?>
   <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>"></script>
   <?php endforeach; ?>
 </body>

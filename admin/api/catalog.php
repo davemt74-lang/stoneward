@@ -4,6 +4,9 @@ require_once SF_ROOT.'/api/song-lyrics-editor.php';
 
 function sf_admin_editor_track(array $track): array {
     $track['edit_revision']=hash('sha256',json_encode($track,JSON_THROW_ON_ERROR));
+    foreach($track['lyrics_translations']??[] as $i=>$row){
+        $track['lyrics_translations'][$i]['approved']=sf_songbook_approved_version($track,$row);
+    }
     return $track;
 }
 
@@ -45,8 +48,23 @@ try{
         if($lyrics!==($track['lyrics']??''))unset($track['metadata']['lyrics_source']);
         $track['lyrics']=$lyrics;
     }
-    if(array_key_exists('lyrics_translations',$patch))
-        $track['lyrics_translations']=sf_song_editor_translations($patch['lyrics_translations']);
+    if(array_key_exists('lyrics_translations',$patch)){
+        $versions=sf_song_editor_translations($patch['lyrics_translations']);
+        $previous=array_column($track['lyrics_translations']??[],null,'language');
+        foreach($versions as $i=>$version){
+            $publish=$patch['lyrics_translations'][$i]['publish']??null;
+            $prior=$previous[$version['language']]??[];
+            $key=sf_songbook_version_key($track,$version);
+            if($publish===true){
+                if(!isset($body['edit_revision'])||trim((string)($track['lyrics']??''))==='')
+                    throw new InvalidArgumentException('Check the original lyrics and reopen this song before approving a translation.');
+                $versions[$i]['approved_for']=$key;
+            }elseif($publish===null&&($prior['approved_for']??null)===$key){
+                $versions[$i]['approved_for']=$key;
+            }
+        }
+        $track['lyrics_translations']=$versions;
+    }
 }catch(InvalidArgumentException|SFSongCatalogError $e){
     sf_json_response(['ok'=>false,'message'=>$e->getMessage()],422);
 }

@@ -7,9 +7,23 @@ function sf_stream_art(mixed $value): string {
     return is_string($value)?trim($value):'';
 }
 
+/** Only short public classification tags are needed by the station picker. */
+function sf_stream_tags(mixed ...$values): array {
+    $tags=[];
+    foreach($values as $value)foreach((array)$value as $raw){
+        if(!is_string($raw))continue;
+        foreach(explode(',',$raw) as $item){
+            $tag=sf_clean_text($item,64);
+            if($tag!=='')$tags[strtolower($tag)]=$tag;
+            if(count($tags)>=12)break 3;
+        }
+    }
+    return array_values($tags);
+}
+
 /** Preserve release order and project only public display fields, never production originals. */
-function sf_streaming_catalog(): array {
-    $releases=[];$published=[];$byTitle=[];$allTitles=[];$tracks=[];$ids=[];$memberships=[];
+function sf_streaming_catalog(bool $includePlaylists=true): array {
+    $releases=[];$published=[];$byTitle=[];$allTitles=[];$tracks=[];$ids=[];$memberships=[];$albumGenres=[];
     foreach(sf_seo_release_rows() as $row){
         $title=(string)($row['title']??'');
         $allTitles[$title]=true;
@@ -17,6 +31,7 @@ function sf_streaming_catalog(): array {
         $id=(string)($row['id']??'');
         if($id==='')continue;
         $byTitle[$title]=$id;
+        $albumGenres[$id]=$row['genre']??'';
         $published[$id]=['id'=>$id,'title'=>$title,'artwork'=>sf_stream_art($row['artwork']??''),
             'type'=>(string)($row['type']??'album'),'date'=>(string)($row['release_date']??''),
             'featured'=>(string)($row['featured_track_id']??''),'ids'=>array_map('strval',(array)($row['track_ids']??[]))];
@@ -48,6 +63,9 @@ function sf_streaming_catalog(): array {
         $t=['id'=>$id,'title'=>(string)($track['title']??$id),'duration'=>max(0,(int)($track['duration']??0)),
             'release'=>$album['title']??$title,'releaseId'=>$rid,'date'=>($album['date']??'')?:($track['release_date']??$track['year']??''),
             'artwork'=>($album['artwork']??'')?:sf_stream_art($track['artwork']??''),'audio'=>$audio];
+        $m=$track['metadata']??[];
+        $t['genres']=sf_stream_tags($m['genre']??'',$track['genre']??'',$m['subgenre']??'',$track['subgenre']??'',$albumGenres[$rid]??'');
+        $t['moods']=sf_stream_tags($track['mood']??[]);
         if(count($owners)>1)$t['songArtwork']=sf_stream_art($track['artwork']??'');
         if(sf_track_is_vp3_source($track))$t['audio_source']=$track['audio_source'];
         $tracks[]=$t;$ids[$id]=true;
@@ -58,6 +76,7 @@ function sf_streaming_catalog(): array {
         if($release['ids'])$releases[]=$release;
     }
     $artist=[];
+    if(!$includePlaylists)return compact('tracks','releases','artist');
     try{
         // The approval inventory enforces current publication, owner and revision checks.
         require_once __DIR__.'/canvas-playlists-core.php';

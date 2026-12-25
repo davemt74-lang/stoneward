@@ -87,6 +87,7 @@ nav :is(button,.plans-link,.agent-link)[aria-current]{background:var(--selected)
 #rail nav>:is(button,a),#rail [data-go=playlists]{letter-spacing:.14em}
 #rail nav>:is(button,a){min-height:36px;gap:14px}
 #rail nav .i{width:19px;height:19px}
+#rail nav .tuned .i{stroke-width:2.2;background:var(--ink);color:var(--chrome);border-radius:50%;padding:2px}
 #rail .section-title{margin:8px 6px 4px 13px}
 .section-title [data-action=create]{width:44px;min-height:44px;border-radius:50%}
 .section-title [data-action=create]:hover{background:var(--selected)}
@@ -471,4 +472,66 @@ body:has(#sheet[open]){overflow:hidden}
   .plan-actions{margin-top:16px}
   .plan-actions button{width:100%}
   .no-plans .plan-text{margin:0;width:100%}
+}
+
+/* A station uses the same monochrome chrome, cover art and fixed player as the library. */
+.radio-head{display:flex;align-items:center;gap:14px;margin:8px 0 22px}
+.radio-head h1{font-size:clamp(32px,3.4vw,56px);margin-right:auto}
+.radio-head label,.lyrics-language{color:var(--quiet);font-weight:550;font-size:13px}
+#station{max-width:min(34%,320px);min-width:145px;padding:0 13px;height:43px;border:1px solid var(--edge);border-radius:9px;background:var(--field);font-size:16px}
+.radio-feature{display:flex;align-items:center;gap:clamp(22px,4vw,65px);padding:clamp(20px,3vw,48px);border-block:1px solid var(--line);
+  background:linear-gradient(105deg,var(--selected),var(--field) 75%);isolation:isolate;overflow:hidden}
+.radio-cover{position:relative;width:clamp(160px,18vw,286px);flex:none;margin-right:4%}
+.radio-cover .art{width:100%;border-radius:3px;box-shadow:0 8px 21px #0004}
+.radio-cover:before{content:"";position:absolute;left:25%;top:3%;height:94%;aspect-ratio:1;border-radius:50%;z-index:-1;
+  background:repeating-radial-gradient(#1a1a1a 0 1px,#0e0e0e 1px 3px);border:1px solid #444;box-shadow:0 3px 12px #0003}
+.radio-caption{min-width:0;overflow-wrap:anywhere}
+.radio-caption h2{font-size:clamp(33px,3.6vw,62px);margin:6px 0}
+.radio-caption p{font-size:14px;margin:18px 0 0;color:var(--quiet)}
+.radio-album{font:clamp(18px,1.5vw,24px) var(--serif);color:var(--quiet)}
+#radio-stage .section-title{margin:27px 0 13px}
+#radio-stage .hero-actions{margin-top:21px}
+#radio-stage .outline{background:transparent;color:var(--ink);border-color:var(--edge)}
+#radio-stage .outline:hover{background:var(--selected)}
+#sheet[data-kind=lyrics]{width:min(590px,95vw);padding-top:0;scroll-padding-top:150px}
+[data-kind=lyrics] .sheet-head{position:sticky;top:0;background:var(--surface);z-index:2;margin:0;padding:14px 0 5px}
+.lyric-song{display:flex;align-items:center;gap:14px;border-bottom:1px solid var(--line);padding:10px 0 16px;
+  position:sticky;top:58px;z-index:1;background:var(--surface)}
+.lyric-song .summary{flex:1}
+.lyric-song .buttons{gap:2px}
+.lyric-song [data-action=toggle]{background:var(--button);color:var(--button-ink);border-radius:50%}
+#lyric-body{padding-top:20px;overflow-wrap:anywhere}
+.lyrics-language{display:flex;align-items:center;gap:14px;margin-bottom:22px}
+#sheet .lyrics-language select{width:auto;max-width:75%;flex:1;color:var(--ink)}
+#lyric-body h3{margin:0 0 8px;font:600 11px/1.4 system-ui,sans-serif;letter-spacing:.16em;color:var(--quiet);text-transform:uppercase}
+.lyric-copy section+section{margin-top:26px}
+.lyric-copy section div{font:clamp(21px,2vw,26px)/1.5 var(--serif);white-space:pre-wrap}
+.song-credits{padding:20px 0 5px;margin-top:26px;border-top:1px solid var(--line)}
+.song-credits ul{list-style:none;margin:0;padding:0;line-height:1.8}
+@media(max-width:1370px){
+  #rail nav>[data-go=radio]{letter-spacing:.065em;padding-right:5px}
+}
+@media(max-width:1150px){
+  #radio-stage .hero-actions button{padding-inline:12px}
+}
+@media(max-width:700px){
+  .radio-head{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;margin:0 0 18px}
+  .radio-head h1{grid-column:1/-1}
+  #station{width:100%;max-width:none;min-width:0}
+  .radio-feature{flex-direction:column;gap:20px;align-items:center;text-align:center;margin-inline:calc(-1 * var(--pad));padding:24px var(--pad)}
+  .radio-cover{width:min(43vw,185px);margin:0 8% 0 0}
+  .radio-caption .eyebrow,#radio-stage .hero-actions{justify-content:center}
+  .radio-caption h2{font-size:30px}
+  .radio-caption p{font-size:13px;margin-top:12px}
+  #radio-stage .hero-actions{margin-top:12px;gap:6px}
+  #radio-stage .hero-actions button{font-size:10px;padding-inline:10px;min-height:42px}
+  #radio-stage .hero-actions [data-action=more]{padding:0}
+  #player .extras{gap:0}
+  #sheet[data-kind=lyrics]{width:100%}
+  .lyric-song{gap:9px}
+  .lyric-song .art{width:42px}
+}
+@media(max-width:365px){
+  .lyric-song .art{display:none}
+  #radio-stage .hero-actions button{letter-spacing:.05em}
 }
