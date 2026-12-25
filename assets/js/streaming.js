@@ -25,6 +25,7 @@
     mute:'M3 9h4l5-4v14l-5-4H3zM17 9l5 6m0-6-5 6',
     expand:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',close:'M5 5l14 14M5 19 19 5',
     edit:'M15 5l4 4M4 20l4-1L21 6l-3-3L5 16z',
+    pricing:'M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 9h20M6 15h4',
     trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
     more:'M5 12h.1M12 12h.1M19 12h.1',check:'M4 12l5 5L20 6',
     bars:'M4 16v-4m5 4V5m6 11V8m5 8v-6',list:'M3 5h18M3 11h10M3 17h7M18 13v8m-4-4h8'
@@ -237,14 +238,19 @@
       ctx.drawImage(logo,0,0,width,height);
       const pixels=ctx.getImageData(0,0,width,height).data;
       const margin=pixels.length/5; // Only trim if the top and bottom fifths are solid black.
-      let ink=0;
+      let ink=0,firstColumn=width;
       for(let i=0;i<pixels.length;i+=4){
         const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
         if(pixels[i+3]!==255||Math.max(r,g,b)-Math.min(r,g,b)>6)return;
         if(r>20&&(i<margin||i>=pixels.length-margin))return;
-        if(r>150)ink++;
+        if(r>150){ink++;firstColumn=Math.min(firstColumn,(i/4)%width);}
       }
-      if(ink>12)logo.closest('.brand').classList.add('mono-wordmark');
+      if(ink>12){
+        const brand=logo.closest('.brand');
+        brand.classList.add('mono-wordmark');
+        // Match the visible first letter to the navigation icons, even with a padded image.
+        brand.style.setProperty('--logo-padding',Math.min(10,100*firstColumn/width)+'%');
+      }
     }catch{ /* If sampling is unavailable, show the original image. */ }
   }
   if(logo?.complete)displayLogo();
@@ -253,7 +259,8 @@
   const like=t=>t.teaser?'':button('like','heart','Like '+t.title,t.id,`aria-pressed="${liked.includes(t.id)}"`);
   const nav=[['home','Home','home'],['new','New Releases','new'],['albums','Albums','albums'],['songs','Songs','songs'],['liked','Favorites','heart']];
   if(data.upcoming.length)nav.splice(2,0,['upcoming','Upcoming','clock']);
-  const newList=()=>`<button class="outline" data-action="create">${icon('plus')}Add Playlist</button>`;
+  const newList=()=>button('create','plus','New playlist');
+  const plansLink=()=>`<a class="plans-link" href="?view=plans" data-go="plans" ${page==='plans'?'aria-current="page"':''}>${icon('pricing')}Pricing &amp; Plans</a>`;
   const playlistMenu=p=>button('playlist-options','more','Options for playlist '+p.title,p.id,'aria-haspopup="dialog"');
   const findPlaylist=id=>lists().find(p=>p.id===id)||(shared?.id===id?shared:null);
   function listTiles(items){
@@ -262,9 +269,9 @@
       ${playlistMenu(p)}</div>`).join('');
   }
   function navigation(){
-    return `<nav aria-label="Music">${[...nav,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}</nav>
-      <div class="section-title"><button data-go="playlists">Playlists</button>${button('create','plus','New playlist')}</div>
-      ${newList()}${device?'<button class="outline" data-action="import-device">Import device library</button>':''}${listTiles(lists())}`;
+    return `<nav aria-label="Music">${[...nav,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}${plansLink()}</nav>
+      <div class="section-title"><button data-go="playlists">Playlists</button>${newList()}</div>
+      ${device?'<button class="outline" data-action="import-device">Import device library</button>':''}${listTiles(lists())}`;
   }
   const empty=message=>`<p class="empty">${esc(message)}</p>`;
   function rail(){
@@ -460,7 +467,10 @@
       ${canEdit&&owner()?`<button class="outline" data-action="visibility">${privateList?'Make public':'Make private'}</button>`:''}
       ${album?'':playlistMenu(item)}</div></div></div>${rows(items)}`;
   }
+  const pricing=window.SFStreamingPlans?.create({json,request,owner,auth,icon,esc,refreshViewer});
   function listing(){
+    if(page==='plans'&&!pricing)return empty('Pricing is unavailable. Reload the page to try again.');
+    if(page==='plans')return '<section id="pricing" aria-label="Pricing and plans"><p role="status">Loading plans…</p></section>';
     if(page==='track')return trackPage();
     if(page==='upcoming')return heading('Upcoming releases')+(announcements(data.upcoming)||empty('No releases announced yet.'));
     if(page==='history')return historyPanel(true);
@@ -484,6 +494,7 @@
   function render(){
     groups=[];rail();
     content.innerHTML=page==='home'?home():`<div class="pad subpage">${listing()}</div>`;
+    if(page==='plans')void pricing?.show($('#pricing'),detail);
     if(page!=='home'||!$('#hero'))banners?.detach();
     updateClocks();paintPlayer(player.state());
   }
@@ -494,9 +505,9 @@
     if(push&&owner()&&['history','home','liked','playlists','list'].includes(key))void syncLibrary();
     if(page!=='search')search.value='';
     document.body.classList.toggle('searching',page==='search');
-    render();window.scrollTo(0,0);
     if(push)history.pushState({page,detail,query:search.value},'',page==='home'?new URL('./',document.baseURI):
-      page==='album'?link('release',detail):page==='track'?link('track',detail):new URL(`./#${page}/${encodeURIComponent(detail)}`,document.baseURI));
+      page==='plans'?new URL('?view=plans'+(detail?'&plan='+encodeURIComponent(detail):''),document.baseURI):page==='album'?link('release',detail):page==='track'?link('track',detail):new URL(`./#${page}/${encodeURIComponent(detail)}`,document.baseURI));
+    render();window.scrollTo(0,0);
     if(page==='search')search.focus();else $('#music').focus({preventScroll:true});
   }
   function openSheet(kind,title,body){
@@ -662,9 +673,10 @@
         <button type="button" data-mode="night" aria-label="Night mode" aria-pressed="${mode==='night'}">${icon('moon')}Night</button>
       </div></div>`;
   }
-  function auth(mode='login',intro=''){
+  function auth(mode='login',intro='',plan=null){
     const register=mode==='register', reset=mode==='reset';
-    const label=register?'Create free account':reset?'Reset password':'Sign in';
+    const label=register?(plan?'Create account':'Create free account'):reset?'Reset password':'Sign in';
+    if(plan)intro=pricing.intro(plan);
     openSheet('auth',label,`${appearanceControls()}<form id="auth">
       ${intro?`<p>${esc(intro)}</p>`:''}
       ${register?'<label>Display name<input name="display_name" autocomplete="name" maxlength="100" required></label>':''}
@@ -672,17 +684,23 @@
       ${reset?'':`<label>Password<input type="password" name="password" required ${register?'autocomplete="new-password" minlength="10" placeholder="At least 10 characters"':'autocomplete="current-password"'}></label>`}
       ${register?'<label>Confirm password<input type="password" name="confirm" autocomplete="new-password" required></label>':''}
       <p role="alert"></p><button type="submit" class="accent">${label}</button>
-      ${mode==='login'?'<button type="button" data-action="register">Create a free account</button><button type="button" data-action="reset">Forgot password?</button>':'<button type="button" data-action="login">Back to sign in</button>'}</form>`);
+      ${mode==='login'?'<button type="button" data-action="register">Create a free account</button><button type="button" data-action="reset">Forgot password?</button>':'<button type="button" data-action="login">Back to sign in</button>'}</form>
+      ${plan?'':plansLink()}`);
     const form=$('#auth');
+    for(const button of form.querySelectorAll('[data-action]')){
+      button.onclick=e=>{e.stopPropagation();auth(button.dataset.action,'',plan);};
+    }
     form.onsubmit=async e=>{
       e.preventDefault();const submit=form.querySelector('[type="submit"]');
       if(submit.disabled)return;
       submit.disabled=true;
       try{
         if(!data.csrf)await request();
-        const result=await request({entry:'live_streaming',action:reset?'request_password_reset':mode,...Object.fromEntries(new FormData(form))});
+        const entry=plan&&register?{entry:'streaming_plans',plan_id:plan.id,monthly_price_cents:plan.monthly_price_cents}:{entry:'live_streaming'};
+        const result=await request({...entry,action:reset?'request_password_reset':mode,...Object.fromEntries(new FormData(form))});
         if(reset){form.querySelector('[role="alert"]').textContent=result.message;return;}
-        setViewer(result.user);notify('Signed in');
+        if(plan&&register)pricing.delivery(result.user.id,result.verification_status);
+        setViewer(result.user);notify(register?'Account created':'Signed in');
       }catch(error){
         form.querySelector('[role="alert"]').textContent=error instanceof SyntaxError?'Sign in unavailable. Please try again.':error.message;
         data.csrf=null;
@@ -690,8 +708,8 @@
     };
   }
   function account(){
-    if(!data.viewer){auth();return;}
-    openSheet('account',data.viewer.display_name,`${appearanceControls()}<div class="options"><button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
+    if(!data.viewer){auth('login','',pricing?.selection());return;}
+    openSheet('account',data.viewer.display_name,`${appearanceControls()}<div class="options">${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
   }
   function tick(s){
     const seek=$('#seek'),max=s.duration||1;
@@ -759,8 +777,12 @@
   });
   sheet.addEventListener('close',()=>{if(!sheet.open){modal='';sheet.replaceChildren();}});
   document.addEventListener('click',async e=>{
-    const btn=e.target.closest('button');
+    const btn=e.target.closest('button,a[data-go]');
     if(!btn||btn.disabled)return;
+    if(btn.tagName==='A'){
+      if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;
+      e.preventDefault();
+    }
     const {action,go:dest,id='',group,index}=btn.dataset;
     if(dest){go(dest,id);return;}
     try{switch(action){
@@ -856,7 +878,7 @@
         strip.scrollBy({left:strip.clientWidth*(action==='back'?-1:1),behavior:'smooth'});break;
       }
       case 'account':account();break;
-      case 'register':case 'login':case 'reset':auth(action);break;
+      case 'login':auth('login');break;
       case 'logout':
         btn.disabled=true;
         try{await request({action:'logout'});data.csrf=null;setViewer(null);}
@@ -888,6 +910,8 @@
   });
   function route(state) {
     if(state?.page){search.value=state.query||'';go(state.page,state.detail,false);return;}
+    const query=new URLSearchParams(location.search);
+    if(query.get('view')==='plans'){go('plans',query.get('plan')||'',false);return;}
     const hash=location.hash.slice(1).split('/');
     if(['albums','album','list','playlists','songs','new','liked','search','upcoming','history','track'].includes(hash[0])){
       let id='';try{id=decodeURIComponent(hash[1]||'');}catch{}
@@ -902,7 +926,10 @@
     try{
       const result=await request();
       if(result.user?.id!=data.viewer?.id)setViewer(result.user);
-      else if(owner())void syncLibrary();
+      else{
+        if(page==='plans'&&!sheet.open)pricing?.refresh();
+        if(owner())void syncLibrary();
+      }
       if(page==='list'&&shared)void fetchShared(detail);
     }catch{/* Browsing and playback do not depend on an account refresh. */}
   }

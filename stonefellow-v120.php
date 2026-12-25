@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 define('SF_ROOT', __DIR__);
-define('SF_BUILD', '1.3.354');
+define('SF_BUILD', '1.3.355');
 require_once __DIR__.'/api/bootstrap.php';
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
@@ -82,7 +82,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
 <?php foreach((array)$seo['json_ld'] as $structured): ?>  <script type="application/ld+json" data-seo-jsonld="1"><?=json_encode($structured,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?></script>
 <?php endforeach; ?>
 <?php if($siteSettings['homepage_template']==='live_streaming'&&!$themePreview&&
-    (in_array($_GET['view']??'',['','home','music','releases','release','track','search'],true)||
+    (in_array($_GET['view']??'',['','home','music','releases','release','track','search','plans'],true)||
      (($_GET['view']??'')==='community'&&!empty($_GET['unsubscribe'])))){
     require __DIR__.'/api/streaming-home.php';
     exit;

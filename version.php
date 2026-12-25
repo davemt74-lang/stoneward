@@ -3,7 +3,8 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 echo json_encode([
-  'stonefellow'=>'1.3.354',
+  'stonefellow'=>'1.3.355',
+  'streaming_pricing'=>'Public monthly packages, registration, email verification and Stripe checkout',
   'streaming_library_controls'=>'Published site wordmark, account appearance controls and playlist menus',
   'streaming_appearance'=>'Day and Night modes with a device preference and neutral player controls',
   'streaming_banners'=>'Published image rotation, private AI reference sets and music matching',
