@@ -67,6 +67,14 @@ function sf_songbook_save(array $raw,int $adminId): array {
     $q=sf_db()->prepare($sql.$update);
     $q->execute([$trackId,$status,$language,sf_songbook_json($sections),sf_songbook_json($annotations),!empty($raw['show_credits'])?1:0,sf_clean_text($raw['notes']??'',8000),$adminId?:null,$published,$existing['created_at']??$now,$now]);return sf_songbook_get($trackId,false)?:throw new RuntimeException('Songbook could not be saved.');
 }
+/** Approval applies only to this exact song, original text and language version. */
+function sf_songbook_version_key(array $track,array $version): string {
+    return hash('sha256',json_encode([$track['id'],$track['lyrics']??'', $version['language'],$version['text']],JSON_THROW_ON_ERROR));
+}
+function sf_songbook_approved_version(array $track,array $version): bool {
+    return isset($version['language'],$version['text'],$version['approved_for'])
+        && $version['approved_for']===sf_songbook_version_key($track,$version);
+}
 function sf_songbook_public_payload(string $trackId): ?array {
     $r=sf_songbook_get($trackId,true);if(!$r)return null;$t=(array)$r['track'];$lyrics=(string)($t['lyrics']??'');$lines=sf_songbook_lines($lyrics);$annotations=[];foreach((array)$r['annotations'] as $a)$annotations[(int)$a['line']][]=(string)$a['note'];$sections=[];foreach((array)$r['sections'] as $s){$start=(int)$s['start_line'];$end=(int)$s['end_line'];$sectionLines=[];for($i=$start;$i<=$end;$i++)$sectionLines[]=['line'=>$i,'text'=>(string)($lines[$i-1]??''),'annotations'=>$annotations[$i]??[]];$sections[]=['label'=>(string)$s['label'],'start_line'=>$start,'end_line'=>$end,'lines'=>$sectionLines];}
     $m=(array)($t['metadata']??[]);$credits=[];if(!empty($r['show_credits'])){foreach([['Words by',$m['words_by']??''],['Music by',$m['music_by']??''],['Publisher',$m['publisher']??'']] as [$label,$value])if(trim((string)$value)!=='')$credits[]=['label'=>$label,'value'=>(string)$value];}

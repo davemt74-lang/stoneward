@@ -7,6 +7,7 @@
     let order = [...catalog], original = [...catalog], index = 0;
     let shuffled = false, repeat = 'off', locked = false, resumeAt = 0, waiting = false;
     let restore = null, networkRetry = false, vp3 = null, wantsPlay = false;
+    let station=null, priorControls=null;
     const track = () => order[index];
     const preview = () => !track()?.teaser && needsPreview();
     const external = () => !!track()?.audio_source || !localSource(track()?.audio);
@@ -39,7 +40,7 @@
       return url.href;
     }
     function state() {
-      return {track:track(), order, index, shuffled, repeat, locked, waiting, playing:!audio.paused && !audio.ended && !locked,
+      return {track:track(), order, index, station, shuffled, repeat, locked, waiting, playing:!audio.paused && !audio.ended && !locked,
         preview:preview(), restricted:preview() && external(), position:position(), duration:duration()};
     }
     const sync = window.StonefellowPlaybackLifecycle.bindMediaSession({
@@ -157,6 +158,7 @@
       if (!order[i]) return;
       window.SFListeningTelemetry?.prepareMain({app:true},{trackId:order[i].id,restart:true,startAt:at});
       unload(); index=i; locked=false; resumeAt=0;
+      if(station && index===order.length-1)refill();
       publish(); void play(at);
     }
     function randomize(rows) {
@@ -167,8 +169,54 @@
       }
       return copy;
     }
+    // Replenish synchronously on the last song so Next also works from the lock screen.
+    // Keep a short back stack and only one future rotation, even across hours of playback.
+    function refill() {
+      const tail=order.slice(Math.max(0,index-5),index+1);
+      const more=station.mix(tail);
+      index=tail.length-1;
+      original=tail.concat(more);
+      order=[...original];
+      if(shuffled)shuffleFuture();
+    }
+    function shuffleFuture() {
+      const next=randomize(order.slice(index+1));
+      if(next.length>1 && next[0].id===track().id)next.push(next.shift());
+      order=order.slice(0,index+1).concat(next);
+    }
+    function tune(channel,rows) {
+      if(rows.length<2)return;
+      const same=rows[0].id===track()?.id && !audio.ended && !!audio.getAttribute('src');
+      if(!station)priorControls={shuffled,repeat};
+      station=channel;shuffled=false;repeat='off';
+      order=[...rows];original=[...rows];index=0;
+      if(same){
+        publish();
+        if(audio.paused&&!waiting)void play();
+      }else start(0);
+    }
+    // Discard all past and planned personalized choices as soon as consent is removed.
+    function clearRadioHistory() {
+      if(!station)return;
+      const song=track();
+      order=[song,...station.mix([song]).filter(t=>t.id!==song.id)];
+      index=0;original=[...order];
+      if(shuffled)shuffleFuture();
+      publish();
+    }
+    function leaveRadio(stop=false) {
+      if(!station)return;
+      const song=track();
+      station=null;
+      ({shuffled,repeat}=priorControls);priorControls=null;
+      original=[...catalog];
+      order=shuffled?[song,...randomize(catalog.filter(t=>t.id!==song.id))]:[...original];
+      index=order.findIndex(t=>t.id===song.id);
+      if(stop)pause();else publish();
+    }
     function select(rows,i=0,at=0) {
       if (!rows[i]) return;
+      if(station)leaveRadio();
       original=[...rows];
       order=shuffled ? [rows[i],...randomize(rows.filter((_,n)=>n!==i))] : [...rows];
       start(shuffled?0:i,at);
@@ -176,17 +224,34 @@
     function step(delta) {
       if (!order.length) return;
       if (delta<0 && !locked && position()>3) { seek(0); return; }
+      if(station&&delta<0&&index===0){seek(0);return;}
+      if(station&&delta>0&&index===order.length-1)refill();
       start((index+delta+order.length)%order.length);
     }
     function shuffle() {
       const song=track();
       if (!song) return;
       shuffled=!shuffled;
+      if(station){
+        if(shuffled){original=[...order];shuffleFuture();}
+        else{
+          // Only put unplayed records back in station order.
+          const rest=order.slice(index+1);
+          const counts=new Map();
+          for(const row of rest)counts.set(row,(counts.get(row)||0)+1);
+          order=order.slice(0,index+1).concat(original.filter(row=>{
+            if(!counts.get(row))return false;
+            counts.set(row,counts.get(row)-1);return true;
+          }));
+          original=[...order];
+        }
+        publish();return;
+      }
       order=shuffled?[song,...randomize(order.filter((_,i)=>i!==index))]:[...original];
       index=order.indexOf(song); publish();
     }
     function cycle() {
-      repeat=({off:'all',all:'one',one:'off'})[repeat]; publish();
+      repeat=station?(repeat==='off'?'one':'off'):({off:'all',all:'one',one:'off'})[repeat]; publish();
       notify({off:'Repeat off',all:'Repeat queue',one:'Repeat song'}[repeat]);
     }
     function append(song) {
@@ -234,6 +299,7 @@
     audio.addEventListener('ended',()=>{
       if (!audio.ended || locked || !track() || !lifecycle.claimEnded(lifecycle.token())) return;
       if (preview() && (audio.currentTime>=59.8 || (track().duration>60 && audio.currentTime>=59))) { cutoff(); return; }
+      if(station && index===order.length-1 && repeat!=='one')refill();
       if (repeat==='one') start(index);
       else if (index+1<order.length) start(index+1);
       else if (repeat==='all') start(0);
@@ -244,7 +310,7 @@
       wantsPlay=true;waiting=false;publish();
     });
     for (const event of ['pause','loadedmetadata','durationchange','seeked']) audio.addEventListener(event,publish);
-    return {state,select,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,
+    return {state,select,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,
       toggle:()=>audio.paused && !waiting ? play() : pause()};
   }
   window.StonefellowStreamingPlayer={create};

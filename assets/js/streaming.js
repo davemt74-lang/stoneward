@@ -5,6 +5,8 @@
   const audio=$('#persistentAudio'), sheet=$('#sheet'), content=$('#content'), search=$('#find');
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const icons={
+    radio:'M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M7.4 7.4a6.5 6.5 0 0 0 0 9.2M16.6 7.4a6.5 6.5 0 0 1 0 9.2M4.5 4.5a10.6 10.6 0 0 0 0 15M19.5 4.5a10.6 10.6 0 0 1 0 15',
+    lyrics:'M9 5a3 3 0 1 1 6 0v6a3 3 0 1 1-6 0V5ZM5 10v1a7 7 0 1 0 14 0v-1M12 18v4m-4 0h8',
     agent:'M12 2c0 6 4 10 10 10-6 0-10 4-10 10 0-6-4-10-10-10 6 0 10-4 10-10ZM4 2v4M2 4h4M20 18v4M18 20h4',
     sun:'M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
     moon:'M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10z',
@@ -147,8 +149,11 @@
       const r=await json(libraryURL+(older?'?before='+book.before:''));
       if(ticket!==reading||r.owner!==owner())return;
       if(older&&r.historyEnabled)r.history=[...book.history,...r.history];
+      const priorTaste=radioTaste();
       if(!older){local=r.lists;liked=r.likes;likedAlbums=r.albums;}
       data.csrf=r.csrf;book=r;
+      if(lineup.length&&JSON.stringify(priorTaste)!==JSON.stringify(radioTaste()))lineup=[];
+      if(priorTaste&&!radioTaste()&&player.state().station)player.clearRadioHistory();
       updateAgent(r.agentAccess);
       repaintLibrary();
     }catch(error){
@@ -202,7 +207,7 @@
       const result=await json('api/listening.php',payload,csrf,signal);
       if(owner()&&!document.hidden&&['start','resume','pause','complete','skip'].includes(payload.event_type)){
         clearTimeout(refreshTimer);
-        refreshTimer=setTimeout(()=>{if(page==='home'||page==='history'&&!book?.before)void syncLibrary();},450);
+        refreshTimer=setTimeout(()=>{if(page==='home'||page==='radio'||page==='history'&&!book?.before)void syncLibrary();},450);
       }
       return result;
     }
@@ -265,7 +270,7 @@
   else logo?.addEventListener('load',displayLogo,{once:true});
   const summary=(t,subtitle)=>`<span class="summary"><strong>${esc(t.title)}</strong><small>${esc(subtitle||t.release||'Single')}</small></span>`;
   const like=t=>t.teaser?'':button('like','heart','Like '+t.title,t.id,`aria-pressed="${liked.includes(t.id)}"`);
-  const nav=[['home','Home','home'],['new','New Releases','new'],['albums','Albums','albums'],['songs','Songs','songs'],['liked','Favorites','heart']];
+  const nav=[['home','Home','home'],['radio','Stonefellow Radio','radio'],['new','New Releases','new'],['albums','Albums','albums'],['songs','Songs','songs'],['liked','Favorites','heart']];
   if(data.upcoming.length)nav.splice(2,0,['upcoming','Upcoming','clock']);
   const newList=()=>button('create','plus','New playlist');
   const plansLink=()=>`<a class="plans-link" href="?view=plans" data-go="plans" ${page==='plans'?'aria-current="page"':''}>${icon('pricing')}Pricing &amp; Plans</a>`;
@@ -483,7 +488,85 @@
       ${album?'':playlistMenu(item)}</div></div></div>${rows(items)}`;
   }
   const pricing=window.SFStreamingPlans?.create({json,request,owner,auth,icon,esc,refreshViewer,updateAgent});
+  function radioTaste(){
+    if(!owner()||book?.owner!==owner()||!book.personalizationEnabled||!book.historyEnabled)return null;
+    return {played:[...new Set(book.history.map(h=>h.track))],favorites:liked};
+  }
+  const radio=window.SFStreamRadio?.create(songs,radioTaste);
+  let stationKey='mix',lineup=[],radioMarkup='';
+  function radioPage(){
+    if(!radio)return heading('Stonefellow Radio')+empty('Radio could not load. Reload the page to try again.');
+    if(songs.length<2)return heading('Stonefellow Radio')+empty('Radio needs at least two available songs.');
+    const channel=radio.station(stationKey);
+    const option=(key,label)=>`<option value="${esc(key)}" ${channel.key===key?'selected':''}>${esc(label)}</option>`;
+    const section=(field,title)=>{
+      const options=radio.tags.filter(tag=>tag.field===field).map(tag=>option(tag.key,tag.label)).join('');
+      return options?`<optgroup label="${title}">${options}</optgroup>`:'';
+    };
+    radioMarkup='';
+    return `<section class="radio-head">
+      <h1>Stonefellow Radio</h1>
+      <label for="station">Station</label>
+      <select id="station">${option('mix','Artist mix')}
+      ${channel.key.startsWith('song:')?option(channel.key,channel.label):''}
+      ${section('genres','Genre')}${section('moods','Mood')}</select>
+      </section><section id="radio-stage" aria-label="Radio station"></section>`;
+  }
+  function paintRadio(s){
+    const stage=$('#radio-stage');
+    if(!stage)return;
+    const live=s.station;
+    const channel=live||radio.station(stationKey);
+    if(!live&&!lineup.length)lineup=channel.mix();
+    const t=live?s.track:lineup[0];
+    const upcoming=live?s.order.slice(s.index+1,s.index+6):lineup.slice(1,6);
+    const prefs=radioTaste();
+    const personalized=prefs&&(prefs.played.length||prefs.favorites.length);
+    const key=JSON.stringify([!!live,channel.key,t.id,upcoming.map(x=>x.id),!!personalized,preview()]);
+    if(radioMarkup===key)return;
+    radioMarkup=key;
+    const description=channel.anchor?'Inspired by '+channel.anchor.title:
+      channel.key!=='mix'?channel.label+' · '+channel.pool.length+' songs':
+      personalized?'Tuned to your favorites and listening history':'A continuous mix from the Stonefellow catalog';
+    const controls=live?`<button class="accent" data-action="toggle"></button>
+      <button class="outline" data-action="next">${icon('next')}Next</button>
+      <button class="outline" data-action="stop-radio">Stop radio</button>`:
+      `<button class="accent" data-action="play-radio">${icon('play')}${preview()?'Preview radio':'Play radio'}</button>
+      <button class="outline" data-action="refresh-radio">${icon('shuffle')}New mix</button>`;
+    groups=[];
+    stage.innerHTML=`<div class="radio-feature">
+      <div class="radio-cover">${art(t)}</div>
+      <div class="radio-caption">
+        <div class="eyebrow">${icon('radio')}${live?'On radio':'First up'}</div>
+        <h2>${esc(t.title)}</h2><div class="radio-album">${esc(t.release||'Single')}</div>
+        <div class="hero-actions">${controls}${button('more','more','Song options',t.id)}</div>
+        <p>${esc(description)}${preview()?' · 60-second previews':''}</p>
+      </div>
+    </div>
+    ${heading('Up next',live?'<button class="see" data-action="queue">Open queue '+icon('right')+'</button>':'')}
+    ${upcoming.length?rows(upcoming):empty('More music will be added as you listen.')}`;
+  }
+  function startRadio(channel,rows){
+    if(rows.length<2){notify('Radio needs at least two available songs.');return;}
+    stationKey=channel.key;
+    lineup=rows;
+    sheet.close();
+    if(page!=='radio')go('radio');
+    else if($('#station')?.value!==stationKey)render();
+    lineup=[];
+    player.tune(channel,rows);
+  }
+  content.addEventListener('change',e=>{
+    if(e.target.id!=='station')return;
+    const channel=radio.station(e.target.value);
+    stationKey=channel.key;
+    lineup=channel.mix();
+    if(player.state().station)startRadio(channel,lineup);
+    else paintPlayer(player.state());
+  });
+
   function listing(){
+    if(page==='radio')return radioPage();
     if(page==='plans'&&!pricing)return empty('Pricing is unavailable. Reload the page to try again.');
     if(page==='plans')return '<section id="pricing" aria-label="Pricing and plans"><p role="status">Loading plans…</p></section>';
     if(page==='track')return trackPage();
@@ -521,7 +604,7 @@
     sheet.close();page=key;detail=id;
     loadingList=false;shared=null;
     if(key==='list'&&/^user-\d+$/.test(id)&&!local.some(p=>p.id===id))void fetchShared(id);
-    if(push&&owner()&&['history','home','liked','playlists','list'].includes(key))void syncLibrary();
+    if(push&&owner()&&['history','home','liked','playlists','list','radio'].includes(key))void syncLibrary();
     if(page!=='search')search.value='';
     document.body.classList.toggle('searching',page==='search');
     if(push)history.pushState({page,detail,query:search.value},'',page==='home'?new URL('./',document.baseURI):
@@ -537,10 +620,54 @@
     else sheet.querySelector('.sheet-head button').focus();
     sheet.scrollTop=0;
   }
+  // An open player panel follows the queue. A song menu stays on the requested recording.
+  async function showLyrics(t,follow){
+    if(!t||t.teaser)return;
+    openSheet('lyrics','Lyrics & Credits',`<div class="lyric-song">${art(t)}${summary(t)}
+      ${follow?`<div class="buttons">${button('prev','prev','Previous song')}${button('toggle','play','Play')}${button('next','next','Next song')}</div>`:''}
+      </div><div id="lyric-body"><p role="status">Loading lyrics…</p></div>`);
+    sheet.dataset.track=t.id;
+    sheet.dataset.follow=String(follow);
+    const host=$('#lyric-body');
+    if(follow)paintPlayer(player.state());
+    try{
+      const info=await json('api/streaming-lyrics.php?'+new URLSearchParams({track_id:t.id}));
+      // A closed sheet or a newer song may have replaced this request while it was in flight.
+      if(!host.isConnected||info.track_id!==t.id)return;
+      const translations=info.translations;
+      let language=info.language;
+      if(translations.length){
+        try{language=new Intl.DisplayNames(['en'],{type:'language'}).of(language);}
+        catch{/* Older browsers still show the published language code. */}
+      }
+      const choices=translations.length?`<label class="lyrics-language">Language
+        <select id="lyric-language"><option value="">Original · ${esc(language)}</option>
+        ${translations.map((v,i)=>`<option value="${i}">${esc(v.language)}</option>`).join('')}</select></label>`:'';
+      const original=info.sections.map(item=>`<section><h3>${esc(item.label)}</h3><div dir="auto">${esc(item.text)}</div></section>`).join('');
+      host.innerHTML=`${choices}<div class="lyric-copy" aria-live="polite"></div>
+        <section class="song-credits"><h3>Credits</h3>${info.credits.length?
+          `<ul>${info.credits.map(line=>`<li>${esc(line)}</li>`).join('')}</ul>`:
+          '<p>Credits haven’t been published yet.</p>'}</section>`;
+      const copy=host.querySelector('.lyric-copy');
+      const show=(choice='')=>{
+        copy.innerHTML=choice===''?original||'<p>Lyrics haven’t been published yet.</p>':
+          `<section><h3>${esc(translations[choice].language)}</h3><div dir="auto">${esc(translations[choice].text)}</div></section>`;
+      };
+      show();
+      if(choices)host.querySelector('select').onchange=e=>show(e.target.value);
+    }catch(error){
+      if(!host.isConnected)return;
+      host.innerHTML='<p role="alert">Couldn’t load lyrics and credits.</p><button class="outline">Try again</button>';
+      host.querySelector('button').onclick=()=>showLyrics(t,follow);
+    }
+  }
+
   function options(t){
     if(!t)return;
     selected=t;
     openSheet('more',t.title,`<div class="options">
+      ${radio&&songs.length>1?`<button data-action="song-radio" data-id="${esc(t.id)}">${icon('radio')}Start radio from this song</button>`:''}
+      <button data-action="lyrics" data-id="${esc(t.id)}">${icon('lyrics')}Lyrics &amp; Credits</button>
       <button data-action="add" data-id="${esc(t.id)}">${icon('list')}Add to Playlist</button>
       <button data-action="share" data-kind="track" data-id="${esc(t.id)}">${icon('share')}Share song</button>
       <button data-action="enqueue">${icon('queue')}Add to queue</button>
@@ -649,9 +776,12 @@
       finally{submit.disabled=false;}
     };
   }
+  let queueOrder,queueIndex;
   function showQueue(){
     const s=player.state();
-    openSheet('queue','Play queue',`<div class="buttons queue-controls">
+    queueOrder=s.order;
+    queueIndex=s.index;
+    openSheet('queue','Play queue',`${s.station?'<button class="back" data-go="radio">'+icon('radio')+'Stonefellow Radio · '+esc(s.station.label)+'</button>':''}<div class="buttons queue-controls">
       ${button('shuffle','shuffle','Shuffle','',`aria-pressed="${s.shuffled}"`)}
       ${button('repeat','repeat','Repeat','',`aria-pressed="${s.repeat!=='off'}"`)}
       <span>Repeat ${s.repeat}</span></div><div class="queue-items">
@@ -663,7 +793,7 @@
     if(!t)return;
     openSheet('expanded','Currently Listening',`${art(t)}${summary(t)}
       <div class="buttons">${like(t)}${button('prev','prev','Previous song')}${button('toggle','play','Play')}${button('next','next','Next song')}${t.teaser?'':button('add','list','Add to Playlist',t.id)}</div>
-      <div class="buttons">${button('shuffle','shuffle','Shuffle')}${button('queue','queue','Open queue')}${button('repeat','repeat','Repeat')}</div>`);
+      <div class="buttons">${t.teaser?'':button('lyrics','lyrics','Lyrics & Credits')}${button('shuffle','shuffle','Shuffle')}${button('queue','queue','Open queue')}${button('repeat','repeat','Repeat')}</div>`);
     sheet.dataset.track=t.id;paintPlayer(player.state());
   }
   async function request(body) {
@@ -678,6 +808,9 @@
   }
   function setViewer(user){
     const before=preview();
+    if(owner()&&player.state().station)player.leaveRadio();
+    lineup=[];
+    if(owner())stationKey='mix';
     data.viewer=user;
     window.SFListeningTelemetry?.setOwner();
     sheet.close(); readLibrary();
@@ -743,6 +876,14 @@
     const t=s.track;
     if(!t){$('#player').querySelectorAll('button,input').forEach(b=>b.disabled=true);$('#playing').textContent='No song selected';return;}
     if($('#play').disabled)$('#player').querySelectorAll('button,input').forEach(b=>b.disabled=false);
+    $('#player [data-action=lyrics]').hidden=!!t.teaser;
+    if(page==='radio'&&radio)paintRadio(s);
+    if(sheet.open&&modal==='queue'&&(queueOrder!==s.order||queueIndex!==s.index))showQueue();
+    const radioLink=$('#rail [data-go=radio]');
+    if(radioLink)radioLink.classList.toggle('tuned',!!s.station);
+    if(sheet.open&&modal==='lyrics'&&sheet.dataset.follow==='true'&&sheet.dataset.track!==t.id){
+      if(t.teaser)sheet.close();else void showLyrics(t,true);
+    }
     if(sheet.open&&modal==='expanded'&&sheet.dataset.track!==t.id){expanded();return;}
     const key=[t.id,t.releaseId,t.artwork,s.preview,s.locked,liked.includes(t.id),!!audio.getAttribute('src')].join(':');
     if(key!==painted || ($('#hero') && !$('#hero').firstChild)){
@@ -759,7 +900,7 @@
     document.querySelectorAll('[data-action="toggle"]').forEach(b=>{
       const text=s.playing||s.waiting?'Pause':s.locked?'Sign in':'Play';
       b.setAttribute('aria-label',text);
-      b.innerHTML=icon(s.playing||s.waiting?'pause':'play')+(b.closest('#hero')?(s.preview?'Preview':text):'');
+      b.innerHTML=icon(s.playing||s.waiting?'pause':'play')+(b.closest('#hero')?(s.preview?'Preview':text):b.closest('#radio-stage')?text:'');
     });
     document.querySelectorAll('[data-action="shuffle"]').forEach(b=>b.setAttribute('aria-pressed',s.shuffled));
     document.querySelectorAll('[data-action="repeat"]').forEach(b=>{
@@ -777,7 +918,7 @@
       b.setAttribute('aria-pressed',active);
     });
     document.querySelectorAll('[data-song]').forEach(row=>{
-      const active=row.dataset.song===t.id&&(s.playing||s.waiting);
+      const active=page!=='radio'&&row.dataset.song===t.id&&(s.playing||s.waiting);
       row.classList.toggle('active',active);
       const control=row.querySelector('.row-play');
       if(control.dataset.active!==String(active)){
@@ -834,7 +975,24 @@
         }
         break;
       }
+      case 'lyrics':void showLyrics(id?byId.get(id):current(),!id);break;
+      case 'song-radio':{
+        const channel=radio.station('song:'+id);
+        startRadio(channel,channel.mix());break;
+      }
+      case 'play-radio':startRadio(radio.station(stationKey),lineup);break;
+      case 'refresh-radio':
+        lineup=radio.station(stationKey).mix(lineup.slice(0,1));paintPlayer(player.state());break;
+      case 'stop-radio':player.leaveRadio(true);break;
       case 'select':{
+        if(page==='radio'){
+          if(player.state().station)player.start(player.state().index+1+Number(index));
+          else{
+            const picked=lineup[1+Number(index)];
+            startRadio(radio.station(stationKey),[picked,...lineup.filter(t=>t!==picked)]);
+          }
+          break;
+        }
         const t=groups[group]?.[index];
         if(!t)return;
         if(t.id===current()?.id&&audio.getAttribute('src')&&!audio.ended&&!player.state().locked)player.toggle();
@@ -932,7 +1090,7 @@
     const query=new URLSearchParams(location.search);
     if(query.get('view')==='plans'){go('plans',query.get('plan')||'',false);return;}
     const hash=location.hash.slice(1).split('/');
-    if(['albums','album','list','playlists','songs','new','liked','search','upcoming','history','track'].includes(hash[0])){
+    if(['radio','albums','album','list','playlists','songs','new','liked','search','upcoming','history','track'].includes(hash[0])){
       let id='';try{id=decodeURIComponent(hash[1]||'');}catch{}
       go(hash[0],id,false);return;
     }

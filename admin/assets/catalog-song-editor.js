@@ -90,7 +90,7 @@
       $('#lyricsHelp').textContent='Publish a full MP3 or PCM WAV listening copy from the Media Library to transcribe audio. You can still paste lyrics and translate them.';
     }
     languagesHost.innerHTML=`<h4>Translations</h4>
-      <p class="hint">Choose or type a language to translate the words above. Each version is saved separately on this song for admins.</p>
+      <p class="hint">Choose or type a language to translate the words above. Each language stays private until you approve it and publish the original lyrics.</p>
       <div class="song-editor-row">
         <label class="field">Add a language<input id="lyricsLanguage" list="lyricsLanguages" maxlength="60" autocomplete="off" placeholder="Choose or type a language"></label>
         <datalist id="lyricsLanguages">${languages.map(name=>`<option value="${esc(name)}"></option>`).join('')}</datalist>
@@ -104,8 +104,11 @@
           <button type="button" id="removeLanguage" class="secondary">Remove language</button>
         </div>
         <label class="field"><span id="versionTitle"></span><textarea rows="8" dir="auto" id="translatedText"></textarea></label>
+        <label><input type="checkbox" id="publishTranslation"> Approve this translation for Lyrics &amp; Credits</label>
+        <p class="hint">Save the track to apply approval. Editing either text resets approval. The original must also be published below.</p>
       </div>`;
     const versions=state.versions,choice=$('#lyricsVersion'),translated=$('#translatedText');
+    const approval=$('#publishTranslation');
     const language=$('#lyricsLanguage'),notice=$('#languageStatus');
     function showVersion(index){
       $('#versionEditor').hidden=!versions.length;
@@ -114,11 +117,19 @@
       const row=versions[index];
       $('#versionTitle').textContent=row?row.language+' lyrics':'';
       translated.value=row?.text||'';
+      approval.checked=row?.publish??row?.approved??false;
     }
     showVersion(0);
     choice.onchange=()=>showVersion(Number(choice.value));
-    translated.oninput=()=>{versions[Number(choice.value)].text=translated.value;};
+    approval.onchange=()=>{versions[Number(choice.value)].publish=approval.checked;};
+    translated.oninput=()=>{
+      const version=versions[Number(choice.value)];
+      version.text=translated.value;
+      approval.checked=version.publish=false;
+    };
     lyrics.addEventListener('input',()=>{
+      approval.checked=false;
+      versions.forEach(row=>row.publish=false);
       if(versions.length)notice.textContent='The original changed. Review saved translations before publishing.';
     });
     $('#removeLanguage').onclick=()=>{
@@ -132,7 +143,7 @@
       for(const button of form.querySelectorAll('#trackLyrics button,button[type="submit"]'))button.disabled=!!kind;
       start.disabled=!!kind||!canTranscribe;
       pause.hidden=kind!=='audio';pause.disabled=false;
-      language.disabled=choice.disabled=!!kind;
+      language.disabled=choice.disabled=approval.disabled=!!kind;
       translated.readOnly=!!kind;
     }
     async function translate(name,replace=false){
