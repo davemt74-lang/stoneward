@@ -1935,9 +1935,15 @@ def management_scenario(browser, base, phone_options, site):
     pending_settings = []
     settings_pattern = '**/api/jukebox.php?action=settings&*'
     host.route(settings_pattern, lambda route: pending_settings.append(route))
-    with host.expect_request(lambda req: 'action=settings&' in req.url):
+    with host.expect_request(lambda req: 'action=settings&' in req.url) as edit_request:
         host.locator(f'[data-session-edit="{copied["id"]}"]').click()
-    assert len(pending_settings) == 1
+    # Playwright can emit the request before it dispatches the route handler.
+    # Hold the actual request before switching views, as in the state polling test.
+    deadline = time.monotonic() + 5
+    while not pending_settings and time.monotonic() < deadline:
+        host.wait_for_timeout(50)
+    assert len(pending_settings) == 1, f'Expected one held settings request, got {len(pending_settings)}'
+    assert pending_settings[0].request.url == edit_request.value.url
     archive_tab.click()
     expect(archive_tab).to_have_attribute('aria-selected', 'true')
     delayed = pending_settings[0]
@@ -1945,6 +1951,7 @@ def management_scenario(browser, base, phone_options, site):
         delayed.fulfill(response=delayed.fetch())
     delivered.value.body()
     host.unroute(settings_pattern)
+    assert len(pending_settings) == 1, 'Duplicate settings request while changing directory scope'
     host.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     expect(host.locator('#edit-dialog, #create-dialog').filter(visible=True)).to_have_count(0)
     expect(host.locator('#sessions [data-session-id]')).to_have_count(25)
