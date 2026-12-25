@@ -320,10 +320,12 @@
   function render(){const view=state.view;if(!currentView(view))return;const d=state.data||{entries:[],metrics:{},references:{tracks:[]}},all=artistEntries(),pending=all.filter(e=>e.kind==='comment'&&e.status==='pending'),rows=state.tab==='moderation'?all.filter(e=>e.kind==='comment'):
     all.filter(e=>(!state.track||String(e.track_id)===String(state.track))&&e.kind!=='comment').sort((a,b)=>Number(a.at_ms)-Number(b.at_ms));
     stopPreview();
-    canvas.innerHTML=head('MUSIC / FAN EXPERIENCE','Song Moments','Publish timed lyrics, photos, notes, and stories around the agent orb. Review lyric text and public listener comments before publication.')+
-      metrics()+'<div class="sf-moment-admin-tabs"><button data-moment-tab="timeline" class="'+(state.tab==='timeline'?'active':'')+'">Song Timeline Editor</button><button data-moment-tab="moderation" class="'+(state.tab==='moderation'?'active':'')+'">Comment Approval <b>'+pending.length+'</b></button></div>'+
+    canvas.innerHTML=(state.tab==='moderation'
+      ?head('FAN COMMUNITY','Comment Moderation','Review listener comments before approving them.')
+      :head('MUSIC / FAN EXPERIENCE','Song Moments','Review timed content.')+
+      metrics()+'<div class="sf-moment-admin-tabs"><button data-moment-tab="timeline" class="'+(state.tab==='timeline'?'active':'')+'">Song Timeline Editor</button><button data-moment-tab="moderation" class="'+(state.tab==='moderation'?'active':'')+'">Comment Approval <b>'+pending.length+'</b></button></div>')+
       (state.tab==='timeline'?'<section class="panel">'+editor()+'<div class="sf-moment-admin-list-title"><h2>Artist timeline</h2><select id="sfMomentFilterSong" aria-label="Filter moments by song">'+opt('','All songs',state.track)+(d.references?.tracks||[]).map(x=>opt(x.id,x.title,state.track)).join('')+'</select></div><div class="sf-moment-admin-list">'+(rows.length?rows.map(entryCard).join(''):'<p class="empty">No artist moments for this song yet. Add lyrics, a photo, story or note above.</p>')+'</div><div class="sf-moment-admin-actions"><button type="button" id="sfLyricsApplySong"'+(!state.track||view.applyBusy?' disabled':'')+'>Save approved lyrics to song</button><span id="sfLyricsApplyStatus" role="status">'+(!state.track?'Filter to a song to save its approved lyrics.':'')+'</span></div></section>':
-      '<section class="panel"><div class="panel-title"><div><h2>Public comment moderation</h2><p>Fan submissions are pending by default. Only Approved comments appear in the public orb and song timeline.</p></div></div><div class="sf-moment-admin-list">'+(rows.length?rows.map(entryCard).join(''):'<p class="empty">No fan comments awaiting or in review history.</p>')+'</div></section>');
+      '<section class="panel"><div class="panel-title"><div><h2>Public comment moderation</h2><p>Fan submissions are pending by default. Review each submission before approval.</p></div></div><div class="sf-moment-admin-list">'+(rows.length?rows.map(entryCard).join(''):'<p class="empty">No fan comments awaiting or in review history.</p>')+'</div></section>');
     $$('[data-moment-tab]',canvas).forEach(button=>button.onclick=()=>{if(state.editorDirty&&!confirm('Discard unsaved timeline changes?'))return;state.tab=button.dataset.momentTab;state.editing=0;state.editorDirty=false;render()});
     const filter=$('#sfMomentFilterSong',canvas);if(filter)filter.onchange=()=>{if(state.editorDirty&&!confirm('Discard unsaved timeline changes?')){filter.value=state.track;return;}state.track=filter.value;state.editing=0;state.editorDirty=false;render()};
     const apply=$('#sfLyricsApplySong',canvas);
@@ -376,7 +378,7 @@
     stopPreview();
     const view=state.view={route:ctx.app?.view,applyBusy:false};
     state.tab=tab;state.track=validTrackId(trackId)?trackId:'';state.editing=0;state.editorDirty=false;
-    canvas.innerHTML=head('MUSIC / FAN EXPERIENCE','Song Moments','Loading the song timeline and approval queue…');
+    canvas.innerHTML=head('FAN COMMUNITY','Comment Moderation','Loading comments…');
     try{
       if(!await load(view))return;
       if(state.track&&!(state.data?.references?.tracks||[]).some(t=>String(t.id)===state.track))state.track='';

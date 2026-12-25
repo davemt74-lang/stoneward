@@ -20,6 +20,10 @@ function sf_meta_get(string $key,string $default=''): string {
     $v=$q->fetchColumn();
     return $v===false?$default:(string)$v;
 }
+// Kept out of the visitor-facing site configuration.
+function sf_lyrics_budget_override(): bool {
+    return sf_meta_get('admin.lyrics_budget_override','0')==='1';
+}
 function sf_meta_set(string $key,string $value): void {
     sf_site_settings_ensure_schema();
     $pdo=sf_db();

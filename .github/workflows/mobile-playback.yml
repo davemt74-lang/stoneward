@@ -45,6 +45,8 @@ jobs:
           python3 -m playwright install --with-deps chromium
       - name: Live Streaming library, guest excerpts, queue and account transitions
         run: python3 tests/live-streaming.py
+      - name: Admin full-song lyrics, multiple languages, metadata and permissions
+        run: python3 tests/catalog-song-editor.py
       - name: Real MP3 decode, quarter-track recovery and full completion
         env:
           CHROMIUM_EXECUTABLE: /nonexistent/use-playwright-chromium

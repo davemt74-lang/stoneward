@@ -697,6 +697,7 @@ ${probe?`<script>${probe.source}</script>`:''}${reactive?`<script>${sceneAudioBr
     const songMomentTitle = by(songMomentCue, '.sf-agent-song-cue-title');
     const songMomentStatus = by(visual, '.sf-agent-song-cue-status');
     const songMomentsTool = by(orbitTools, '[data-orbit-action="moments"]');
+    if(options.momentsEnabled===false)songMomentsTool.hidden=true;
     const status = by(root, '.sf-agent-state');
     const lyricControls = by(root, '.sf-agent-lyric-controls');
     const lyricStop = by(lyricControls, '[data-agent-action="stop-lyrics"]');
@@ -832,7 +833,7 @@ ${probe?`<script>${probe.source}</script>`:''}${reactive?`<script>${sceneAudioBr
       {selector:'.sf-agent-sphere',title:'Meet your Stonefellow Agent',description:'I’m Stonefellow. Click or tap the orb to show its controls. Double click or double tap to start listening. Listening and playback keep running when the controls fade. You can also drag the orb around the canvas.'},
       {selector:'[data-orbit-action="listen"]',title:'Song Lyrics',description:'Select part of a playing song and tap Stop to retrieve its saved lyrics. Review the words before asking about their meaning and songwriter context.'},
       {selector:'[data-orbit-action="record"]',title:'Record Studio',description:'Open the recording slideout, choose a USB microphone or your phone mic, and sing over the song. Preview your vocal mix and download it locally. The original song-only Record Clip remains a separate tab.'},
-      {selector:'[data-orbit-action="moments"]',title:'Song Moments & Timeline',description:'Open the song timeline to browse published moments. As the song plays, tap the timestamp near the orb to open a story, photo or approved listener comment while the music continues.'},
+      ...(options.momentsEnabled===false?[]:[{selector:'[data-orbit-action="moments"]',title:'Song Moments & Timeline',description:'Open the song timeline to browse published moments. As the song plays, tap the timestamp near the orb to open a story, photo or approved listener comment while the music continues.'}]),
       {selector:'[data-orbit-action="playlist"]',title:'Playlist & Queue',description:'Open the right-side playlist drawer to see what is playing next. Make a mix, choose a song, or save a temporary playlist for later.'},
       {selector:'[data-orbit-action="library"]',title:'Songs & Albums',description:'Browse Stonefellow songs and albums without leaving the agent canvas. Select a song to play or ask me about a release.'},
       {spacePreview:true,title:'Space EQ',description:'This sample canvas responds to music already playing. Continue the tour or close it to return to your backdrop.'},

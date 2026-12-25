@@ -140,6 +140,66 @@ try{
     $outcome=sf_song_lyrics_import_advance(2,$expired['id'],static fn()=>throw new LogicException('Expired provider operation must not be replayed'));
     verify($outcome['job']['status']==='unknown'&&!$outcome['advanced'],'An expired in-flight operation is never reclaimed for paid work');
     verify(glob($tmp.'/storage/media/*.wav')!==[],'Provider cleanup preserves published and private source audio');
+    require_once $source.'/api/song-lyrics-editor.php';
+    $longId='full-song';
+    $longUuid='M'.str_repeat('F',20);
+    $fullAsset=fixture_audio('full',$longUuid,0,375);
+    sf_media_attach($fullAsset,'track',$longId,'primary_audio',['public_visible'=>true]);
+    $catalog[]=['id'=>$longId,'title'=>'Complete recording','audio'=>'api/media.php?id='.$longUuid,'duration'=>375,'state'=>'published'];
+    file_put_contents($tmp.'/data/catalog.json',json_encode($catalog,JSON_THROW_ON_ERROR));
+    sf_catalog(true);
+    $song=sf_song_lyrics_import_enqueue(2,$longId);$id=$song['id'];
+    $calls=0;
+    $fake=function($provider,$clip)use(&$calls):array{
+        $calls++;
+        return ['text'=>"Block ".$calls."\nMarker ".$clip['end_ms'],'usage'=>['input_tokens'=>11,'output_tokens'=>4]];
+    };
+    foreach([1,2] as $ignored)$res=sf_song_lyrics_import_advance(2,$id,$fake,true);
+    verify($song['total_chunks']===7&&$res['job']['completed_chunks']===2,'375 seconds spans seven parts, with progress saved at two');
+    $denied=false;try{sf_song_editor_draft(2,$longId,$id);}catch(InvalidArgumentException $e){$denied=true;}
+    verify($denied,'The editor refuses a two-part draft for a seven-part song');
+    $db->prepare("UPDATE song_lyrics_import_chunks SET end_ms=3600000 WHERE job_id=? AND chunk_index=0")->execute([$expired['id']]);
+    $result=sf_song_lyrics_import_advance(2,$id,$fake,true);
+    verify(!sf_lyrics_budget_override()&&$result['job']['error_code']==='daily_import_budget'&&$calls===2,'Override is off by default and the daily allowance pauses before billing');
+    sf_meta_set('admin.lyrics_budget_override','1');
+    sf_song_lyrics_import_pause(2,$id,false);
+    $legacy=sf_song_lyrics_import_advance(2,$id,$fake);
+    verify($legacy['job']['error_code']==='daily_import_budget'&&$calls===2,'Background workers never use the manual editor override');
+    sf_song_lyrics_import_pause(2,$id,false);
+    for($n=3;$n<=7;$n++)$res=sf_song_lyrics_import_advance(2,$id,$fake,true);
+    $draft=sf_song_editor_draft(2,$longId,$id);
+    verify($res['job']['status']==='ready'&&$calls===7&&substr_count($draft['lyrics'],'Block ')===7&&
+        str_ends_with($draft['lyrics'],"Block 7\nMarker 375000"),'Resuming uses exactly five more calls, through the end of the recording');
+    $count=(int)$db->query("SELECT COUNT(*) FROM token_ledger WHERE source LIKE 'song-import:".$id.":%'")->fetchColumn();
+    verify($count===7&&sf_song_moments_admin_list($longId)===[],'Every block is metered and no Song Moments are required');
+    sf_meta_set('admin.lyrics_budget_override','0');
+    verify(!sf_lyrics_budget_override(),'Budget override can be turned back off');
+    foreach([[1,$longId],[2,'fixture-song']] as [$actor,$wrongId]){
+        $denied=false;try{sf_song_editor_draft($actor,$wrongId,$id);}catch(Throwable $e){$denied=true;}
+        verify($denied,'Only an admin matching the requested recording can read the assembled draft');
+    }
+    $db->prepare('DELETE FROM song_lyrics_import_chunks WHERE job_id=? AND chunk_index=4')->execute([$id]);
+    $denied=false;try{sf_song_editor_draft(2,$longId,$id);}catch(InvalidArgumentException $e){$denied=true;}
+    verify($denied,'Even a ready job cannot hide a missing middle block');
+    $sample=str_repeat("Record 123\nTest 456\n\n",75)."End marker";
+    $translate=function($p,$system,$history,$message):array{
+        $lines=json_decode($message,true)['lines'];
+        return ['text'=>json_encode(array_map(static fn($s)=>'TEST '.$s,$lines)),'input_tokens'=>41,'output_tokens'=>73];
+    };
+    $text='';$index=0;
+    do{
+        $part=sf_song_editor_translate(2,$longId,$sample,'Spanish',$index++,$translate);$text.=$part['text'];
+    }while($index<$part['total']);
+    verify($index>1&&$text===str_repeat("TEST Record 123\nTEST Test 456\n\n",75).'TEST End marker','Long translations retain line order, repeats, breaks and the final marker');
+    $denied=false;try{sf_song_editor_translate(2,$longId,$sample,'Spanish',0,static fn()=>['text'=>'{"L1":"Only one"}']);}catch(InvalidArgumentException $e){$denied=true;}
+    verify($denied,'A first-line-only language response is rejected');
+    $denied=false;try{sf_song_editor_translate(1,$longId,$sample,'French',0,$translate);}catch(RuntimeException $e){$denied=true;}
+    verify($denied,'Listeners cannot run the language provider');
+    verify(sf_song_editor_text("Test\r\n\r\nLine")=="Test\n\nLine"&&strlen(sf_song_editor_text(str_repeat('A',12001)))===12001,'Saving preserves newlines and full text beyond the old limit');
+    $denied=false;try{sf_song_editor_text(str_repeat('a',42001));}catch(InvalidArgumentException $e){$denied=true;}
+    verify($denied,'Overlong input is rejected without clipping content');
+    $denied=false;try{sf_song_editor_check_length(['duration_ms'=>60000],['duration'=>375]);}catch(InvalidArgumentException $e){$denied=true;}
+    verify($denied,'A short listening copy cannot silently become a whole-song import');
     echo "$checks song import assertions passed ($driver).\n";
 }finally{
     foreach($workers as [$process,$pipes]){foreach($pipes as $pipe)if(is_resource($pipe))fclose($pipe);if(is_resource($process))proc_terminate($process);}

@@ -224,9 +224,9 @@ test('a failed status check does not queue from the editor until it is refreshed
   available=true;await h.importClick('sfLyricsImportRefresh');
   assert.equal(h.panel().querySelector('#sfLyricsImportEnqueue').disabled,false);
 });
-test('the central admin API schedules only successful public audio publications',async()=>{
+test('publication alone never starts paid transcription in the browser',async()=>{
   const admin=fs.readFileSync(path.join(__dirname,'../admin/assets/admin.js'),'utf8');
-  const first=admin.indexOf('  function publishedLyricsTrack('),last=admin.indexOf('  async function uploadApi(',first);assert.ok(first>=0&&last>first);
+  const first=admin.indexOf('  async function api(path,body'),last=admin.indexOf('  async function uploadApi(',first);assert.ok(first>=0&&last>first);
   const resumed=[],window={SFSongMomentsAdmin:{resumePublishedTrack:id=>resumed.push(id)}};
   const context={window,app:{csrf:'fixture'},queueMicrotask,jsonFetch:async(_url,opts)=>JSON.parse(opts.body).fixture};
   vm.runInNewContext(admin.slice(first,last),context,{filename:'admin-api.js'});
@@ -240,5 +240,5 @@ test('the central admin API schedules only successful public audio publications'
   await context.api('agent-song-catalog.php',{action:'publish_track',fixture:{track_id:'agent-song'}});
   await context.api('media.php',{action:'publish_track_audio',fixture:{track:{id:'preview-song'}}});
   await context.api('media-health.php',{action:'relink_track_audio',fixture:{track_id:'restored-song',verified:true}});
-  assert.deepEqual(resumed,['catalog-song','library-song','reviewed-song','agent-song','preview-song','restored-song']);
+  assert.deepEqual(resumed,[]);
 });

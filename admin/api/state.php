@@ -207,7 +207,7 @@ sf_json_response([
         'payment_provider'=>$cfg['payment_provider']??'test',
         'pod_provider'=>$cfg['pod_provider']??'file_handoff',
     ],
-    'site'=>sf_site_settings(),
+    'site'=>sf_site_settings()+['lyrics_budget_override'=>sf_lyrics_budget_override()],
     'csrf'=>sf_admin_csrf(),
     'php'=>[
         'upload_max_bytes'=>sf_media_upload_limit_bytes(),

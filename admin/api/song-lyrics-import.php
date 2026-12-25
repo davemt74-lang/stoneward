@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/bootstrap.php';
-require_once SF_ROOT.'/api/song-lyrics-import.php';
+require_once SF_ROOT.'/api/song-lyrics-editor.php';
 $method=(string)($_SERVER['REQUEST_METHOD']??'GET');
 if(!in_array($method,['GET','POST'],true))sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);
 $me=sf_admin_require_auth($method==='POST');header('Cache-Control: private, no-store');
@@ -13,18 +13,27 @@ try{
     if(!is_string($raw)||strlen($raw)>8192)sf_json_response(['ok'=>false,'message'=>'Song import request is too large.'],413);
     $body=json_decode($raw,true);if(!is_array($body)||array_is_list($body))throw new InvalidArgumentException('Invalid song import request.');
     $action=(string)($body['action']??'');$adminId=(int)$me['id'];
-    if($action==='enqueue'){
-        $job=sf_song_lyrics_import_enqueue($adminId,sf_clean_text($body['track_id']??'',180));
+    $trackId=sf_clean_text($body['track_id']??'',180);
+    if($action==='enqueue'||$action==='prepare'){
+        sf_song_lyrics_import_schema();sf_song_lyrics_import_recover();
+        $job=sf_song_lyrics_import_enqueue($adminId,$trackId);
+        if($action==='prepare')sf_song_editor_check_length($job,sf_track_map()[$trackId]??[]);
         sf_log_admin_action($adminId,'song_lyrics_import_queued','track',$job['track_id'],['job_id'=>$job['id'],'model'=>$job['model']]);
         sf_json_response(['ok'=>true,'job'=>$job]);
     }
     $id=filter_var($body['job_id']??null,FILTER_VALIDATE_INT);if($id===false||$id<1)throw new InvalidArgumentException('Choose a song lyric import.');
+    if($action==='draft')sf_json_response(['ok'=>true]+sf_song_editor_draft($adminId,$trackId,$id));
+    if($trackId!==''||$action==='transcribe'){
+        $job=sf_song_editor_job($trackId,$id);
+        if($action==='transcribe')sf_song_editor_check_length($job,sf_track_map()[$trackId]??[]);
+    }
     if(in_array($action,['pause','resume'],true))sf_json_response(['ok'=>true,'job'=>sf_song_lyrics_import_pause($adminId,$id,$action==='pause')]);
     if($action==='retry')sf_json_response(['ok'=>true,'job'=>sf_song_lyrics_import_retry($adminId,$id)]);
-    if($action!=='advance')throw new InvalidArgumentException('Unknown song import action.');
+    if(!in_array($action,['advance','transcribe'],true))throw new InvalidArgumentException('Unknown song import action.');
     if(session_status()===PHP_SESSION_ACTIVE&&!session_write_close())throw new RuntimeException('Could not release the administrator session.');
     if(function_exists('ignore_user_abort'))ignore_user_abort(true);
     if(function_exists('set_time_limit'))@set_time_limit(100);
-    sf_json_response(sf_song_lyrics_import_advance($adminId,$id));
-}catch(InvalidArgumentException $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage()],422);}
+    sf_json_response(sf_song_lyrics_import_advance($adminId,$id,null,$action==='transcribe'));
+}catch(SFSongCatalogError $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage()],$e->httpStatus);}
+catch(InvalidArgumentException $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage()],422);}
 catch(Throwable $e){sf_json_response(['ok'=>false,'message'=>'Song lyric import is unavailable. Check the published listening copy and OpenAI provider settings.'],409);}

@@ -228,15 +228,15 @@ function sf_song_lyrics_import_pause(int $adminId,int $id,bool $pause): array {
 function sf_song_lyrics_import_set_state(int $id,string $status,string $error=''): void {
     sf_db()->prepare('UPDATE song_lyrics_import_jobs SET status=?,error_code=?,updated_at=? WHERE id=?')->execute([$status,$error,gmdate('c'),$id]);
 }
-/** Persist one cached chunk into the established timeline; helper receipts preserve editorial corrections. */
-function sf_song_lyrics_import_finish_cached(array $user,array $job,array $chunk): array {
+/** The editor reads its own cached text. Continue to support legacy timeline clients. */
+function sf_song_lyrics_import_finish_cached(array $user,array $job,array $chunk,bool $editor=false): array {
     $id=(int)$job['id'];
     try{
         $source=sf_song_lyrics_import_source((string)$job['track_id'],sf_song_lyrics_import_catalog(),$user,(string)$job['source_ref']);
         if(!hash_equals((string)$job['source_fingerprint'],$source['fingerprint']))sf_song_catalog_error('song_source_changed',409,'The song source changed.');
         $text=(string)$chunk['transcript_text'];
         // An entirely duplicated overlap still has a durable cached receipt but adds no misleading empty segment.
-        if($text!=='')sf_song_moments_ingest_lyrics((string)$job['track_id'],(string)$job['source_fingerprint'],[[
+        if(!$editor&&$text!=='')sf_song_moments_ingest_lyrics((string)$job['track_id'],(string)$job['source_fingerprint'],[[
           'source_key'=>'job:'.$id.':chunk:'.(int)$chunk['chunk_index'],
           'start_ms'=>(int)$chunk['actual_start_ms'],'end_ms'=>(int)$chunk['actual_end_ms'],
           'text'=>$text,'timing_source'=>'catalog_chunk_estimate','confidence'=>null]],(int)$job['duration_ms']);
@@ -258,7 +258,7 @@ function sf_song_lyrics_import_finish_cached(array $user,array $job,array $chunk
     return ['ok'=>true,'job'=>sf_song_lyrics_import_job_view(sf_song_lyrics_import_job($id)),'advanced'=>true];
 }
 /** At most one bounded provider operation. Lost/uncertain calls are never automatically retried. */
-function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport=null): array {
+function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport=null,bool $editor=false): array {
     $user=sf_song_lyrics_import_admin($adminId);sf_song_lyrics_import_schema();sf_song_lyrics_import_recover();$db=sf_db();
     $job=sf_song_lyrics_import_job($id);if(!$job)throw new InvalidArgumentException('Song lyric import not found.');
     if($job['status']!=='queued')return ['ok'=>true,'job'=>sf_song_lyrics_import_job_view($job),'advanced'=>false];
@@ -267,10 +267,12 @@ function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport
     if($chunk['status']==='cached'){
         $claim=$db->prepare("UPDATE song_lyrics_import_jobs SET status='processing',updated_at=? WHERE id=? AND status='queued' AND pause_requested=0 AND EXISTS (SELECT 1 FROM song_lyrics_import_chunks c WHERE c.job_id=song_lyrics_import_jobs.id AND c.chunk_index=? AND c.status='cached')");
         $claim->execute([gmdate('c'),$id,(int)$chunk['chunk_index']]);
-        return $claim->rowCount()===1?sf_song_lyrics_import_finish_cached($user,$job,$chunk):['ok'=>true,'job'=>sf_song_lyrics_import_job_view(sf_song_lyrics_import_job($id)),'advanced'=>false];
+        return $claim->rowCount()===1?sf_song_lyrics_import_finish_cached($user,$job,$chunk,$editor):['ok'=>true,'job'=>sf_song_lyrics_import_job_view(sf_song_lyrics_import_job($id)),'advanced'=>false];
     }
     if($chunk['status']!=='queued')return ['ok'=>true,'job'=>sf_song_lyrics_import_job_view($job),'advanced'=>false];
     if(!sf_song_catalog_provider_ready()||sf_ai_provider_secret('openai')==='')throw new RuntimeException('Enable OpenAI in AI Providers before starting the queued lyric import.');
+    // Read before taking the writer lock (app_meta initialization may issue DDL).
+    $override=$editor&&sf_lyrics_budget_override();
     $operation=bin2hex(random_bytes(16));$now=time();
     $db->beginTransaction();
     try{
@@ -279,8 +281,20 @@ function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport
         else{$lock=$db->prepare('SELECT id FROM users WHERE id=? FOR UPDATE');$lock->execute([$adminId]);$lock->fetchColumn();$lock->closeCursor();}
         $q=$db->prepare("SELECT COUNT(*) FROM song_lyrics_import_chunks WHERE processing_by=? AND status='processing'");$q->execute([$adminId]);$busy=(int)$q->fetchColumn();$q->closeCursor();
         if($busy>0){$db->commit();return ['ok'=>true,'job'=>sf_song_lyrics_import_job_view(sf_song_lyrics_import_job($id)),'advanced'=>false];}
-        $q=$db->prepare('SELECT COALESCE(SUM(end_ms-start_ms),0) FROM song_lyrics_import_chunks WHERE processing_by=? AND started_at>=?');$q->execute([$adminId,$now-86400]);$used=(int)$q->fetchColumn();$q->closeCursor();
-        if($used+(int)$chunk['end_ms']-(int)$chunk['start_ms']>3600000){sf_song_lyrics_import_set_state($id,'paused','daily_import_budget');$db->commit();return ['ok'=>true,'job'=>sf_song_lyrics_import_job_view(sf_song_lyrics_import_job($id)),'advanced'=>false];}
+        if(!$override){
+            $q=$db->prepare('SELECT COALESCE(SUM(end_ms-start_ms),0) FROM song_lyrics_import_chunks WHERE processing_by=? AND started_at>=?');
+            $q->execute([$adminId,$now-86400]);$used=(int)$q->fetchColumn();$q->closeCursor();
+            $needed=(int)$chunk['end_ms']-(int)$chunk['start_ms'];
+            if($editor){
+                // Avoid starting a song that cannot finish with the remaining allowance.
+                $q=$db->prepare("SELECT SUM(end_ms-start_ms) FROM song_lyrics_import_chunks WHERE job_id=? AND status='queued'");
+                $q->execute([$id]);$needed=(int)$q->fetchColumn();$q->closeCursor();
+            }
+            if($used+$needed>3600000){
+                sf_song_lyrics_import_set_state($id,'paused','daily_import_budget');$db->commit();
+                return ['ok'=>true,'job'=>sf_song_lyrics_import_job_view(sf_song_lyrics_import_job($id)),'advanced'=>false];
+            }
+        }
         $q=$db->prepare("UPDATE song_lyrics_import_jobs SET status='processing',error_code='',updated_at=? WHERE id=? AND status='queued' AND pause_requested=0");$q->execute([gmdate('c'),$id]);
         if($q->rowCount()!==1){$db->commit();return ['ok'=>true,'job'=>sf_song_lyrics_import_job_view(sf_song_lyrics_import_job($id)),'advanced'=>false];}
         $q=$db->prepare("UPDATE song_lyrics_import_chunks SET status='processing',operation_key=?,processing_by=?,started_at=? WHERE job_id=? AND chunk_index=? AND status='queued'");$q->execute([$operation,$adminId,$now,$id,(int)$chunk['chunk_index']]);
@@ -309,7 +323,8 @@ function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport
         $clean=preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u','',$response['text']);
         if($clean===null)throw new RuntimeException('Transcription text is not valid UTF-8.');
         // Empty, valid provider text may be an instrumental passage. Meter it once and continue.
-        $text=trim(substr($clean,0,4200));while($text!==''&&!preg_match('//u',$text))$text=substr($text,0,-1);
+        $text=trim($clean);
+        if(strlen($text)>60000)throw new RuntimeException('Transcription block is too long to store safely.');
         $prior=$db->prepare("SELECT raw_text FROM song_lyrics_import_chunks WHERE job_id=? AND chunk_index=? AND status='completed'");$prior->execute([$id,(int)$chunk['chunk_index']-1]);$previous=(string)($prior->fetchColumn()?:'');$prior->closeCursor();
         $deduped=sf_song_lyrics_import_dedupe($previous,$text);
         $usage=['provider'=>'openai','model'=>SF_SONG_CATALOG_MODEL];
@@ -323,7 +338,7 @@ function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport
         $db->commit();$settled=true;
         $chunk=array_replace($chunk,['status'=>'cached','raw_text'=>$text,'transcript_text'=>$deduped,
           'actual_start_ms'=>$clip['start_ms'],'actual_end_ms'=>$clip['end_ms']]);
-        return sf_song_lyrics_import_finish_cached($user,$job,$chunk);
+        return sf_song_lyrics_import_finish_cached($user,$job,$chunk,$editor);
     }catch(Throwable $e){
         if($db->inTransaction())$db->rollBack();
         if(!$settled)try{sf_ai_finish_reservation($user,$reservation,0,[],$tokenSource,false);}catch(Throwable $ignored){}
