@@ -231,14 +231,31 @@ def account(site,base,browser,engine):
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     expect(p.locator('.radio-caption p')).to_contain_text('continuous mix')
     assert p.evaluate('!audio.paused')
-    p.click('#profile')
-    p.click('#sheet [data-action=logout]')
-    expect(p.locator('#profile')).to_have_text('Sign in')
-    expect(p.locator('[data-action=play-radio]')).to_be_visible()
-    p.wait_for_function("audio.src.includes('listen=preview') && !audio.paused")
-    assert not p.locator('#rail [data-go=history]').count()
+    # Retuning can preserve the current song at 64s. Exercise both sides of the
+    # guest cutoff deliberately, independent of which song the new mix picked.
+    def logout(at):
+        p.wait_for_function("!audio.paused && audio.duration>75")
+        p.evaluate('t=>{audio.currentTime=t}',at)
+        p.wait_for_function('t=>!audio.seeking && audio.currentTime>=t && !audio.paused',arg=at)
+        p.click('#profile')
+        p.click('#sheet [data-action=logout]')
+        expect(p.locator('#profile')).to_have_text('Sign in')
+        expect(p.locator('[data-action=play-radio]')).to_be_visible()
+        assert not p.locator('#rail [data-go=history]').count()
+    p.select_option('#station','genres:acoustic')
+    logout(64)
+    expect(p.locator('#auth')).to_be_visible()
+    assert p.evaluate("audio.paused && !audio.getAttribute('src')")
+    p.fill('#auth [name=email]','listener@example.invalid')
+    p.fill('#auth [name=password]','fixture-only-password')
+    p.click('#auth button[type=submit]')
+    p.wait_for_function("audio.src.includes('listen=full')&&!audio.paused&&audio.currentTime>=59.8")
+    p.select_option('#station','genres:acoustic')
+    p.click('[data-action=play-radio]')
+    logout(5)
+    p.wait_for_function("audio.src.includes('listen=preview') && !audio.paused && audio.currentTime>=5")
     p.close()
-    check(True,engine+' Full playback, resume history, queue edits, privacy opt-out and return to guest access')
+    check(True,engine+' Full playback, resume history, queue edits, privacy opt-out and guest access before and after 60s')
 
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
