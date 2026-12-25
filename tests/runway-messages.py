@@ -1,0 +1,197 @@
+"""Exercise half-listen reservations, private delivery, and silent reuse without paid calls."""
+import base64, json, os, runpy, secrets, sqlite3, tempfile, subprocess
+from pathlib import Path
+from playwright.sync_api import expect, sync_playwright
+
+r=runpy.run_path(str(Path(__file__).with_name('runway-hero.py')))
+cli, server, Client, launch, check, calls=[r[k] for k in ('cli','server','Client','launch','check','calls')]
+api=r['stage_api']
+admin_api=r['admin_api']
+settings={**r['settings'],'daily':20,'variants':2}
+
+def seed(site):
+    r['prepare'](site)
+    path=site/'api/agent-runtime.php'
+    code=path.read_text()
+    ix=code.index('\n',code.index('function sf_http_json('))+1
+    code=code[:ix]+r"""
+    if($url!=='https://api.openai.com/v1/responses')throw new RuntimeException('Unexpected provider');
+    $brief=json_decode($payload['input'][0]['content'][0]['text'],true);
+    file_put_contents(SF_ROOT.'/briefs',json_encode($brief)."\n",FILE_APPEND|LOCK_EX);
+    $copy=$brief['liked_song']?'you saved Daily Delusions!':'thanks for hearing Daily Delusions.';
+    $angle=$brief['liked_song']?'amber':'silver';
+    return ['output_text'=>json_encode(['line'=>$copy,'motion'=>"A narrow band of $angle light crosses the background."])];
+    """+code[ix:]
+    path.write_text(code)
+    # An actual short recording for browser verification. The next song must still autoplay.
+    subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','anullsrc=r=44100:cl=mono:d=14',
+                    '-b:a','128k','-y',str(site/'storage/media/fixture.mp3')],check=True)
+    path=site/'data/catalog.json'
+    tracks=json.loads(path.read_text())
+    tracks[0]['duration']=14
+    path.write_text(json.dumps(tracks))
+    cli(site,"""sf_ai_save_provider('openai',['enabled'=>true,'api_key'=>'fake-llm','model'=>'gpt-4.1-mini']);
+        sf_ai_save_provider('runway',['enabled'=>true,'api_key'=>'simulated-secret-never-public']);
+        sf_db()->exec("UPDATE users SET display_name='Dave Evans' WHERE id=2");
+        sf_privacy_save_profile(2,['timezone'=>'America/Phoenix','locale'=>'en-US','listening_history_enabled'=>true,'personalization_enabled'=>true]);""")
+
+def briefs(site):
+    return [json.loads(x) for x in (site/'briefs').read_text().splitlines()] if (site/'briefs').exists() else []
+
+def record(site,client):
+    auth=client.json('api/listening.php?protocol=2')
+    play=secrets.token_hex(16)
+    def event(name,pos,elapsed):
+        if name!='start':
+            with sqlite3.connect(site/'fixture.sqlite') as db:
+                db.execute('UPDATE listening_playbacks SET last_at_ms=last_at_ms-15000 WHERE play_id=?',(play,))
+        return client.json('api/listening.php',dict(protocol=2,action='begin' if name=='start' else 'event',
+            track_id='song-0',event_type=name,play_id=play,event_id=secrets.token_hex(16),session_token=auth['session_token'],
+            privacy_epoch=auth['privacy_epoch'],playback_method='main',context={'app':True},
+            duration_seconds=14,position_seconds=pos,elapsed_played_seconds=elapsed))
+    event('start',0,0)
+    return dict(owner=auth['user_id'],action='prepare',play=play,source='default',view={'page':'album','id':'release-0'}),event
+
+def poll(site,client,request):
+    cli(site,"require_once SF_ROOT.'/api/runway-hero.php';sf_runway_update(static function(&$state){foreach($state['jobs'] as &$j)$j['next']=0;});")
+    return client.json(api,request)['job']
+
+def verify(site,base):
+    user=Client(base);user.login('listener')
+    admin=Client(base);admin.login('artist')
+    guest=Client(base);guest.json('api/auth.php')
+    admin.json(admin_api,settings)
+    start,event=record(site,user)
+    none={'state':'still'}
+    assert user.json(api,start)['job']==none
+    event('seek',12,0);event('playing',12,0);event('progress',13,1)
+    assert user.json(api,{**start,'position':13,'listened':13})['job']==none
+    event('complete',14,2)
+    assert user.json(api,start)['job']==none
+    assert not calls(site) and not briefs(site)
+    check(True,'a seek, short listen or forged clock cannot reserve a render')
+    delivered=[]
+    for i,client in enumerate([user,user,admin]):
+        if i==1:cli(site,"sf_personalization_set_favorite(2,'track','song-0',true);")
+        start,event=record(site,client)
+        event('progress',7.2,7.2)
+        before=len(calls(site))
+        job=client.json(api,{**start,'prompt':'override','name':'Mallory','voice':'override'})['job']
+        assert job['state']=='queued',job
+        msg={'owner':start['owner'],'action':'message','id':job['id']}
+        assert client.json(api,start)['job']['id']==job['id']
+        assert len(briefs(site))==i+1
+        assert guest.json(api,{**msg,'owner':0})['job']==none
+        assert client.json(api,{**msg,'action':'poll'})['job']==none
+        for _ in range(5):
+            job=poll(site,client,msg)
+            if job['state']=='waiting':break
+        assert job['state']=='waiting' and 'video' not in job and 'line' not in job,job
+        assert client.get('api/runway-media.php?id='+job['id'])[0]==404
+        event('complete',14,14)
+        ready=client.json(api,msg)['job']
+        assert ready['state']=='ready',ready
+        name='Dave' if client==user else 'Artist'
+        assert ready['line'].startswith(name+', ') and len(ready['line'])<=50,ready
+        private=[(path,body) for path,body in calls(site)[before:] if body]
+        assert [p for p,b in private]==(['image_to_video','text_to_speech'] if i<2 else ['text_to_speech'])
+        assert private[-1][1]['promptText']==ready['line']
+        assert name not in str(private[:-1])
+        other=admin if client==user else user
+        assert other.json(api,{**msg,'owner':1 if client==user else 2})['job']==none
+        for key in ['video','audio']:
+            assert client.get(ready[key])[0]==200
+            assert other.get(ready[key])[0]==404 and guest.get(ready[key])[0]==404
+        assert client.json(api,{**r['query'],'owner':start['owner']})['job']==none
+        delivered.append(ready)
+    captured=briefs(site)
+    assert captured[0]['recently_viewed']=='this album' and captured[0]['locale']=='en-US'
+    assert captured[0]['daypart']!='unspecified' and not captured[0]['liked_song'] and captured[1]['liked_song']
+    assert captured[1]['replay']
+    assert all(term not in str(captured) for term in ['Dave','Evans','Mallory','override','@example','session_token','user_id','song-0'])
+    videos=[b for p,b in calls(site) if p=='image_to_video']
+    assert 'silver light' in videos[0]['promptText'] and 'amber light' in videos[1]['promptText']
+    assert videos[0]['promptImage']==videos[1]['promptImage']
+    assert delivered[0]['line']!=delivered[1]['line']
+    state=admin.json(admin_api)['studio']
+    assert state['reserved']==53 and state['visualCount']==2 and not state['jobs'],state
+    check(True,'two fresh prompts from listening context, then silent reuse with newly named private speech')
+    check(True,'no name in model briefs, no cross-account media or caption, no private entries in the public library')
+    start,event=record(site,user);event('progress',7.2,7.2)
+    job=user.json(api,start)['job']
+    event('skip',8,8)
+    assert user.json(api,{'action':'message','owner':2,'id':job['id']})['job']==none
+    cli(site,"sf_privacy_save_profile(2,['listening_history_enabled'=>true,'personalization_enabled'=>false]);")
+    assert user.get(delivered[0]['audio'])[0]==404
+    start,event=record(site,user);event('progress',7.2,7.2)
+    assert user.json(api,start)['job']==none
+    cli(site,"sf_privacy_save_profile(2,['listening_history_enabled'=>true,'personalization_enabled'=>true]);")
+    check(True,'skip and privacy changes withhold messages and revoke access')
+    return admin
+
+def browser_test(site,base,browser,admin):
+    # Use a fresh banner so this play needs both remote operations and finishes before the clip does.
+    r['stage']['publish'](site)
+    admin.json(admin_api,{**settings,'variants':3})
+    page=browser.new_page(viewport={'width':390,'height':844},has_touch=True,is_mobile=True,service_workers='block')
+    page.set_default_timeout(11000)
+    errors=[];events=[];matches=[]
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    def observed(req):
+        if req.method!='POST':return
+        if req.url.endswith('/api/listening.php'):events.append(req.post_data_json['event_type'])
+        if req.url.endswith('/api/streaming-stage.php'):matches.append(req.post_data_json)
+    page.on('request',observed)
+    csrf=page.request.get(base+'/api/auth.php').json()['csrf']
+    assert page.request.post(base+'/api/auth.php',data={'action':'login','email':'listener@example.invalid','password':'fixture-only-password'},headers={'X-CSRF-Token':csrf}).ok
+    page.goto(base)
+    page.locator('.stream-backdrop img').first.wait_for()
+    page.locator('[aria-label="Pause banners"]').tap()
+    assert page.evaluate("JSON.parse(document.querySelector('#library').textContent).songMessages")
+    toggle=page.locator('#hero [data-action=stage]')
+    before=len(calls(site))
+    page.locator('#hero [data-action=toggle]').tap()
+    page.wait_for_function("document.querySelector('audio').currentTime>3")
+    assert not matches and len(calls(site))==before
+    expect(page.locator('.song-message-progress')).to_be_visible()
+    assert not page.locator('.song-message').count()
+    assert page.evaluate("document.querySelector('audio').currentTime>=7")
+    assert len([m for m in matches if m['action']=='prepare'])==1
+    expect(toggle).to_have_attribute('aria-expanded','false')
+    page.wait_for_function("!document.querySelector('#playing').textContent.includes('Daily Delusions') && document.querySelector('audio').currentTime>0",timeout=15500)
+    assert 'complete' in events
+    panel=page.locator('.song-message')
+    expect(panel).to_be_visible(timeout=24000)
+    expect(panel.locator('.runway-line')).to_contain_text('Dave,')
+    assert page.evaluate("!document.querySelector('#persistentAudio').paused")
+    expect(toggle).to_have_attribute('aria-expanded','false')
+    assert panel.locator('video').evaluate('v=>v.playsInline && v.muted')
+    assert panel.evaluate("n=>n.getBoundingClientRect().bottom<=document.querySelector('#player').getBoundingClientRect().top")
+    assert not errors,errors
+    new_videos=[b for path,b in calls(site)[before:] if path=='image_to_video']
+    assert len(new_videos)==1
+    assert base64.b64decode(new_videos[0]['promptImage'].split(',')[1])==(site/'storage/media/ember.webp').read_bytes()
+    check(True,'real audio crosses halfway once and a late private clip follows completion without pausing the next song')
+    toggle.tap()
+    expect(page.locator('#hero .song-message')).to_be_visible()
+    page.wait_for_function("!document.querySelector('#hero').getAnimations({subtree:true}).some(a=>a.playState==='running')")
+    assert page.evaluate("""()=>{const box=s=>document.querySelector(s).getBoundingClientRect();
+        return box('#hero .hero-actions').bottom<box('#hero .stage-film-controls').top}""")
+    panel.get_by_text('Play with voice').tap()
+    expect(panel).to_contain_text('Mute voice')
+    panel.get_by_text('Dismiss').tap()
+    expect(panel).to_have_count(0)
+    assert not errors,errors
+    check(True,'mobile remains manual, video moves to the open hero and voice plays only on request')
+    page.close()
+
+if __name__=='__main__':
+    with tempfile.TemporaryDirectory() as temp:
+        site=Path(temp)
+        seed(site)
+        with server(site) as base:
+            admin=verify(site,base)
+            with sync_playwright() as pw:
+                browser=launch(pw,os.getenv('SF_BROWSER','chromium'))
+                try:browser_test(site,base,browser,admin)
+                finally:browser.close()

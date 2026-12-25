@@ -4,7 +4,7 @@
   function progress(host,job){
     let label='Finding a matching clip';
     if(job)label=job.state==='retrying'?'Reconnecting':job.state==='throttled'?'Waiting for Runway':
-      job.stage==='voice'?'Adding voice':'Creating video';
+      job.stage==='writing'?'Writing your message':job.stage==='voice'?'Adding voice':'Creating video';
     let meter=host.querySelector('progress');
     if(!meter){
       const status=document.createElement('span');

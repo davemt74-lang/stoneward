@@ -119,7 +119,12 @@
           if(elapsed>0&&advance>.001&&advance<=elapsed*Math.max(play.rate,rate())+.5){playing();return;}
         }
         sample();
-        if(play.state==='playing'&&clock()-play.lastReport>=10000){play.lastReport=clock();report('progress');}
+        // Let the music homepage acknowledge a real halfway listen without waiting for the next ten-second report.
+        const halfway=settings.reportHalfway?.()&&!play.halfway&&duration()>0&&at()>=duration()/2&&play.elapsed>=duration()*.45;
+        if(play.state==='playing'&&(halfway||clock()-play.lastReport>=10000)){
+          if(halfway)play.halfway=true;
+          play.lastReport=clock();report('progress');
+        }
       }
       function pause(){if(!play||!play.valid||disposed||audio.ended)return;sample(true);if(settings.isRecovering?.()){if(play.state!=='buffering'){play.state='buffering';report('buffer');}}else if(play.state!=='paused'){play.state='paused';report('pause');}}
       function buffer(){if(!play||!play.valid||disposed)return;sample();if(play.state==='playing'){play.state='buffering';report('buffer');}}

@@ -25,18 +25,19 @@
         <p id="runwayNote" role="status">${data.enabled?'Check your Runway API balance without starting a render.':'Save and enable the Runway ML key above to create clips.'}</p>
         <form id="runwaySettings">
           <div class="runway-fields">
-            <label class="field">Desktop hero<select name="mode">${options({off:'Admin previews only',library:'Reuse saved clips only',auto:'Reuse or generate automatically'},s.mode)}</select></label>
+            <label class="field">Streaming hero<select name="mode">${options({off:'Admin previews only',library:'Reuse saved clips only',auto:'Personal messages after songs'},s.mode)}</select></label>
             <label class="field">Voice<select name="voice">${options(Object.fromEntries(data.voices.map(v=>[v,v])),s.voice)}</select></label>
-            <label class="field">New clips per day<input type="number" name="daily" required min="1" max="100" value="${s.daily}"></label>
+            <label class="field">New shots per scene before reuse<input type="number" name="variants" required min="1" max="100" value="${s.variants}"></label>
+            <label class="field">Renders per day<input type="number" name="daily" required min="1" max="100" value="${s.daily}"></label>
             <label class="field">Total credit budget<input type="number" name="budget" required min="0" max="1000000" value="${s.budget}"></label>
           </div>
-          <p class="hint">Each new clip reserves about ${data.cost} credits. ${data.today} of ${s.daily} renders used today (UTC). ${data.reserved} of ${s.budget} credits reserved across all attempts, including previews and failures. Raise the total when you add credits.</p>
-          <p class="hint">Automatic mode uses signed-in listening activity and favorites when history and personalization are enabled. Only the published image and a general scene and narration go to Runway. Guests can replay matching clips for free.</p>
+          <p class="hint">Each new shot and voice reserves about ${data.cost} credits. A fresh voice with a saved shot reserves one. ${data.visualCount} silent shots saved. ${data.today} of ${s.daily} renders used today (UTC). ${data.reserved} of ${s.budget} credits reserved across all attempts, including previews and failures.</p>
+          <p class="hint">At halfway, eligible signed-in listeners get a new script based on the song, their activity, locale and local time. The message appears only after they finish. Chat provider usage is billed separately. Without a chat provider, Stoneward composes the message locally. Runway receives the published image, motion prompt and a private voice line starting with the listener’s first name.</p>
           <div class="actions"><button class="primary">Save hero settings</button></div>
         </form>
         <div class="runway-create">
           <div class="runway-fields">
-            <label class="field">Published hero<select id="runwaySource">${options(data.sources)}</select></label>
+            <label class="field">Public sample banner<select id="runwaySource">${options(data.sources)}</select></label>
             <label class="field">Scene<select id="runwayScene">${options(data.scenes,'welcome')}</select></label>
           </div>
           <div class="actions"><button type="button" class="secondary" id="runwayCreate" ${data.enabled?'':'disabled'}>Preview 5-second clip</button></div>
@@ -57,9 +58,9 @@
         e.preventDefault();
         const form=new FormData(e.currentTarget);
         const mode=form.get('mode');
-        if(mode==='auto'&&!await ask({title:'Enable automatic renders?',description:'Eligible listeners can use your Runway credits when there is no matching clip. Saved limits apply to all new clips.',actionLabel:'Enable automatic renders'}))return;
+        if(mode==='auto'&&!await ask({title:'Enable automatic renders?',description:'Halfway through eligible songs, Stoneward may use your configured chat provider and Runway credits. The first name goes to Runway for private speech. Skipped songs may still cost credits.',actionLabel:'Enable automatic renders'}))return;
         try{
-          const r=await request({action:'save',confirmed:true,mode,voice:form.get('voice'),daily:Number(form.get('daily')),budget:Number(form.get('budget'))});
+          const r=await request({action:'save',confirmed:true,mode,variants:Number(form.get('variants')),voice:form.get('voice'),daily:Number(form.get('daily')),budget:Number(form.get('budget'))});
           draw(r.studio);report('Hero settings saved.');
         }catch(err){error(err);}
       };

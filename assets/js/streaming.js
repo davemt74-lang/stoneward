@@ -154,6 +154,7 @@
       const priorTaste=radioTaste();
       if(!older){local=r.lists;liked=r.likes;likedAlbums=r.albums;}
       data.csrf=r.csrf;book=r;
+      if(!r.historyEnabled||!r.personalizationEnabled)films?.reset();
       if(lineup.length&&JSON.stringify(priorTaste)!==JSON.stringify(radioTaste()))lineup=[];
       if(priorTaste&&!radioTaste()&&player.state().station)player.clearRadioHistory();
       updateAgent(r.agentAccess);
@@ -202,11 +203,15 @@
       if(ticket===epoch&&page==='list'&&detail===id){loadingList=false;render();}
     }
   }
+  const songMessages=()=>!!(data.songMessages&&owner()&&book?.owner===owner()&&book.historyEnabled&&book.personalizationEnabled);
   window.SFListeningTelemetry?.create({
     getOwner:()=>String(owner()||''),
     readProtocol:signal=>json('api/listening.php?protocol=2',null,null,signal),
     post:async(payload,csrf,signal)=>{
+      const listener=owner();
       const result=await json('api/listening.php',payload,csrf,signal);
+      // Never delay the playback observer or its queue on a video request.
+      if(listener===owner()&&songMessages()&&!signal.aborted)films?.listen(payload,result,listener);
       if(owner()&&!document.hidden&&['start','resume','pause','complete','skip'].includes(payload.event_type)){
         clearTimeout(refreshTimer);
         refreshTimer=setTimeout(()=>{if(page==='home'||page==='radio'||page==='history'&&!book?.before)void syncLibrary();},450);
@@ -215,7 +220,7 @@
     }
   });
   const player=window.StonefellowStreamingPlayer.create({
-    audio,catalog:first?[first,...songs.filter(t=>t!==first)]:songs,preview,update:paintPlayer,tick,notify,
+    audio,reportHalfway:songMessages,catalog:first?[first,...songs.filter(t=>t!==first)]:songs,preview,update:paintPlayer,tick,notify,
     signIn:clip=>{
       // A preview can finish while the listener is typing. Keep their form intact.
       if(sheet.open&&modal==='auth')return;
@@ -442,10 +447,11 @@
         ${t.releaseId?`<button class="outline" data-go="album" data-id="${esc(t.releaseId)}">View release</button>`:''}
         </div></div></div>${rows([t])}`;
   }
-  // Let native scrolling carry the catalog away after the initial reveal.
+  // Only the first desktop wheel gesture belongs to the stage.
   // A manual choice wins for the rest of this visit to Home.
   const desktop=matchMedia('(min-width:971px)');
   const reduceMotion=matchMedia('(prefers-reduced-motion:reduce)');
+  const touchPointer=matchMedia('(pointer:coarse)');
   let stageOpen=false,stageManual=false,lastStageY=0;
   const films=window.SFRunwayStage?.create(banners,async body=>{
     if(!data.csrf)await request();
@@ -454,6 +460,7 @@
   });
   function updateFilm(){
     if(!films)return;
+    if(films.present($('#hero')))return;
     if(!stageOpen){films.close();return;}
     const personalized=!!(book?.historyEnabled&&book.personalizationEnabled&&book.owner===owner());
     films.update($('#hero'),current(),!!audio.getAttribute('src'),owner(),personalized);
@@ -474,19 +481,40 @@
   function resetStage(){
     stageManual=false;
     lastStageY=0;
-    $('#music').style.removeProperty('--stage-travel');
     setStage(false);
   }
-  function scrollStage(){
-    if(page!=='home'||stageManual||!desktop.matches||reduceMotion.matches)return;
-    const y=window.scrollY,fromTop=lastStageY<6;
-    lastStageY=y;
-    if(y<=1)setStage(false);
-    // Don't push content down when jumping directly to an item far below the hero.
-    else if(fromTop&&y>=6&&y<innerHeight/2&&$('#hero'))setStage(true);
+  function autoStage(){
+    return page==='home'&&!stageManual&&desktop.matches&&!touchPointer.matches&&!reduceMotion.matches&&!sheet.open;
   }
+  function stageWheel(e){
+    if(!autoStage()||scrollY>1||e.defaultPrevented||!e.cancelable||e.ctrlKey||e.metaKey||e.shiftKey||
+       Math.abs(e.deltaY)<=Math.abs(e.deltaX)||e.target.closest?.('input,textarea,select,[contenteditable]'))return;
+    const hero=$('#hero');
+    if(!hero)return;
+    const rail=e.target.closest?.('#rail');
+    if(rail&&(e.deltaY>0?rail.scrollTop+rail.clientHeight<rail.scrollHeight:rail.scrollTop>0))return;
+    if(e.deltaY<0){
+      if(stageOpen)setStage(false);
+      return;
+    }
+    // Consume the first delta and hold the frame only while its height is
+    // changing. Image crossfades and video playback never block scrolling.
+    if(stageOpen&&!hero.getAnimations?.().some(a=>a.transitionProperty==='min-height'&&a.playState==='running'))return;
+    e.preventDefault();
+    setStage(true);
+  }
+  function scrollStage(){
+    const y=window.scrollY,previous=lastStageY;
+    lastStageY=y;
+    if(!autoStage())return;
+    if(y<=1&&previous>1)setStage(false);
+    // Keyboard and scrollbar movement keep the browser's native scrolling.
+    else if(y>=6&&previous<6&&y<innerHeight/2&&$('#hero'))setStage(true);
+  }
+  window.addEventListener('wheel',stageWheel,{passive:false});
   window.addEventListener('scroll',scrollStage,{passive:true});
   desktop.addEventListener?.('change',resetStage);
+  touchPointer.addEventListener?.('change',resetStage);
   reduceMotion.addEventListener?.('change',resetStage);
   function hero(t){
     const toggle=`<button type="button" class="stage-toggle" data-action="stage" aria-controls="hero" aria-expanded="${stageOpen}">${stageLabel()}</button>`;
@@ -497,8 +525,8 @@
     const active=!!audio.getAttribute('src');
     return `<div class="hero-text"><div class="eyebrow">${icon('bars')}${active?'Currently Listening':'Featured Song'}</div>
       <h1>${esc(t.title)}</h1><p>${esc(t.release||'Single')} &nbsp;·&nbsp; Stonefellow</p>
-      <div class="hero-actions"><button class="accent${active?' stage-play':''}" data-action="toggle">${icon('play')}${preview()?'Preview':'Play'}</button>${toggle}
-      ${like(t)}<button data-action="add" class="${active?'accent':'outline'}" data-id="${esc(t.id)}">${icon('plus')}Add to Playlist</button>
+      <div class="hero-actions"><button class="accent" data-action="toggle">${icon('play')}${preview()?'Preview':'Play'}</button>${toggle}
+      ${like(t)}<button data-action="add" class="${active?'accent':'outline'}" data-id="${esc(t.id)}" aria-label="Add to Playlist" title="Add to Playlist">${icon('plus')}<span>Add to Playlist</span></button>
       ${button('more','more','Song options',t.id)}</div></div>`;
   }
   function home(){
@@ -913,7 +941,8 @@
   }
   function account(){
     if(!data.viewer){auth('login','',pricing?.selection());return;}
-    openSheet('account',data.viewer.display_name,`${appearanceControls()}<div class="options">${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
+    const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
+    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options">${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
   }
   function tick(s){
     const seek=$('#seek'),max=s.duration||1;
@@ -1013,7 +1042,7 @@
       case 'clear-history':
         if(confirm('Clear your listening history and saved positions across all devices?')){
           await mutate({action:'clear_all'},'api/listening-history.php');
-          window.SFListeningTelemetry?.privacyChanged();await syncLibrary();
+          films?.reset();window.SFListeningTelemetry?.privacyChanged();await syncLibrary();
         }
         break;
       case 'import-device':
@@ -1102,12 +1131,8 @@
       case 'remove':player.remove(Number(id));showQueue();break;
       case 'expand':expanded();break;
       case 'stage':
-        if(desktop.matches){
-          stageManual=true;
-          // Retain just the distance already scrolled so the stage doesn't jump.
-          $('#music').style.setProperty('--stage-travel',Math.max(0,scrollY)+'px');
-          setStage(!stageOpen);
-        }
+        stageManual=true;
+        setStage(!stageOpen);
         break;
       case 'close':sheet.close();break;
       case 'search':go(page==='search'?'home':'search');break;

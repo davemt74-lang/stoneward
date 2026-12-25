@@ -1,4 +1,4 @@
-"""Exercise the desktop stage against real player state and disposable banner assets."""
+"""Exercise the desktop and mobile stage with real player state and disposable banners."""
 import os
 import runpy
 import tempfile
@@ -43,17 +43,29 @@ def verify(site, base, browser):
     state(False)
     initial = hero.bounding_box()
     page.mouse.move(700, 200)
-    page.mouse.wheel(0, 100)
+    page.mouse.wheel(0, 900)
     state(True)
-    check(abs(top()-initial['y']) < 2 and hero.bounding_box()['height'] > initial['height'] * 1.5,
-          'the first scroll reveals the fallback hero below the fixed header')
+    check(page.evaluate("scrollY===0") and abs(top()-initial['y']) < 2 and hero.bounding_box()['height'] > initial['height'] * 1.5,
+          'a large first wheel movement reveals the fallback hero in place')
     assert hero.evaluate("e=>new DOMMatrix(getComputedStyle(e,'::after').transform).a === 1")
     assert page.evaluate("!document.querySelector('audio').getAttribute('src')")
-    page.evaluate('window.scrollTo(0,800)')
+    page.mouse.wheel(0, 800)
     page.wait_for_function("document.querySelector('#hero').getBoundingClientRect().bottom < 50")
     page.evaluate('window.scrollTo(0,0)')
     state(False)
     check(abs(hero.bounding_box()['height']-initial['height']) < 2, 'catalog scrolls freely and the top resets the automatic stage')
+    for delta in (100, 110, 175, 240, 110):
+        page.mouse.wheel(0, delta)
+    state(True)
+    check(page.evaluate("scrollY===0"), 'the opening trackpad gesture keeps the stage in view')
+    page.mouse.wheel(0,-100)
+    state(False)
+    assert page.evaluate("""() => {
+        const hero=document.querySelector('#hero');
+        return [{deltaY:50,ctrlKey:true},{deltaX:100,deltaY:1}].every(options=>
+            hero.dispatchEvent(new WheelEvent('wheel',{...options,bubbles:true,cancelable:true})));
+    }""")
+    state(False)
     page.keyboard.press('ArrowDown')
     state(True)
     button.press('Enter')
@@ -65,6 +77,15 @@ def verify(site, base, browser):
     state(False)
     check(True, 'manual close releases the page and survives another scroll')
 
+    page.set_viewport_size({'width':390,'height':844})
+    page.goto(base)
+    state(False)
+    assert hero.evaluate("e=>new DOMMatrix(getComputedStyle(e,'::after').transform).a>1")
+    button.click()
+    state(True)
+    assert hero.evaluate("e=>new DOMMatrix(getComputedStyle(e,'::after').transform).a===1")
+    page.set_viewport_size({'width':1440,'height':900})
+    check(True, 'the built-in image also zooms out on a narrow screen')
     publish(site)
     page.goto(base)
     page.locator('.stream-backdrop img').first.wait_for()
@@ -118,15 +139,59 @@ def verify(site, base, browser):
             }"""), width
             button.click()
     check(True, 'one desktop action row clears banner controls from 971 to 1920 pixels')
-    page.emulate_media(reduced_motion='no-preference')
-    for width in [970,390]:
-        page.set_viewport_size({'width': width, 'height': 844})
-        expect(button).to_be_hidden()
-        page.evaluate('scrollTo(0,100)')
-        page.wait_for_function("document.querySelector('#hero').getBoundingClientRect().top<0")
-        assert image.evaluate("e=>getComputedStyle(e).transform==='none'")
+    page.close()
+    page = browser.new_page(viewport={'width':390,'height':844}, has_touch=True, is_mobile=True, service_workers='block')
+    page.set_default_timeout(9000)
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    page.goto(base)
+    hero = page.locator('#hero')
+    button = hero.locator('[data-action=stage]')
+    image = hero.locator('.stream-backdrop img').last
+    image.wait_for()
+    state(False)
+    assert image.evaluate(scale)>1
+    hero.locator('[data-action=toggle]').tap()
+    page.wait_for_function("document.querySelector('audio').currentTime>0")
+    page.evaluate("""() => {
+        window.original=document.querySelector('audio');
+        window.before=original.currentTime;
+        window.interrupted=false;
+        for(const name of ['pause','seeking','loadstart','emptied']) original.addEventListener(name,()=>window.interrupted=true);
+    }""")
+    for opened in (False,True):
+        page.evaluate('scrollTo(0,140)')
+        page.wait_for_function('scrollY>=130')
+        state(opened)
         page.evaluate('scrollTo(0,0)')
-    check(not errors, 'tablet and mobile keep the original scroll and crop without browser errors')
+        page.wait_for_function('scrollY===0')
+        state(opened)
+        button.tap()
+        state(not opened)
+        assert (image.evaluate(scale)>1)==opened
+    check(page.evaluate("!interrupted && original===document.querySelector('audio') && original.currentTime>before"),
+          'phone scrolling preserves the chosen stage and both taps leave the song playing')
+
+    page.emulate_media(reduced_motion='reduce')
+    for width,height in [(320,568),(360,720),(390,844),(414,896),(568,320),(667,375),
+                         (844,390),(896,414),(768,1024),(970,844)]:
+        page.set_viewport_size({'width':width,'height':height})
+        page.evaluate("scrollTo(0,0)")
+        compact=hero.bounding_box()['height']
+        for opened in (False,True):
+            state(opened)
+            assert page.evaluate("""() => {
+                const box = s=>document.querySelector(s).getBoundingClientRect();
+                const row=box('#hero .hero-actions'), p=box('.banner-transport'), b=box('#hero .stage-toggle');
+                return row.height<=42 && b.height>=40 && document.body.scrollWidth<=innerWidth &&
+                    b.bottom<=box('#player').top && row.top>=p.bottom &&
+                    document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)?.closest('button')?.dataset.action==='stage';
+            }"""), (width,height,opened)
+            if opened:
+                assert hero.bounding_box()['height']>compact+60,(width,height)
+            button.tap()
+        state(False)
+    check(not errors, 'Open and Close stay reachable on phones and tablets in portrait and landscape')
+    page.close()
 
 
 if __name__ == '__main__':
