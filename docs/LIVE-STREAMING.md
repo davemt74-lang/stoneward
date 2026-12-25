@@ -10,6 +10,14 @@ Live Streaming is an on-demand music homepage for one artist. Open **Administrat
 - Keep the supplied Apache .htaccess file. It sends legacy audio under assets and uploads through the public file controller. Equivalent routing is required on hosts that ignore .htaccess. Direct CDN copies and files downloaded before the change cannot be recalled. Toggle changes take effect on a fresh page and media request.
 - Guests keep favorites and playlists on their device. Signed-in listeners use their existing Stonefellow account. The streaming page contains no agent or chat controls.
 
+## Desktop hero
+
+On Home at 971 CSS pixels and wider, a short downward scroll opens the stage and zooms out the banner. Keep scrolling to browse the catalog. Returning to the top closes the stage. **Open stage** and **Close stage** override scrolling until you revisit Home. Reduced motion keeps the manual controls and skips the animation and automatic opening. Smaller screens retain the compact banner.
+
+In **Admin → Settings → Streaming banners**, choose a wide photo with the full subject on the right and space for text on the left. A roughly 2.4:1 frame works well. Set **Vertical crop** near the top if the artist's head is high in the image. The stage reveals more of that same image. It never calls an AI service or starts playback.
+
+**Admin → Agent & Knowledge → AI Providers → Runway ML** stores an encrypted video API key. A blank key preserves the existing credential. Use **Remove stored key** to clear it. Saving does not verify the key with Runway or generate video.
+
 ## Announce a release
 
 1. In **Admin → Music & Media → Releases**, choose **New release** or open a release. Enter its title, type and date. Choose **Scheduled** and enable **Show a public countdown**. The default time zone is America/Phoenix. The public page shows each visitor their local release time.

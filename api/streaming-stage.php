@@ -1,0 +1,23 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/bootstrap.php';
+require_once __DIR__.'/runway-hero.php';
+if(($_SERVER['REQUEST_METHOD']??'')!=='POST')sf_json_response(['ok'=>false],405);
+$user=sf_current_user();
+sf_require_csrf();
+$uid=(int)($user['id']??0);
+session_write_close();
+$body=sf_request_json();
+if(($body['owner']??null)!==$uid)sf_json_response(['ok'=>false],409);
+try{
+    ignore_user_abort(true);
+    $job=match($body['action']??''){
+        'match'=>sf_runway_start($body,false,$uid),
+        'poll'=>$uid&&is_string($body['id']??null)?sf_runway_step($body['id'],false):['state'=>'still'],
+        default=>['state'=>'still']
+    };
+    sf_json_response(['ok'=>true,'job'=>$job]);
+}catch(Throwable $e){
+    if(!$e instanceof SfRunwayError)error_log('Hero video unavailable: '.get_class($e));
+    sf_json_response(['ok'=>true,'job'=>['state'=>'still']]);
+}

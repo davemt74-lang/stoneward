@@ -13,6 +13,7 @@ function sf_ai_providers(): array {
         'anthropic'=>['label'=>'Anthropic / Claude','kind'=>'llm'],
         'elevenlabs'=>['label'=>'ElevenLabs','kind'=>'voice'],
         'jev'=>['label'=>'JEV AI','kind'=>'decision'],
+        'runway'=>['label'=>'Runway ML','kind'=>'video'],
     ];
 }
 
@@ -164,6 +165,13 @@ function sf_ai_state(): array {
 
 function sf_ai_save_provider(string $provider,array $data): array {
     if(!isset(sf_ai_providers()[$provider]))throw new InvalidArgumentException('Unsupported AI provider.');sf_ai_ensure_schema();$pdo=sf_db();$old=sf_ai_provider_row($provider);
+    if($provider==='runway'){
+        // Store only the credential and enable flag. No model, voice or custom endpoint for video.
+        unset($data['model'],$data['voice_id'],$data['endpoint_url']);
+        $key=$data['api_key']??'';
+        if(!is_string($key)||preg_match('/[\x00-\x20\x7f]/',trim($key))||(!empty($data['clear_key'])&&trim($key)!==''))
+            throw new InvalidArgumentException('Enter a single Runway API key or remove the saved key.');
+    }
     $enabled=!empty($data['enabled'])?1:0;$model=sf_clean_text($data['model']??'',160);$voice=sf_clean_text($data['voice_id']??'',180);$endpoint=sf_clean_text($data['endpoint_url']??'',500);$payload=(string)($old['secret_payload']??'');$hint=(string)($old['key_hint']??'');
     if(!empty($data['clear_key'])){$payload='';$hint='';$enabled=0;}
     $newKey=trim((string)($data['api_key']??''));

@@ -158,14 +158,23 @@ function sf_banner_score(array $tags,array $song): int {
     return $total;
 }
 
+function sf_banner_source_key(string $sha): string {
+    return substr(hash('sha256','streaming-banner:'.$sha),0,32);
+}
+
+function sf_stream_published_banners(?array $options=null): array {
+    $options??=sf_banner_options();
+    if($options['revision']==='')return [];
+    return array_filter(sf_banner_rows(),static fn($row)=>
+        $row['public_visible']&&($row['link']['sha256']??'')===$row['sha256']);
+}
+
 /** Only scores for playable public songs cross the wire. No analysis text or listening data. */
 function sf_stream_banners(array $tracks): array {
     $options=sf_banner_options();
-    if($options['revision']==='')return [];
     $items=$terms=[];
-    foreach(sf_banner_rows() as $row){
-        if(!$row['public_visible']||($row['link']['sha256']??'')!==$row['sha256'])continue;
-        $items[]=['url'=>sf_media_managed_url($row,isset($row['variants']['large'])?'large':'original'),
+    foreach(sf_stream_published_banners($options) as $row){
+        $items[]=['source'=>sf_banner_source_key($row['sha256']),'url'=>sf_media_managed_url($row,isset($row['variants']['large'])?'large':'original'),
             'focus'=>(int)$row['link']['focus']];
         $terms[]=sf_banner_terms($row['link']['keywords']??[]);
     }
