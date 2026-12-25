@@ -16,6 +16,7 @@ catch(Throwable $e){$music['banners']=[];error_log('Streaming banners unavailabl
 try{
     require_once __DIR__.'/runway-hero.php';
     $music['heroVideo']=sf_runway_public();
+    $music['songMessages']=$music['heroVideo']&&sf_runway_read()['settings']['mode']==='auto';
 }catch(Throwable){$music['heroVideo']=false;}
 $music['upcoming']=sf_stream_announcements();
 $pins=sf_stream_spotlight();

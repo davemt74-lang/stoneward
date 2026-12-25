@@ -55,6 +55,8 @@ jobs:
         run: python3 tests/runway-api-key.py
       - name: Runway video, voice, privacy, reuse, budget limits and browser playback
         run: python3 tests/runway-hero.py
+      - name: Halfway video prompts, private playback and silent visual reuse
+        run: python3 tests/runway-messages.py
       - name: Site logo, playlist ownership and deletion menus
         run: python3 tests/streaming-playlist-controls.py
       - name: Streaming plans, account verification and simulated monthly checkout
@@ -63,6 +65,8 @@ jobs:
         run: python3 tests/streaming-agent.py
       - name: Stonefellow Radio, history privacy, lyrics publication and language approval
         run: python3 tests/streaming-radio-lyrics.py
+      - name: Listener analytics, Jukebox parties, heatmaps, release windows and payment attribution
+        run: python3 tests/music-analytics.py
       - name: Admin full-song lyrics, multiple languages, metadata and permissions
         run: python3 tests/catalog-song-editor.py
       - name: Real MP3 decode, quarter-track recovery and full completion

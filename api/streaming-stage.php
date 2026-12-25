@@ -3,15 +3,19 @@ declare(strict_types=1);
 require __DIR__.'/bootstrap.php';
 require_once __DIR__.'/runway-hero.php';
 if(($_SERVER['REQUEST_METHOD']??'')!=='POST')sf_json_response(['ok'=>false],405);
+header('Cache-Control: private, no-store');
 $user=sf_current_user();
 sf_require_csrf();
 $uid=(int)($user['id']??0);
+$token=$_SESSION['sf_listening_token']??'';
 session_write_close();
 $body=sf_request_json();
 if(($body['owner']??null)!==$uid)sf_json_response(['ok'=>false],409);
 try{
     ignore_user_abort(true);
     $job=match($body['action']??''){
+        'prepare'=>sf_runway_prepare($body,$uid,$token),
+        'message'=>is_string($body['id']??null)?sf_runway_message($body['id'],$uid,$token):['state'=>'still'],
         'match'=>sf_runway_start($body,false,$uid),
         'poll'=>$uid&&is_string($body['id']??null)?sf_runway_step($body['id'],false):['state'=>'still'],
         default=>['state'=>'still']

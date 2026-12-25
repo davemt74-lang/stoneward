@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/listening-audience.php';
 
 final class SfListeningPlaybackConflict extends RuntimeException {
     public function __construct(string $message,public readonly string $reason='event_conflict'){parent::__construct($message);}
@@ -19,14 +20,17 @@ function sf_listening_playback_schema():void {
     $db->exec("CREATE TABLE IF NOT EXISTS listening_crm_outbox(listening_event_id BIGINT PRIMARY KEY,crm_event_id BIGINT NOT NULL,contact_id BIGINT NOT NULL,user_id BIGINT NOT NULL,privacy_epoch BIGINT NOT NULL,event_type VARCHAR(40) NOT NULL,delivered INTEGER NOT NULL DEFAULT 0)".$engine);
     $db->exec("CREATE TABLE IF NOT EXISTS listening_automation_steps(run_id BIGINT NOT NULL,step_index INTEGER NOT NULL,state VARCHAR(12) NOT NULL,PRIMARY KEY(run_id,step_index))".$engine);
     $db->exec("CREATE TABLE IF NOT EXISTS listening_legacy_locks(lock_key CHAR(64) PRIMARY KEY,updated_at VARCHAR(40) NOT NULL)".$engine);
+    sf_audience_schema($db,$engine);
     $columns=static fn():array=>$db->query($mysql?'SHOW COLUMNS FROM listening_events':'PRAGMA table_info(listening_events)')->fetchAll(PDO::FETCH_COLUMN,$mysql?0:1);
     $known=$columns();
-    foreach(['play_id'=>'CHAR(32) NULL','event_id'=>'CHAR(32) NULL','attribution_json'=>'TEXT NULL','playback_method'=>"VARCHAR(16) NOT NULL DEFAULT 'legacy'",'listened_seconds'=>'DOUBLE NOT NULL DEFAULT 0','evidence'=>"VARCHAR(32) NOT NULL DEFAULT 'legacy_unknown'"] as $field=>$definition){
+    foreach(['play_id'=>'CHAR(32) NULL','event_id'=>'CHAR(32) NULL','attribution_json'=>'TEXT NULL','playback_method'=>"VARCHAR(16) NOT NULL DEFAULT 'legacy'",'listened_seconds'=>'DOUBLE NOT NULL DEFAULT 0','evidence'=>"VARCHAR(32) NOT NULL DEFAULT 'legacy_unknown'",'heard_from'=>'DOUBLE NULL','heard_to'=>'DOUBLE NULL'] as $field=>$definition){
         if(in_array($field,$known,true))continue;
         try{$db->exec("ALTER TABLE listening_events ADD COLUMN $field $definition");}catch(PDOException $e){if(!in_array($field,$columns(),true))throw $e;}
     }
-    foreach(['listening_events'=>['idx_listen_play_instance'=>['play_id']],
-        'listening_playbacks'=>['idx_listen_play_owner'=>['user_id']],
+    foreach(['listening_events'=>['idx_listen_play_instance'=>['play_id'],'idx_listen_window'=>['created_at']],
+        'listening_playbacks'=>['idx_listen_play_owner'=>['user_id'],'idx_listen_live'=>['state','last_at_ms']],
+        'listening_audience'=>['idx_listen_visit'=>['visit_key']],
+        'listening_referrals'=>['idx_listen_signup'=>['registration_id']],
         'listening_crm_outbox'=>['idx_listen_outbox_owner'=>['user_id']]] as $table=>$indexes){
         $names=static fn():array=>$db->query($mysql?'SHOW INDEX FROM '.$table:'PRAGMA index_list('.$table.')')->fetchAll(PDO::FETCH_COLUMN,$mysql?2:1);
         foreach($indexes as $name=>$fields){if(in_array($name,$names(),true))continue;try{$db->exec('CREATE INDEX '.$name.' ON '.$table.'('.implode(',',$fields).')');}catch(PDOException $e){if(!in_array($name,$names(),true))throw $e;}}
@@ -73,7 +77,10 @@ function sf_listening_playback_request(array $body):array {
         'position_seconds'=>sf_listening_playback_number($body['position_seconds']??0),'duration_seconds'=>sf_listening_playback_number($body['duration_seconds']??0),
         'elapsed_played_seconds'=>sf_listening_playback_number($body['elapsed_played_seconds']??0),'playback_rate'=>sf_listening_playback_number($body['playback_rate']??1,4)];
     if($out['playback_rate']<.25)throw new InvalidArgumentException('Use a supported native playback rate.');
+    if($type==='seek'&&isset($body['seek_from_seconds']))$out['seek_from_seconds']=sf_listening_playback_number($body['seek_from_seconds']);
     if($action==='begin'){
+        if(in_array($body['surface']??null,['streaming','radio'],true))$out['surface']=$body['surface'];
+        if(is_string($body['release_id']??null)&&strlen($body['release_id'])<=180)$out['release_id']=$body['release_id'];
         if(!is_string($body['track_id']??null)||strlen($body['track_id'])>180)throw new InvalidArgumentException('Choose a public track.');
         if(!in_array($body['playback_method']??null,['main','independent'],true))throw new InvalidArgumentException('Choose a host playback method.');
         $out+=['track_id'=>$body['track_id'],'playback_method'=>$body['playback_method'],'context'=>$body['context']??null];
@@ -93,6 +100,7 @@ function sf_listening_playback_record(?array $user,array $session,array $body,?i
     $payload=hash('sha256',json_encode($request,JSON_THROW_ON_ERROR));$nowMs??=(int)floor(microtime(true)*1000);
     if($request['action']==='begin'){
         sf_listening_playback_public_track($request['track_id']);
+        $preview=$uid===0&&isset($request['surface'])&&sf_streaming_previews_enabled();
         $attribution=sf_listening_playback_context($user??[],$request['context'],$identified);
     }
     sf_listening_playback_schema();$db=sf_db();$db->beginTransaction();
@@ -119,6 +127,7 @@ function sf_listening_playback_record(?array $user,array $session,array $body,?i
                 'session_key'=>bin2hex(random_bytes(16)),'attribution_json'=>json_encode($attribution,JSON_THROW_ON_ERROR),'playback_method'=>$request['playback_method'],
                 'state'=>'playing','last_position'=>$request['position_seconds'],'last_reported'=>0,'listened_seconds'=>0,'playback_rate'=>$request['playback_rate'],'last_at_ms'=>$nowMs,'completed'=>0,'created_at'=>$now];
             $q=$db->prepare('INSERT INTO listening_playbacks('.implode(',',array_keys($play)).') VALUES('.implode(',',array_fill(0,count($play),'?')).')');$q->execute(array_values($play));
+            sf_audience_begin($request,$attribution,$uid,$token,$preview);
         }
         $increment=0.0;$type=$request['event_type'];$canonical=null;
         if($request['action']==='begin')$canonical=$type;
@@ -134,16 +143,19 @@ function sf_listening_playback_record(?array $user,array $session,array $body,?i
             if($type==='complete'&&!(int)$play['completed']){$canonical='complete';$play['completed']=1;}
             $play['state']=match($type){'pause'=>'paused','buffer'=>'buffering','seek'=>'seeking','complete','skip'=>'ended','playing','resume'=>'playing',default=>$play['state']};
         }
+        if($type==='seek')sf_audience_jump($play,$request,$nowMs);
+        $to=$request['position_seconds'];
+        $from=max(0,$to-$increment*max((float)$play['playback_rate'],$request['playback_rate']));
         $play['last_position']=$request['position_seconds'];$play['last_reported']=$request['elapsed_played_seconds'];$play['last_at_ms']=$nowMs;$play['playback_rate']=$request['playback_rate'];$play['listened_seconds']=round((float)$play['listened_seconds']+$increment,3);
         if($canonical!==null){
-            $q=$db->prepare('INSERT INTO listening_events(user_id,session_key,track_id,event_type,position_seconds,duration_seconds,source,created_at,play_id,event_id,attribution_json,playback_method,listened_seconds,evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-            $q->execute([$play['user_id'],$play['session_key'],$play['track_id'],$canonical,(int)$request['position_seconds'],(int)$request['duration_seconds'],($attribution['kind']??json_decode($play['attribution_json'],true)['kind']).'_'.$play['playback_method'],gmdate('c',(int)floor($nowMs/1000)),$play['play_id'],$request['event_id'],$play['attribution_json'],$play['playback_method'],$increment,'host_media_report']);$canonicalId=(int)$db->lastInsertId();
+            $q=$db->prepare('INSERT INTO listening_events(user_id,session_key,track_id,event_type,position_seconds,duration_seconds,source,created_at,play_id,event_id,attribution_json,playback_method,listened_seconds,evidence,heard_from,heard_to) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+            $q->execute([$play['user_id'],$play['session_key'],$play['track_id'],$canonical,(int)$request['position_seconds'],(int)$request['duration_seconds'],($attribution['kind']??json_decode($play['attribution_json'],true)['kind']).'_'.$play['playback_method'],gmdate('c',(int)floor($nowMs/1000)),$play['play_id'],$request['event_id'],$play['attribution_json'],$play['playback_method'],$increment,'host_media_report',$from,$to]);$canonicalId=(int)$db->lastInsertId();
             if($play['user_id']!==null)sf_personalization_record_progress((int)$play['user_id'],$play['track_id'],$canonical,(int)$request['position_seconds'],(int)$request['duration_seconds']);
             if($play['user_id']!==null&&in_array($canonical,['start','complete'],true))sf_listening_playback_activity((int)$play['user_id'],$play['track_id'],$canonical,(int)$request['position_seconds'],(int)$request['duration_seconds'],$canonicalId);
         }elseif($increment>0){
             // Control transitions can end a valid segment without becoming a start/completion.
-            $q=$db->prepare("INSERT INTO listening_events(user_id,session_key,track_id,event_type,position_seconds,duration_seconds,source,created_at,play_id,event_id,attribution_json,playback_method,listened_seconds,evidence) VALUES(?,?,?,'progress',?,?,?,?,?,?,?,?,?,?)");
-            $q->execute([$play['user_id'],$play['session_key'],$play['track_id'],(int)$request['position_seconds'],(int)$request['duration_seconds'],'host_control',gmdate('c',(int)floor($nowMs/1000)),$play['play_id'],$request['event_id'],$play['attribution_json'],$play['playback_method'],$increment,'host_media_report']);
+            $q=$db->prepare("INSERT INTO listening_events(user_id,session_key,track_id,event_type,position_seconds,duration_seconds,source,created_at,play_id,event_id,attribution_json,playback_method,listened_seconds,evidence,heard_from,heard_to) VALUES(?,?,?,'progress',?,?,?,?,?,?,?,?,?,?,?,?)");
+            $q->execute([$play['user_id'],$play['session_key'],$play['track_id'],(int)$request['position_seconds'],(int)$request['duration_seconds'],'host_control',gmdate('c',(int)floor($nowMs/1000)),$play['play_id'],$request['event_id'],$play['attribution_json'],$play['playback_method'],$increment,'host_media_report',$from,$to]);
         }
         $q=$db->prepare('UPDATE listening_playbacks SET state=?,last_position=?,last_reported=?,listened_seconds=?,playback_rate=?,last_at_ms=?,completed=? WHERE play_id=?');$q->execute([$play['state'],$play['last_position'],$play['last_reported'],$play['listened_seconds'],$play['playback_rate'],$play['last_at_ms'],$play['completed'],$play['play_id']]);
         $result=['play_id'=>$play['play_id'],'event_id'=>$request['event_id'],'replayed'=>false,'listened_seconds'=>$play['listened_seconds'],'state'=>$play['state'],'privacy_epoch'=>$identified?$expectedEpoch:0];
@@ -171,6 +183,10 @@ function sf_listening_playback_forget(int $uid,?string $track=null,bool $private
             $db->prepare('UPDATE listening_events SET user_id=NULL,session_key=?'.($versioned?',play_id=NULL,event_id=NULL,attribution_json=NULL':'').' WHERE id=?')->execute([bin2hex(random_bytes(16)),$row['id']]);$count++;$clearedIds[]=(int)$row['id'];
         }
         if($versioned){
+        if(!$privateOnly&&sf_audience_installed()){
+            $sql='DELETE FROM listening_referrals WHERE registration_id=?'.($track!==null?' AND play_id IN (SELECT play_id FROM listening_playbacks WHERE track_id=?)':'');
+            $db->prepare($sql)->execute($track!==null?[$uid,$track]:[$uid]);
+        }
         $q=$db->query('SELECT id,status,details_json FROM lifecycle_automation_runs');$runs=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
         foreach($runs as $run){$details=json_decode($run['details_json'],true);if((int)($details['listening_source']['user_id']??0)!==$uid)continue;unset($details['listening_source']);$details['privacy_withdrawn']=true;$status=in_array($run['status'],['running','waiting'],true)?'canceled':$run['status'];$db->prepare('UPDATE lifecycle_automation_runs SET status=?,details_json=? WHERE id=?')->execute([$status,json_encode($details),$run['id']]);}
         if($privateOnly)foreach($clearedIds as $eventId){$q=$db->prepare('SELECT crm_event_id FROM listening_crm_outbox WHERE listening_event_id=? AND user_id=?');$q->execute([$eventId,$uid]);$crmId=$q->fetchColumn();$q->closeCursor();if($crmId!==false)$db->prepare('DELETE FROM fan_crm_events WHERE id=? AND user_id=?')->execute([$crmId,$uid]);}

@@ -16,10 +16,11 @@ try{
         try{
             $id=$job['id'];
             $preview=!$job['auto'];
-            $job=sf_runway_step($id,$preview);
+            $personal=isset($job['play']);
+            $job=sf_runway_step($id,$preview,null,$personal);
             // If the video just finished, submit its already-reserved voiceover.
-            if($job['state']==='queued'&&$job['stage']==='voice'&&time()<$until)
-                $job=sf_runway_step($id,$preview);
+            if($job['state']==='queued'&&in_array($job['stage'],['video','voice'],true)&&time()<$until)
+                $job=sf_runway_step($id,$preview,null,$personal);
             echo $id.' '.$job['state'].PHP_EOL;
             $count++;
         }catch(SfRunwayError){continue;} // Removed or unpublished while pending.

@@ -15,11 +15,16 @@ try{
     if(!$job||!sf_runway_enabled()||!sf_runway_complete($job)
         ||!sf_runway_valid($job,sf_runway_source($job['source'])))throw new RuntimeException();
     $public=$state['settings']['mode']!=='off'&&$job['voice']===$state['settings']['voice'];
-    if(!$public&&(sf_current_user()['role']??'')!=='admin')throw new RuntimeException();
+    if(isset($job['play'])){
+        $uid=(int)(sf_current_user()['id']??0);
+        $listener=$uid?sf_runway_owner($job,$uid,$_SESSION['sf_listening_token']??''):null;
+        if(!$public||$state['settings']['mode']!=='auto'||!$listener||
+            !sf_runway_finished($listener,$job['duration']))throw new RuntimeException();
+    }elseif(!$public&&(sf_current_user()['role']??'')!=='admin')throw new RuntimeException();
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $ext=isset($_GET['voice'])?$job['audio']:'mp4';
     $mime=match($ext){'mp4'=>'video/mp4','mp3'=>'audio/mpeg','wav'=>'audio/wav'};
-    $file=@fopen(sf_runway_base($job).'.'.$ext,'rb');
+    $file=@fopen($ext==='mp4'?sf_runway_visual($job):sf_runway_base($job).'.'.$ext,'rb');
     if(!$file)throw new RuntimeException();
     $size=fstat($file)['size'];
 }catch(Throwable){http_response_code(404);exit;}

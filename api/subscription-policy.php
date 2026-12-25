@@ -94,7 +94,7 @@ function sf_subscription_invoice_period(array $invoice,array $package): array {
     return array_values($periods)[0];
 }
 /** Both payment event names converge here; the period credit and receipt commit together. */
-function sf_subscription_apply_paid_invoice(array $invoice): void {
+function sf_subscription_apply_paid_invoice(array $invoice,bool $verifiedLive=false): void {
     $invoiceId=(string)($invoice['id']??'');$subId=sf_stripe_subscription_id_from_invoice($invoice);
     if($invoiceId===''||($invoice['status']??'')!=='paid')
         throw new InvalidArgumentException('A paid subscription invoice with stable identity is required.');
@@ -137,7 +137,7 @@ function sf_subscription_apply_paid_invoice(array $invoice): void {
                 if($tokens>0)sf_token_adjust($uid,$tokens,'monthly_grant',$source,[],'Stripe subscription period allocation');
             }
         }
-        sf_billing_log($uid,'invoice_paid','stripe',$invoiceId,['new_invoice'=>$isNew,'period_eligible'=>$current,'billing_reason'=>$invoice['billing_reason']??'']);
+        sf_billing_log($uid,'invoice_paid','stripe',$invoiceId,['livemode'=>$verifiedLive,'new_invoice'=>$isNew,'period_eligible'=>$current,'billing_reason'=>$invoice['billing_reason']??'']);
         $pdo->commit();
     } catch(Throwable $e) {if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     if(function_exists('sf_membership_sync_crm'))sf_membership_sync_crm($uid);

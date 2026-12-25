@@ -643,3 +643,28 @@ body:has(#sheet[open]){overflow:hidden}
   .stage-film-controls button{min-height:36px}
 }
 @media(prefers-reduced-motion:reduce){#hero .runway-film{transition:none}}
+
+/* A finished song can deliver its message on another page without moving the listener. */
+.song-message.in-stage{display:contents}
+.song-message:not(.in-stage),.song-message-progress{
+  position:fixed;z-index:4;right:calc(14px + var(--right));bottom:calc(var(--player) + var(--bottom) + 12px);
+  width:min(352px,calc(100vw - 28px - var(--left) - var(--right)));overflow:hidden;
+  border:1px solid #ffffff48;border-radius:16px;box-shadow:0 8px 30px #0006;background:#121212;color:#fff
+}
+.song-message:not(.in-stage) .runway-film{display:block;width:100%;aspect-ratio:1584/672;object-fit:cover;max-height:24vh;background:#070707}
+.song-message:not(.in-stage) .stage-film-controls{
+  position:static;max-width:none;justify-content:center;flex-wrap:wrap;gap:6px;
+  padding:9px 6px 11px;background:none;border:none
+}
+.song-message:not(.in-stage) .runway-line{width:100%;text-align:center;margin:0}
+.song-message .stage-film-controls button{padding-inline:10px;min-height:36px}
+.song-message-progress{display:flex;align-items:center;gap:12px;width:auto;padding:9px 14px;font-size:12px;pointer-events:none}
+.song-message-progress progress{width:72px;height:6px;accent-color:white}
+@media(max-width:1110px){
+  #hero .song-message.in-stage .stage-film-controls{flex-wrap:wrap;justify-content:center;border-radius:15px;gap:6px;padding:7px}
+  #hero .song-message.in-stage .runway-line{width:100%;text-align:center;margin:0}
+  #hero.with-clip:has(.song-message){padding-bottom:112px}
+}
+@media(max-width:389px){
+  .song-message .stage-film-controls button{padding-inline:7px;font-size:11px}
+}

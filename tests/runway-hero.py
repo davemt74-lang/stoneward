@@ -138,12 +138,13 @@ def verify(site,base):
     (site/'no-ffmpeg').touch()
     # Two concurrent PHP workers must reserve and submit one shared task.
     def race(_):
-        return json.loads(cli(site,"require_once SF_ROOT.'/api/runway-hero.php';echo json_encode(sf_runway_start(['source'=>'default','track'=>'song-0'],false,2));"))
+        return json.loads(cli(site,"require_once SF_ROOT.'/api/runway-hero.php';echo json_encode(sf_runway_start(['source'=>'default','scene'=>'electric','confirmed'=>true],true,0));"))
     with ThreadPoolExecutor(max_workers=2) as pool:pair=list(pool.map(race,[1,2]))
     assert pair[0]['id']==pair[1]['id'] and len(calls(site))==prev+1
     assert guest.json(stage_api,{**query,'owner':0,'track':'song-1'})['job']['id']==welcome['id']
     job=user.json(stage_api,{**query,'prompt':'malicious-override','voice':'override','url':'http://localhost/'})['job']
-    assert job['id']==pair[0]['id'] and 'prompt' not in job
+    assert job['id']==welcome['id'] and 'prompt' not in job
+    job=pair[0]
     assert 'stage light' in calls(site)[-1][1]['promptText']
     assert guest.get('api/runway-worker.php')[0]==404
     for _ in range(2):
@@ -266,7 +267,7 @@ def browser_test(site,base,admin,browser):
     page.wait_for_function("!document.querySelector('#hero').getAnimations({subtree:true}).some(a=>a.playState==='running')")
     expect(page.locator('#hero video')).to_have_count(0)
     check(True,'scroll reveal, muted autoplay, optional voice, unchanged music and non-overlapping controls')
-    # The second published image has no clip. Switching to automatic must target that image.
+    # Opening a banner with no public clip must not spend credits. Only a verified half-listen can trigger a private message.
     admin.json(admin_api,{**settings,'daily':10})
     (site/'no-ffmpeg').touch()
     page.click('[aria-label="Next banner"]')
@@ -274,6 +275,13 @@ def browser_test(site,base,admin,browser):
     page.click('#hero [data-action=stage]')
     expect(page.locator('#hero [data-action=stage]')).to_have_attribute('aria-expanded','true')
     expect(page.locator('.stage-film-controls progress')).to_be_visible()
+    expect(page.locator('.stage-film-controls progress')).not_to_be_visible()
+    assert len(calls(site))==count
+    assert not page.locator('#hero video').count()
+    key=list(admin.json(admin_api)['studio']['sources'])[1]
+    finish(site,admin,admin.json(admin_api,{**sample,'source':key})['job'])
+    toggle.click()
+    toggle.click()
     page.wait_for_function("document.querySelector('#hero video')?.currentTime>.1",timeout=24000)
     body=next(b for path,b in calls(site)[count:] if path=='image_to_video')
     assert base64.b64decode(body['promptImage'].split(',')[1])==(site/'storage/media/lunar.webp').read_bytes()
@@ -308,7 +316,7 @@ def browser_test(site,base,admin,browser):
     assert len(calls(site))==count and page.evaluate('!interrupted && original.currentTime>before')
     check(True,'manual mobile stage reuses the clip, leaves voice opt-in and keeps the song playing')
     assert not errors and not other,(errors,other)
-    check(True,'automatic render from visible banner, paired audio, reduced motion, mobile, no external browser API calls')
+    check(True,'stage opening spends no credits, paired audio, reduced motion, mobile, no external browser API calls')
     page.close()
 
 if __name__=='__main__':

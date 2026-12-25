@@ -1,7 +1,7 @@
 /* One queue and one media element for browsing, playlist dialogs and the lock screen. */
 (() => {
   'use strict';
-  function create({audio, catalog, preview:needsPreview, update, tick, notify, signIn}) {
+  function create({audio, catalog, preview:needsPreview, update, tick, notify, signIn, reportHalfway}) {
     const lifecycle = window.StonefellowPlaybackLifecycle.create();
     const provider = window.SFVP3Music;
     let order = [...catalog], original = [...catalog], index = 0;
@@ -19,6 +19,8 @@
     // Install the shared observer before the queue advances on 'ended'.
     window.SFListeningTelemetry?.observeMain(audio,{
       getTrack:()=>track()?.teaser?null:track(), getContext:()=>({app:true}), method:'main',
+      reportHalfway:()=>!!reportHalfway?.()&&!preview()&&!track()?.teaser,
+      details:()=>({surface:station?'radio':'streaming',release_id:track()?.releaseId||''}),
       isRecovering:()=>!!restore||!!vp3?.isRenewing(),
       canComplete:()=>!track()?.teaser && !(preview() && (track()?.duration>60 || audio.currentTime>=59.8)) &&
         duration()>0 && audio.currentTime>=duration()-2

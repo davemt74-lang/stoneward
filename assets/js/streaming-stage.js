@@ -14,7 +14,120 @@
     function visit(page,id){
       if(page==='album'||page==='track')lastView={page,id};
     }
-    function reset(){lastView=null;close();}
+    // A song's video job outlives a banner change and the transition to the next track.
+    // A new play may start before the completed song's video has finished rendering.
+    const pending=new Map();
+    let letter=null,requested='';
+    function discard(request){
+      clearTimeout(request.timer);
+      pending.delete(request.play);
+      request.badge?.remove();
+    }
+    function dismiss(){
+      if(!letter)return;
+      letter.player.destroy();
+      letter.node.parentElement?.classList.remove('with-clip');
+      letter.node.remove();
+      letter=null;
+      banners?.hold(false);
+    }
+    function present(hero){
+      if(!letter)return false;
+      const box=hero?.getBoundingClientRect();
+      const onStage=hero?.classList.contains('stage-open')&&box.bottom>100&&box.top<innerHeight;
+      const target=onStage?hero:document.body;
+      if(onStage)close();
+      if(letter.node.parentElement!==target){
+        letter.node.parentElement?.classList.remove('with-clip');
+        letter.node.classList.toggle('in-stage',!!onStage);
+        target.append(letter.node);
+        banners?.hold(!!onStage);
+      }
+      if(onStage)hero.classList.add('with-clip');
+      return true;
+    }
+    function deliver(job){
+      dismiss();close();
+      const node=document.createElement('aside');
+      node.className='song-message';
+      node.setAttribute('aria-label','A personal video from Stonefellow');
+      const panel=document.createElement('div');
+      panel.className='stage-film-controls';
+      panel.setAttribute('aria-live','polite');
+      node.append(panel);
+      const player=window.SFRunwayVideo.player(node,panel,job);
+      const done=document.createElement('button');
+      done.type='button';done.textContent='Dismiss';done.onclick=dismiss;
+      panel.append(done);
+      letter={node,player};
+      present(document.getElementById('hero'));
+      if(!motion.matches&&!document.hidden)void player.play();
+    }
+    function schedule(request,delay){
+      clearTimeout(request.timer);
+      request.timer=setTimeout(()=>advance(request),delay);
+    }
+    async function advance(request){
+      if(!pending.has(request.play)||request.busy)return;
+      request.busy=true;
+      const {play,owner,id}=request;
+      try{
+        const {job}=await send(id?{action:'message',id,owner}:
+          {action:'prepare',play,owner,source:request.source,view:request.view});
+        if(pending.get(play)!==request)return;
+        if(!job.id||['still','failed'].includes(job.state)){discard(request);return;}
+        request.id=job.id;
+        if(job.state==='ready'&&request.done){
+          discard(request);
+          deliver(job);
+        }else if(job.state==='waiting'||job.state==='ready'){
+          // The server withholds the caption and both private files until completion.
+          request.badge.remove();
+          if(request.done)schedule(request,250);
+        }else{
+          window.SFRunwayVideo.progress(request.badge,job);
+          schedule(request,job.state==='queued'?150:5200);
+        }
+      }catch{
+        // Only poll an existing reservation again. Never retry an ambiguous paid request.
+        if(pending.get(play)===request&&request.id&&++request.errors<3)schedule(request,5200);
+        else discard(request);
+      }finally{request.busy=false;}
+    }
+    function listen(event,result,owner){
+      if(!owner||result.play_id!==event.play_id)return;
+      const play=event.play_id,type=event.event_type;
+      const request=pending.get(play);
+      const duration=event.duration_seconds;
+      if(type==='skip'){
+        if(request)discard(request);
+        return;
+      }
+      if(type==='complete'){
+        if(!request)return;
+        if(result.state!=='ended'||!duration||result.listened_seconds<duration*.9){discard(request);return;}
+        request.done=true;
+        for(const other of pending.values())if(other!==request&&other.done)discard(other);
+        if(!request.busy)schedule(request,0);
+        return;
+      }
+      if(request||requested===play||type!=='progress'||result.state!=='playing'||!(duration>0)||
+        event.position_seconds<duration*.5||event.position_seconds>=duration||result.listened_seconds<duration*.45)return;
+      requested=play;
+      const badge=document.createElement('div');
+      badge.className='song-message-progress';
+      const next={owner,play,view:lastView,source:banners?.source()||undefined,badge,errors:0};
+      pending.set(play,next);
+      window.SFRunwayVideo.progress(badge,{stage:'writing'});
+      document.body.append(badge);
+      void advance(next);
+    }
+
+    function reset(){
+      lastView=null;requested='';
+      for(const request of pending.values())discard(request);
+      dismiss();close();
+    }
     function update(hero,track,playing,owner,personalized){
       if(!hero?.classList.contains('stage-open')||!track||track.teaser){close();return;}
       const source=banners?banners.source():'default';
@@ -71,9 +184,9 @@
         void step(query);
       },650);
     }
-    document.addEventListener('visibilitychange',()=>{if(document.hidden)active?.player?.stop();});
-    window.addEventListener('pagehide',()=>active?.player?.stop());
-    return {update,visit,reset,close};
+    document.addEventListener('visibilitychange',()=>{if(document.hidden){active?.player?.stop();letter?.player.stop();}});
+    window.addEventListener('pagehide',reset);
+    return {update,visit,listen,present,reset,close};
   }
   window.SFRunwayStage={create};
 })();
