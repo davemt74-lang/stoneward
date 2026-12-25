@@ -89,8 +89,11 @@ function sf_account_action_token_issue(int $userId,string $purpose,int $ttlSecon
 function sf_account_action_token_lookup(string $purpose,string $raw): ?array {
     sf_customer_lifecycle_ensure_schema();if(!preg_match('/^[a-f0-9]{64}$/i',$raw))return null;$q=sf_db()->prepare('SELECT * FROM account_action_tokens WHERE purpose=? AND token_hash=? AND used_at IS NULL LIMIT 1');$q->execute([$purpose,hash('sha256',$raw)]);$row=$q->fetch();if(!$row)return null;if(strtotime((string)$row['expires_at'])<time())return null;return $row;
 }
-function sf_send_email_verification(int $userId,string $email): array {
-    $raw=sf_account_action_token_issue($userId,'verify_email',48*3600);$base=sf_public_base_url();$link=($base!==''?$base:'').'/'.'?view=verify-email&token='.rawurlencode($raw);
+function sf_send_email_verification(int $userId,string $email,int $planId=0): array {
+    $raw=sf_account_action_token_issue($userId,'verify_email',48*3600);
+    $base=sf_public_base_url();
+    // Keep a selected public offer across devices. The fragment never enters the server access log.
+    $link=$base.($planId>0?'/?view=plans&plan='.$planId.'#verify=':'/?view=verify-email&token=').rawurlencode($raw);
     $body="Verify your Stonefellow email address\n\nOpen this link to verify your email:\n{$link}\n\nThis link expires in 48 hours. If you did not create this account, you can ignore this message.";
     sf_db()->prepare('UPDATE users SET email_verification_sent_at=?,updated_at=? WHERE id=?')->execute([gmdate('c'),gmdate('c'),$userId]);
     return sf_transactional_email($userId,$email,'Verify your Stonefellow email',$body,'email_verification');

@@ -110,7 +110,7 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
   <div id="notice" role="status" aria-live="polite"></div>
   <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
   <script type="application/json" id="library"><?=json_encode($music,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS|JSON_INVALID_UTF8_SUBSTITUTE)?></script>
-  <?php foreach(['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-banners','streaming'] as $script): ?>
+  <?php foreach(['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-banners','streaming-plans','streaming'] as $script): ?>
   <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>"></script>
   <?php endforeach; ?>
 </body>

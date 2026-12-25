@@ -89,18 +89,66 @@ function sf_stripe_request(string $method,string $path,array $fields=[],string $
 }
 function sf_billing_subscription_row(int $userId): ?array {sf_billing_ensure_schema();$q=sf_db()->prepare('SELECT s.*,p.name package_name,p.slug package_slug,p.monthly_price_cents,p.monthly_tokens,p.provider_price_id FROM user_subscriptions s LEFT JOIN subscription_packages p ON p.id=s.package_id WHERE s.user_id=? LIMIT 1');$q->execute([$userId]);$r=$q->fetch();return $r?:null;}
 function sf_billing_invoices(int $userId,int $limit=30): array {sf_billing_ensure_schema();$q=sf_db()->prepare('SELECT provider_invoice_id,amount_paid_cents,currency,status,hosted_invoice_url,invoice_pdf,period_start,period_end,created_at,paid_at FROM billing_invoices WHERE user_id=? ORDER BY id DESC LIMIT '.max(1,min(100,$limit)));$q->execute([$userId]);return $q->fetchAll();}
-function sf_billing_checkout(array $user,int $packageId): array {
-    sf_billing_ensure_schema();$p=sf_package($packageId);if(!$p||empty($p['is_active'])||empty($p['is_public']))throw new InvalidArgumentException('Package is unavailable.');$managed=sf_billing_subscription_row((int)$user['id']);if($managed&&sf_subscription_provider_linked($managed))return sf_billing_portal($user);if((int)$p['monthly_price_cents']<=0)return ['local'=>true,'entitlement'=>sf_activate_package((int)$user['id'],$packageId,'free_package')];
+function sf_billing_check_monthly_price(string $id,int $cents,bool $live): void {
+    $price=sf_stripe_request('GET','prices/'.rawurlencode($id));
+    $cycle=$price['recurring']??[];
+    if(($price['id']??null)!==$id||empty($price['active'])||($price['livemode']??null)!==$live
+        ||($price['currency']??'')!=='usd'||($price['unit_amount']??null)!==$cents
+        ||($cycle['interval']??'')!=='month'||($cycle['interval_count']??0)!==1
+        ||($cycle['usage_type']??'')!=='licensed'||!empty($price['transform_quantity']))
+        throw new InvalidArgumentException('The billing price does not match this monthly plan. Please contact support.');
+}
+function sf_billing_checkout(array $user,int $packageId,?int $reviewedCents=null): array {
+    sf_billing_ensure_schema();
+    $p=sf_package($packageId);
+    if(!$p||empty($p['is_active'])||empty($p['is_public']))throw new InvalidArgumentException('Package is unavailable.');
+    $pricing=$reviewedCents!==null;
+    if($pricing&&$reviewedCents!==(int)$p['monthly_price_cents'])
+        throw new InvalidArgumentException('The price changed. Refresh this page and review the new price.');
+    $managed=sf_billing_subscription_row((int)$user['id']);
+    if($managed&&sf_subscription_provider_linked($managed))return sf_billing_portal($user,$pricing);
+    if((int)$p['monthly_price_cents']<=0)return ['local'=>true,'entitlement'=>sf_activate_package((int)$user['id'],$packageId,'free_package')];
     $lifecycle=sf_customer_lifecycle_state((int)$user['id']);if(empty($lifecycle['email_verified']))throw new RuntimeException('Verify your email before starting a paid subscription.');$settings=sf_billing_settings();
     // Only the explicitly simulated provider may grant a local paid entitlement.
     // Selecting Stripe in Admin must never turn test billing into free subscriptions.
+    if($settings['provider']==='test'&&($pricing||sf_homepage_template()==='live_streaming'))
+        throw new InvalidArgumentException('Paid plans are unavailable until Stripe is configured.');
     if($settings['provider']==='test')return ['local'=>true,'entitlement'=>sf_activate_package((int)$user['id'],$packageId,'billing_test'),'simulated'=>true];
     if(!sf_stripe_configured())throw new RuntimeException('Production subscription billing is not configured.');$price=trim((string)($p['provider_price_id']??''));if($price==='')throw new RuntimeException('This package does not have a Stripe Price ID configured.');
-    $existing=sf_billing_subscription_row((int)$user['id']);if($existing&&!empty($existing['provider_subscription_id'])&&in_array((string)$existing['status'],['active','trialing','past_due'],true))return sf_billing_portal($user);
-    $base=sf_public_base_url();if($base==='')throw new RuntimeException('Configure the public Base URL in Admin before enabling production billing.');$fields=['mode'=>'subscription','success_url'=>$base.'/?view=account&billing=success','cancel_url'=>$base.'/?view=plans&billing=canceled','line_items[0][price]'=>$price,'line_items[0][quantity]'=>'1','client_reference_id'=>(string)$user['id'],'customer_email'=>(string)$user['email'],'metadata[stonefellow_user_id]'=>(string)$user['id'],'metadata[stonefellow_package_id]'=>(string)$packageId,'subscription_data[metadata][stonefellow_user_id]'=>(string)$user['id'],'subscription_data[metadata][stonefellow_package_id]'=>(string)$packageId,'allow_promotion_codes'=>'true'];$session=sf_stripe_request('POST','checkout/sessions',$fields);if(empty($session['url']))throw new RuntimeException('Stripe did not return a checkout URL.');sf_billing_log((int)$user['id'],'checkout_created','stripe',(string)($session['id']??''),['package_id'=>$packageId]);return ['checkout_url'=>(string)$session['url'],'provider'=>'stripe'];
+    $base=sf_public_base_url();
+    if($base==='')throw new RuntimeException('Configure the public Base URL in Admin before enabling production billing.');
+    if($pricing)sf_billing_check_monthly_price($price,$reviewedCents,$settings['mode']==='production');
+    $review=$base.'/?view=plans&plan='.$packageId;
+    $fields=[
+        'mode'=>'subscription',
+        'success_url'=>($pricing?$review:$base.'/?view=account').'&billing=success',
+        'cancel_url'=>($pricing?$review:$base.'/?view=plans').'&billing=canceled',
+        'line_items[0][price]'=>$price,'line_items[0][quantity]'=>'1',
+        'client_reference_id'=>(string)$user['id'],'customer_email'=>(string)$user['email'],
+        'metadata[stonefellow_user_id]'=>(string)$user['id'],'metadata[stonefellow_package_id]'=>(string)$packageId,
+        'subscription_data[metadata][stonefellow_user_id]'=>(string)$user['id'],
+        'subscription_data[metadata][stonefellow_package_id]'=>(string)$packageId,'allow_promotion_codes'=>'true',
+    ];
+    // Retries, including another tab, reuse the same hosted session for this checkout.
+    $key=$pricing?'sf-plan-'.hash('sha256',json_encode($fields).':'.intdiv(time(),600)):'';
+    $session=sf_stripe_request('POST','checkout/sessions',$fields,$key);
+    if(empty($session['url']))throw new RuntimeException('Stripe did not return a checkout URL.');
+    sf_billing_log((int)$user['id'],'checkout_created','stripe',(string)($session['id']??''),['package_id'=>$packageId]);
+    return ['checkout_url'=>(string)$session['url'],'provider'=>'stripe'];
 }
-function sf_billing_portal(array $user): array {
-    sf_billing_ensure_schema();$sub=sf_billing_subscription_row((int)$user['id']);if(!$sub||empty($sub['provider_customer_id']))throw new RuntimeException('No managed billing account is available yet.');if(!sf_stripe_configured())throw new RuntimeException('Stripe is not configured.');$base=sf_public_base_url();if($base==='')throw new RuntimeException('Configure the public Base URL in Admin.');$session=sf_stripe_request('POST','billing_portal/sessions',['customer'=>(string)$sub['provider_customer_id'],'return_url'=>$base.'/?view=account']);if(empty($session['url']))throw new RuntimeException('Stripe did not return a billing portal URL.');sf_billing_log((int)$user['id'],'portal_created','stripe',(string)($session['id']??''));return ['portal_url'=>(string)$session['url'],'provider'=>'stripe'];
+function sf_billing_portal(array $user,bool $pricing=false): array {
+    sf_billing_ensure_schema();
+    $sub=sf_billing_subscription_row((int)$user['id']);
+    if(!$sub||empty($sub['provider_customer_id']))throw new RuntimeException('No managed billing account is available yet.');
+    if(!sf_stripe_configured())throw new RuntimeException('Stripe is not configured.');
+    $base=sf_public_base_url();
+    if($base==='')throw new RuntimeException('Configure the public Base URL in Admin.');
+    $session=sf_stripe_request('POST','billing_portal/sessions',[
+        'customer'=>(string)$sub['provider_customer_id'],'return_url'=>$base.($pricing?'/?view=plans':'/?view=account')
+    ]);
+    if(empty($session['url']))throw new RuntimeException('Stripe did not return a billing portal URL.');
+    sf_billing_log((int)$user['id'],'portal_created','stripe',(string)($session['id']??''));
+    return ['portal_url'=>(string)$session['url'],'provider'=>'stripe'];
 }
 function sf_billing_cancel(array $user): array {
     sf_billing_ensure_schema();$uid=(int)$user['id'];$sub=sf_billing_subscription_row($uid);if(!$sub)throw new RuntimeException('No subscription is active.');if(($sub['provider']??'local')==='stripe'&&!empty($sub['provider_subscription_id'])){$r=sf_stripe_request('POST','subscriptions/'.rawurlencode((string)$sub['provider_subscription_id']),['cancel_at_period_end'=>'true']);sf_db()->prepare('UPDATE user_subscriptions SET cancel_at_period_end=1,updated_at=? WHERE user_id=?')->execute([gmdate('c'),$uid]);sf_billing_log($uid,'cancel_at_period_end','stripe',(string)$sub['provider_subscription_id']);}else{

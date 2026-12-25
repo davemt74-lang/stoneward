@@ -52,6 +52,10 @@ small,.eyebrow,.section-title>button[data-go],.albums button>span:last-child,#sh
 .brand img+span{display:none}
 .brand.mono-wordmark{mix-blend-mode:difference;height:calc(var(--mast-row) - 2px);overflow:hidden}
 .brand.mono-wordmark img{max-height:calc(var(--mast-row) * 1.3)}
+@media(min-width:971px){
+  .mast{padding-left:calc(30px + var(--left))}
+  .brand.mono-wordmark{transform:translateX(calc(-1 * var(--logo-padding,0%)))}
+}
 .search{border:1px solid var(--edge);background:var(--field);min-width:0;max-width:650px;width:44%;display:flex;align-items:center;gap:12px;padding:0 16px;border-radius:40px}
 .search input{border:none;text-overflow:ellipsis;background:none;min-width:0;width:100%;height:38px;letter-spacing:.035em;font-size:14px;outline:0}
 .search:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
@@ -72,11 +76,14 @@ input::placeholder{color:var(--quiet);opacity:1}
 .initial{display:grid;place-items:center;border-radius:50%;background:var(--button);color:var(--button-ink);width:34px;height:34px}
 #rail{inset:var(--mast) auto calc(var(--player) + var(--bottom)) 0;width:var(--rail);border-right:1px solid var(--line);padding:23px 15px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;z-index:2}
 nav{display:grid;gap:4px;padding-bottom:20px;border-bottom:1px solid var(--line)}
-nav button,.section-title>button[data-go=playlists]{font:12px var(--serif);letter-spacing:.18em;text-transform:uppercase;color:var(--ink);justify-content:flex-start}
-nav button{border-radius:7px;padding:0 13px;min-height:45px;gap:17px}
-nav button:hover{background:var(--field)}
-nav button[aria-current]{background:var(--selected);color:var(--accent)}
-#rail .section-title{margin:15px 6px}
+a.plans-link{color:var(--ink);text-decoration:none;display:flex;align-items:center}
+nav :is(button,.plans-link),.section-title>button[data-go=playlists]{font:12px var(--serif);letter-spacing:.18em;text-transform:uppercase;color:var(--ink);justify-content:flex-start}
+nav :is(button,.plans-link){border-radius:7px;padding:0 13px;min-height:45px;gap:17px}
+nav :is(button,.plans-link):hover{background:var(--field)}
+nav :is(button,.plans-link)[aria-current]{background:var(--selected);color:var(--accent)}
+#rail .section-title{margin:15px 6px 6px}
+.section-title [data-action=create]{width:44px;min-height:44px;border-radius:50%}
+.section-title [data-action=create]:hover{background:var(--selected)}
 #rail .outline,[data-kind=nav] .outline{width:100%;border-radius:6px;margin-bottom:13px}
 #rail .list-tile small{display:none}
 #rail .playlist-row{border:none;padding:8px 0 8px 4px;gap:4px}
@@ -202,7 +209,8 @@ body:has(#sheet[open]){overflow:hidden}
 .pick input:checked+span{background:var(--button);color:var(--button-ink)}
 .pick input:checked+span .i{display:block;width:16px}
 .pick input:focus-visible+span{outline:2px solid var(--accent);outline-offset:3px}
-.options button{width:100%;justify-content:flex-start;border-top:1px solid var(--line);gap:16px;min-height:52px}
+#sheet>.plans-link{gap:10px;justify-content:center;border-top:1px solid var(--line);padding-top:13px;margin-top:10px;min-height:48px}
+.options :is(button,.plans-link){width:100%;justify-content:flex-start;border-top:1px solid var(--line);gap:16px;min-height:52px}
 .queue-controls{justify-content:start;color:var(--quiet);font-size:13px}
 [data-kind=expanded]>.art{width:min(100%,36vh);margin:0 auto 18px}
 [data-kind=expanded]>.summary{text-align:center;margin-bottom:15px}
@@ -409,4 +417,42 @@ body:has(#sheet[open]){overflow:hidden}
   .banner-transport{top:6px;right:calc(8px + var(--right))}
   .banner-transport button{min-width:34px;min-height:34px}
   #hero.banner-controls .eyebrow{padding-right:104px}
+}
+
+/* Pricing uses the same workspace as the albums, keeping playback in place. */
+#pricing{max-width:1170px;margin-inline:auto;padding-block:clamp(12px,3vw,50px) 24px;overflow-wrap:anywhere}
+#pricing header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;margin-bottom:26px}
+#pricing h1{font-size:clamp(38px,4vw,68px)}
+#pricing h2{font-size:clamp(26px,2.3vw,34px);margin:8px 0 12px}
+#pricing p{color:var(--quiet);margin:12px 0;line-height:1.55;max-width:62ch}
+#pricing .plan-status{margin:0 0 20px;padding:12px 16px;color:var(--ink);border-left:2px solid var(--edge);background:var(--surface)}
+#pricing .plan-status:empty{display:none}
+.plan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:clamp(12px,1.5vw,24px)}
+.plan-card,.plan-step,.no-plans{padding:clamp(22px,2.1vw,34px);min-width:0}
+.plan-card,.no-plans{border:1px solid var(--line);background:var(--field);border-radius:15px}
+.plan-grid .plan-card{max-width:540px}
+.plan-card{display:flex;flex-direction:column}
+.plan-card.featured{border-color:var(--edge);background:var(--surface)}
+.plan-card small,.plan-step small{letter-spacing:.16em;font-weight:650}
+.plan-amount{font:clamp(30px,3vw,44px)/1.25 var(--serif);letter-spacing:-.035em}
+.plan-amount span{font:14px system-ui;letter-spacing:normal;color:var(--quiet)}
+.plan-card ul{list-style:none;display:grid;gap:11px;border-top:1px solid var(--line);margin:15px 0 26px;padding:20px 0 0;font-size:14px}
+.plan-card ul:empty{display:none}
+.plan-card li{display:flex;align-items:start;gap:10px}
+.plan-card li .i{width:16px;height:16px;margin-top:3px}
+#pricing button.accent{min-height:46px;padding:12px 20px;letter-spacing:.1em;text-align:center}
+.plan-card .accent{margin-top:auto;justify-content:space-between}
+.plan-review{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:clamp(16px,3vw,54px);max-width:970px;align-items:start}
+.plan-review .plan-card ul{margin-bottom:0}
+.plan-actions{display:flex;flex-direction:column;align-items:start;gap:8px;margin-top:24px}
+.plan-text{font-size:14px;font-weight:560;text-decoration:underline;text-underline-offset:4px;min-height:44px}
+.no-plans .plan-text{margin-left:16px}
+@media(max-width:700px){
+  #pricing header{margin-bottom:15px;gap:4px}
+  .plan-review{display:block}
+  .plan-step{padding:20px 0 0}
+  .plan-card ul{gap:7px}
+  .plan-actions{margin-top:16px}
+  .plan-actions button{width:100%}
+  .no-plans .plan-text{margin:0;width:100%}
 }

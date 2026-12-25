@@ -26,6 +26,13 @@ if($action==='register'){
     if($pw!==$confirm) sf_json_response(['ok'=>false,'message'=>'Passwords do not match.'],422);
     if(sf_user_by_email($email)) sf_json_response(['ok'=>false,'message'=>'An account already exists for that email.'],409);
     $planId=(int)($body['plan_id']??0);
+    $pricing=($body['entry']??'')==='streaming_plans';
+    if($pricing){
+        $offer=sf_package($planId);
+        if(!$offer||empty($offer['is_public'])||empty($offer['is_active'])
+            ||(int)$offer['monthly_price_cents']!==($body['monthly_price_cents']??null))
+            sf_json_response(['ok'=>false,'message'=>'This plan changed. Reopen Pricing & Plans before registering.'],409);
+    }
     // Signing up from the music player never selects a paid offer. No published
     // starter plan is a valid state for a site that only offers free listening.
     $listenerSignup=!$planId&&($body['entry']??'')==='live_streaming'&&sf_homepage_template()==='live_streaming';
@@ -38,12 +45,15 @@ if($action==='register'){
     $q=sf_db()->prepare("INSERT INTO users(email,display_name,password_hash,role,status,created_at,updated_at,last_login_at) VALUES(?,?,?,?,?,?,?,NULL)");
     $q->execute([$email,$name,password_hash($pw,PASSWORD_DEFAULT),'user','active',$now,$now]);
     $u=sf_user_by_email($email);
-    if($listenerSignup){
+    if($pricing){
+        // Initial enrollment may start the configured trial. Paid activation is separate.
+        $entitlement=sf_enroll_user((int)$u['id'],$planId);
+    }elseif($listenerSignup){
         $entitlement=$planId?sf_enroll_user((int)$u['id'],$planId):null;
     }else{
         try{$entitlement=sf_enroll_user((int)$u['id'],$planId?:null);}catch(Throwable $e){$entitlement=sf_enroll_user((int)$u['id'],null);}
     }
-    $verificationStatus='queued';try{$mail=sf_send_email_verification((int)$u['id'],$email);$verificationStatus=(string)($mail['status']??'queued');}catch(Throwable $e){$verificationStatus='failed';}
+    $verificationStatus='queued';try{$mail=sf_send_email_verification((int)$u['id'],$email,$pricing?$planId:0);$verificationStatus=(string)($mail['status']??'queued');}catch(Throwable $e){$verificationStatus='failed';}
     sf_login_user($u);
     sf_log_user_activity((int)$u['id'],'account_created','Created Stonefellow account','account',(string)$u['id']);
     sf_notify_user((int)$u['id'],'welcome','Welcome to Stonefellow','Your account is ready. Explore the catalog, talk with the agent, and build a custom release.','?view=account');
@@ -77,7 +87,7 @@ if($action==='verify_email'){
 if($action==='resend_verification'){
     $u=sf_require_user(false,true);$full=sf_user_by_email((string)$u['email']);if(!$full)sf_json_response(['ok'=>false,'message'=>'Account not found.'],404);
     if(!empty($full['email_verified_at']))sf_json_response(['ok'=>true,'message'=>'Your email is already verified.','user'=>sf_user_public(sf_current_user()),'csrf'=>sf_user_csrf()]);
-    try{$mail=sf_send_email_verification((int)$u['id'],(string)$u['email']);sf_json_response(['ok'=>true,'message'=>'Verification email queued.','delivery_status'=>$mail['status']??'queued','csrf'=>sf_user_csrf()]);}
+    try{$mail=sf_send_email_verification((int)$u['id'],(string)$u['email'],(int)($body['plan_id']??0));sf_json_response(['ok'=>true,'message'=>'Verification email queued.','delivery_status'=>$mail['status']??'queued','csrf'=>sf_user_csrf()]);}
     catch(Throwable $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage()],429);}
 }
 if($action==='change_email'){
