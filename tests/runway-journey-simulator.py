@@ -20,6 +20,9 @@ def verify(admin):
                     {'mode': 'paid'}, {'history': [['demo-2']]}, {'history': [[]]*13}, {'jumped': 15},
                     {'intent': 'charge'}, {'memory': ['unknown']}, {'continuity': []}]:
         admin.json(endpoint, {'demo': True, **payload}, 422)
+    offers = preview(source='discovery')['stageActions']
+    assert [c['id'] for c in offers] == ['acoustic', 'electric']
+    assert offers[0]['track']=='demo-2' and offers[1]['track'] in ['demo-3','demo-4']
     step = preview(theme='night')
     p = step['plan']
     assert len(step['themes']) == 6 and all(t['available'] for t in step['themes'])
@@ -97,6 +100,20 @@ def rehearse(base, browser):
     def fits():
         assert rs('Dialog').evaluate('(el)=>el.scrollWidth<=el.clientWidth+1')
 
+    expect(rs('Body')).to_be_visible()
+    rs('Examples').click()
+    expect(rs('Demo')).to_be_visible()
+    rs('Source').select_option('discovery')
+    picks = rs('SongButtons').locator('button')
+    expect(picks.first).to_contain_text('Go acoustic')
+    expect(picks.last).to_contain_text('Turn it up')
+    target = picks.last.locator('small').text_content()
+    picks.last.click()
+    expect(rs('Finish')).to_be_visible()
+    expect(rs('Track')).to_have_text(target)
+    expect(rs('Memory')).to_contain_text('electric')
+    check(True,'the simulated video offers two real targets and the chosen track starts in rehearsal')
+    rs('Reset').click()
     expect(rs('Body')).to_be_visible()
     rs('Examples').click()
     expect(rs('Demo')).to_be_visible()

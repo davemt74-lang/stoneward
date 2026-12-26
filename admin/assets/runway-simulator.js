@@ -26,6 +26,7 @@
           <section class="rs-stage" aria-label="Listener preview">
             <ol id="rsSteps" aria-label="Stage sequence"><li>Message</li><li>Chat</li><li>Video reply</li><li>Song</li></ol>
             <div id="rsTranscript" role="log" aria-label="Conversation" tabindex="0"></div>
+            <div id="rsSongButtons" role="group" aria-label="Simulate a song choice"></div>
             <div id="rsChat">
               <div id="rsChoices" class="rs-tools"></div>
               <form id="rsForm" autocomplete="off">
@@ -132,7 +133,7 @@
       controller?.abort();controller=csrf=step=session=null;playing=false;resize.disconnect();
       preferences=[];changePane('Director');$('Warnings').setAttribute('aria-pressed','false');
       $('Body').hidden=true;$('Text').value='';$('Details').open=false;
-      for(const name of ['Song','Source','Transcript','Choices','Actions','Feedback','Track','Memory',
+      for(const name of ['Song','Source','Transcript','SongButtons','Choices','Actions','Feedback','Track','Memory',
         'Draft','Prompt','Motion','Question','Cost','Mode','Cadence','Forecast','Status','Board','Frame','Theme',
         'Report','Story','Moment','Signals','Description','Queue','Pick','Reason','Preference','Sample',
         'Decision','Quote','Why','Scene','ProfileName','MemoryScene','VisitInfo'])$(name).replaceChildren();
@@ -291,6 +292,15 @@
         if(!step.opening.toLowerCase().endsWith(d.message.toLowerCase()))line('Agent',d.message,'agent');
       }
       latest();resize.observe($('Transcript'));
+      const picks=$('SongButtons');
+      picks.hidden=playing||!!d.turn||!step.stageActions?.length;
+      picks.replaceChildren(...(picks.hidden?[]:step.stageActions).map(action=>{
+        const b=button(action.label,()=>play('answered',false,action));
+        b.dataset.track=action.track;
+        b.append(element('small',action.title));
+        b.title='Simulate playing '+action.title;
+        return b;
+      }));
       $('Chat').hidden=playing||d.limit;
       $('Choices').replaceChildren(...d.choices.filter(c=>c.id!=='play').map(c=>{
         const b=button(c.label,()=>answer({choice:c.id},c.label));b.dataset.choice=c.id;return b;
@@ -371,15 +381,20 @@
       }
       request({...session,history,jumped:cue.seconds},{playingSong:true});
     }
-    function play(outcome,jumped=false){
+    function play(outcome,jumped=false,action=null){
       const p=active(),turn=step.dialogue;
-      const choice=turn.signals.at(-1)||'';
+      const choice=action?(action.id==='play'?'':action.id):turn.signals.at(-1)||'';
+      let memory=step.memory;
+      if(action&&choice&&p.remember){
+        const group=preferences.find(c=>c.id===choice)?.group;
+        memory=[...memory.filter(id=>preferences.find(c=>c.id===id)?.group!==group),choice];
+      }
       const kind=step.source.length===32?'saved':step.source;
-      const seconds=Math.max(0,p.nextDuration-(jumped?p.nextMoment?.seconds||0:0));
+      const seconds=Math.max(0,(action?.duration??p.nextDuration)-(jumped?p.nextMoment?.seconds||0:0));
       const credits=p.openingDecision.cost+(step.draft?p.replyDecision.cost:0);
-      const row=[step.song,outcome,turn.turn,choice,kind,!!p.recommendation,p.selected,p.visited,
+      const row=[step.song,outcome,turn.turn,choice,kind,!!(action||p.recommendation),!!action||p.selected,p.visited,
         seconds,credits,p.chapter,p.storySeen||!!session.storySeen&&!!p.knowledge.story,jumped];
-      request({song:step.next,source:'continue',turns:[],memory:step.memory,events:[...session.events,outcome].slice(-24),
+      request({song:action?.track??step.next,source:'continue',turns:[],memory,events:[...session.events,outcome].slice(-24),
         history:[...(session.history||[]),row].slice(-12),demo:p.demo,theme:p.themeId,mode:p.mode,jumped:jumped?p.nextMoment.seconds:undefined,
         chapter:p.chapter%4+1,continuity:p.continuity,remember:p.remember,intent:'song'},
         {playingSong:true,passed:outcome==='passed'});

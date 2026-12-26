@@ -235,6 +235,7 @@
             <div><dt class="runway-script-head">Voice script
               <select id="runwayPersonalTake" aria-label="Voice script take" aria-controls="runwayPersonalLine" hidden></select>
             </dt><dd id="runwayPersonalLine" aria-live="polite"></dd></div>
+            <div hidden><dt>Song buttons</dt><dd id="runwayPersonalButtons"></dd></div>
             <div class="rl-detail runway-stages"><dt>Production stages</dt><dd id="runwayPersonalStages"></dd></div>
             <div class="runway-song-connection" hidden><dt>Song connection</dt><dd id="runwayPersonalConnection"></dd></div>
           </dl>
@@ -332,6 +333,9 @@
         $('#runwayPersonalPrompt').textContent=job.prompt;
         $('#runwayPersonalStages').textContent=(job.stages||[job.stage]).join('\n');
         $('#runwayPersonalLine').textContent=job.line;
+        const buttons=$('#runwayPersonalButtons');
+        buttons.textContent=(job.actions||[]).map(a=>a.label+' → '+a.title).join('   ·   ');
+        buttons.parentElement.hidden=!buttons.textContent;
         connection.textContent=editable&&typeof job.connection==='string'?job.connection.trim():'';
         connection.parentElement.hidden=!connection.textContent;
         const choices=editable&&Array.isArray(job.takes)?job.takes:[];

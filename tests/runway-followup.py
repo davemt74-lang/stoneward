@@ -75,10 +75,13 @@ def browser_flow(site,base,browser):
     answer=page.locator('#hero .stage-choices button',has_text='Lyrics')
     expect(answer).to_be_visible(timeout=15000)
     initial=(calls(site),briefs(site))
+    title=answer.locator('small').text_content()
+    assert title and title!='Daily Delusions'
     answer.tap()
     card=page.locator('.stage-reply')
     expect(card).to_be_visible(timeout=9500)
-    expect(card).to_contain_text('Daily Delusions')
+    expect(card).to_contain_text(title)
+    expect(page.locator('#playing')).to_contain_text(title)
     expect(card).to_contain_text('opening line')
     page.wait_for_function("!document.getElementById('persistentAudio').paused&&!document.querySelector('.song-message')")
     assert page.evaluate("""()=>{
@@ -92,7 +95,7 @@ def browser_flow(site,base,browser):
     with context.expect_page() as opened:
         link.tap()
     agent=opened.value
-    expect(agent.locator('#chatInput')).to_have_value(re.compile('lyrics.*Daily Delusions'),timeout=15000)
+    expect(agent.locator('#chatInput')).to_have_value(re.compile('lyrics.*'+re.escape(title)),timeout=15000)
     expect(agent.locator('#chatInput')).to_be_visible()
     assert agent.url==base+'/?view=agent'
     agent.locator('#chatInput').fill('My own question')

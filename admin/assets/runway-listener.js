@@ -213,6 +213,7 @@
           <div id="runwayListenerMeta"></div>
           <div class="rl-heading"><strong>Voice script</strong><select aria-label="Private voice script take" id="runwayListenerTake" hidden></select></div>
           <div id="runwayListenerLine"></div>
+          <small id="runwayListenerButtons"></small>
           <small id="runwayListenerConnection"></small>
           <div class="rl-detail" id="runwayListenerBreakdown">
             <strong>Production stages</strong><ol id="runwayListenerStages"></ol>
@@ -330,6 +331,8 @@
         const length=job.estimatedSeconds&&f?.loop?'~'+job.estimatedSeconds+'s speech':'';
         $('Meta').textContent=[job.title,f&&(job.seconds||f.seconds)+'s'+(f.loop?' loop':''),words&&words+' words',length,voice(job),job.writer].filter(Boolean).join(' · ');
         $('Line').textContent=job.line;
+        $('Buttons').textContent=(job.actions||[]).map(a=>a.label+' → '+a.title).join('   ·   ');
+        $('Buttons').hidden=!job.actions?.length;
         $('Connection').textContent=job.connection||'';
         breakdown(job);
         take.hidden=!editable||!(job.takes?.length>1);

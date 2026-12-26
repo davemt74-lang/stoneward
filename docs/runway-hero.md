@@ -63,7 +63,11 @@ Listeners can choose a response, type up to 280 characters or dictate on support
 
 ### Replies and audience
 
-**Offer interactive replies** starts enabled for eligible automatic messages. Turn it off in the quality studio to suppress replies and conversation cues. When a message asks about lyrics or melody, the listener can answer without changing the queue. When a next-track choice is offered, a tap promotes a published song for the next transition while preserving the remaining queue. Skip and close still work. Library replays, rehearsals and admin previews do not record answers.
+**Offer interactive replies** starts enabled for eligible automatic messages. With this setting on, the script writer receives up to eight published song titles and supported listening directions. It chooses a short answer and song for each of up to two buttons per take. The selected narration and its choices stay together when you switch takes or save the render. The personalized draft shows the button labels and destination songs before rendering. A manual edit recalculates the choices locally.
+
+During playback, tap an answer under the caption to close the stage and immediately play the song printed on the button. Mute and skip are in the upper-right corner. **Reply** on a live message opens the conversation. If you leave the choices alone, the normal queue continues after a short pause. When a saved song is withdrawn, its button disappears. An older message without saved choices uses the spoken titles and musical cues to find available tracks. Library replay and the simulator use no new renders and never submit live answers.
+
+For a free check, open **DDD → Interaction simulator → Use fictional catalog**, select **Up next** under **Opening script**, then pick either song. The simulated player shows the chosen title. You can also use a saved message with the live catalog. The simulator never starts real playback.
 
 The most recent explicit choice is available for up to 30 days to subsequent scripts for the same account and history epoch. Only an approved description of that choice reaches the writer. **Audience** counts shown, completed, skipped and answered deliveries once per active message. Credit figures are local estimates for completed renders since this update, including ready videos that did not play. Savings compare the picture cost against the selected cinematic model at the planned duration. Check the provider balance separately.
 

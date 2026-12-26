@@ -71,10 +71,12 @@
     }
     function finish(session,keep=false,animate=false,outcome='skipped'){
       if(!session||session!==turn)return;
-      session.engage?.(outcome);
+      // A song tap has its own answer receipt. Never count it as skipping the clip.
+      const picked=outcome==='answered';
+      if(!picked)session.engage?.(outcome);
       session.chat?.destroy();
       turn=null;
-      if(outcome==='completed'&&session.reply)afterReply(session);
+      if((outcome==='completed'||picked)&&session.reply)afterReply(session);
       clearTimeout(session.timer);
       session.signal.removeEventListener('abort',session.cancel);
       if(session.request&&!keep)discard(session.request);
@@ -86,7 +88,7 @@
           session.node.remove();
           banners?.hold(false);
           if(session.replay)library.highlight('');
-          else closed=view.collapse();
+          if(!session.replay||picked)closed=view.collapse();
         }
       }finally{
         if(animate&&closed)Promise.resolve(closed).then(session.resolve,session.resolve);
@@ -97,7 +99,7 @@
     // A replacement clip uses that same hold, so only the final close advances music.
     function ended(session,node,outcome){
       if(session!==turn||session.node!==node||!session.player)return;
-      const pause=outcome==='completed'&&!session.reply&&node.querySelector('.stage-reply-open');
+      const pause=outcome==='completed'&&!session.reply&&node.querySelector('.stage-reply-open,.stage-song-actions');
       if(!session.chat&&!pause){finish(session,false,true,outcome);return;}
       clearTimeout(session.timer);
       session.engage?.(outcome);
@@ -108,6 +110,7 @@
       if(session.chat)session.chat.silent();
       else{
         node.querySelector('.stage-mute')?.remove();
+        node.querySelector('.stage-media-tools')?.remove();
         session.timer=setTimeout(()=>finish(session,false,true,'completed'),2500);
       }
     }
@@ -154,12 +157,14 @@
         song(true);
         finish(session,false,true);
       };
-      const button=panel.lastElementChild;
+      const button=panel.querySelector('.stage-skip')||document.createElement('button');
+      button.type='button';
+      button.removeAttribute('title');
       button.textContent='Play song';
       button.className='stage-play-song';
       button.onclick=play;
+      panel.append(button);
       if(!job.dialogue||!window.SFStageConversation)return;
-      button.previousElementSibling.classList.add('stage-mute');
       const reply=document.createElement('button');
       reply.type='button';
       reply.className='stage-reply-open';
@@ -208,7 +213,56 @@
       }
       if(suggestions.childElementCount)panel.querySelector('.runway-line').after(suggestions);
     }
+    // Resolve the writer's choices against this listener's playable catalog. A library
+    // replay may choose the current song again, even when new renders are disabled.
+    function songActions(session,job,panel,owner){
+      if(!owner||!job.id||!Array.isArray(job.actions))return false;
+      const node=session.node,ids=new Set(),group=document.createElement('div');
+      group.className='stage-choices stage-song-actions';
+      group.setAttribute('role','group');
+      group.setAttribute('aria-label','Choose a song to play');
+      for(const choice of job.actions){
+        const song=view.recording(choice?.track);
+        if(!song||song.teaser||song.title!==choice.title||ids.has(song.id)||!choice.id||!choice.label)continue;
+        ids.add(song.id);
+        const button=document.createElement('button'),label=document.createElement('b'),title=document.createElement('small');
+        button.type='button';button.dataset.track=song.id;
+        button.title='Play · '+song.title;
+        button.setAttribute('aria-label',choice.label+' · '+button.title);
+        button.innerHTML=view.icon('play');
+        label.textContent=choice.label;title.textContent=song.title;
+        button.append(label,title);
+        button.onclick=()=>{
+          if(turn!==session||session.node!==node||session.chat||owner!==view.owner()||
+            session.signal.aborted||!(session.replay?view.canReplay(job):view.available()))return;
+          // The queue hold owns the handoff. This promotes the song once without
+          // restarting the old track or dropping the rest of the listener's queue.
+          if(!view.discover(song.id,0,session.signal)){view.notify('That song is unavailable.');return;}
+          if(!session.replay&&job.engagement){
+            session.owner=owner;
+            session.reply=send({action:'engage',owner,id:job.id,event:'answered',cta:true,choice:choice.id,track:song.id})
+              .then(result=>result.accepted?result.reply:null).catch(()=>null);
+          }
+          // Keep the tap's playback permission on mobile. Neither the receipt nor
+          // the closing animation should delay this explicit play request.
+          finish(session,false,false,'answered');
+        };
+        group.append(button);
+        if(ids.size===2)break;
+      }
+      if(!ids.size)return false;
+      panel.querySelector('.runway-line').after(group);
+      const tools=document.createElement('div');
+      tools.className='stage-media-tools';
+      tools.setAttribute('role','group');tools.setAttribute('aria-label','Video controls');
+      const sound=panel.querySelector('.stage-mute'),skip=panel.querySelector('.stage-skip');
+      skip.insertAdjacentHTML('beforeend',view.icon('next'));
+      tools.append(sound,skip);
+      node.append(tools);
+      return true;
+    }
     function interactions(session,job,panel,owner){
+      const actions=songActions(session,job,panel,owner);
       if(session.replay||!owner||!job.engagement||!job.id)return;
       let shown=false,answered=false;
       const current=()=>session===turn&&owner===view.owner()&&!session.signal.aborted;
@@ -222,7 +276,7 @@
         void post(event).catch(()=>{});
       };
       const options=job.responses;
-      if(!options?.choices?.length)return;
+      if(actions||!options?.choices?.length)return;
       if(job.dialogue?.preferChoices&&options.choices.some(c=>c.track)&&window.SFStageConversation)return;
       const group=document.createElement('div'),label=document.createElement('span');
       group.className='stage-choices';group.setAttribute('role','group');
@@ -277,7 +331,9 @@
       panel.setAttribute('aria-live','polite');
       node.append(panel);
       banners?.hold(true);
-      if(!session.replay&&!job.bridge)view.expand();
+      // A tap on a lower thumbnail can place just that row in view in WebKit.
+      // Frame the whole stage so the new caption and its choices remain visible.
+      if(session.replay||!job.bridge)view.expand();
       present(document.getElementById('hero'));
       const owner=view.owner(),seen=new Set();
       session.player=window.SFRunwayVideo.message(node,panel,job,view.audio,outcome=>{
@@ -288,7 +344,7 @@
         seen.add(shot);
         if(shot===undefined)session.engage?.('shown');
         void send({action:'played',id:job.id,owner,shot}).catch(()=>{});
-      });
+      },job.actions?.length?view.icon:null);
       interactions(session,job,panel,owner);
       conversation(session,job,panel,owner);
       const video=node.querySelector('video');

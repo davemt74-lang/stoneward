@@ -19,7 +19,9 @@ def library(client, owner):
     ids = set()
     for item in response['items']:
         assert set(item) == {'id', 'video', 'audio', 'line', 'format', 'seconds', 'loop',
-                             'title', 'poster', 'personal', 'created'}
+                             'title', 'poster', 'personal', 'created', 'actions'}
+        assert len(item['actions']) <= 2
+        assert all(set(action) == {'id', 'label', 'track', 'title'} for action in item['actions'])
         assert item['personal'] and item['created'] > 0 and item['id'] not in ids
         ids.add(item['id'])
     return response['items']

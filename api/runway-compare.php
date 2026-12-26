@@ -115,7 +115,7 @@ function sf_runway_compare(array $user,string $id,array $body): void {
                     'title'=>sf_clean_text(($avatar?'Avatar':SF_RUNWAY_PICTURES[$model][0]).' · '.$parent['title'],90),
                     'state'=>'queued','stage'=>$avatar?'avatar':'video','progress'=>0,'created'=>time(),'auto'=>false,'next'=>0,
                     'spent'=>0,'routing'=>$routing,'estimatedSeconds'=>(int)ceil($take['seconds'])]+
-                    array_intersect_key($parent,array_flip(['source','sha','scene','voice','prompt','line','audio','format','seconds','performance','motionVersion','cinema']));
+                    array_intersect_key($parent,array_flip(['actions','actionTrack','source','sha','scene','voice','prompt','line','audio','format','seconds','performance','motionVersion','cinema']));
                 if($avatar){
                     $job['avatarCost']=$quote[$model];
                     $job['avatarId']=$routing['avatarId'];

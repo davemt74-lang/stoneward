@@ -27,11 +27,13 @@
     const status=find('[role=status]'),form=find('form'),input=find('input'),mic=find('.stage-dictate');
     const recommendation=find('.stage-recommend'),dismissed=new Set();
     const submit=find('button[type=submit]'),privacy=find('small');
-    const sound=panel.querySelector('.stage-mute');
+    const frame=panel.closest('.song-message');
+    const sound=frame.querySelector('.stage-mute');
     const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
     let selected='',dialogue=job.dialogue,busy=false,dictation=null,rendering=false,ready=null,transition,idle;
     head.append(panel.querySelector('.stage-play-song'));
     if(sound)head.append(sound);
+    frame.querySelector('.stage-media-tools')?.remove();
     mic.hidden=!Recognition;
     panel.replaceWith(box);
     const eligible=()=>view.owner()===owner&&view.eligible();

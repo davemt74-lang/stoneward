@@ -83,13 +83,10 @@ def scenario(site,base,browser,mobile):
     else:
         # The unattended queue must still offer a short grace period for a reply.
         page.wait_for_function("!document.querySelector('#hero video')")
-    if mobile:
-        primary.locator('.stage-reply-open').click()
-    else:
-        # A quick answer can become the first chat turn without asking twice.
-        primary.locator('.stage-choices').get_by_text('Melody',exact=True).click()
-        with page.expect_response(matches('conversation')) as answer:
-            primary.locator('.stage-reply-open').click()
+    # The main buttons choose songs. Reply still opens the same question for a
+    # conversation, including the short window after the narration finishes.
+    expect(primary.locator('.stage-song-actions button[data-track]')).to_have_count(2)
+    primary.locator('.stage-reply-open').click()
     chat=page.locator('#hero .stage-chat')
     expect(chat).to_be_visible()
     expect(play).to_be_visible()
@@ -110,8 +107,8 @@ def scenario(site,base,browser,mobile):
         expect(page.locator('#playlist')).to_be_visible()
         page.locator('#sheet [data-action=close]').click()
         expect(chat).to_be_visible()
-        with page.expect_response(matches('conversation')) as answer:
-            chat.locator('.stage-chat-picks').get_by_text('Melody',exact=True).click()
+    with page.expect_response(matches('conversation')) as answer:
+        chat.locator('.stage-chat-picks').get_by_text('Melody',exact=True).click()
     turn=answer.value.json()['dialogue']
     assert turn['turn']==1 and not turn['ready'] and turn['videoReplies'],turn
     if not mobile:assert turn['writer']=='openai',turn

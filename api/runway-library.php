@@ -94,14 +94,21 @@ function sf_runway_library_title(array $row): string {
 
 function sf_runway_library(?array $user): array {
     if(!$user)return [];
-    $rows=sf_runway_library_records(sf_runway_read(),$user);
+    $state=sf_runway_read();
+    $rows=sf_runway_library_records($state,$user);
     if(!$rows)return [];
     $banners=sf_stream_published_banners();
+    // Replays only need the authorized recording and today's playable catalog.
+    // Never resume the old live session or reserve another render.
+    $tracks=($state['quality']['interactions']??true)?array_column(sf_streaming_catalog(false)['tracks'],null,'id'):[];
     $items=[];
     foreach($rows as $id=>$row){
         $record=$row['record'];
         $url='api/runway-media.php?library=1&id='.$id;
+        $track=$row['track']??$record['actionTrack']??'';
+        $actions=$tracks?sf_runway_stage_actions($record,$track,$tracks):[];
         $items[]=['id'=>$id,'personal'=>true,'created'=>$record['created'],'line'=>$row['line'],
+            'actions'=>$actions,
             'title'=>sf_runway_library_title($row),'video'=>$url,'audio'=>$record['audio']!==''?$url.'&part=audio':'',
             'poster'=>$row['bucket']==='catalog'?$url.'&part=poster':sf_runway_library_poster($record,$banners)
         ]+sf_runway_timing($record)+sf_runway_shots($record,$url);

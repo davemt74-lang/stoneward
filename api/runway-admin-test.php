@@ -60,6 +60,7 @@ function sf_runway_test_view(array $job,array $context): array {
     $view['revision']=$job['revision']??0;
     $view['cost']=($view['reused']?0:$view['seconds']*5)+(!empty($job['audio'])&&$job['state']==='draft'?0:$view['voiceCost']);
     $view['stages']=sf_runway_production_stages($job);
+    if(isset($job['actions']))$view['actions']=sf_runway_stage_actions($job,$job['track']);
     $view+=array_intersect_key($job,array_flip(['performance','estimatedSeconds','canRender','reason','direction']));
     if($job['state']==='draft'){
         if(!empty($job['audio']))$view['previewAudio']='../api/runway-media.php?id='.$job['id'].'&preview='.$view['revision'];
@@ -174,6 +175,12 @@ function sf_runway_test_change(array $user,string $id,mixed $take,?array $edit=n
     }
     if($oldLine!==$next['line']){
         $next['audio']='';
+        // A manual rewrite invalidates only this take's previous choices.
+        $selected=$next['take']??0;
+        if($edit!==null)unset($next['takeActions'][$selected]);
+        unset($next['actions']);
+        $next['actionTrack']=$prior['track'];
+        $next['actions']=$next['takeActions'][$selected]??=sf_runway_stage_actions($next,$prior['track']);
         if(isset($prior['planning'])){
             $brief=$prior['planning'];
             if($edit!==null)unset($brief['suggestedTopic']);
@@ -276,7 +283,7 @@ function sf_runway_test_render(array $user,string $id,bool $start,mixed $take=0,
                 }
                 $current['previewing']=$preview;
                 $current['revision']??=0;
-                if(!$preview)unset($current['takes'],$current['connection'],$current['planning']);
+                if(!$preview)unset($current['takes'],$current['takeActions'],$current['connection'],$current['planning']);
                 $current['state']=$cost?'queued':'ready';
                 $current['progress']=$cost?0:100;
                 $current['stage']=$preview||$stock?'voice':'video';

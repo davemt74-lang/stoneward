@@ -131,15 +131,19 @@ def live(site,base,browser):
     if os.getenv('SF_RUNWAY_CAPTURE'):page.screenshot(path=os.environ['SF_RUNWAY_CAPTURE']+'-choices.png')
     button=choices.locator('button').last
     title=button.get_attribute('title').split(' · ',1)[1]
+    expect(button).to_contain_text(title)
+    track=button.get_attribute('data-track')
     with page.expect_response(lambda res:res.url.endswith('/'+stage) and res.request.post_data_json.get('event')=='answered') as saved:
         button.tap()
     assert saved.value.json()['accepted']
-    expect(choices).to_contain_text(title)
+    assert saved.value.request.post_data_json['track']==track
+    expect(choices).to_have_count(0)
+    expect(page.locator('#hero [data-action=stage]')).to_have_attribute('aria-expanded','false')
     expect(page.locator('#playing')).to_contain_text(title,timeout=8500)
     page.wait_for_function("!document.getElementById('persistentAudio').paused&&!document.querySelector('.song-message')")
     assert not errors,errors
     page.close()
-    check(True,'touching a response on a 320px stage lets the voice finish, collapses and starts the selected song')
+    check(True,'touching a response on a 320px stage closes the video and starts the exact selected song')
 
 
 def portrait(site,base,browser):

@@ -81,17 +81,18 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     $budgetOnly=$brief['voiceOnlyBudget']??false;
     unset($brief['voiceOnlyBudget']);
     if($analysis)$brief['banner_description']=$analysis['description'];
-    $context=sf_runway_script_context($play,$trackId,$tracks);
+    $catalog=$tracks?:array_column(sf_streaming_catalog(false)['tracks'],null,'id');
+    $context=sf_runway_script_context($play,$trackId,$catalog);
     $state=sf_runway_read();
     $interactive=$state['quality']['interactions']??true;
-    sf_runway_journey_brief($brief,$context,$state,$play,$trackId,$tracks);
+    sf_runway_journey_brief($brief,$context,$state,$play,$trackId,$catalog);
     if(isset($brief['transition'])){
         $interactive=false;
         $brief['direction']['topic']='invitation';
     }elseif($interactive){
         $context+=sf_runway_answer_context($brief+$context,$play+['track_id'=>$trackId],$state);
         $memory=sf_runway_conversation_memory($state,$play);
-        if($memory)$context['conversation_signals']=$memory;
+        if($memory)$context['conversation_signals']=sf_runway_dialogue_memory([...($context['conversation_signals']??[]),...$memory]);
     }
     if(isset($context['listening_question'])||isset($context['listening_session']))unset($context['response_options']);
     $sources=[];
@@ -108,7 +109,10 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     }
     if($sources)sf_runway_log('script','info','Writing context includes '.implode(', ',$sources).'.');
     $connection='';
-    $written=sf_runway_write($brief+$context,$unauthorized,$play['first'],$connection);
+    $seed=$play['play_id']??$trackId;
+    $songs=$interactive?sf_runway_action_options($catalog,$trackId,$brief+$context,$seed):[];
+    $plans=[];
+    $written=sf_runway_write($brief+$context,$unauthorized,$play['first'],$connection,$songs,$catalog[$trackId]??[],$plans);
     [$motion,,$writer,$original,$motionWriter]=$written;
     if(isset($brief['transition'])){
         // Discard generic takes which never lead to the chosen song.
@@ -142,6 +146,16 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     unset($script['motion']);
     $script+=$timing;
     if(!$tracks)$script['interactive']=$interactive;
+    if($songs){
+        $script['actionTrack']=$trackId;
+        foreach($tracks?$takes:[$line] as $index=>$take){
+            $pair=$plans[$take]??sf_runway_action_fallback($take,$catalog,$trackId,$seed,$context['related_song']??'');
+            if($index===0)$script['actions']=$pair;
+            if($tracks)$script['takeActions'][$index]=$pair;
+        }
+        sf_runway_log('script','info',isset($plans[$line])?'Song buttons selected by the script writer.':
+            'Song buttons matched locally to the selected take.');
+    }
     sf_runway_log('script','info','Lead take has '.(1+count(preg_split('/\s+/u',$line))).' words including the name. '.
         $timing['seconds'].' seconds of video'.($timing['loop']?' on repeat.':'.'));
     if($tracks)$script+=compact('sources','takes','connection')+['take'=>0];
@@ -278,7 +292,10 @@ function sf_runway_message(string $id,int $uid,string $token): array {
         try{$status['dialogue']=sf_runway_conversation_open($state,$job,$p);}
         catch(Throwable){sf_runway_log('delivery','warning','Conversation unavailable. Continuing playback.');}
         $status['interactive']=true;
-        if(empty($state['responseReceipts'][$id]['answered']))$status['responses']=sf_runway_responses($job,$p);
+        if(empty($state['responseReceipts'][$id]['answered'])){
+            $status['actions']=sf_runway_stage_actions($job,$p['track_id']);
+            $status['responses']=sf_runway_responses($job,$p,$status['actions']);
+        }
     }
     return $status;
 }

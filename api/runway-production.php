@@ -205,6 +205,8 @@ function sf_runway_remix(int $uid,string $id,array $body): string {
                 'auto'=>false,'state'=>'queued','progress'=>0,'stage'=>$mode==='voice'?'voice':'video',
                 'created'=>time(),'next'=>0,'audio'=>$mode==='video'?$parent['audio']:''
             ];
+            if(isset($parent['actionTrack']))$job['actionTrack']=$parent['actionTrack'];
+            if($edit['line']===$parent['line']&&isset($parent['actions']))$job['actions']=$parent['actions'];
             if($edit['prompt']!==$parent['prompt'])$job['performance']=['topic'=>'custom','tone'=>'custom','variant'=>'custom','movement'=>'Custom motion prompt'];
             else $job+=array_intersect_key($parent,array_flip(['performance','motionVersion']));
             $job['estimatedSeconds']=max(1,(int)ceil(count(preg_split('/\s+/u',$edit['line']))/2.45));

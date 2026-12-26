@@ -245,14 +245,16 @@
   }
   // Embedded avatars and separate clips share the same controls. Never change the music source or
   // use it for narration, since the listening observer measures only the persistent music element.
-  function message(frame,controls,job,music,finish,played){
+  function message(frame,controls,job,music,finish,played,icon){
     const video=document.createElement('video');
     video.className='runway-film';
     video.playsInline=true;video.muted=true;video.setAttribute('aria-hidden','true');
     const voice=job.audio?new Audio():video;
     const line=document.createElement('span'),sound=document.createElement('button'),skip=document.createElement('button');
     line.className='runway-line';line.textContent=job.line;
-    sound.type=skip.type='button';skip.textContent='Skip video';
+    sound.type=skip.type='button';
+    sound.className='stage-mute';
+    skip.className='stage-skip';skip.title=skip.textContent='Skip video';
     controls.replaceChildren(line,sound,skip);
     frame.append(video);
     const opening=portrait(frame,video,job);
@@ -264,7 +266,8 @@
       if(mix)mix.volume(level);else voice.volume=level;
       voice.muted=quiet||blocked||(!override&&(music.muted||music.volume===0));
       clock.speech(!voice.muted);
-      sound.textContent=blocked?'Play with voice':voice.muted?'Unmute voice':'Mute voice';
+      sound.title=sound.textContent=blocked?'Play with voice':voice.muted?'Unmute voice':'Mute voice';
+      if(icon)sound.insertAdjacentHTML('beforeend',icon(voice.muted?'mute':'volume'));
     }
     function followMusic(){override=false;volume();clock.complete();}
     function fallback(){

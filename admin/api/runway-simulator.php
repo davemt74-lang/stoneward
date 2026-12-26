@@ -80,6 +80,11 @@ function sf_simulator_step(array $body,array $state,array $user): array {
         +compact('first','topic','line','lyrics','memory');
     $dialogue=sf_runway_dialogue_start($context);
     $opening=$line?:$dialogue['message'];
+    // Exercise the same recommendations without issuing a playback receipt or a provider request.
+    $record=($item??[])+['line'=>$opening];
+    $stageActions=sf_runway_stage_actions($record,$record['actionTrack']??$track['id'],array_column($tracks,null,'id'));
+    $durations=array_column($tracks,'duration','id');
+    foreach($stageActions as $i=>$action)$stageActions[$i]['duration']=(int)$durations[$action['track']];
     $draft=null;
     $intent='opening';
     $storySeen=false;
@@ -149,7 +154,7 @@ function sf_simulator_step(array $body,array $state,array $user): array {
     }
     return $options+[
         'song'=>$track['id'],'next'=>$next['id'],'first'=>$first,'source'=>$source,
-        'opening'=>$opening,'plan'=>$plan,'memory'=>$rehearsal['remember']?$signals:[],'actions'=>$actions,'draft'=>$draft,
+        'opening'=>$opening,'stageActions'=>$stageActions,'plan'=>$plan,'memory'=>$rehearsal['remember']?$signals:[],'actions'=>$actions,'draft'=>$draft,
         'dialogue'=>array_intersect_key($dialogue,array_flip(['choices','message','signals','turn','ready']))+['limit'=>$dialogue['turn']>=SF_RUNWAY_TURNS],
         'cooldown'=>sf_runway_cadence($events),'afterSkip'=>sf_runway_cadence([...$events,'skipped']),
         'adaptive'=>$quality['adaptive'],

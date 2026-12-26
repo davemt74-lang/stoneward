@@ -798,6 +798,46 @@ body:has(#sheet[open]){overflow:hidden}
 }
 @media(prefers-reduced-motion:reduce){.song-message.message-stage.runway-hybrid:not(.in-stage) .runway-intro{transition:none}}
 
+/* Each spoken choice names the recording it will start. Keep the film controls
+   out of the answer row, including when a private clip is replayed on a phone. */
+.stage-media-tools{
+  position:absolute;z-index:1;top:12px;right:calc(12px + var(--right));display:flex;
+  background:#080808a6;border:1px solid #ffffff85;border-radius:24px;color:white
+}
+#hero .stage-media-tools{top:clamp(22px,2.4vw,40px);right:max(4.4%,calc(12px + var(--right)))}
+.stage-media-tools button{width:44px;height:40px;border-radius:22px;gap:0;font-size:0}
+.stage-media-tools button:hover{color:white;background:#ffffff30}
+.stage-media-tools .i{width:18px;height:18px}
+.stage-media-tools .i-next{width:15px;height:15px}
+.stage-chat .stage-mute .i,.stage-film-controls .stage-mute .i{display:none}
+.stage-media-tools button:focus-visible,.stage-song-actions button:focus-visible{outline-color:white}
+.stage-film-controls .stage-song-actions{
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:stretch;width:100%;gap:7px
+}
+.stage-film-controls .stage-song-actions button{
+  display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 7px;align-content:center;
+  min-height:50px;padding:6px 12px;border-radius:14px;letter-spacing:0;line-height:1.23;font-size:14px
+}
+.stage-song-actions .i{grid-row:1/3;width:14px;height:14px}
+.stage-song-actions b,.stage-song-actions small{
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  overflow:hidden;white-space:normal;overflow-wrap:anywhere
+}
+.stage-song-actions b{font-weight:670}
+.stage-song-actions small{color:#454442;letter-spacing:0;font:400 12px/1.2 system-ui,sans-serif;text-transform:none}
+.stage-film-controls:has(.stage-song-actions) .stage-play-song{background:none;color:white}
+@media(min-width:701px){
+  #hero.with-message .stage-film-controls:has(.stage-song-actions){width:510px}
+}
+@media(max-width:970px){
+  #hero .stage-media-tools{top:16px;right:calc(var(--pad) + var(--right))}
+}
+@media(max-width:540px){
+  .stage-film-controls .stage-song-actions button{font-size:13px;padding-inline:8px;column-gap:4px}
+  .stage-song-actions small{font-size:11px}
+  .stage-song-actions .i{width:12px;height:12px}
+}
+
 /* On a personal message the conversation and the film share a single stage. */
 html:has(#hero .stage-chat){overflow-anchor:none}
 #hero.with-message:has(.stage-chat){
