@@ -153,6 +153,13 @@ def verify(site, base, browser):
     selected(1)
     page.reload()
     selected(1)
+    # Take B pauses after four words. Its movement must peak a second earlier than
+    # take A, with every other direction unchanged. Check what the artist reviewed.
+    reviewed = job()
+    assert replacement['performance']['beat'] == 2.8
+    assert reviewed['performance']['beat'] == 1.8 and reviewed['line'] == spoken[1]
+    assert reviewed['prompt'] == replacement['prompt'].replace('about 2.8 seconds', 'about 1.8 seconds')
+    expect(review.locator('#runwayPersonalPrompt')).to_have_text(reviewed['prompt'])
     assert not calls(site)
     start.click()
     expect(confirm).to_contain_text(spoken[1])
@@ -169,7 +176,7 @@ def verify(site, base, browser):
     assert len(starts) == 2 and all(pending)
     paid = [(path, body) for path, body in calls(site) if body]
     assert [path for path, _ in paid] == ['image_to_video', 'text_to_speech']
-    assert paid[1][1]['promptText'] == spoken[1] and paid[0][1]['promptText'] == replacement['prompt']
+    assert paid[1][1]['promptText'] == spoken[1] and paid[0][1]['promptText'] == reviewed['prompt']
     script['check_shot'](paid[0][1]['promptText'])
     assert 'River' not in paid[0][1]['promptText'] and paid[0][1]['duration'] == 5
     assert admin.json(api)['studio']['reserved'] == 27
