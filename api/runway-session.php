@@ -47,6 +47,7 @@ function sf_runway_journey_profile(array $body,int $uid): array {
     if($op!=='get')sf_runway_update(static function(&$state)use($key,$op,$prefs,$theme,$body){
         $row=sf_runway_session_read($state,$key);
         if($op==='clear'){
+            sf_story_clear($state,$key);
             foreach(['journeys','conversationMemory','answers','cadence','rotation'] as $bucket)unset($state[$bucket][$key]);
             foreach($state['threads']??[] as $id=>$thread){
                 if(($thread['owner']??'')===$key)unset($state['threads'][$id]);
@@ -59,6 +60,10 @@ function sf_runway_journey_profile(array $body,int $uid): array {
         if($op==='save'){
             $row['preferences']=$prefs;
             $row['memory']=$body['memory'];
+            if(!$row['memory']){
+                sf_story_clear($state,$key);
+                $state['storySettings'][$key]['enabled']=false;
+            }
             if(!$row['memory'])unset($row['learned'],$row['evidence'],$row['shorter'],$row['pace']);
         }
         $row['time']=time();
@@ -312,5 +317,10 @@ function sf_runway_journey_intent(array $input): string {
 function sf_runway_listening_format(array $state,array $play): string {
     $row=sf_runway_session_read($state,sf_runway_memory_key($play));
     $adaptive=($state['quality']['adaptive']??true)&&($state['quality']['interactions']??true);
+    $cfg=sf_story_settings($state,$play);
+    $limit=$state['settings']['format'];
+    if($cfg['length']==='short')return 'short';
+    if($cfg['length']==='long'&&in_array($limit,['dynamic','thirty','twenty','fifteen','long'],true))return 'long';
+    if($adaptive&&$cfg['enabled']&&$limit==='dynamic'&&sf_story_shorter($state['stories'][sf_runway_memory_key($play)]??[]))return 'short';
     return $adaptive&&!empty($row['shorter'])&&$state['settings']['format']==='dynamic'?'short':$state['settings']['format'];
 }

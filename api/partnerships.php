@@ -4,6 +4,7 @@ if(!defined('SF_ROOT'))exit;
 require_once __DIR__.'/streaming-catalog.php';
 require_once __DIR__.'/migrations.php';
 require_once __DIR__.'/partner-budget.php';
+require_once __DIR__.'/partner-selection.php';
 
 /** A site with no offers does not create tables during playback or rehearsal.
  * The admin save path initializes this feature on SQLite and MySQL. */
@@ -72,7 +73,7 @@ function sf_partner_details(array $row): array {
 
 /** Targeted tags take priority over ANY SONG. Only server-supplied catalog
  * and playback identity can select a reward. Never return voucher codes here. */
-function sf_partner_find(int $uid,string $trackId,string $id='',string $revision='',string $jobId='',string $matchedDaypart='',int $minimum=1): ?array {
+function sf_partner_find(int $uid,string $trackId,string $id='',string $revision='',string $jobId='',string $matchedDaypart='',int $minimum=1,array $context=[]): ?array {
     if($uid<1||$trackId===''||!sf_migration_table_exists('video_vouchers'))return null;
     $sql="SELECT p.* FROM video_partners p
         JOIN users u ON u.id=? AND u.status='active'
@@ -90,34 +91,30 @@ function sf_partner_find(int $uid,string $trackId,string $id='',string $revision
     if(!$rows||!($track=sf_partner_catalog()[$trackId]??null))return null;
     if(!in_array($matchedDaypart,SF_PARTNER_DAYPARTS,true))
         $matchedDaypart=sf_partner_daypart(sf_privacy_profile($uid)['timezone']??'');
+    if($id==='')return sf_partner_select($rows,$track,$matchedDaypart,$minimum,$context);
     foreach($rows as $row){
         $p=sf_partner_details($row);
-        if(sf_partner_eligible($p,$track,$matchedDaypart)
-            &&($id!==''||sf_partner_budget_room($p['id'],$p['budget'],$minimum)))return $p+compact('matchedDaypart');
+        if(sf_partner_eligible($p,$track,$matchedDaypart))return $p+compact('matchedDaypart');
     }
     return null;
 }
 
 /** Admin simulator. Checks eligibility without an account, reservation or award. */
-function sf_partner_preview_track(array $track,string $daypart='',int $minimum=1): ?array {
+function sf_partner_preview_track(array $track,string $daypart='',int $minimum=1,array $context=[]): ?array {
     if(!isset($track['id'])||!sf_migration_table_exists('video_vouchers'))return null;
     $q=sf_db()->prepare("SELECT * FROM video_partners WHERE active=1 AND (expires='' OR expires>=?)
         ORDER BY any_song ASC,created_at ASC,id ASC");
     $q->execute([gmdate('Y-m-d')]);
     $matchedDaypart=in_array($daypart,SF_PARTNER_DAYPARTS,true)?$daypart:sf_partner_daypart();
-    foreach($q as $row){
-        $p=sf_partner_details($row);
-        if(sf_partner_eligible($p,$track,$matchedDaypart)&&sf_partner_budget_room($p['id'],$p['budget'],$minimum))return $p+compact('matchedDaypart');
-    }
-    return null;
+    return sf_partner_select($q->fetchAll(),$track,$matchedDaypart,$minimum,$context);
 }
 
-function sf_partner_preview(string $trackId,string $daypart='',int $minimum=1): ?array {
-    return sf_partner_preview_track(sf_partner_catalog()[$trackId]??[],$daypart,$minimum);
+function sf_partner_preview(string $trackId,string $daypart='',int $minimum=1,array $context=[]): ?array {
+    return sf_partner_preview_track(sf_partner_catalog()[$trackId]??[],$daypart,$minimum,$context);
 }
 
-function sf_partner_match(int $uid,string $trackId,int $minimum=1): ?array {
-    return sf_partner_find($uid,$trackId,minimum:$minimum);
+function sf_partner_match(int $uid,string $trackId,int $minimum=1,array $context=[]): ?array {
+    return sf_partner_find($uid,$trackId,minimum:$minimum,context:$context);
 }
 
 function sf_partner_current(int $uid,string $trackId,string $id,string $revision,string $jobId='',string $matchedDaypart=''): ?array {

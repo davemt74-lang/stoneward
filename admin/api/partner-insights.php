@@ -12,6 +12,7 @@ if(!in_array($days,['0','7','30'],true)||!is_string($id)||($id!==''&&!preg_match
     sf_json_response(['ok'=>false,'message'=>'Review the report filters.'],422);
 try{
     $report=sf_partner_usage_report((int)$days);
+    $report['performance']=sf_partner_intelligence((int)$days,$id);
     if($id!==''){
         $q=sf_db()->prepare('SELECT * FROM video_partners WHERE id=?');
         $q->execute([$id]);
@@ -19,7 +20,9 @@ try{
         $q->closeCursor();
         if(!$row)sf_json_response(['ok'=>false,'message'=>'Refresh the list of partnerships.'],404);
         require_once SF_ROOT.'/api/partner-budget.php';
-        $report['budget']=sf_partner_budget_report($id,(int)(sf_partner_details($row)['budget']??0));
+        $campaign=sf_partner_details($row);
+        $report['budget']=sf_partner_budget_report($id,(int)$campaign['budget']);
+        $report['forecast']=sf_partner_forecast($campaign,$report['budget']);
     }
     sf_json_response(['ok'=>true]+$report);
 }catch(Throwable){sf_json_response(['ok'=>false,'message'=>'Partnership reporting is temporarily unavailable.'],503);}

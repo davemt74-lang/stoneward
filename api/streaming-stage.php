@@ -25,6 +25,19 @@ if(($body['action']??'')==='pronunciation'){
 }
 $library=in_array($body['action']??'',['library','played','delete'],true);
 try{
+    if(in_array($body['action']??null,['experience','story_choice','schedule'],true)){
+        if(!$uid)sf_json_response(['ok'=>false],401);
+        try{
+            $answer=match($body['action']){
+                'experience'=>['experience'=>sf_story_account($body,$uid)],
+                'schedule'=>['schedule'=>sf_director_schedule($uid,is_string($body['play']??null)?$body['play']:'',$token)],
+                'story_choice'=>sf_story_choose($body,$user)
+            };
+            sf_json_response(['ok'=>true,'owner'=>$uid]+$answer);
+        }catch(InvalidArgumentException){sf_json_response(['ok'=>false,'message'=>'Review the selected option.'],422);}
+        catch(SfRunwayError){sf_json_response(['ok'=>false,'message'=>'This scene is no longer available.'],409);}
+        catch(Throwable){sf_json_response(['ok'=>false,'message'=>'Story unavailable. Try again.'],503);}
+    }
     if(in_array($body['action']??null,['journey','journey_event'],true)){
         if(!$uid)sf_json_response(['ok'=>false],401);
         try{

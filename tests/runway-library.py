@@ -18,7 +18,12 @@ def library(client, owner):
     assert response['ok']
     ids = set()
     for item in response['items']:
-        assert set(item) == {'id', 'video', 'audio', 'line', 'format', 'seconds', 'loop',
+        if 'story' in item:
+            story=item['story']
+            assert set(story)=={'title','place','question','choices'}
+            assert 1<=len(story['choices'])<=3
+            assert all(set(c)=={'id','label'} for c in story['choices'])
+        assert set(item)-{'story'} == {'id', 'video', 'audio', 'line', 'format', 'seconds', 'loop',
                              'title', 'poster', 'personal', 'created', 'actions'}
         assert len(item['actions']) <= 2
         assert all(set(action) == {'id', 'label', 'track', 'title'} for action in item['actions'])
@@ -189,8 +194,9 @@ def test_delivery(site, base, guest, user, admin, twin):
     assert not library(other, 2)
     hidden(other, private)
     cli(site, "sf_privacy_save_profile(2,['listening_history_enabled'=>true,'personalization_enabled'=>true]);")
-    assert library(other, 2) == [private]
-    check(True, 'withdrawn personalization blocks the account library entry and its media')
+    assert 'story' in private
+    assert library(other, 2) == [{k:v for k,v in private.items() if k!='story'}]
+    check(True, 'withdrawal blocks private media and restoring personalization cannot revive old story choices')
 
     assert not delete(other, 2, private)
     assert not library(user, 2)

@@ -86,7 +86,7 @@ function sf_partner_budget_hold(array $offer,string $job,int $units,bool $script
         $available=sf_partner_budget_totals($id,$budget)['remaining'];
         if(round($available*1000)<$units){$db->commit();return false;}
         if($script){
-            $q=$db->prepare("UPDATE video_partner_costs SET writing=? WHERE partner_id=? AND render_id=? AND writing=0 AND state IN ('queued','writing','sending')");
+            $q=$db->prepare("UPDATE video_partner_costs SET writing=? WHERE partner_id=? AND render_id=? AND writing=0 AND state IN ('queued','writing','sending','pending')");
             $q->execute([$units,$id,$job]);
             if(!$q->rowCount())return false;
         }else{

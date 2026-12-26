@@ -26,6 +26,7 @@
       <header class="rd-head">
         <div><div class="rd-kicker">Stonefellow Admin &nbsp; / &nbsp; DDD</div><h1 id="runwayDebugTitle">Video production</h1></div>
         <div class="rd-tools">
+          <button id="runwayDebugDirector" aria-haspopup="dialog">Smart Video Director</button>
           <button id="runwayDebugConnection" aria-haspopup="dialog">Connection</button>
           <button id="runwayDebugLive" aria-pressed="true">Live</button>
           <button id="runwayDebugRefresh">Refresh</button><button id="runwayDebugCopy">Copy report</button>
@@ -74,6 +75,7 @@
       </dialog>
     </div>`;
     document.body.append(modal);
+    window.SFVideoDirector?.mount(modal,$('Director'));
     settingsPanel=window.SFRunwayListener?.mount(modal,{csrf:()=>csrf,unsaved,refresh:()=>{
       // A background read started before this edit must not restore the previous setting.
       if(reading)listenerRefresh=true;else refresh();
@@ -165,8 +167,8 @@
     const latest=element('div','');
     latest.append(element('strong','Last listener request'+(last?' · '+time(last.time):'')));
     if(last?.beforeSettings)latest.append(element('small','Before settings changed'));
-    const empty=status==='on'?'No halfway request in recent activity. Reload the music page and play a full song without seeking.':
-      'No halfway request in recent activity.';
+    const empty=status==='on'?'No listener request in recent activity. Reload the music page and play a full song without seeking.':
+      'No listener request in recent activity.';
     latest.append(element('div',last?.message||empty,last&&!last.beforeSettings?'is-'+last.level:''));
     replace('ListenerInfo',[current,latest]);
   }
@@ -411,6 +413,7 @@
   function close(){
     generation++;clearTimeout(timer);
     window.SFRunwayVoices?.close();
+    modal.querySelector('#sdDialog')?.close();
     settingsPanel?.close();
     $('Listener').hidden=true;
     quality?.close();

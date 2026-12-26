@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   function create(banners,send,view){
-    let lastView=null,libraryHost=null,gifts=new Set();
+    let lastView=null,libraryHost=null,gifts=new Set(),issued=new Set();
     const library=window.SFStageLibrary?.create(send,view,replay,removed);
     function mount(hero){
       libraryHost=hero;
@@ -106,7 +106,8 @@
     // A replacement clip uses that same hold, so only the final close advances music.
     function ended(session,node,outcome){
       if(session!==turn||session.node!==node||!session.player)return;
-      const pause=outcome==='completed'&&!session.reply&&node.querySelector('.stage-reply-open,.stage-song-actions');
+      const story=node.querySelector('.stage-story');
+      const pause=outcome==='completed'&&!session.reply&&(story||node.querySelector('.stage-reply-open,.stage-song-actions'));
       if(!session.chat&&!pause){finish(session,false,true,outcome);return;}
       clearTimeout(session.timer);
       session.engage?.(outcome);
@@ -367,6 +368,82 @@
       }
       if(group.childElementCount>1)panel.querySelector('.runway-line').after(group);
     }
+    // A chapter decision and the song choice have independent receipts. A
+    // slow response must never hold the music queue or act on a new episode.
+    function storyEnding(session,job,panel,owner,seen){
+      const story=job.story;
+      if(!owner||!job.id||!Array.isArray(story?.choices)||!story.choices.length||
+        !(session.replay?job.personal===true:session.request?.owner===owner))return;
+      const node=session.node;
+      const current=()=>turn===session&&session.node===node&&!session.chat&&owner===view.owner()&&
+        !session.signal.aborted&&(session.replay?view.canReplay(job):view.available());
+      const group=document.createElement('section'),head=document.createElement('small');
+      const question=document.createElement('strong'),buttons=document.createElement('div');
+      group.className='stage-story';
+      head.textContent=story.title||story.place||'';
+      question.textContent=story.question||'Where should we go next?';
+      buttons.setAttribute('role','group');
+      buttons.setAttribute('aria-label',question.textContent);
+      group.append(head,question,buttons);
+      const choices=new Map();
+      let answered=false;
+      const sync=()=>{
+        for(const [id,button] of choices){
+          button.disabled=answered||!seen.has(undefined)||(id==='open'&&!issued.has(job.id));
+        }
+      };
+      for(const choice of story.choices){
+        if(!choice?.id||!choice.label||choices.has(choice.id)||choice.id==='play'||choice.id==='open'&&!job.gift)continue;
+        const button=document.createElement('button');
+        button.type='button';button.dataset.storyChoice=choice.id;
+        button.textContent=choice.label;
+        button.onclick=async()=>{
+          if(button.disabled||answered||!current())return;
+          answered=true;sync();
+          session.mark?.('choice');
+          question.textContent='You chose “'+choice.label+'”';
+          try{
+            const response=await send({action:'story_choice',owner,id:job.id,choice:choice.id});
+            if(!current())return;
+            if(!response.accepted){
+              question.textContent=response.reply||'This chapter is already closed.';
+              return;
+            }
+            button.setAttribute('aria-pressed','true');
+            question.textContent=response.reply||question.textContent;
+            if(choice.id==='open'&&response.voucher?.id){
+              finish(session,false,false,'answered');
+              view.voucher(response.voucher);
+            }
+            library?.refresh();
+          }catch{
+            if(!current())return;
+            answered=false;sync();
+            question.textContent=choice.id==='open'?'Check your inbox for this gift.':'Could not save your choice. Try again.';
+          }
+        };
+        choices.set(choice.id,button);
+        buttons.append(button);
+        if(choices.size===3)break;
+      }
+      if(!choices.size)return;
+      panel.querySelector('.runway-line').after(group);
+      session.syncStory=sync;
+      sync();
+      // A story without a writer-selected recording still has a real queue exit.
+      // Use the same explicit tap path as the conversation's Play song control.
+      if(!panel.querySelector('.stage-play-song,.stage-song-actions')&&view.messageSong){
+        const play=document.createElement('button');
+        play.className='stage-play-song';play.type='button';play.textContent='Play song';
+        play.onclick=()=>{
+          if(!current())return;
+          session.mark?.('song');
+          view.messageSong(session.signal,true);
+          finish(session,false,false,'answered');
+        };
+        panel.append(play);
+      }
+    }
     function watchGift(session,node,video,job,owner,seen){
       // Only listener messages and their private replays qualify. A rehearsal uses
       // playSaved without a listening request, even when a real clip is selected.
@@ -390,8 +467,11 @@
         // the receipt arrives. A failed request can be retried on a later replay.
         void send({action:'gift',id:job.id,owner}).then(({voucher})=>{
           if(!voucher?.id){receipts.delete(job.id);return;}
-          if(owner===view.owner()&&receipts===gifts)
+          if(owner===view.owner()&&receipts===gifts){
+            issued.add(job.id);
+            if(turn?.id===job.id)turn.syncStory?.();
             window.dispatchEvent(new CustomEvent('sf-voucher-delivered',{detail:{owner,voucher}}));
+          }
         }).catch(()=>receipts.delete(job.id));
       });
     }
@@ -408,7 +488,7 @@
       }
       if(session.request)discard(session.request);
       clearTimeout(session.timer);
-      session.id=job.id;
+      session.id=job.id;session.syncStory=null;
       const node=session.node=document.createElement('aside');
       node.className='song-message';
       node.setAttribute('aria-label',session.replay?job.title:'A personal video from Stonefellow');
@@ -439,11 +519,12 @@
         if(!owner||!job.id||session!==turn||session.node!==node||owner!==view.owner()||seen.has(shot))return;
         // One observation per viewed shot. Never count preloading, buffering or repeat passes.
         seen.add(shot);
-        if(shot===undefined)session.engage?.('shown');
+        if(shot===undefined){session.engage?.('shown');session.syncStory?.();}
         void send({action:'played',id:job.id,owner,shot}).catch(()=>{});
       },view.icon,playbackSettings,session.mark);
       interactions(session,job,panel,owner);
       conversation(session,job,panel,owner);
+      storyEnding(session,job,panel,owner,seen);
       const video=node.querySelector('video');
       watchPlayback(session,node);
       watchGift(session,node,video,job,owner,seen);
@@ -493,6 +574,7 @@
     function removed(id){
       if(follow?.id===id)clearReply();
       if(turn?.id===id)finish(turn);
+      gifts.delete(id);issued.delete(id);
       if(offer?.dataset.offerId===id)clearOffer();
       for(const request of pending.values())if(request.id===id)abandon(request);
     }
@@ -533,7 +615,7 @@
         else abandon(request);
       }finally{request.busy=false;}
     }
-    function listen(event,result,owner){
+    function listen(event,result,owner,point){
       if(!owner||result.play_id!==event.play_id)return;
       const play=event.play_id,type=event.event_type;
       const request=pending.get(play);
@@ -551,7 +633,8 @@
         return;
       }
       if(request||requested===play||type!=='progress'||result.state!=='playing'||!(duration>0)||
-        event.position_seconds<duration*.5||event.position_seconds>=duration||result.listened_seconds<duration*.45)return;
+        point?.enabled===false||event.position_seconds<(point?.start??duration*.5)||event.position_seconds>=duration||
+        result.listened_seconds<(point?.minimum??duration*.45))return;
       clearReply();
       requested=play;
       const badge=document.createElement('div');
@@ -570,7 +653,7 @@
       if(!turn?.replay)finish(turn);
     }
     function reset(){
-      lastView=null;libraryHost=null;gifts=new Set();
+      lastView=null;libraryHost=null;gifts=new Set();issued=new Set();
       cancelAutomatic();finish(turn);library?.reset();
     }
     document.addEventListener('visibilitychange',()=>{

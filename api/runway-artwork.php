@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
+require_once __DIR__.'/runway-frame-check.php';
 
 /** A production design is scoped to a provider project and public visual
  * directions. Private compositions are isolated by job and are never pooled. */
@@ -8,6 +9,9 @@ function sf_runway_design(array $state,array $job,?string $scope=null): array {
     $job['analysis']??=$state['references'][$job['sha']]??[];
     $cinema=$job['cinema']??sf_runway_atmosphere($job);
     $key=hash('sha256','scene-v1|'.($scope??sf_runway_balance_scope()).'|'.$cinema['key'].(!empty($job['experience'])?'|'.$job['id']:''));
+    // An unreviewed cache entry can never stand in for a checked frame.
+    if(!empty($job['frameCheck']['enabled'])&&!empty($job['play'])&&empty($job['autoAvatar']))
+        $key=hash('sha256','review-v1|'.$key);
     return [$key,$cinema];
 }
 
@@ -49,13 +53,15 @@ function sf_runway_art_links(array $state,string $id,string $key): array {
 }
 
 function sf_runway_apply_design(array &$job,array $state,bool $avatar): void {
+    $job['autoAvatar']=$avatar;
     [$key,$job['cinema']]=sf_runway_design($state,$job);
     $job['artKey']=$key;
-    $job['autoAvatar']=$avatar;
     $job['artCosts']=[];
     foreach($avatar?['scene','portrait']:['scene'] as $part){
         if(isset($job['artCosts']['scene'])||!sf_runway_art_exists($state,$key,$part))$job['artCosts'][$part]=SF_RUNWAY_STILL;
     }
+    if(!$avatar&&!empty($job['frameCheck']['enabled'])&&!empty($job['play'])&&isset($job['artCosts']['scene']))
+        $job['artCosts']['retries']=sf_runway_frame_allowance($job);
 }
 
 function sf_runway_art_request(array $job,array $source,string $part): array {
@@ -77,8 +83,11 @@ function sf_runway_art_request(array $job,array $source,string $part): array {
         $refs[]=['uri'=>sf_runway_art_uri($key,'scene'),'tag'=>'previous'];
     }
     if($part==='portrait')$refs[]=['uri'=>sf_runway_art_uri($job['artKey'],'scene'),'tag'=>'scene'];
+    $prompt=$job['cinema'][$part.'Prompt'];
+    if($part==='scene'&&empty($job['film'])&&!empty($job['story']['previous'])&&($play=sf_runway_owner($job)))
+        sf_runway_attach_previous($job,$play,$refs,$prompt);
     return ['text_to_image',['model'=>'gen4_image_turbo','ratio'=>$part==='scene'?'1680:720':'1024:1024',
-        'referenceImages'=>$refs,'promptText'=>$job['cinema'][$part.'Prompt']]];
+        'referenceImages'=>$refs,'promptText'=>$prompt]];
 }
 
 /** One caller drives each still. Other jobs share the result and never
@@ -121,6 +130,7 @@ function sf_runway_art_step(array &$job,array $source): bool {
                 // A different job may have supplied the still during this reservation.
                 $job['target']-=$job['artCosts'][$part]??0;
                 unset($job['artCosts'][$part]);
+                if($part==='scene')sf_runway_frame_release($job);
                 continue;
             }
             $job['designStage']=$part;
@@ -133,6 +143,10 @@ function sf_runway_art_step(array &$job,array $source): bool {
             }
             $images=[];
             [$path,$body]=!empty($job['experience'])?sf_runway_gift_art_request($job,$source,$images):sf_runway_art_request($job,$source,$part);
+            if($part==='scene'&&!empty($job['frameCheck']['enabled'])&&!empty($job['play'])&&!$job['autoAvatar']){
+                sf_runway_frame_preflight($job);
+                $body['promptText']=sf_runway_frame_correct($body['promptText'],$job['frameReviews']??[]);
+            }
             if(!sf_runway_art_claim($job,$part)){
                 sf_runway_art_wait($job);
                 return true;
@@ -177,6 +191,7 @@ function sf_runway_art_step(array &$job,array $source): bool {
         try{
             sf_runway_download($url,$temp,3700000);
             sf_runway_art_bytes($temp);
+            if($part==='scene'&&!sf_runway_frame_review($job,$source,$temp))return true;
             if(!rename($temp,$path))throw new SfRunwayError('Unable to keep the generated reference.');
         }finally{if(is_file($temp))@unlink($temp);}
         $value=true;

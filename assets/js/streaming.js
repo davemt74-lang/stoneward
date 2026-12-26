@@ -216,25 +216,41 @@
     }
   }
   const eligibleListener=()=>!!(owner()&&book?.owner===owner()&&book.historyEnabled&&book.personalizationEnabled);
-  const songMessages=()=>!!data.songMessages&&eligibleListener();
-  let checkedPlay='';
+  let checkedPlay='',forecast=null,videosPaused=false;
+  const songMessages=()=>!!data.songMessages&&!videosPaused&&eligibleListener();
+  function checkpoint(play,duration){
+    if(videosPaused||!eligibleListener())return false;
+    if(forecast?.play===play&&forecast.owner===owner()&&forecast.point)return forecast.point;
+    return {start:duration*.5,minimum:duration*.45,enabled:true};
+  }
+  function forecastVideo(payload,point,account){
+    forecast=null;
+    if(!point)return;
+    const {start,minimum,enabled}=point,duration=payload.duration_seconds;
+    if(typeof enabled!=='boolean')return;
+    if(!enabled)point={start:duration*.5,minimum:duration*.45,enabled};
+    else if(!Number.isFinite(start)||start<=0||start>=duration||!Number.isFinite(minimum)||minimum<=0||minimum>start)return;
+    forecast={play:payload.play_id,owner:account,point};
+  }
   window.SFListeningTelemetry?.create({
     getOwner:()=>String(owner()||''),
     readProtocol:signal=>json('api/listening.php?protocol=2',null,null,signal),
     post:async(payload,csrf,signal)=>{
       const listener=owner();
-      const check=eligibleListener()&&payload.play_id!==checkedPlay&&payload.event_type==='progress'&&
-        payload.duration_seconds>0&&payload.position_seconds>=payload.duration_seconds*.5&&
-        payload.elapsed_played_seconds>=payload.duration_seconds*.45;
+      const point=checkpoint(payload.play_id,payload.duration_seconds);
+      const check=point&&payload.play_id!==checkedPlay&&payload.event_type==='progress'&&
+        payload.duration_seconds>0&&payload.position_seconds>=point.start&&payload.elapsed_played_seconds>=point.minimum;
       const result=await json('api/listening.php',check?{...payload,check_song_message:true}:payload,csrf,signal);
-      if(check&&listener===owner()&&!signal.aborted&&result.video&&result.listened_seconds>=payload.duration_seconds*.45){
+      if(payload.action==='begin'&&result.play_id===payload.play_id&&listener===owner()&&!signal.aborted&&eligibleListener())
+        forecastVideo(payload,result.schedule,listener);
+      if(check&&listener===owner()&&!signal.aborted&&result.video&&result.listened_seconds>=point.minimum){
         checkedPlay=payload.play_id;
         const wasAutomatic=data.songMessages;
         data.songMessages=result.video.songMessages;
         if(wasAutomatic&&!data.songMessages)films?.cancelAutomatic();
       }
       // Never delay the playback observer or its queue on a video request.
-      if(listener===owner()&&songMessages()&&!signal.aborted)films?.listen(payload,result,listener);
+      if(listener===owner()&&songMessages()&&!signal.aborted)films?.listen(payload,result,listener,point);
       if(owner()&&!document.hidden&&['start','resume','pause','complete','skip'].includes(payload.event_type)){
         clearTimeout(refreshTimer);
         refreshTimer=setTimeout(()=>{if(page==='home'||page==='radio'||page==='history'&&!book?.before)void syncLibrary();},450);
@@ -243,7 +259,7 @@
     }
   });
   const player=window.StonefellowStreamingPlayer.create({
-    audio,reportHalfway:eligibleListener,catalog:first?[first,...songs.filter(t=>t!==first)]:songs,preview,update:paintPlayer,tick,
+    audio,reportHalfway:checkpoint,catalog:first?[first,...songs.filter(t=>t!==first)]:songs,preview,update:paintPlayer,tick,
     notify:rehearsal?.onError||notify,
     localInterlude:rehearsal?.interlude,
     afterSong:(play,signal)=>songMessages()?films?.afterSong(play,signal):null,
@@ -495,6 +511,7 @@
     home:()=>go('home')});
   const films=window.SFRunwayStage?.create(banners,sendStage,{
     audio,playMessage:player.playMessage,owner,icon,notify,
+    voucher:item=>listener?.details(item),
     candidate:id=>id!==current()?.id?byId.get(id):null,
     chooseNext:player.chooseNext,messageSong:player.messageSong,
     discover:player.discover,story:journey?.story,time,
@@ -566,7 +583,12 @@
   });
   const listener=window.SFStreamingListener?.create({
     owner,csrf:()=>data.csrf,byId,icon,esc,json,notify,openSheet,sheet,content,
-    changed:()=>films?.refreshLibrary()
+    sendStage,changed:()=>films?.refreshLibrary(),
+    preferencesChanged:settings=>{
+      videosPaused=settings.frequency==='off';
+      if(videosPaused)films?.cancelAutomatic();
+      films?.refreshLibrary();
+    }
   });
   function updateFilm(){
     if(!films)return;
@@ -1012,7 +1034,7 @@
     if(owner()&&player.state().station)player.leaveRadio();
     lineup=[];
     if(owner())stationKey='mix';
-    listener?.reset();playlistMarkup=null;
+    forecast=null;videosPaused=false;listener?.reset();playlistMarkup=null;
     data.viewer=user;
     window.SFListeningTelemetry?.setOwner();
     sheet.close(); readLibrary();
@@ -1101,8 +1123,9 @@
     const draft=data.viewer.agentAccess?' Ask Agent opens a draft for you to review before sending.':'';
     const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Your replies can guide messages for 30 days. You can choose to remember your taste for 180 days in Listening preferences.'+draft+' Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
     const photos=listener?`<button data-action="likeness">${icon('portrait')}Likeness photos</button>`:'';
+    const experience=listener?`<button data-action="experience">${icon('agent')}Video preferences</button>`:'';
     const memory=journey?`<button data-action="preferences">${icon('sessions')}Listening preferences</button>`:'';
-    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options">${photos}${memory}<button data-action="pronunciation">${icon('lyrics')}Name pronunciation</button>${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
+    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options">${photos}${experience}${memory}<button data-action="pronunciation">${icon('lyrics')}Name pronunciation</button>${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
   }
   function tick(s){
     const seek=$('#seek'),max=s.duration||1;
@@ -1314,6 +1337,7 @@
       }
       case 'account':account();break;
       case 'likeness':listener?.photos();break;
+      case 'experience':listener?.experience();break;
       case 'preferences':void journey?.preferences();break;
       case 'pronunciation':await pronunciation();break;
       case 'login':auth('login');break;

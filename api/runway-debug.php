@@ -102,7 +102,7 @@ function sf_runway_listener_status(int $uid,array $checks,?array $s,array $balan
         $connection&&$connection['level']==='error'&&in_array($connection['http'],[401,403],true)
             =>['blocked','Runway rejected the key. Check access in Connection.'],
         $left<$s['personalCost']||($api!==null&&$api<$s['personalCost'])=>['limited','Check the budget for a new video. A matching saved shot costs less.'],
-        default=>['on','Starts halfway through an eligible signed-in listen.'],
+        default=>['on','Starts halfway while learning, then adapts to measured render times.'],
     };
     return ['status'=>$status,'reason'=>$reason,'admin'=>sf_runway_debug_account($uid),'last'=>$last,
         'enabled'=>($s['mode']??null)==='auto','formats'=>array_map('sf_runway_format',array_keys(SF_RUNWAY_FORMATS))];

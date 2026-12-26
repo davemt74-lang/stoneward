@@ -7,7 +7,7 @@ require_once __DIR__.'/partner-insights.php';
 require_once __DIR__.'/runway-gift-art.php';
 
 /** Freeze only server-selected revisions. Neither image data nor voucher codes belong in jobs. */
-function sf_runway_experience(array $play,array $state,string $format): array {
+function sf_runway_experience(array $play,array $state,string $format,array $context=[]): array {
     if(($state['direction']['sourcing']??'auto')==='reuse'||
         !in_array(sf_runway_routing($state)['mode'],['auto','cinematic'],true))return [];
     $uid=(int)$play['user_id'];
@@ -16,9 +16,11 @@ function sf_runway_experience(array $play,array $state,string $format): array {
     if($p['enabled']&&$p['count']>0)$x=['photos'=>$p['count'],'revision'=>$p['revision']];
     $snapshot=$state;
     [, $minimum]=sf_runway_pick_model($snapshot,sf_runway_format($format),true);
-    $offer=sf_partner_match($uid,$play['track_id'],$minimum);
+    if(empty($x['revision'])||sf_story_settings($state,$play)['review'])
+        $minimum+=sf_runway_frame_headroom($state,isset($x['revision']));
+    $offer=sf_partner_match($uid,$play['track_id'],$minimum,$context);
     if($offer){
-        $x['offer']=array_intersect_key($offer,array_flip(['id','revision','matchedDaypart']));
+        $x['offer']=array_intersect_key($offer,array_flip(['id','revision','matchedDaypart','decision']))+['track'=>$play['track_id']];
         $x['audience']=hash_hmac('sha256','partnership-listener|'.$uid,sf_ai_secret_key());
     }
     return $x;
@@ -53,6 +55,7 @@ function sf_runway_gift_brief(array $x,?array $offer): array {
             $value=trim(preg_replace('/\s+/u',' ',(string)($offer[$key]??'')));
             $public[$key]=sf_runway_unsafe_text($value)?'':$value;
         }
+        $public['moment']=$x['offer']['decision']['theme']??'listening';
         $context['partnership']=$public;
     }
     return $context;
@@ -154,7 +157,7 @@ function sf_runway_experience_plan(array $plan,array $brief): array {
         $movement=$duo?'The artist extends the product. Halfway through the shot the listener takes it, the artist releases it and they exchange a smile.':
             'The artist brings the product forward toward the viewer, holding it out halfway through the shot, then smiles.';
         $action='Keep the single featured product intact with consistent proportions and packaging. ';
-    }else{
+    }elseif($duo){
         $movement='The artist turns toward the listener on the left, nods and smiles. The listener responds with a smile and a nod.';
         $action='Keep both faces distinct and in frame. ';
     }
@@ -167,7 +170,19 @@ function sf_runway_experience_plan(array $plan,array $brief): array {
             default=>'Natural directional light and soft shadows.'
         };
     }
-    $start.="$theme. $look Natural anatomy. No panels or added text.";
+    if(!empty($brief['story'])){
+        $s=$brief['story'];
+        $place=SF_STORY_PLACES[$s['place']][0];
+        $detail="$place, {$s['object']}, {$s['light']}. Include {$s['motif']}.";
+        $start=str_replace('wardrobe and setting','wardrobe',$start);
+        // The Director sets geography. An optional writer cue can refine it.
+        if(strlen($start.$detail.$look)<735)$detail.=' '.$look;
+        $start.=$detail.' Natural anatomy. No panels or added text.';
+    }else $start.="$theme. $look Natural anatomy. No panels or added text.";
+    if(!$gift&&!$duo){
+        $movement='The artist glances toward the recurring detail, turns to camera and gives a warm nod.';
+        $action='Keep one artist in frame. ';
+    }
     if($gift)$action.="The featured item is $name. ";
     $motion="$movement $action$camera The mood is $theme. One continuous silent shot, mouths relaxed, no dialogue or music.";
     $plan['performance']['movement']=$movement;

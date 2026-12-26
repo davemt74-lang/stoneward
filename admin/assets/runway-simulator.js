@@ -67,6 +67,7 @@
             </section>
             <section id="rsPartner" aria-label="Partnership rehearsal">
               <div class="rd-kicker">Partnership rehearsal</div>
+              <button id="rsStoryDirector" type="button">Smart Video Director</button>
               <label class="rs-setting">Listening time<select id="rsDaypart">
                 <option value="">Now · UTC</option><option value="morning">Morning</option>
                 <option value="afternoon">Afternoon</option><option value="evening">Evening</option><option value="night">Night</option>
@@ -570,6 +571,7 @@
     };
     $('Reset').onclick=()=>{clear();request();};
     $('Close').onclick=()=>dialog.close();
+    $('StoryDirector').onclick=()=>window.SFVideoDirector?.open(step?.song);
     dialog.onclose=clear;
     launch.onclick=()=>{clear();dialog.showModal();dialog.scrollTop=0;request();};
     return dialog;

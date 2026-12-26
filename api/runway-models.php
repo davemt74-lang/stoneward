@@ -48,7 +48,7 @@ function sf_runway_listener_cost(array $state,array $format,?string $model=null)
     $q=sf_runway_routing($state);
     $options=$model===null?$q['activeModels']:[$model];
     $film=max(array_map(static fn($id)=>sf_runway_picture_cost($id,$format['seconds']),$options))
-        +($q['autoScene']?SF_RUNWAY_STILL:0);
+        +($q['autoScene']?SF_RUNWAY_STILL+sf_runway_frame_allowance($state):0);
     $speech=sf_runway_avatar_limit($format)+($q['avatarId']===''?2*SF_RUNWAY_STILL:0);
     return $format['voiceCost']+match($q['mode']){
         'cinematic'=>$film,'auto'=>max($film,$speech),default=>$speech
@@ -64,7 +64,7 @@ function sf_runway_pick_model(array &$state,array $format,bool $private=false): 
     for($i=0;$i<count($options);$i++){
         $index=($cursor+$i)%count($options);
         $model=$options[$index];
-        $cost=$private?sf_runway_picture_cost($model,$format['seconds'])+SF_RUNWAY_STILL+$format['voiceCost']:
+        $cost=$private?sf_runway_picture_cost($model,$format['seconds'])+SF_RUNWAY_STILL+sf_runway_frame_allowance($state)+$format['voiceCost']:
             sf_runway_listener_cost($state,$format,$model);
         if(sf_runway_room($state,$cost)){
             $state['modelCursor']=($index+1)%count($options);

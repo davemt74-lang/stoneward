@@ -36,6 +36,7 @@ function sf_runway_remember(?array $user,mixed $id,mixed $extra=null): void {
     sf_runway_update(static function(&$state)use($key,$row,$id,$extra){
         $job=$state[$row['bucket']][$id]??null;
         if($job!==$row['record'])return;
+        if($extra===null)sf_story_observe($state,$job,'shown');
         $entries=$state['rotation'][$key]??[];
         $shot=$job['leadId']??$job['reuse']??$job['originalShot']??$id;
         $performance=$job['performance'];
@@ -173,6 +174,17 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
             $seen[]=$other['shot']['performance']['variant'];
             if(count($seen)>=min(3,ceil($estimate/$timing['seconds'])))break;
         }
+    }
+    if(!empty($brief['story'])&&!$film&&empty($plan['reuse'])&&empty($plan['catalogShot'])){
+        $s=$brief['story'];
+        $room=SF_STORY_PLACES[$s['place']][0];
+        $direction="Match the artist wardrobe and identity. $room, {$s['object']}, {$s['light']}. Include {$s['motif']}.";
+        if(!empty($state['quality']['autoScene'])){
+            $plan['cinema']['scenePrompt']="Wide cinematic photograph of @artist. $direction Keep hands and faces in the center. No captions.";
+            $plan['cinema']['key']=hash('sha256',$s['seed'].'|'.$direction);
+        }
+        $cue=' Keep the wardrobe consistent. Preserve '.$s['light'].'.';
+        if(strlen($plan['prompt'].$cue)<990)$plan['prompt'].=$cue;
     }
     if($test)$plan['planning']=['direction'=>$choices,'daypart'=>$brief['daypart']??'unspecified','suggestedTopic'=>$brief['suggestedTopic']??'',
         'format'=>$timing['format'],'motion'=>$script['motion'],'motionWriter'=>$script['motionWriter']];

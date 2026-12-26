@@ -21,6 +21,10 @@ try{
             &&is_file(SF_ROOT.'/storage/runway/index.json')){
             try{
                 require_once __DIR__.'/runway-hero.php';
+                if($b['action']==='begin'&&empty($receipt['replayed'])){
+                    $schedule=sf_director_schedule($uid,$receipt['play_id'],$session['session_token']);
+                    if($schedule)$receipt['schedule']=$schedule;
+                }
                 sf_runway_journey_observe($uid,$receipt,$b['action']==='begin'?'begin':$b['event_type']);
             }catch(Throwable){/* Optional analytics must never reject an accepted play. */}
         }

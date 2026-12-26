@@ -70,6 +70,7 @@
        '<form id="partnerLookup"><label class="field">Voucher code<input required autocomplete="off" name="code" maxlength="32" placeholder="XXXX-XXXX-XXXX-XXXX"></label>'+
        '<button class="secondary">Look up</button></form><div id="partnerResult" aria-live="polite" hidden></div></section>'+
       '<section class="panel"><div class="panel-title"><h2>Partner offers</h2><p>'+number(active)+' active · '+number(total)+(total===1?' voucher':' vouchers')+' issued</p></div>'+
+      '<p>Campaign balances cover Runway credits and the combined input and output tokens for script writing and vision review.</p>'+
       (partners.length?partners.map(card).join(''):'<div class="partner-empty"><h3>No offers yet</h3><p>Add a brand, upload a product photo and choose which songs can deliver its reward.</p></div>')+
       '</section><div id="partnerInsights"></div>';
     notice(root,message);
@@ -169,8 +170,8 @@
       field('url','Redemption link · optional',500,'type="url" placeholder="https://"')+
       '<div class="partner-pair">'+field('expires','Valid through · UTC',10,'type="date"')+
          field('budget','Campaign budget · credits',9,'type="number" min="1" max="999999999" step="1" required')+'</div>'+
-      '<p id="partnerBudgetHelp">The campaign uses one credit per Runway credit and one per 1,000 input and output script tokens combined. New renders stop at this limit. This is a local budget, separate from provider billing.</p>'+
-      '<p>First-time rewards use new cinematic shots in Auto or Cinematic mode. A new scene adds 2 credits when needed. Existing video budgets also apply.</p>'+
+      '<p id="partnerBudgetHelp">The campaign uses one credit per Runway credit and one per 1,000 combined input and output tokens for script writing and vision review. New renders stop at this limit. This is a local budget, separate from provider billing.</p>'+
+      '<p>First-time rewards use new cinematic shots in Auto or Cinematic mode. Each new still, including a quality retry, adds 2 credits. Existing video budgets also apply.</p>'+
       '</section><aside class="partner-target"><section class="partner-preview" aria-label="Voucher preview"></section>'+
       '<section class="partner-fields"><h2>Match listeners</h2>'+
       '<div class="partner-radios"><label><input type="radio" name="target" value="any" '+(p.anySong?'checked':'')+'> Any song</label>'+

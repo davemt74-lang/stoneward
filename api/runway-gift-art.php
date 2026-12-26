@@ -65,6 +65,59 @@ function sf_runway_reference_sheet(array $photos,int &$used): string {
     return 'data:image/jpeg;base64,'.base64_encode($sheet);
 }
 
+/** Resolve an approved, still-replayable private predecessor through the same
+ * account and consent checks used by My Videos. Never carry an old sponsor's
+ * product into the next placement, even if the program is still active. */
+function sf_runway_previous_source(array $job,array $play): ?string {
+    $id=$job['story']['previous']??null;
+    if(!is_string($id)||$id===$job['id']||!preg_match('/^[0-9a-f]{32}$/D',$id)
+        ||empty($job['auto'])||!empty($job['autoAvatar']))return null;
+    $state=sf_runway_read();
+    $owner=sf_runway_memory_key($play);
+    if(($job['story']['owner']??null)!==$owner||!sf_story_current($state,$job['story'])||
+        ($state['stories'][$owner]['last']??null)!==$id||empty(sf_story_settings($state,$play)['enabled']))return null;
+    $prior=$state['jobs'][$id]??null;
+    if(!$prior||($prior['story']['owner']??null)!==$owner||empty($prior['auto'])||isset($prior['avatarId'])||!empty($prior['experience']['offer'])||
+        ($prior['experience']['revision']??'')!==($job['experience']['revision']??'')||
+        ($prior['sha']??'')!==$job['sha']||!empty($prior['reuse']))return null;
+    $viewer=['id'=>(int)$play['user_id'],'display_name'=>$play['display_name'],'status'=>'active','role'=>'listener'];
+    $row=sf_runway_library_records($state,$viewer,$id)[$id]??null;
+    if(!$row||$row['bucket']!=='jobs')return null;
+    $path=sf_runway_visual($prior);
+    return is_file($path)&&!is_link($path)?$path:null;
+}
+
+/** Recover an opening frame transiently from private video already held for
+ * the listener. Without FFmpeg, keep the script's continuity cues. */
+function sf_runway_previous_frame(array $job,array $play): ?string {
+    $file=null;
+    try{
+        $path=sf_runway_previous_source($job,$play);
+        if(!$path)return null;
+        require_once __DIR__.'/story-render-worker-core.php';
+        $file=tempnam(sys_get_temp_dir(),'sfscene');
+        if(!$file)return null;
+        sf_render_exec([sf_render_ffmpeg(),'-nostdin','-v','error','-y','-protocol_whitelist','file','-f','mov',
+            '-i',$path,'-an','-frames:v','1','-vf','scale=960:540:force_original_aspect_ratio=decrease',
+            '-c:v','mjpeg','-threads','1','-q:v','3','-f','image2',$file],5);
+        [$mime,$bytes]=sf_runway_art_bytes($file);
+        if(sf_runway_previous_source($job,$play)!==$path)return null;
+        return 'data:'.$mime.';base64,'.base64_encode($bytes);
+    }catch(Throwable){return null;}
+    finally{if($file)@unlink($file);}
+}
+
+function sf_runway_attach_previous(array $job,array $play,array &$refs,string &$prompt): void {
+    if(count($refs)<3&&isset($job['story']['previous'])){
+        $next=$prompt.' Match @previous wardrobe and palette.';
+        if(preg_match_all('/./us',$next)+preg_match_all('/[\x{10000}-\x{10ffff}]/u',$next)<=1000
+            &&($previous=sf_runway_previous_frame($job,$play))){
+            $refs[]=['tag'=>'previous','uri'=>$previous];
+            $prompt=$next;
+        }
+    }
+}
+
 function sf_runway_gift_art_request(array $job,array $source,array &$images): array {
     $play=sf_runway_owner($job);
     $x=$job['experience'];
@@ -82,10 +135,11 @@ function sf_runway_gift_art_request(array $job,array $source,array &$images): ar
         $refs[]=['tag'=>'product','uri'=>sf_runway_reference_sheet($photos,$used)];
         $images=array_map('sf_partner_image_id',array_slice([...$offer['photos'],$offer['logo']??''],0,$used));
     }
+    $prompt=$job['cinema']['scenePrompt'];
+    if($offer&&!empty($offer['logo'])&&$used>count($offer['photos']))$prompt.=SF_GIFT_LOGO_CUE;
+    sf_runway_attach_previous($job,$play,$refs,$prompt);
     // A listener may withdraw consent during processing.
     if(!sf_runway_experience_current($x,(int)$play['user_id'],$play['track_id'],$job['id'],$current))
         throw new SfRunwayRejected('Private scene inputs changed while preparing photos.');
-    $prompt=$job['cinema']['scenePrompt'];
-    if($offer&&!empty($offer['logo'])&&$used>count($offer['photos']))$prompt.=SF_GIFT_LOGO_CUE;
     return ['text_to_image',['model'=>'gen4_image_turbo','ratio'=>'1680:720','referenceImages'=>$refs,'promptText'=>$prompt]];
 }

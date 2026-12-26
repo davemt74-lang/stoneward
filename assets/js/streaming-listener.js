@@ -27,7 +27,7 @@
     }finally{URL.revokeObjectURL(url);}
   }
 
-  function create({owner,csrf,byId,icon,esc,json,notify,openSheet,sheet,content,changed}){
+  function create({owner,csrf,byId,icon,esc,json,notify,openSheet,sheet,content,changed,sendStage,preferencesChanged}){
     const photoAPI='api/streaming-likeness.php',inboxAPI='api/streaming-vouchers.php';
     const tabs=document.createElement('div'),panel=document.createElement('section');
     tabs.className='listener-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Listener');
@@ -216,6 +216,95 @@
       if(item.unread)void refresh(item.id);
     }
 
+    function experience(){
+      if(!uid||uid!==owner())return;
+      openSheet('experience','Video preferences',`
+        <div class="story-settings">
+          <div class="story-fields"></div>
+          <p role="status">Loading your preferences…</p>
+          <p role="alert"></p>
+          <div class="story-footer">
+            <button type="button" data-action="account">${icon('left')}Back to account</button>
+            <button type="button" class="story-retry" hidden>Try again</button>
+          </div>
+        </div>`);
+      const box=sheet.querySelector('.story-settings'),fields=box.querySelector('.story-fields');
+      const status=box.querySelector('[role="status"]'),error=box.querySelector('[role="alert"]');
+      const retry=box.querySelector('.story-retry');
+      const account=uid,current=revision;
+      const connected=()=>box.isConnected&&sheet.open&&revision===current&&owner()===account;
+      let busy=false;
+      function drawSettings(profile){
+        const {enabled,allowed,review,frequency,length,chapters}=profile;
+        const recent=enabled&&allowed?profile.recent||[]:[];
+        const learned=enabled&&allowed?profile.profile||[]:[];
+        fields.innerHTML=`
+          <h3>After a song</h3>
+          <div class="session-selects">
+            <label>Play videos<select name="frequency">
+              <option value="auto">Automatic</option><option value="often">More often</option>
+              <option value="less">Less often</option><option value="off">Never</option>
+            </select></label>
+            <label>Length<select name="length">
+              <option value="auto">Automatic</option><option value="short">Shorter</option>
+              <option value="long">Longer</option>
+            </select></label>
+          </div>
+          ${allowed?'':'<p class="note">Videos need listening history and personalization turned on.</p>'}
+          <label class="story-setting"><input type="checkbox" name="enabled" ${enabled?'checked':''} ${allowed?'':'disabled'}>
+            <span><strong>Remember my story</strong>Use my listening and choices to continue my storyline across videos. Turning this off clears the story memory.</span></label>
+          <label class="story-setting"><input type="checkbox" name="review" ${review?'checked':''} ${allowed?'':'disabled'}>
+            <span><strong>Allow visual quality checks</strong>I allow Stonefellow to send my reference photos and generated stills with my likeness to OpenAI or Anthropic to check the scene before animation. This is optional.</span></label>
+          <button type="button" class="accent story-save">Save preferences</button>
+          ${allowed&&enabled?`<section class="story-history">
+            <div class="story-heading"><h3>My story</h3><small>${esc(chapters)} chapter${chapters===1?'':'s'}</small></div>
+            ${learned.length?`<ul>${learned.map(signal=>`<li>${esc(signal)}</li>`).join('')}</ul>`:''}
+            ${recent.length?`<ol>${recent.map(entry=>`<li><strong>${esc(entry.title)}</strong>
+              ${entry.brand?`<span>${esc(entry.brand)}</span>`:''}
+              ${entry.choice?`<span>You chose “${esc(entry.choice)}”</span>`:''}</li>`).join('')}</ol>`:
+              '<p class="note">Your recent video chapters will appear here.</p>'}
+            <button type="button" class="outline story-reset">Reset story memory</button>
+            <p class="note">This keeps your listening history, saved videos and vouchers.</p>
+          </section>`:'<p class="note">Story memory is off.</p>'}`;
+        const control=name=>fields.querySelector('[name="'+name+'"]');
+        control('frequency').value=frequency;
+        control('length').value=length;
+        const save=fields.querySelector('.story-save');
+        save.after(status,error);
+        save.onclick=()=>{
+          if(enabled&&allowed&&!control('enabled').checked&&!confirm('Turn off story memory and clear your previous chapters?'))return;
+          update({preferences:{
+            enabled:allowed&&control('enabled').checked,review:allowed&&control('review').checked,
+            frequency:control('frequency').value,length:control('length').value
+          }});
+        };
+        const reset=fields.querySelector('.story-reset');
+        if(reset)reset.onclick=()=>{
+          if(confirm('Clear your story memory and start a new storyline? This cannot be undone.'))update({reset:true});
+        };
+      }
+      async function update(options={}){
+        if(!connected()||busy)return;
+        busy=true;fields.inert=true;retry.hidden=true;error.textContent='';
+        const write=options.reset||options.preferences;
+        status.textContent=write?'Saving…':'Loading your preferences…';
+        try{
+          const result=await sendStage({owner:account,action:'experience',...options});
+          if(!result.experience)throw new Error('Unable to load video preferences.');
+          if(write&&current===revision&&owner()===account)preferencesChanged(result.experience);
+          if(!connected())return;
+          drawSettings(result.experience);
+          status.textContent=options.reset?'Your next video starts a new story.':write?'Preferences saved.':'';
+        }catch(e){
+          if(!connected())return;
+          status.textContent='';error.textContent=e.message;
+          retry.hidden=!!write;
+        }finally{busy=false;fields.inert=false;}
+      }
+      retry.onclick=()=>update();
+      void update();
+    }
+
     function photos(){
       if(!uid||owner()!==uid)return;
       openSheet('likeness','Likeness photos',`
@@ -308,7 +397,7 @@
       }
       void update();
     }
-    return {mount,library,reset,photos,refresh,inboxOpen};
+    return {mount,library,reset,photos,experience,refresh,details,inboxOpen};
   }
   window.SFStreamingListener={create};
 })();

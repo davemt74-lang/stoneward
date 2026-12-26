@@ -22,7 +22,46 @@
           number(v.shown)+' played</span><i aria-hidden="true">›</i></button>';
       }).join('')+'</div>';
   }
-  function productUsage(partner,values){
+  const value=(n,suffix='')=>n===null||n===undefined?'—':number(n)+suffix;
+  function performance(data){
+    const v=data?.overview;
+    if(!v)return '<p>Listener outcomes will appear after the first tracked production.</p>';
+    const items=[
+      ['finished','Watched to end'],['engaged','Engaged listeners'],['completionRate','Completion','%'],['conversion','Redemption','%'],
+      ['perRender','Credits / render'],['perCompletion','Credits / full view'],['perEngaged','Credits / engaged listener'],['perRedemption','Credits / redemption']
+    ];
+    const cards=items.map(([key,label,suffix])=>'<div><dt>'+label+'</dt><dd data-stat="'+key+'">'+value(v[key],suffix)+'</dd></div>');
+    return '<h3>Playback and conversion</h3><p>For videos started in this period with outcome tracking. Each listener who responded, opened a voucher or redeemed one counts once. Redemption is the share of issued vouchers used.</p>'+
+      '<dl class="pi-stats pi-summary">'+cards.join('')+'</dl>'+
+      '<div class="pi-breakdown"><label class="field">Compare by<select data-group>'+
+      [['scripts','Script approach'],['choices','Action chosen'],['songs','Song'],['genres','Genre'],['times','Listening time']]
+        .map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('')+'</select></label>'+
+      '<p>Up to 20 results ranked by plays to the end, responses and redemptions, with less weight on small samples. One song can appear in several genres.</p></div>'+
+      '<div data-results aria-live="polite"></div>';
+  }
+  function comparison(rows,label){
+    if(!rows?.length)return '<p>No '+esc(label.toLowerCase())+' results for this period.</p>';
+    const fields=[['plays','Plays'],['finished','Full views'],['responses','Responses'],['issued','Issued'],['redeemed','Used'],['conversion','Redemption','%']];
+    return '<table class="pi-ranking"><thead><tr><th scope="col">'+esc(label)+'</th>'+
+      fields.map(([,title])=>'<th scope="col">'+title+'</th>').join('')+'</tr></thead><tbody>'+
+      rows.map(row=>'<tr><th scope="row">'+esc(row.label)+'</th>'+
+      fields.map(([key,title,suffix])=>'<td data-label="'+title+'">'+value(row[key],suffix)+'</td>').join('')+'</tr>').join('')+
+      '</tbody></table>';
+  }
+  function forecast(v){
+    if(!v)return '';
+    let message='A spending projection needs recent activity.';
+    if(!v.active)message='This partnership is paused or expired.';
+    else if(v.days!==null){
+      message='At '+number(v.daily)+' credits per day, the unreserved balance covers about '+number(v.days)+' more days';
+      if(v.renders!==null)message+=' or '+number(v.renders)+' completed renders';
+      message+='.';
+    }
+    if(v.expires)message+=' Campaign expires '+esc(v.expires)+'.';
+    return '<div class="pi-forecast"><strong>Budget forecast</strong><p>'+message+
+      ' Estimates use the last seven UTC days, including today.</p></div>';
+  }
+  function productUsage(partner,values,assets){
     const counts=values.photos||{};
     const labels=[['image','Scenes'],['video','Accepted'],['ready','Completed'],['shown','Played']];
     const shots=new Map();
@@ -38,8 +77,9 @@
     const rows=Array.from(shots,([id,{url,label}])=>'<div>'+
       (url?'<img alt="" loading="lazy" src="../'+esc(url)+'">':'<span></span>')+
       '<b>'+label+'</b>'+
-      stats(labels,counts[id]||{})+'</div>');
-    return '<h3>Photo and logo usage</h3><p>Each image counts once per render that used it as a reference. A scene can use multiple images.</p>'+
+      stats(labels,counts[id]||{})+(assets?.[id]?'<small>'+number(assets[id].finished)+' full views · '+number(assets[id].responses)+
+        ' responses · '+number(assets[id].redeemed)+' of '+number(assets[id].issued)+' vouchers used · '+value(assets[id].conversion,'%')+' redeemed</small>':'')+'</div>');
+    return '<h3>Photo and logo usage</h3><p>Each image counts once per render that used it as a reference. Images used together share the same outcomes.</p>'+
       '<div class="pi-photos">'+rows.join('')+'</div>';
   }
   function budgetDetails(report){
@@ -55,7 +95,7 @@
         '</th><td data-label="State">'+esc(row.state)+(row.estimated?'<br>Estimated':'')+'</td>'+cells+'</tr>';
     });
     return '<h3>Campaign budget · all time</h3>'+
-      '<p>Campaign credits include one per Runway credit and one per 1,000 input and output script tokens. These internal costs can differ from provider invoices.</p>'+
+      '<p>Campaign credits include one per Runway credit and one per 1,000 combined input and output tokens for script writing and vision review. These internal costs can differ from provider invoices.</p>'+
       '<div class="pi-budget">'+stats(parts,report)+'</div>'+
       (rows.length?'<details class="pi-ledger"><summary>Render costs · '+number(rows.length)+' recent</summary>'+
       '<div tabindex="0" role="region" aria-label="Campaign render costs"><table><thead><tr>'+
@@ -85,8 +125,15 @@
         if(!host.isConnected||request!==latest)return;
         const values=partner?(data.partners[partner.id]||{}):data.totals;
         status.textContent='Live renders started and vouchers issued in this period (UTC). Plays count once per video. Tests are excluded.';
-        output.innerHTML=stats(counters,values)+(partner?
-          productUsage(partner,values)+budgetDetails(data.budget):offers(partners,data.partners));
+        output.innerHTML=stats(counters,values)+(partner?forecast(data.forecast):offers(partners,data.partners))+
+          performance(data.performance)+(partner?
+          productUsage(partner,values,data.performance?.assets)+budgetDetails(data.budget):'');
+        const group=output.querySelector('[data-group]');
+        if(group){
+          group.onchange=()=>{output.querySelector('[data-results]').innerHTML=comparison(data.performance[group.value],group.selectedOptions[0].text);};
+          group.value=['scripts','choices','songs','genres','times'].find(key=>data.performance[key]?.length)||'scripts';
+          group.onchange();
+        }
         output.querySelectorAll('[data-report]').forEach(button=>button.onclick=()=>{
           select.value=button.dataset.report;
           select.focus({preventScroll:true});

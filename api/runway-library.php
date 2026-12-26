@@ -108,7 +108,8 @@ function sf_runway_library(?array $user): array {
         $url='api/runway-media.php?library=1&id='.$id;
         $track=$row['track']??$record['actionTrack']??$record['track']??'';
         $actions=$tracks?sf_runway_stage_actions($record,$track,$tracks):[];
-        $items[]=(isset($record['experience']['offer'])?['gift'=>true]:[])+['id'=>$id,'personal'=>true,'created'=>$record['created'],'line'=>$row['line'],
+        $story=sf_story_view($state,$record);
+        $items[]=($story?['story'=>$story]:[])+(isset($record['experience']['offer'])?['gift'=>true]:[])+['id'=>$id,'personal'=>true,'created'=>$record['created'],'line'=>$row['line'],
             'actions'=>$actions,
             'title'=>sf_runway_library_title($row),'video'=>$url,'audio'=>$record['audio']!==''?$url.'&part=audio':'',
             'poster'=>$row['bucket']==='catalog'?$url.'&part=poster':sf_runway_library_poster($record,$banners)

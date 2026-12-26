@@ -88,3 +88,28 @@
   .listener-tabs .i{width:16px;height:16px}
   .likeness-slots{gap:6px}
 }
+
+/* Video memory and visual review permissions share only the account sheet. */
+#sheet[data-kind=experience]{width:min(540px,100%);padding-top:0;scroll-padding-top:66px}
+#sheet[data-kind=experience] .sheet-head{position:sticky;top:0;padding:14px 0;background:var(--surface);z-index:1}
+.story-settings{font:14px/1.45 system-ui,sans-serif}
+.story-settings h3{margin:0;font:23px/1.25 var(--serif)}
+.story-settings .story-setting{
+  display:flex;align-items:flex-start;gap:12px;margin:12px 0;border-top:1px solid var(--line);padding-block:14px 2px;
+  color:var(--quiet);line-height:1.5
+}
+.story-setting input{width:20px;height:20px;flex:none;margin:1px 0 0;accent-color:var(--ink)}
+.story-setting strong{display:block;margin-bottom:4px;color:var(--ink);font-size:15px}
+.story-heading,.story-footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.story-history{margin:20px 0 8px;padding-top:18px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.story-history :is(ol,ul){margin:12px 0;padding:0;list-style:none}
+.story-history ul{display:flex;gap:6px;flex-wrap:wrap}
+.story-history ul li{border-radius:10px;padding:5px 10px;background:var(--selected);font-weight:500;font-size:13px}
+.story-history ol li{border-left:2px solid var(--edge);padding:2px 12px;margin:8px 0}
+.story-history ol span{display:block;color:var(--quiet);font-size:13px}
+.story-history .note{padding-top:7px}
+.story-settings [role=status]:not(:empty){margin-block:10px;font-weight:500}
+.story-save,.story-reset{width:100%}
+.story-settings .story-reset{border:1px solid var(--edge);color:inherit;background:transparent}
+.story-footer button{gap:5px;min-height:44px}
+.story-footer button[hidden]{display:none}

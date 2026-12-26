@@ -177,6 +177,7 @@ function sf_runway_receipt(array &$state,array $job,string $event,string $key,?s
         sf_runway_outcome($state,$job,$event);
     }
     sf_runway_journey_step($state,$job,$key,$event);
+    sf_story_observe($state,$job,$event,$choice);
     if($choice!==null){
         $fields=['choice'=>sf_runway_response_label($choice),'turns'=>1];
         if($songChoice){
@@ -244,6 +245,7 @@ function sf_runway_engage(array $body,int $uid,string $token,?array &$reply=null
         sf_runway_playback_record($state,$job,$trace,$event,$button);
         return true;
     });
+    if($accepted&&$event!=='playback')sf_runway_gift_record($job,$event,$event==='answered'?[$songChoice?'song':'reply']:[]);
     if($accepted&&$choice&&$choice!=='play'){
         $reply=['track'=>$track,'message'=>sf_runway_reply_idea($choice,$play,$track)[0]];
         if($ticket)$reply['ticket']=$ticket;

@@ -119,10 +119,12 @@
           if(elapsed>0&&advance>.001&&advance<=elapsed*Math.max(play.rate,rate())+.5){playing();return;}
         }
         sample();
-        // Let the music homepage acknowledge a real halfway listen without waiting for the next ten-second report.
-        const halfway=settings.reportHalfway?.()&&!play.halfway&&duration()>0&&at()>=duration()/2&&play.elapsed>=duration()*.45;
-        if(play.state==='playing'&&(halfway||clock()-play.lastReport>=10000)){
-          if(halfway)play.halfway=true;
+        // The homepage can request a precise production checkpoint between the
+        // normal ten-second receipts. Seek distance never counts as listening time.
+        const point=!play.checkpoint&&settings.reportHalfway?.(play.id,duration());
+        const reached=point&&duration()>0&&at()>=(point.start??duration()/2)&&play.elapsed>=(point.minimum??duration()*.45);
+        if(play.state==='playing'&&(reached||clock()-play.lastReport>=10000)){
+          if(reached)play.checkpoint=true;
           play.lastReport=clock();report('progress');
         }
       }

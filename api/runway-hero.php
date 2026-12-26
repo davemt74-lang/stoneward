@@ -14,6 +14,8 @@ require_once __DIR__.'/runway-quality.php';
 require_once __DIR__.'/runway-conversation.php';
 require_once __DIR__.'/runway-journey.php';
 require_once __DIR__.'/runway-gifts.php';
+require_once __DIR__.'/runway-story.php';
+require_once __DIR__.'/runway-schedule.php';
 
 const SF_RUNWAY_DIR=SF_ROOT.'/storage/runway';
 const SF_RUNWAY_COST=26; // Five-second studio samples and pre-upgrade accounting.
@@ -83,6 +85,9 @@ function sf_runway_update(callable $edit): mixed {
             foreach(['answers','conversationMemory','cadence','threads'] as $bucket){
                 $cutoff=time()-($bucket==='threads'?1:30)*86400;
                 foreach($state[$bucket]??[] as $key=>$entry)if(($entry['time']??0)<=$cutoff)unset($state[$bucket][$key]);
+            }
+            foreach($state['stories']??[] as $key=>$story){
+                if($story['time']<time()-180*86400)sf_story_clear($state,$key);
             }
             foreach(array_keys($state['journeys']??[]) as $key){
                 $current=sf_runway_session_read($state,$key);
@@ -314,6 +319,9 @@ function sf_runway_save_job(array &$job,bool $rejected=false): void {
         }
         if(in_array($job['state'],['ready','failed','draft'],true)||($stored['state']==='sending'&&$job['state']==='pending'))
             $state['balanceChanged']=microtime(true);
+        if(!empty($stored['songEnded']))$job['songEnded']=true;
+        if(!isset($stored['story']))unset($job['story']);
+        sf_director_step($state,$job,$stored);
         $state[$bucket][$job['id']]=$job;
         if(isset($job['play'])&&$job['state']==='ready'){
             sf_runway_insight_record($state,$job,[]);
@@ -371,6 +379,8 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
                 throw new SfRunwayRejected('The listener ended this session before submission.');
         }
         if(!$listener)throw new SfRunwayError('Playback no longer eligible.');
+        if(isset($job['forecast'])&&sf_story_settings(sf_runway_read(),$listener)['frequency']==='off')
+            throw new SfRunwayRejected('The listener has turned off personal videos.');
         if(!empty($job['experience'])&&!sf_runway_experience_current($job['experience'],(int)$listener['user_id'],$listener['track_id'],$job['id'],$offer))
             throw new SfRunwayRejected('The private scene or offer is no longer available.');
         if(isset($offer)&&in_array($job['state'],['queued','preparing'],true)&&!sf_partner_budget_approved($offer,$job['id']))

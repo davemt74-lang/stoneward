@@ -296,6 +296,15 @@ def listener(site, browser, base):
     point = hold_point(page)
     select(page, job, True)
     expect(page.locator(replay+' .runway-line')).to_contain_text('Dave,')
+    option=job['story']['choices'][0]
+    choice=page.locator(replay+f' button[data-story-choice="{option["id"]}"]')
+    expect(choice).to_have_text(option['label'])
+    with page.expect_response(lambda r: r.url.endswith('/'+stage) and r.request.method=='POST' and
+                              r.request.post_data_json['action']=='story_choice') as answer:
+        choice.tap()
+    assert answer.value.ok and answer.value.json()['accepted'],answer.value.text()
+    expect(choice).to_have_attribute('aria-pressed','true')
+    expect(page.locator(replay+' .stage-song-actions')).to_be_visible()
     toggle.tap()
     resumed(page, point)
     expect(toggle).to_have_attribute('aria-expanded', 'false')
@@ -310,8 +319,11 @@ def listener(site, browser, base):
     other.close()
     page, actions, errors = session(browser, base, account='listener', mobile=True)
     page.goto(base)
-    assert list(open_library(page, True)) == [job['id']]
+    updated=open_library(page, True)
+    assert list(updated)==[job['id']] and 'story' not in updated[job['id']]
     select(page, job, True)
+    expect(page.locator(replay+' .stage-story')).to_have_count(0)
+    check(True,'a story choice in the library persists across sessions and retires the answered prompt')
     archive(page, job, actions)
     assert costs(site) == before and not errors, errors
     page.close()

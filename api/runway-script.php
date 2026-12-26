@@ -124,6 +124,7 @@ function sf_runway_script_instructions(array $brief): string {
     }
     $rhythm=implode("\n",$guide);
     $focus=$brief['transition']??sf_runway_conversation_focus($brief);
+    if(isset($brief['chapterNotes']))$focus.=' This is a continuing private musical story. Use chapterNotes as direction. Make the recurring detail, prior choice or goal meaningful to this recording in the line. The listener can choose the next scene separately. Keep the story fictional and never mention IDs, chapter numbers or past offers. Do not imply that they accepted a gift. No invented history.';
     if(isset($brief['listener_in_scene']))$focus.=' '.sf_runway_gift_instructions($brief);
     if(!empty($brief['recent_styles']))$focus.=' '.sf_runway_variety_hint($brief['recent_styles']);
     $buttons=isset($brief['song_options'])?sf_runway_action_instructions():'';
@@ -447,7 +448,7 @@ function sf_runway_write(array $brief,array $unauthorized=[],string $first='',st
     // Keep clip IDs, memory, sourcing and any future operational settings off the writing service.
     $ledger=$brief['campaignLedger']??null;
     $brief=array_intersect_key($brief,array_flip([
-        'listener_in_scene','partnership','song','album','scene','locale','daypart','liked_song','liked_album','replay','recently_viewed',
+        'chapterNotes','listener_in_scene','partnership','song','album','scene','locale','daypart','liked_song','liked_album','replay','recently_viewed',
         'other_recent_songs','format','shot_seconds','min_words','max_words','max_characters',
         'listening_question','listening_session','returning_listener','banner_description','lyrics','song_note','recent_lyrics','related_song','previous_choice','response_options','transition','conversation_signals',
     ]));
