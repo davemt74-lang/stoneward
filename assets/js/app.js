@@ -1,5 +1,5 @@
 (() => {
-  window.STONEFELLOW_APP_BUILD='1.3.380';
+  window.STONEFELLOW_APP_BUILD='1.3.381';
   const streamingSite=!!window.STONEFELLOW_SITE?.streamingSite,agentAvailable=window.STONEFELLOW_SITE?.agentAvailable!==false;
   const streamingAgent=streamingSite&&agentAvailable;
   const backToMusic=()=>location.replace(new URL('?view=home',document.baseURI));

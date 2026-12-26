@@ -27,13 +27,10 @@
     const status=find('[role=status]'),form=find('form'),input=find('input'),mic=find('.stage-dictate');
     const recommendation=find('.stage-recommend'),dismissed=new Set();
     const submit=find('button[type=submit]'),privacy=find('small');
-    const frame=panel.closest('.song-message');
-    const sound=frame.querySelector('.stage-mute');
+    const media=panel.closest('.song-message').querySelector('.stage-media-tools');
     const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
     let selected='',dialogue=job.dialogue,busy=false,dictation=null,rendering=false,ready=null,transition,idle;
     head.append(panel.querySelector('.stage-play-song'));
-    if(sound)head.append(sound);
-    frame.querySelector('.stage-media-tools')?.remove();
     mic.hidden=!Recognition;
     panel.replaceWith(box);
     const eligible=()=>view.owner()===owner&&view.eligible();
@@ -170,7 +167,7 @@
     function cue(){
       clearTimeout(transition);
       if(!ready||!current())return;
-      const canStart=()=>current()&&view.available()&&!busy&&!dictation&&!input.value.trim()&&!sound?.isConnected&&!recommendation.open;
+      const canStart=()=>current()&&view.available()&&!busy&&!dictation&&!input.value.trim()&&!media?.isConnected&&!recommendation.open;
       if(!canStart())return;
       transition=setTimeout(()=>{
         if(!canStart())return;
@@ -286,7 +283,6 @@
     if(box.closest('#hero')&&scrollY>0)window.scrollTo(0,0);
     return {
       cue,pick(choice){void answer({choice:choice.id},choice.label);},
-      silent(){sound?.remove();cue();},
       destroy(){
         clearTimeout(idle);clearTimeout(transition);
         const listener=dictation;

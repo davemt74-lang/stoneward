@@ -64,7 +64,8 @@ def verify(site, browser, base):
     page.wait_for_function('document.querySelector("#hero video")?.loop && voice.currentTime>.5',timeout=8500)
     assert page.evaluate('seen[0]==="test.mp4"')
     assert page.evaluate('JSON.parse(JSON.stringify(observations))') == [first]
-    page.locator('.song-message').get_by_text('Skip video').click()
+    page.locator('.song-message .stage-settings').click()
+    page.locator('.song-message dialog[open]').get_by_text('Skip video').click()
     page.wait_for_function('resumed===1 && voice.paused && collapsed===1')
     check(True, 'an unavailable extra falls back to the original loop and skip releases both tracks')
 

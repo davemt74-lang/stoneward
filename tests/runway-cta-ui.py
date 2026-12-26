@@ -64,9 +64,11 @@ def controls(page, name, replay=False):
         expect(button).to_have_accessible_name(re.compile(re.escape(row['title'])))
     frame = page.locator('#hero .song-message')
     expect(frame.locator('.runway-line')).to_contain_text(question)
-    mute = frame.locator('.stage-mute')
-    expect(mute).to_have_accessible_name('Mute voice')
-    expect(frame.locator('.stage-skip')).to_have_accessible_name('Skip video')
+    gear = frame.locator('.stage-settings')
+    expect(gear).to_be_visible()
+    expect(gear).to_have_accessible_name('Video settings')
+    expect(gear).to_have_attribute('aria-haspopup', 'dialog')
+    expect(frame.locator('.stage-settings-dialog,.stage-mute,.stage-skip').filter(visible=True)).to_have_count(0)
     page.wait_for_function("""()=>{
         const hero=document.querySelector('#hero.stage-open');
         return hero?.querySelector('.runway-film.on') && !hero.getAnimations({subtree:true})
@@ -77,19 +79,37 @@ def controls(page, name, replay=False):
         const rect=q=>document.querySelector(q).getBoundingClientRect();
         const frame=rect('#hero'), caption=rect('.song-message .runway-line');
         const ctas=rect('.stage-song-actions'), player=rect('#player');
-        const visible=[...document.querySelectorAll('.stage-song-actions button,.song-message .stage-mute,.song-message .stage-skip,#hero .stage-toggle')];
+        const visible=[...document.querySelectorAll('.stage-song-actions button,.song-message .stage-settings,#hero .stage-toggle')];
         const targets=visible.map(el=>el.getBoundingClientRect());
         return ctas.top>=caption.bottom-1 && ctas.bottom<=frame.bottom &&
             (!replay || ctas.bottom<=rect('#hero .stage-library').top+1) &&
-            rect('.song-message .stage-mute').bottom<=caption.top &&
-            rect('.song-message .stage-skip').bottom<=caption.top &&
+            rect('.song-message .stage-settings').bottom<=caption.top &&
             targets.every((r,i)=>r.width>0 && r.height>0 && r.top>=frame.top && r.bottom<=player.top &&
                 r.left>=0 && r.right<=innerWidth &&
                 visible[i].contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) &&
                 targets.every((s,j)=>j===i||r.right<=s.left||s.right<=r.left||r.bottom<=s.top||s.bottom<=r.top)) &&
             document.documentElement.scrollWidth<=innerWidth+1;
     }""", arg=replay), name
-    return mute
+    return gear
+
+
+def settings(page, gear, mobile):
+    if mobile:
+        gear.tap()
+    else:
+        gear.press('Enter')
+    dialog = page.locator('#hero dialog.stage-settings-dialog')
+    expect(dialog).to_be_visible()
+    expect(dialog).to_have_accessible_name('Video settings')
+    expect(dialog.get_by_role('button', name='Mute voice', exact=True)).to_be_visible()
+    expect(dialog.get_by_role('button', name='Skip video', exact=True)).to_be_visible()
+    assert dialog.evaluate("""el=>{
+        const r=el.getBoundingClientRect();
+        return el.matches(':modal') && el.contains(document.activeElement) &&
+            r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight &&
+            el.scrollWidth<=el.clientWidth+1;
+    }""")
+    return dialog
 
 
 def stage_request(action, **fields):
@@ -142,12 +162,19 @@ def scenario(site, base, browser, mobile):
     messages['finish_render'](site, job)
     before = costs(site)
     expect(page.locator('#hero .runway-line')).to_be_visible(timeout=15000)
-    mute = controls(page, name+'-live')
+    gear = controls(page, name+'-live')
+    dialog = settings(page, gear, mobile)
+    capture(page, name+'-settings')
     if mobile:
+        mute = dialog.locator('.stage-mute')
         mute.tap()
         expect(mute).to_have_accessible_name('Unmute voice')
+        assert page.evaluate('speech.muted && !persistentAudio.muted')
         mute.tap()
         expect(mute).to_have_accessible_name('Mute voice')
+        assert page.evaluate('!speech.muted && !persistentAudio.muted')
+        dialog.locator('.stage-settings-close').tap()
+        expect(dialog).to_be_hidden()
         with page.expect_response(stage_request('engage', event='answered')) as answer:
             page.locator(buttons).first.tap()
         assert answer.value.json()['accepted'], answer.value.text()
@@ -155,8 +182,9 @@ def scenario(site, base, browser, mobile):
         playing(page, choices[0], starts, 2)
         check(True, '355px listener sees and can act on the writer’s acoustic selection during playback')
     else:
-        # Grace expires without any interaction. Keep the original queue.
+        # A settings popup must never outlive playback or obstruct the grace period.
         page.wait_for_function("!document.querySelector('#hero video')", timeout=9000)
+        expect(page.locator('.stage-settings-dialog,.stage-settings')).to_have_count(0)
         expect(page.locator(buttons)).to_have_count(2)
         playing(page, next_song, starts, 2)
         assert not answers, answers
@@ -164,14 +192,22 @@ def scenario(site, base, browser, mobile):
     item = library['open_library'](page, mobile)[job['id']]
     assert item['actions']==choices, item
     library['select'](page, item, mobile)
-    controls(page, name+'-replay', True)
+    gear = controls(page, name+'-replay', True)
     if mobile:
         page.set_viewport_size({'width': 320, 'height': 640})
         controls(page, name+'-narrow', True)
+        dialog = settings(page, gear, True)
+        page.touchscreen.tap(4, 4)
+        expect(dialog).to_be_hidden()
         page.locator(buttons).last.tap()
     else:
+        dialog = settings(page, gear, False)
+        page.keyboard.press('Escape')
+        expect(dialog).to_be_hidden()
+        expect(gear).to_be_focused()
         page.locator(buttons).first.press('Enter')
     playing(page, choices[1 if mobile else 0], starts, 3)
+    expect(page.locator('.stage-settings-dialog,.stage-settings')).to_have_count(0)
     assert costs(site)==before and actions.count('prepare')==1 and actions.count('played')==2, actions
     assert len(answers)==int(mobile) and not errors, (answers, errors)
     page.close()

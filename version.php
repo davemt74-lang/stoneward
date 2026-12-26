@@ -3,7 +3,8 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 echo json_encode([
-  'stonefellow'=>'1.3.380',
+  'stonefellow'=>'1.3.381',
+  'runway_video_settings'=>'Mute and skip in the video settings dialog',
   'runway_stage_recovery'=>'Mobile video startup recovery and album choices on saved messages',
   'runway_song_buttons'=>'Song choices written with each caption, private replay links and DDD rehearsal',
   'lyrics_recovery'=>'Timestamped review and selective rescanning of missing vocals',

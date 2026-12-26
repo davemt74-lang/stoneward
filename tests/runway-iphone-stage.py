@@ -115,6 +115,9 @@ def scenario(site, base, browser, admin, mobile):
     resume = page.locator('#hero.stage-open .stage-mute.stage-resume')
     expect(resume).to_be_visible(timeout=15000)
     expect(resume).to_have_text('Play video' if mobile else 'Play with voice')
+    expect(page.locator('#hero .stage-settings')).to_be_visible()
+    expect(page.locator('#hero .stage-skip')).to_be_hidden()
+    expect(page.locator('#hero dialog[open]')).to_have_count(0)
     expect(page.locator(buttons)).to_have_count(2)
     expect(page.locator('#hero .runway-line')).to_contain_text(question)
     if mobile:
@@ -133,6 +136,8 @@ def scenario(site, base, browser, admin, mobile):
         const v=document.querySelector('#hero .runway-film');
         return v?.currentTime>.05&&!v.paused&&window.speech&&!speech.muted&&!speech.paused&&speech.currentTime>.05;
     }""", timeout=4500)
+    expect(resume).to_have_count(0)
+    expect(page.locator('#hero .stage-mute')).to_be_hidden()
     assert starts==['song-0'] and page.evaluate("musicEvents.filter(t=>t==='play').length") == 1, starts
     ui['playing'](page, next_song, starts, 2)
     assert page.evaluate('filmEnds')==1 and actions.count('played')==1, actions

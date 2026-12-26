@@ -185,8 +185,18 @@ def verify(base, browser, item, mobile):
     events = frame.evaluate('run.events')
     assert events.count('song-play') == 1 and events.index('song-ended') < events.index('video-playing'), events
     check(True, label+' uses the real song ending and expands the correct saved clip with private narration')
+    gear = panel.get_by_role('button', name='Video settings')
+    activate(gear)
+    settings = panel.get_by_role('dialog', name='Video settings')
+    expect(settings).to_be_visible()
     if mobile:
-        activate(panel.get_by_role('button', name='Skip video'))
+        activate(settings.get_by_role('button', name='Skip video'))
+    else:
+        # Escape in the nested modal must not exit the rehearsal iframe.
+        page.keyboard.press('Escape')
+        expect(settings).to_be_hidden()
+        expect(gear).to_be_focused()
+        expect(dialog).to_be_visible()
     frame.wait_for_function("run.starts.length===2 && run.events.at(-1)==='song-playing'")
     expect(frame.locator('#hero.stage-open,.song-message')).to_have_count(0)
     assert frame.evaluate('!run.inStage && voice.paused')

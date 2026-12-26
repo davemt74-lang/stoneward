@@ -798,23 +798,36 @@ body:has(#sheet[open]){overflow:hidden}
 }
 @media(prefers-reduced-motion:reduce){.song-message.message-stage.runway-hybrid:not(.in-stage) .runway-intro{transition:none}}
 
-/* Each spoken choice names the recording it will start. Keep the film controls
-   out of the answer row, including when a private clip is replayed on a phone. */
+/* The gear and any required playback gesture stay clear of the song choices. */
 .stage-media-tools{
-  position:absolute;z-index:1;top:12px;right:calc(12px + var(--right));display:flex;
-  background:#080808a6;border:1px solid #ffffff85;border-radius:24px;color:white
+  position:absolute;z-index:1;top:12px;right:calc(12px + var(--right));display:flex;align-items:center;gap:8px;
+  color:#fff;--accent:#fff
 }
 #hero .stage-media-tools{top:clamp(22px,2.4vw,40px);right:max(4.4%,calc(12px + var(--right)))}
-.stage-media-tools button{width:44px;height:40px;border-radius:22px;gap:0;font-size:0}
-.stage-media-tools button:hover{color:white;background:#ffffff30}
-.stage-media-tools button.stage-resume{
-  width:auto;min-width:44px;padding-inline:10px;color:#141414;background:white;
+.stage-settings,.stage-settings-close{width:44px;height:44px;border-radius:50%}
+.stage-settings{background:#080808a6;border:1px solid #ffffff85}
+.stage-settings:hover{background:#181818ed}
+.stage-settings .i{width:20px;height:20px}
+.stage-media-tools .stage-resume{
+  min-height:44px;border-radius:24px;padding-inline:12px;color:#141414;background:white;
   font:600 12px/1.2 system-ui,sans-serif;white-space:nowrap
 }
-.stage-media-tools .stage-resume .i{display:none}
-.stage-media-tools .i{width:18px;height:18px}
-.stage-media-tools .i-next{width:15px;height:15px}
-.stage-chat .stage-mute .i,.stage-film-controls .stage-mute .i{display:none}
+.stage-settings-dialog{
+  margin:auto;width:min(300px,calc(100vw - 36px));padding:10px 14px 14px;
+  color:#fafafa;background:#191919;border:1px solid #ffffff38;border-radius:20px;
+  box-shadow:0 12px 48px #0006;font:15px/1.3 system-ui,sans-serif;text-shadow:none
+}
+.stage-settings-dialog::backdrop{background:#0007}
+.stage-settings-head{display:flex;align-items:center;justify-content:space-between;margin:0 -4px 6px 10px}
+.stage-settings-head strong{font:normal 22px/1.2 var(--serif)}
+.stage-settings-close .i{width:18px;height:18px}
+.stage-settings-dialog>button{
+  display:flex;justify-content:flex-start;width:100%;min-height:48px;padding-inline:14px;
+  gap:14px;border-radius:10px;background:#ffffff0b;font-weight:550
+}
+.stage-settings-dialog>button+button{margin-top:6px}
+.stage-settings-dialog button:hover{background:#ffffff1c}
+.stage-settings-dialog>button .i{width:19px;height:19px}
 .stage-media-tools button:focus-visible,.stage-song-actions button:focus-visible{outline-color:white}
 .stage-film-controls .stage-song-actions{
   display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:stretch;width:100%;gap:7px
@@ -871,7 +884,7 @@ html:has(#hero .stage-chat){overflow-anchor:none}
 .stage-chat .stage-play-song:hover,.stage-chat button[type=submit]:enabled:hover{background:#e1d7c5;color:#000}
 .stage-chat-head{padding-bottom:10px;border-bottom:1px solid #ffffff30}
 .stage-chat-head strong{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:18px}
-.stage-chat-head .stage-mute{order:-1}
+.song-message.message-stage:has(.stage-chat) .stage-media-tools{position:static;justify-content:flex-end;margin-bottom:8px}
 .stage-chat-body{min-height:115px;overflow:auto;scrollbar-width:thin;max-height:248px;padding-right:2px;overscroll-behavior:contain}
 .stage-chat-log p{margin:0;font:18px/1.35 var(--serif);overflow-wrap:anywhere;text-wrap:pretty}
 .stage-chat-log .mine{margin:8px 0 8px auto;padding:6px 12px;background:#393836;border-radius:16px 16px 2px;width:fit-content;max-width:90%;font:14px/1.4 system-ui,sans-serif}
@@ -896,8 +909,7 @@ html:has(#hero .stage-chat){overflow-anchor:none}
   .stage-chat :is(.stage-chat-head,.stage-chat-actions,.stage-chat-picks,form){gap:5px}
   .stage-chat-head{flex-wrap:wrap;padding-bottom:7px}
   .stage-chat .stage-chat-head strong{font-size:16px}
-  .stage-chat-head .stage-mute{order:0}
-  .stage-chat-head:has(.stage-mute) strong{flex-basis:100%}
+  #hero:has(.stage-chat) .stage-media-tools{top:8px}
   .stage-chat button{font-size:12px;padding-inline:9px}
   .stage-chat-log p{font-size:16px}
   .stage-chat-actions button{font-size:11px;padding-inline:7px}

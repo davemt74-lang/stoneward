@@ -245,7 +245,7 @@
   }
   // Embedded avatars and separate clips share the same controls. Never change the music source or
   // use it for narration, since the listening observer measures only the persistent music element.
-  function message(frame,controls,job,music,finish,played,icon){
+  function message(frame,controls,job,music,finish,played,icon,settings){
     const video=document.createElement('video');
     video.className='runway-film';
     video.playsInline=true;video.defaultMuted=!!job.audio;video.muted=true;video.setAttribute('aria-hidden','true');
@@ -256,6 +256,7 @@
     sound.className='stage-mute';
     skip.className='stage-skip';skip.title=skip.textContent='Skip video';
     controls.replaceChildren(line,sound,skip);
+    const tools=settings?.(frame,sound,skip);
     frame.append(video);
     const opening=portrait(frame,video,job);
     let removed=false,attempt=0,quiet=false,blocked=false,override=false;
@@ -276,7 +277,8 @@
       sound.title=sound.textContent=waiting?'Play video':blocked?'Play with voice':voice.muted?'Unmute voice':'Mute voice';
       if(blocked)sound.classList.add('stage-resume');
       else sound.classList.remove('stage-resume');
-      if(icon&&!blocked)sound.insertAdjacentHTML('beforeend',icon(voice.muted?'mute':'volume'));
+      if(icon&&!blocked)sound.insertAdjacentHTML('afterbegin',icon(voice.muted?'mute':'volume'));
+      tools?.sync(blocked);
     }
     function followMusic(){override=false;volume();clock.complete();}
     // Speech is optional. An interrupted or unavailable voice never closes a playable film.
@@ -348,7 +350,7 @@
     // Native "ended" events handle normal completion. If one never arrives,
     // monitor the actual foreground stream, not the repeating silent visual.
     return {driver:clock.driver,waiting:()=>waiting,attempt:()=>attempt,destroy(){
-      removed=true;attempt++;opening?.destroy();mix?.destroy();clock.reset();
+      removed=true;attempt++;tools?.destroy();opening?.destroy();mix?.destroy();clock.reset();
       music.removeEventListener('volumechange',followMusic);
       for(const media of new Set([video,voice])){
         media.onended=media.onerror=media.onplaying=media.onpause=media.ontimeupdate=null;

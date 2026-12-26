@@ -107,10 +107,8 @@
       session.player.destroy();
       session.player=null;
       node.querySelectorAll('video').forEach(video=>video.remove());
-      if(session.chat)session.chat.silent();
+      if(session.chat)session.chat.cue();
       else{
-        node.querySelector('.stage-mute')?.remove();
-        node.querySelector('.stage-media-tools')?.remove();
         session.timer=setTimeout(()=>finish(session,false,true,'completed'),2500);
       }
     }
@@ -160,9 +158,8 @@
         song(true);
         finish(session,false,true);
       };
-      const button=panel.querySelector('.stage-skip')||document.createElement('button');
+      const button=document.createElement('button');
       button.type='button';
-      button.removeAttribute('title');
       button.textContent='Play song';
       button.className='stage-play-song';
       button.onclick=play;
@@ -255,14 +252,54 @@
       }
       if(!ids.size)return false;
       panel.querySelector('.runway-line').after(group);
+      return true;
+    }
+    // The library sheet ends the current film when opened. Keep these controls
+    // with their own clip so opening settings never releases the song queue.
+    function playbackSettings(frame,sound,skip){
       const tools=document.createElement('div');
       tools.className='stage-media-tools';
-      tools.setAttribute('role','group');tools.setAttribute('aria-label','Video controls');
-      const sound=panel.querySelector('.stage-mute'),skip=panel.querySelector('.stage-skip');
-      skip.insertAdjacentHTML('beforeend',view.icon('next'));
-      tools.append(sound,skip);
-      node.append(tools);
-      return true;
+      tools.innerHTML=`<button type="button" class="stage-settings" aria-label="Video settings"
+          title="Video settings" aria-haspopup="dialog">${view.icon?.('settings')||'⚙'}</button>
+        <dialog class="stage-settings-dialog" aria-label="Video settings">
+          <div class="stage-settings-head"><strong>Video settings</strong>
+            <button type="button" class="stage-settings-close" aria-label="Close video settings">${view.icon?.('close')||'×'}</button>
+          </div>
+        </dialog>`;
+      const gear=tools.querySelector('.stage-settings'),dialog=tools.querySelector('dialog');
+      if(view.icon)skip.insertAdjacentHTML('afterbegin',view.icon('next'));
+      dialog.append(sound,skip);
+      frame.prepend(tools);
+      gear.onclick=()=>dialog.showModal();
+      dialog.querySelector('.stage-settings-close').onclick=()=>dialog.close();
+      dialog.onkeydown=event=>{
+        // Escape belongs to the dialog, including in the DDD rehearsal frame.
+        if(event.key==='Escape')event.stopPropagation();
+      };
+      dialog.onclick=event=>{
+        if(event.target!==dialog)return;
+        const box=dialog.getBoundingClientRect();
+        if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)dialog.close();
+      };
+      dialog.onclose=()=>{
+        if(gear.isConnected&&!dialog.open)gear.focus({preventScroll:true});
+      };
+      return {
+        sync(blocked){
+          // Keep the one-tap recovery control outside the closed dialog.
+          if(blocked&&sound.parentNode===dialog){
+            if(document.activeElement===sound)skip.focus({preventScroll:true});
+            gear.before(sound);
+          }else if(!blocked&&sound.parentNode===tools){
+            if(document.activeElement===sound)gear.focus({preventScroll:true});
+            skip.before(sound);
+          }
+        },
+        destroy(){
+          if(dialog.open)dialog.close();
+          tools.remove();
+        }
+      };
     }
     function interactions(session,job,panel,owner){
       const actions=songActions(session,job,panel,owner);
@@ -347,7 +384,7 @@
         seen.add(shot);
         if(shot===undefined)session.engage?.('shown');
         void send({action:'played',id:job.id,owner,shot}).catch(()=>{});
-      },job.actions?.length?view.icon:null);
+      },view.icon,playbackSettings);
       interactions(session,job,panel,owner);
       conversation(session,job,panel,owner);
       const video=node.querySelector('video');
