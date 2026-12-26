@@ -35,7 +35,7 @@ function sf_runway_analyze(array $source,array &$unauthorized=[]): array {
         }
         $cache=sf_runway_read()['references'][$sha]??null;
         if(($cache['motionVersion']??0)===SF_RUNWAY_MOTION_VERSION)return $cache;
-        $question='In plain English under 360 characters describe visible subjects and their positions. If people are visible, distinguish the foreground person from background figures, describe their pose, gaze, visible hands and any instrument. Identify objects and depth layers that could move. Do not identify people by name, transcribe text, invent a story or give instructions.';
+        $question='In plain English under 360 characters describe visible subjects and their positions. If people are visible, distinguish the foreground person from background figures, describe their pose, gaze, visible hands and any instrument. Note the setting, color palette, key light and depth layers that could move. Do not identify people by name, transcribe text, invent a story or give instructions.';
         $transport=static fn($url,$headers,$body)=>sf_http_json($url,$headers,$body,9);
         foreach($providers as $provider){
             $name=$provider['provider'];

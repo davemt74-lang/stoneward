@@ -26,7 +26,13 @@ if(($body['action']??'')==='pronunciation'){
 $library=in_array($body['action']??'',['library','played','delete'],true);
 try{
     if(($body['action']??null)==='engage'){
-        sf_json_response(['ok'=>true,'accepted'=>sf_runway_engage($body,$uid,$token)]);
+        $agent=($body['event']??null)==='answered'&&sf_streaming_agent_allowed($user);
+        $accepted=sf_runway_engage($body,$uid,$token,$reply,$agent);
+        sf_json_response(['ok'=>true,'accepted'=>$accepted]+($reply?['reply'=>$reply]:[]));
+    }
+    if(($body['action']??null)==='agent_draft'){
+        $draft=sf_streaming_agent_allowed($user)?sf_runway_agent_draft($body['ticket']??null,$uid,$token):null;
+        sf_json_response(['ok'=>true,'draft'=>$draft]);
     }
     if($library){
         if($body['action']==='played')sf_runway_remember($user,$body['id']??null,$body['shot']??null);

@@ -53,6 +53,7 @@ def verify(site, base, browser):
     assert page.request.post(base+'/api/auth.php', headers={'X-CSRF-Token': csrf}, data={
         'action': 'login', 'email': 'artist@example.invalid', 'password': 'fixture-only-password'}).ok
     page.goto(base+'/admin/?view=ai')
+    page.locator('[data-ai-tab="test"]').click()
     panel = page.locator('#runwayPersonal')
     review = panel.locator('#runwayPersonalReview')
     link = review.locator('#runwayPersonalConnection')
@@ -117,6 +118,7 @@ def verify(site, base, browser):
     check(True, 'failed changes preserve the prior review and a verified choice requires no writing or render calls')
 
     page.reload()
+    page.locator('[data-ai-tab="test"]').click()
     selected(2)
     expect(link).to_have_text(connection)
     start.click()
@@ -136,6 +138,7 @@ def verify(site, base, browser):
     check(True, 'cancel is free and a different tab changing the take prevents a stale confirmation')
 
     page.reload()
+    page.locator('[data-ai-tab="test"]').click()
     selected(1)
     replacement = admin.json(api, {'action':'personal_draft', 'source':'default', 'track':'song-0'})['job']
     assert replacement['id'] != original['id']
@@ -148,10 +151,12 @@ def verify(site, base, browser):
     check(True, 'a replaced draft cannot be changed or rendered from an old review')
 
     page.reload()
+    page.locator('[data-ai-tab="test"]').click()
     selected(0)
     take.select_option('1')
     selected(1)
     page.reload()
+    page.locator('[data-ai-tab="test"]').click()
     selected(1)
     # Take B pauses after four words. Its movement must peak a second earlier than
     # take A, with every other direction unchanged. Check what the artist reviewed.
@@ -164,12 +169,12 @@ def verify(site, base, browser):
     start.click()
     expect(confirm).to_contain_text(spoken[1])
     accept.click()
-    expect(panel.locator('progress')).to_be_visible()
+    expect(panel.locator('#runwayPersonalStatus progress')).to_be_visible()
     expect(take).not_to_be_visible()
     expect(link).not_to_be_visible()
     expect(start).not_to_be_visible()
     expect(line).to_have_text(spoken[1])
-    expect(panel.locator('video')).to_be_attached(timeout=26000)
+    expect(panel.locator('#runwayFresh video')).to_be_attached(timeout=26000)
     expect(take).not_to_be_visible()
     expect(line).to_have_text(spoken[1])
     assert starts[-1] == {'action':'personal_start','confirmed':True,'id':replacement['id'],'take':1,'revision':1}

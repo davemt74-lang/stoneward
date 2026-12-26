@@ -99,6 +99,7 @@ def browser_test(site, base, browser, admin, listener, guest, old_start):
     assert page.request.post(base+'/api/auth.php', headers={'X-CSRF-Token': csrf}, data={
         'action': 'login', 'email': 'artist@example.invalid', 'password': 'fixture-only-password'}).ok
     page.goto(base+'/admin/?view=ai')
+    page.locator('[data-ai-tab="test"]').click()
     panel = page.locator('#runwayPersonal')
     expect(panel.locator('#runwayPersonalTrack')).to_have_value('song-0')
     panel.locator('#runwayPersonalDraft').click()
@@ -153,16 +154,18 @@ def browser_test(site, base, browser, admin, listener, guest, old_start):
 
     generate.click()
     confirm.locator('[data-accept]').click()
-    expect(panel.locator('progress')).to_be_visible()
+    expect(panel.locator('#runwayPersonalStatus progress')).to_be_visible()
+    page.locator('[data-ai-tab="runway"]').click()
     expect(page.locator('#runwayToday')).to_have_text('1')
     expect(page.locator('#runwayReserved')).to_have_text('26')
     page.reload()
+    page.locator('[data-ai-tab="test"]').click()
     expect(prompt).to_have_text(job['prompt'])
     expect(line).to_have_text(job['line'])
-    video = panel.locator('video')
+    video = panel.locator('#runwayFresh video')
     expect(video).to_be_attached(timeout=25000)
     assert video.evaluate('v=>v.muted && v.playsInline')
-    panel.get_by_text('Play with voice').click()
+    panel.locator('#runwayFresh').get_by_text('Play with voice').click()
     expect(panel).to_contain_text('Mute voice')
     data = admin.json(api)['studio']
     ready = data['personal']['job']

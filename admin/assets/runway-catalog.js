@@ -198,6 +198,10 @@
             const review=button('review','Review');
             review.setAttribute('aria-haspopup','dialog');
             actions.append(review);
+            if(item.kind!=='avatar'&&item.audio){
+              const compare=button('compare','Compare models');
+              actions.append(compare);
+            }
           }
           actions.append(remix,button('rename','Rename'),button('archive','Archive'));
         }
@@ -433,7 +437,7 @@
       const mode=$('Regenerate').value;
       edit.cost=(mode==='voice'?0:edit.source.seconds*5)+(mode==='video'?0:Math.max(1,Math.ceil(count/50)));
       $('Preserve').textContent=edit.source.kind==='avatar'?
-        'Create a new Gen-4 Turbo scene and voiceover. For a new speaking portrait, use Avatar & lip sync.':
+        'Create a new Gen-4 Turbo scene and voiceover. For a new speaking portrait, use Active models & avatars.':
         !edit.separate?'This clip has embedded audio. Video and voice will render together.':
         mode==='video'?'Keep the recorded speech. Only the new motion prompt goes to Runway.':
         mode==='voice'?'Keep the existing footage. Only the new voice script goes to Runway.':
@@ -531,6 +535,7 @@
       if(!item)return;
       if(action==='preview'){preview(item);return;}
       if(action==='review'){hooks.review(item.id);return;}
+      if(action==='compare'){hooks.compare(item.id);return;}
       if(action==='stage-test'&&event.currentTarget===library){openStage(item);return;}
       if(action==='save'){await change({action,id},$('Notice'));return;}
       if(['rename','remix'].includes(action)){openEditor(action,item);return;}

@@ -1,14 +1,28 @@
 # Runway hero video
 
-## Compare a speaking portrait with a cinematic voiceover
+## Choose how listener messages play
 
-Open **Admin → DDD → Video quality studio → Avatar & lip sync**. Existing sites stay in Cinematic mode. A custom avatar belongs to your Runway project, separate from the published hero banner. Create it in Runway with a clear, single-person portrait you have permission to animate. Use an authorized voice.
+**Admin → AI Providers** separates provider credentials, routing, coding models, Runway settings, video tests and sample clips. Use **Runway** to save the developer key, choose a voice, check the balance and set spending limits. **Video test** works while the streaming hero is set to **Admin previews only**.
 
-1. Paste the avatar UUID, leave **Cinematic** selected and save. Saving the ID does not start a render. The listener enable switch remains separate.
-2. Choose your own active catalog entry with a separate narration and its original published reference. You can make one under **Listener messages → Test privately**, then save it to the catalog. An embedded soundtrack cannot be used as a separate voice source.
-3. Listen to the take and review the credit estimate. **Generate test** asks for confirmation and sends that exact recording to Runway. It creates a new video using the custom avatar. Your original video stays intact. Keep DDD open to poll or return to the test panel later.
-4. Choose **Compare with source**. Check desktop and mobile framing. Play both with A audio, swap takes to hear B, and check eye contact, identity, consonants, mouth closure and any drift at the end. Rate facial consistency and lip sync before approving an avatar. Reviews are manual. **Reject** excludes the take from scene selection and retains the original files.
-5. Select **Test song ending** from the catalog for a private rehearsal. To use an avatar in future automatic messages, change **Listener video** and save. Automatic playback still requires enabled listener messages, available budget, an eligible signed-in listen and an active provider. **Reuse existing** under Video sourcing takes precedence and suppresses new avatar purchases. Private draft tests remain cinematic so you can compare them to the avatar.
+1. Open **Video test** and select **Active models & avatars**. This control is also available in **DDD → Video quality studio**. Start with **Cinematic** for a silent moving picture and a separate personalized voice. Existing sites keep their previous settings.
+2. Select the voiceover engines you want to use. A new installation uses Gen-4 Turbo. With several enabled, Stoneward rotates through them, skips choices that exceed the remaining allowance and selects at most one new video per eligible listener message. A request that fails never starts a second paid model automatically.
+3. Turn on **Generate matching scenes & avatars** to use the published hero image as an artist reference. Check that you have permission to animate the artist and use the selected voice. The generated establishing image preserves the subject and location. A speaking portrait uses both that scene and the original artist reference, with common palette, key light, depth and mood. Runway registers the portrait automatically. Stoneward privately reuses images and the avatar ID for matching designs within the same provider credentials. A manual ID overrides registration.
+4. **Auto** reserves direct-to-camera moments for a question, a thank-you or a welcome back. When building the portrait automatically, Auto falls back to voiceover if analysis cannot identify a clear foreground subject. **Avatar** requests a speaking portrait each time. **Hybrid** can open with an approved establishing shot. **Reuse existing** in the listener settings always suppresses purchases of new pictures or avatars.
+5. Save settings and select **Runway → Streaming hero → Personal messages after songs** to enable the listener workflow. Eligible playback triggers production around halfway through a song. The listener never has to select or compare models. The finished message plays between songs if ready. A late message can be opened separately without holding the next song.
+
+## Compare models privately
+
+In **Admin → AI Providers → Video test**, prepare a personalized draft using a song and a published banner, or choose an existing private take with separate narration as the test source. A new draft can go straight to comparison. Check one or more engines and review the combined estimate. Each take needs a daily slot. The entire batch must fit the available balance and local budget.
+
+All cinematic models receive the same starting frame, motion prompt and shot duration. The app generates one shared narration for a fresh draft, or reuses your recording. An avatar performs that recording with synchronized speech. The private catalog keeps each finished comparison separately. Use **Compare takes** and **Play both · A audio** to compare framing, motion and continuity at the same time. Review the active choices separately before saving changes to future automatic messages. A test never changes the live model list.
+
+| Picture engine | Estimated credits for 5 seconds | Estimated credits for 10 seconds |
+| --- | ---: | ---: |
+| Gen-4 Turbo | 25 | 50 |
+| Seedance 2.5 Flash | 100 | 200 |
+| Seedance 2.6 | 160 | 320 |
+
+These are image-to-video estimates before voice or artwork. Each missing scene or portrait adds two credits once per batch. Cached references add zero. Avatar estimates use the recording length or a conservative allowance until the audio is measured. Reopen **Video test** to continue polling. Check the organization's actual credits separately in DDD.
 
 **Avatar** uses one new synchronized talking portrait with embedded sound. **Hybrid** opens with an approved, silent establishing shot over the start of the same uninterrupted narration, then reveals the speaking portrait. The opening covers up to 2.5 seconds or 42% of a short video. An absent or slow scene falls back to the portrait. The original speech track can provide caption timing. Only the embedded sound plays.
 
@@ -22,11 +36,15 @@ Automatic selection favors the same published banner, song style and engagement 
 
 **Offer interactive replies** starts enabled for eligible automatic messages. Turn it off in the quality studio to suppress replies and conversation cues. When a message asks about lyrics or melody, the listener can answer without changing the queue. When a next-track choice is offered, a tap promotes a published song for the next transition while preserving the remaining queue. Ignoring a choice adds no delay. Skip and close still work. Library replays, rehearsals and admin previews do not record answers.
 
-The most recent explicit choice is available for up to 30 days to subsequent scripts for the same account and history epoch. Only an approved description of that choice reaches the writer. **Audience** counts shown, completed, skipped and answered deliveries once per active message. Credit figures are local estimates for completed renders since this update, including ready videos that did not play. Savings compare the picture cost against a new Gen-4 Turbo shot at the planned duration. Check the provider balance separately.
+The most recent explicit choice is available for up to 30 days to subsequent scripts for the same account and history epoch. Only an approved description of that choice reaches the writer. **Audience** counts shown, completed, skipped and answered deliveries once per active message. Credit figures are local estimates for completed renders since this update, including ready videos that did not play. Savings compare the picture cost against the selected cinematic model at the planned duration. Check the provider balance separately.
+
+After an answer and a finished clip, the player offers a short listening suggestion without interrupting the next song. Eligible accounts can open an editable Agent draft in another tab. The draft link works once, expires after five minutes and requires the same account, session and history permissions. The listener decides whether to send it.
+
+**DDD → Audience** groups outcomes by model and topic and shows the last 40 anonymous deliveries. Counts exclude admin tests and library replays. The history omits names, scripts, song titles and provider IDs. After at least five completions or skips for an eligible camera move or gesture, its results can influence automatic direction within that model and topic. Every fourth impression leaves room for exploration. Explicit camera choices and enabled models stay under admin control.
 
 ### Avatar budget
 
-The [Runway avatar video API](https://docs.dev.runwayml.com/api/) receives the audio as a private data URI. The local estimate uses one credit per started three seconds with a conservative minimum hold of two. A test with a saved voice incurs no new text-to-speech purchase. Automatic messages reserve the voice maximum plus room for 1.5 times the target duration (30 seconds for Dynamic). The reservation shrinks after writing and again after measuring the narration. A recording above the cap stops before the avatar purchase. If the first voice request is rejected, the entire local hold is released. A refused avatar request retains only an accepted voice charge. An uncertain submission stays counted for review. See [current Runway pricing](https://docs.dev.runwayml.com/guides/pricing/) for provider billing.
+The [Runway avatar video API](https://docs.dev.runwayml.com/api/) receives the audio as a private data URI. The local estimate uses one credit per started three seconds with a conservative minimum hold of two. A test with a saved voice incurs no new text-to-speech purchase. Automatic messages reserve the voice maximum plus room for 1.5 times the target duration (30 seconds for Dynamic). The reservation shrinks after writing and again after measuring the narration. A recording above the cap stops before the avatar purchase. A refused voice or avatar request releases unused amounts. Accepted artwork or speech stays counted. An uncertain submission stays counted for review. See [current Runway pricing](https://docs.dev.runwayml.com/guides/pricing/) for provider billing.
 
 ## Replay videos on the listening page
 
@@ -57,7 +75,7 @@ If the browser blocks sound, tap **Start test**, **Play with voice** or **Play n
 
 Open **Admin → Video production** by typing **DDD**. Under **Listener messages**, choose **Message format**. The word totals include the account’s first name.
 
-| Format | Spoken words | Maximum characters | Estimated maximum for new video and voice | Maximum for voice on a reused shot |
+| Format | Spoken words | Maximum characters | Gen-4 Turbo and voice without extra images | Maximum for voice on a reused shot |
 | --- | --- | --- | --- | --- |
 | 5 seconds (default) | 10–13 | 100 | 27 credits | 2 credits |
 | 10 seconds | 18–22 | 150 | 53 credits | 3 credits |
@@ -109,11 +127,11 @@ The silent footage pool holds scene, image fingerprint, performance direction, d
 4. Wait for **Ready**, then preview it and choose it under **My voices**. **Use voice** changes the default for new samples, personal tests and eligible automatic listener messages. It leaves existing recordings unchanged. A remix can use a different ready voice for just one version.
 5. To remove a clone, first select another default and wait for active renders to finish. **Remove** asks for confirmation before deletion from the Runway project. Existing video audio remains. Clones are managed by their creator and tied to the saved developer key. A key change hides prior clones. Select an available voice before rendering.
 
-The current workflow combines Gen-4 Turbo video with Eleven Multilingual v2 voiceover. It does not animate lips to the script. See [Runway custom voices](https://docs.dev.runwayml.com/characters/custom-voice/).
+Cinematic videos use separate Eleven Multilingual v2 narration. A speaking portrait uses the same chosen recording as its audio input. See [Runway custom voices](https://docs.dev.runwayml.com/characters/custom-voice/).
 
 ## Test a personal message without playing a song
 
-Open **Admin → Agent & Knowledge → AI Providers → Runway ML → Hero video**. You can leave **Streaming hero** on **Admin previews only**. Use the same Admin account you use for listening, with a first name in your display name and both listening history and personalization enabled.
+Open **Admin → AI Providers → Video test**. You can leave **Streaming hero** on **Admin previews only**. Use the same Admin account you use for listening, with a first name in your display name and both listening history and personalization enabled.
 
 1. Under **Personalized video test**, choose a song and a published hero banner. The first choice is the most recent playable song from your account's last 24 listening events. If none is available, the panel offers a published song and labels that choice. The test never adds listening events, alters playback progress or unlocks a listener's pending message.
 2. Review the **Reference image** and select **Test personalized video** to see the **Voice script**. Enable **Show production details** for banner analysis and the **Video prompt**. The panel shows the writer, voice, scene and available sources. When the writer finds a shared theme or a contrast, **Song connection** explains the link privately. Select a take to review its exact wording with your name. Switching takes saves your choice without another AI or Runway request. Your configured chat provider may charge for the initial analysis and writing.
@@ -159,7 +177,7 @@ Use **Open stage** and **Close stage** on desktop or mobile. On desktop the firs
 
 ## Personal messages after songs
 
-Select **Admin → AI Providers → Runway ML → Hero video → Streaming hero → Personal messages after songs**, then **Save hero settings** and confirm. This setting applies to all eligible listeners. A song can incur charges even if the listener skips after the midpoint. After upgrading, reload an older player once to use the new code. The new player checks the saved mode again when the song reaches halfway.
+Select **Admin → AI Providers → Runway → Streaming hero → Personal messages after songs**, then **Save hero settings** and confirm. This setting applies to all eligible listeners. A song can incur charges even if the listener skips after the midpoint. After upgrading, reload an older player once to use the new code. The new player checks the saved mode again when the song reaches halfway.
 
 In **Admin → Video production** (DDD), **Listener messages** shows the current mode and any issues with the signed-in Admin account. **Last listener request** reports the latest anonymous halfway request across accounts. A request from before a settings change is labeled. The status cannot identify which listener initiated a request.
 
@@ -168,7 +186,7 @@ This mode uses a full signed-in listen with both listening history and personali
 1. Around halfway through a song, the player reports listening progress. Once the server sees the midpoint and at least 45% of the duration in measured listening time, it can reserve one job for that play. Progress appears above the player.
 2. Stoneward selects a scene from public mood and genre tags, recent listening, favorites and the last song or album page. Along with the published sources described above, the writing model receives the song and album, scene, favorites and replay signals, recent activity count, account locale and local time of day. It receives no listener name, account ID, email, exact location, raw history or page URL.
 3. The configured chat provider writes alternatives based on the music and the selected topic and tone. Stoneward chooses a fresh line, estimates the speaking time, and directs a performance. If the writer is unavailable, local alternatives use the available song context. Only the selected script goes to speech synthesis.
-4. Stoneward checks the footage pool after choosing the script. It ranks matching shots by performance, scene, reference image, duration, loop suitability, camera and recent use. Legacy shots remain playable but lack the metadata needed for automatic matching. New visuals use Gen-4 Turbo image-to-video with the published banner and a motion prompt. Without a published banner the built-in sunset is used.
+4. Stoneward checks the footage pool after choosing the script. It ranks matching shots by performance, scene, reference image, duration, loop suitability, camera and recent use. Legacy shots remain playable but lack the metadata needed for automatic matching. New cinematic visuals use an active image-to-video model, a motion prompt and the original or generated reference. Without a published banner the built-in sunset is used.
 5. Stoneward adds the first part of the account display name to the spoken line. Runway receives that line for speech synthesis. Accounts without a usable name, including email-only names, are skipped. The private voice file stays separate from the reusable video.
 6. The server releases the caption and media only to the original signed-in playback session after natural completion, with at least 90% measured listening time and a position within two seconds of the end. On desktop and mobile, the hero automatically expands and plays the personal video with narration. The hero collapses before the queue continues. Other pages show a temporary expanded banner without navigating away. The music player continues to honor shuffle, repeat and the end of the queue.
 7. **Skip video** or **Close stage** ends the message early. The voice follows the music player’s mute and volume. If the browser blocks sound, **Play with voice** retries from the beginning. The caption stays visible.
@@ -180,14 +198,14 @@ Ready personal videos have no 24-hour replay cutoff. Each request for a listener
 
 **Runway API balance** shows the organization's credit balance and the time Runway reported it. The app reuses a reading for up to one minute and marks it stale when a paid submission is accepted or a render ends. While DDD is live, it can check again as rendering progresses. **Last known** means the reading may be out of date. **Unavailable** means there is no usable reading for this key. **Check connection** always requests a fresh reading. Replacing the key hides the previous reading.
 
-**Stoneward budget** shows the remaining local allowance. The default limits are two renders per UTC day and 1,000 credits in total, including Admin previews. Five-second studio samples reserve 26 credits. Cinematic personal messages reserve the format maximum before writing. After writing, the estimate uses 5 credits per generated second of video and one credit per started 50 characters of speech. Reused shots reserve only speech. See [Runway API pricing](https://docs.dev.runwayml.com/guides/pricing/). The configured writing provider bills separately. These limits persist across key changes. Actual charges can differ from local estimates.
+**Stoneward budget** shows the remaining local allowance. The default limits are two renders per UTC day and 1,000 credits in total, including Admin previews. Five-second studio samples reserve 26 credits. Cinematic personal messages reserve the format maximum before writing. After writing, the hold shrinks to the selected engine and one credit per started 50 characters of speech, plus uncached artwork when enabled. Reused shots reserve only speech. See [Runway API pricing](https://docs.dev.runwayml.com/guides/pricing/). The configured writing provider bills separately. These limits persist across key changes. Actual charges can differ from local estimates.
 
 | Outcome | Local accounting |
 | --- | --- |
-| Runway rejects a new video submission before acceptance | Release the full reservation and return the slot if it is still the original UTC day. |
-| Runway accepts the video and rejects the speech submission | Release the speech portion. Keep 25 or 50 credits and the daily slot for the video. |
+| Runway rejects a new video submission before acceptance | Release unsubmitted portions. Return the same-day slot if no paid component was accepted or left uncertain. |
+| Runway accepts the video and rejects the speech submission | Release the speech portion. Keep the accepted picture cost and daily slot. |
 | Runway rejects speech for a reused shot | Release all reserved speech credits and the same-day slot. |
-| A request times out, returns a server error or lacks a usable task ID | Keep the reservation. Check Runway request history before trying again. |
+| A request times out, returns a server error or lacks a usable task ID | Retain accepted and uncertain charges. Check Runway request history before trying again. |
 | A status check fails after acceptance, or saved media is deleted | Keep the reservation. Neither action proves that the provider rejected the submission. |
 
 ### Reviewing older attempts

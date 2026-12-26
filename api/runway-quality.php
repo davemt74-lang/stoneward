@@ -3,26 +3,36 @@ declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 require_once __DIR__.'/runway-avatar.php';
 
-const SF_RUNWAY_QUALITY=['mode'=>'cinematic','avatarId'=>'','interactions'=>true];
+require_once __DIR__.'/runway-models.php';
 
-function sf_runway_listener_cost(array $state,array $format): int {
-    if(($state['direction']['sourcing']??'auto')==='reuse')return $format['voiceCost'];
-    if(($state['quality']['mode']??'cinematic')==='cinematic')return $format['cost'];
-    return $format['voiceCost']+sf_runway_avatar_limit($format);
-}
+const SF_RUNWAY_QUALITY=['mode'=>'cinematic','avatarId'=>'','interactions'=>true,'pictureModel'=>'gen4_turbo','autoScene'=>false];
 
 function sf_runway_quality_settings(array $user,array $body): void {
     $mode=$body['mode']??null;
     $avatar=$body['avatarId']??'';
     if($avatar!=='')$avatar=sf_runway_avatar_id($avatar);
-    if(!in_array($mode,['cinematic','avatar','hybrid'],true)||!is_bool($body['interactions']??null)
-        ||!is_string($body['pronunciation']??'')||($mode!=='cinematic'&&$avatar===''))
+    $autoScene=$body['autoScene']??false;
+    $model=$body['pictureModel']??'gen4_turbo';
+    $active=$body['activeModels']??[$model];
+    if(!is_array($active)||!array_is_list($active)||!$active||count($active)>count(SF_RUNWAY_PICTURES))
+        throw new SfRunwayError('Choose one or more active cinematic models.');
+    $seen=[];
+    foreach($active as $name){
+        if(!is_string($name)||!isset(SF_RUNWAY_PICTURES[$name])||isset($seen[$name]))
+            throw new SfRunwayError('Choose each supported model once.');
+        $seen[$name]=true;
+    }
+    if(!is_string($model)||!isset(SF_RUNWAY_PICTURES[$model])||!is_bool($autoScene)
+        ||!in_array($mode,['cinematic','avatar','hybrid','auto'],true)||!is_bool($body['interactions']??null)
+        ||!is_string($body['pronunciation']??'')||($mode!=='cinematic'&&$avatar===''&&!$autoScene))
         throw new SfRunwayError('Review the playback method, avatar ID and voice settings.');
-    if(($mode!=='cinematic'||$avatar!=='')&&($body['confirmed']??false)!==true)
+    if(($mode!=='cinematic'||$avatar!==''||$autoScene)&&($body['confirmed']??false)!==true)
         throw new SfRunwayError('Confirm permission to use this custom avatar and voice.');
     sf_runway_save_pronunciation((int)$user['id'],sf_runway_first_name($user['display_name']??''),$body['pronunciation']??'');
-    sf_runway_update(static function(&$state)use($mode,$avatar,$body){
-        $state['quality']=['mode'=>$mode,'avatarId'=>$avatar,'interactions'=>$body['interactions']];
+    sf_runway_update(static function(&$state)use($mode,$avatar,$body,$autoScene,$active){
+        if(sf_runway_routing($state)['activeModels']!==$active)$state['modelCursor']=0;
+        $state['quality']=['mode'=>$mode,'avatarId'=>$avatar,'interactions'=>$body['interactions'],'autoScene'=>$autoScene,
+            'pictureModel'=>$active[0],'activeModels'=>$active];
         $state['heroUpdated']=time();
     });
     sf_runway_log('settings','ok','Saved production preferences for future messages.');
@@ -80,7 +90,11 @@ function sf_runway_quality_studio(array $user): array {
     $first=sf_runway_first_name($user['display_name']??'');
     $state=sf_runway_read();
     $settings=($state['quality']??[])+SF_RUNWAY_QUALITY;
+    $settings['activeModels']??=[$settings['pictureModel']];
     $settings['pronunciation']=sf_runway_pronunciation($uid,$first);
+    $scope=sf_runway_balance_scope();
+    $spec=sf_runway_format($state['settings']['format']);
+    $format=['voiceCost'=>$spec['voiceCost'],'quote'=>sf_runway_quote($spec['seconds'],sf_runway_avatar_limit($spec),SF_RUNWAY_STILL,SF_RUNWAY_STILL)];
     $items=[];$jobs=[];$sources=sf_runway_sources();
     $metrics=sf_runway_engagement_summary($state)+['credits'=>$state['qualityCredits']??0,'saved'=>$state['qualitySavings']??0,'scenes'=>0];
     foreach(array_reverse($state['catalog']??[]) as $item){
@@ -93,15 +107,21 @@ function sf_runway_quality_studio(array $user): array {
             $estimate=sf_runway_take(sf_runway_catalog_dir($item).'/audio',$item['audio'])['credits'];
         }catch(SfRunwayError $e){$reason=$e->getMessage();}
         if(!empty($item['shared']))++$metrics['scenes'];
-        $items[]=sf_runway_catalog_view($item)+array_intersect_key($item,array_flip(['review','face','sync','sceneLabel','shared']))
+        $items[]=sf_runway_catalog_view($item)+sf_runway_model_options($state,$item,$estimate,$scope)+array_intersect_key($item,array_flip(['review','face','sync','sceneLabel','shared']))
             +['kind'=>'cinematic','review'=>'pending','face'=>'pending','sync'=>'pending','sceneLabel'=>'','shared'=>false,
                 'canShare'=>sf_runway_scene_allowed($item),'estimate'=>$estimate,'reason'=>$reason];
     }
     foreach(array_reverse($state['productions']??[]) as $job){
-        if($job['catalogOwner']!==$uid||($job['kind']??'')!=='avatar'||time()-$job['created']>86400)continue;
-        $jobs[]=['savedId'=>sf_runway_catalog_existing($state,$uid,$job['id'])['id']??'']+array_intersect_key($job,array_flip(['id','title','parent','state','progress']))+['message'=>sf_runway_debug_message($job['message']??'')];
+        if($job['catalogOwner']!==$uid||(empty($job['group'])&&($job['kind']??'')!=='avatar')||time()-$job['created']>86400)continue;
+        $links=isset($job['artKey'])?sf_runway_art_links($state,$job['id'],$job['artKey']):[];
+        $jobs[]=$links+['savedId'=>sf_runway_catalog_existing($state,$uid,$job['id'])['id']??'',
+            'model'=>$job['model']??SF_RUNWAY_AVATAR,'stage'=>$job['designStage']??$job['stage'],
+            'message'=>sf_runway_debug_message($job['message']??'')]+
+            array_intersect_key($job,array_flip(['id','title','parent','group','state','progress']));
     }
-    return compact('settings','items','jobs','metrics','first');
+    $outcomes=sf_runway_outcomes($state);
+    $draft=sf_runway_compare_draft($state,$user,$scope);
+    return compact('settings','items','jobs','metrics','first','format','outcomes','draft')+sf_runway_counters($state);
 }
 
 /** Match a director-approved opening to the current published image, genre, time and engagement.
@@ -122,7 +142,9 @@ function sf_runway_select_scene(array $state,array $plan,array $brief,array $mem
         $direction=$plan['direction'];
         $p=$item['performance']??[];
         $topic=isset($p['topic'])&&$p['topic']===$plan['performance']['topic'];
+        if($opening&&!empty($brief['requiresPortrait'])&&($item['cinema']['key']??null)!==($plan['cinema']['key']??''))continue;
         if(!$opening){
+            if(($item['model']??'gen4_turbo')!==($plan['model']??'gen4_turbo'))continue;
             if(!$match||($item['seconds']??5)!==$plan['seconds'])continue;
             if(!empty($p)&&!$topic&&($direction['topic']!=='auto'||!str_starts_with($p['variant']??'','scenery-')))continue;
             if($direction['camera']!=='auto'&&($p['camera']??'')!==$plan['performance']['camera'])continue;
@@ -149,6 +171,9 @@ function sf_runway_cast_plan(array $state,array $plan,array $brief,array $memory
     $id=sf_runway_select_scene($state,$plan,$brief,$memory,false);
     if(!$id)return null;
     $plan['reuse']=$id;
+    foreach($state['catalog']??[] as $item){
+        if(($item['sceneKey']??'')===$id&&!empty($item['cinema']))$plan['cinema']=$item['cinema'];
+    }
     $plan['approvedScene']=true;
     return $plan;
 }

@@ -67,10 +67,10 @@
     const direction=()=>Object.fromEntries(Object.entries(menus).map(([key,menu])=>[key,menu.value]));
     const changed=()=>Object.keys(menus).some(k=>menus[k].value!==(settings.direction?.[k]||''));
     const dirty=()=>!!settings&&(format.value!==settings.format||enabled.checked!==settings.enabled||changed());
+    const maximum=f=>f.maxCost||f.portraitCost||f.cost;
     const sourcing=(d,f)=>d.sourcing==='reuse'
       ?'Only a matching saved shot · Up to '+f.voiceCost+' credits for voice'
-      :f.portraitCost?'Avatar and voice · Up to '+f.portraitCost+' credits per listener message'
-      :'Up to '+f.cost+' credits per new render'+(d.sourcing==='new'?'':' · '+f.voiceCost+' for voice on a reused shot');
+      :'Up to '+maximum(f)+' credits per new render'+(d.sourcing==='new'?'':' · '+f.voiceCost+' for voice on a reused shot');
     function controls(){
       const f=selected(),dir=direction();
       const available=settings?.available&&!hooks.unsaved();
@@ -139,7 +139,7 @@
       try{
         if(next.enabled){
           const ok=await ask({title:settings.enabled?'Change automatic messages?':'Enable automatic messages?',
-            description:description(f)+(menus.sourcing.value==='reuse'?'. Only saved shots will be used. Voice can reserve up to '+f.voiceCost:'. A new render reserves up to '+(f.portraitCost||f.cost))+' Runway credits. Halfway through an eligible song, writing and rendering can incur charges even if a listener skips. Runway receives the listener’s first name for speech.',
+            description:description(f)+(menus.sourcing.value==='reuse'?'. Only saved shots will be used. Voice can reserve up to '+f.voiceCost:'. A new render reserves up to '+maximum(f))+' Runway credits. Halfway through an eligible song, writing and rendering can incur charges even if a listener skips. Runway receives the listener’s first name for speech.',
             actionLabel:settings.enabled?'Save settings':'Enable messages'});
           if(!ok||token!==version)return;
         }

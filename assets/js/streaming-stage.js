@@ -12,7 +12,23 @@
     }
     // Only one completed play may hold the queue. An overdue render becomes a manual offer.
     const pending=new Map();
-    let turn=null,offer=null,requested='';
+    let turn=null,offer=null,requested='',follow=null;
+    function clearReply(){
+      if(!follow)return;
+      clearTimeout(follow.timer);
+      follow.node?.remove();
+      follow=null;
+    }
+    // The music resumes independently. A slow acknowledgement cannot resurrect an old card.
+    function afterReply(session){
+      clearReply();
+      const card=follow={id:session.id};
+      card.timer=setTimeout(clearReply,30000);
+      void session.reply.then(reply=>{
+        if(!reply||follow!==card||turn||offer||!view.available()||session.owner!==view.owner())return;
+        card.node=view.reply(reply,clearReply);
+      }).catch(()=>{if(follow===card)clearReply();});
+    }
     function discard(request){
       clearTimeout(request.timer);
       pending.delete(request.play);
@@ -22,7 +38,7 @@
       offer?.remove();offer=null;
     }
     function offerMessage(job){
-      clearOffer();
+      clearReply();clearOffer();
       const node=document.createElement('aside');
       node.className='song-message song-offer';
       node.dataset.offerId=job.id;
@@ -57,6 +73,7 @@
       if(!session||session!==turn)return;
       session.engage?.(outcome);
       turn=null;
+      if(outcome==='completed'&&session.reply)afterReply(session);
       clearTimeout(session.timer);
       session.signal.removeEventListener('abort',session.cancel);
       if(session.request&&!keep)discard(session.request);
@@ -146,7 +163,8 @@
           const failed=()=>{
             if(current())label.textContent=song?'Queued · Answer not saved':'Answer not saved';
           };
-          void post('answered',choice).then(reply=>{if(!reply.accepted)failed();},failed);
+          session.owner=owner;
+          session.reply=post('answered',choice).then(result=>result.accepted?result.reply:failed(),failed);
         };
         group.append(button);
       }
@@ -197,6 +215,7 @@
       },{capture:true,once:true});
     }
     function begin(request,signal,job,replay=false){
+      clearReply();
       if(!replay)clearOffer();
       return new Promise(resolve=>{
         const session=turn={request,signal,resolve,replay};
@@ -211,7 +230,7 @@
       });
     }
     function afterSong(play,signal){
-      clearOffer();
+      clearReply();clearOffer();
       const request=pending.get(play);
       if(!request||turn||!view.available())return null;
       return begin(request,signal);
@@ -231,6 +250,7 @@
       view.playMessage(signal=>begin(null,signal,job,true));
     }
     function removed(id){
+      if(follow?.id===id)clearReply();
       if(turn?.id===id)finish(turn);
       if(offer?.dataset.offerId===id)clearOffer();
       for(const request of pending.values())if(request.id===id)abandon(request);
@@ -291,6 +311,7 @@
       }
       if(request||requested===play||type!=='progress'||result.state!=='playing'||!(duration>0)||
         event.position_seconds<duration*.5||event.position_seconds>=duration||result.listened_seconds<duration*.45)return;
+      clearReply();
       requested=play;
       const badge=document.createElement('div');
       badge.className='song-message-progress';
@@ -301,6 +322,7 @@
       void advance(next);
     }
     function cancelAutomatic(){
+      clearReply();
       requested='';
       for(const request of pending.values())discard(request);
       clearOffer();
@@ -311,7 +333,7 @@
       cancelAutomatic();finish(turn);library?.reset();
     }
     document.addEventListener('visibilitychange',()=>{
-      if(document.hidden){finish(turn,!turn?.node);library?.reset();}
+      if(document.hidden){clearReply();finish(turn,!turn?.node);library?.reset();}
     });
     window.addEventListener('pagehide',reset);
     return {visit,listen,present,mount,reset,cancelAutomatic,afterSong,playSaved,

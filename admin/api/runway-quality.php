@@ -19,9 +19,10 @@ try{
         case 'settings':sf_runway_quality_settings($user,$body);break;
         case 'review':sf_runway_review($uid,$id,$body);break;
         case 'avatar':sf_runway_avatar_test($uid,$id,$body);break;
+        case 'compare':sf_runway_compare($user,$id,$body);break;
         case 'poll':
             $job=sf_runway_read()['productions'][$id]??[];
-            if(($job['kind']??'')!=='avatar')throw new SfRunwayError('Test unavailable.');
+            if(empty($job['group'])&&($job['kind']??'')!=='avatar')throw new SfRunwayError('Test unavailable.');
             sf_runway_production_step($uid,$id);
             break;
         default:throw new SfRunwayError('Unknown production action.');

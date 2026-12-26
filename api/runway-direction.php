@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
+require_once __DIR__.'/runway-atmosphere.php';
 
 /** The same vocabulary drives the writer, DDD controls and reusable silent footage.
  * Each gesture is possible in a chest-up portrait. Never require a hand or an instrument. */
@@ -32,7 +33,7 @@ function sf_runway_performances(): array {
             'leans back and gives an inviting sideways glance',
             'pivots their shoulders, then looks back expectantly']],
         'humor'=>['Humor','playful','handheld',[
-            'shakes their head and lets out a quiet laugh',
+            'shakes their head, pauses and smiles to one side',
             'raises both brows, pauses and breaks into a grin',
             'tips their head back in amusement and looks back at the lens',
             'turns aside with a grin and lifts one shoulder']],
@@ -156,7 +157,7 @@ function sf_runway_visible_subject(string $description): array {
     }
     $side=preg_match('/\b(left|right)(?:most)?\b(?![- ](?:facing|hand|shoulder|eye|arm|leg|foot))/',$subject,$m)?' on the '.$m[1]:'';
     $obscured=preg_match('/\b(?:silhouette[ds]?|from behind|back to (?:the )?(?:viewer|camera)|facing away|back view|faceless)\b/',$figures===1?$raw:$subject)
-        ||preg_match('/\b(?:no (?:visible )?face|(?:face|head) (?:is )?(?:unseen|hidden|obscured|cropped out|not visible|out of frame))\b/',$raw);
+        ||preg_match('/\b(?:no (?:visible )?face|(?:face|head) (?:is )?(?:(?:partly|partially|fully) )?(?:unseen|hidden|obscured|cropped out|not visible|out of frame))\b/',$raw);
     $type=match(true){
         $subject!==''=>$obscured?'figure':'portrait',
         (bool)preg_match('/\b(?:vinyl record|vinyl disc|record on a turntable)\b/',$text)=>'record',
@@ -173,7 +174,11 @@ function sf_runway_visible_subject(string $description): array {
     $hand=$alone&&preg_match('/\b(?:(?:free|visible|open|empty) hands?|hands? (?:are |is )?(?:visible|open|free|relaxed))\b/',$text)
         &&!preg_match('/\bhands? (?:are |is )?(?:hidden|not|cropped|obscured)\b/',$raw);
     $step=$alone&&preg_match('/\b(?:full[- ]length|full[- ]body|head to toe)\b/',$text)&&preg_match('/\b(?:stands?|standing|walking)\b/',$text);
-    return [$type,$side,$hand,$step];
+    // A distant person or an ambiguous group can move in a wide shot but should never
+    // determine the identity of a generated speaking portrait.
+    $clear=$type==='portrait'&&$best>=3&&($best>3||$figures===1)
+        &&!preg_match('/\b(?:people|men|women|group|two|several|singers|musicians|performers|guitarists|vocalists)\b/',$subject);
+    return [$type,$side,$hand,$step,$clear];
 }
 
 /** Alternate movements without requiring an identifiable face, a particular prop or a new subject. */
@@ -192,7 +197,10 @@ function sf_runway_scenery_actions(string $type): array {
 
 /** Choose the first unseen option, or the least recently used once all have been seen.
  * Only the caller supplies the authenticated listener's history. No names, lines or IDs are saved. */
-function sf_runway_fresh_direction(array $candidates,array $recent): string {
+function sf_runway_fresh_direction(array $candidates,array $recent,array $scores=[]): string {
+    // Sort only unseen options. Existing order wins a tie, and repeating a popular
+    // gesture never outranks a fresh one or replaces the least recently used fallback.
+    if($scores)usort($candidates,static fn($a,$b)=>($scores[$b]??0)<=>($scores[$a]??0));
     $last=-1;$pick=$candidates[0];
     foreach($candidates as $candidate){
         $age=array_search($candidate,$recent,true);
@@ -230,7 +238,7 @@ function sf_runway_motion_cue(string $motion,string $type): array {
 }
 
 /** The selected take drives the whole shot. Only presentation metadata can enter shared footage. */
-function sf_runway_direct(array $brief,string $line,string $motion,string $description,string $scene,int $seconds,bool $loop,array $memory=[]): array {
+function sf_runway_direct(array $brief,string $line,string $motion,string $description,string $scene,int $seconds,bool $loop,array $memory=[],array $scores=[]): array {
     $controls=$brief['direction']??[];
     $topic=sf_runway_topic_key($brief+['scene'=>sf_runway_scenes()[$scene][0]??''],$line);
     [, $tone,$camera,$actions]=sf_runway_performances()[$topic];
@@ -256,7 +264,7 @@ function sf_runway_direct(array $brief,string $line,string $motion,string $descr
     }
     if($step&&$topic==='encouragement'&&$intensity!=='subtle')
         $variants=[$topic.'-step'=>'takes one confident step toward the viewer and lifts their chin']+$variants;
-    $variant=sf_runway_fresh_direction(array_keys($variants),array_column($recent,'variant'));
+    $variant=sf_runway_fresh_direction(array_keys($variants),array_column($recent,'variant'),$scores[$topic]['variant']??[]);
     $movement=$variants[$variant];
     if(($controls['tone']??'auto')!=='auto')$tone=$controls['tone'];
     $expression=$portrait?match($tone){
@@ -272,7 +280,7 @@ function sf_runway_direct(array $brief,string $line,string $motion,string $descr
     else{
         $cameras=array_filter([$suggested,$camera,'track','push','arc','pull']);
         $history=array_column($recent,'camera');
-        $camera=sf_runway_fresh_direction(array_values(array_unique($cameras)),array_slice($history,0,min(3,$window)));
+        $camera=sf_runway_fresh_direction(array_values(array_unique($cameras)),array_slice($history,0,min(3,$window)),$scores[$topic]['camera']??[]);
     }
     $shot=match($camera){
         'push'=>'The camera pushes closer as the foreground grows in the frame',
@@ -290,10 +298,11 @@ function sf_runway_direct(array $brief,string $line,string $motion,string $descr
     };
     $subject=$portrait?'The person'.$side.' '.$movement:$movement;
     $focus=$portrait?'The same face stays in focus'.$side.', with '.$expression.'.':'';
+    if($portrait&&$lighting==='')$lighting=sf_runway_backdrop($description)[1];
     if(!$portrait&&$lighting==='')$lighting=match($tone){
         'curious'=>'Highlights shift toward the foreground.',
         'thoughtful'=>'Shadows lengthen across the frame.',
-        'warm'=>'Soft golden light spreads across the foreground.',
+        'warm'=>'Soft light spreads across the foreground.',
         'playful'=>'Highlights bounce from side to side.',
         'confident'=>'A clean beam of light sweeps diagonally through the scene.',
         'intimate'=>'A soft glow gathers in the center of the frame.',
@@ -304,7 +313,11 @@ function sf_runway_direct(array $brief,string $line,string $motion,string $descr
     $cue=$portrait?$delivery['reaction'].'.':'';
     $accent='Start moving immediately. At about '.$beat.' seconds the movement crests, then eases.';
     $finish=$loop?'The shot returns to the starting composition'.($portrait?' and pose':'').' for a smooth loop.':'';
-    $prompt=implode(' ',array_filter([$subject.'.',$pace.'.',$shot.'.',$accent,$cue,$focus,$lighting,$finish,"One continuous $seconds-second cinematic shot."]));
+    // Narration is added separately. The performer reacts silently even on audio-capable models.
+    $silence=$portrait?'Silent reaction, lips resting together.':'Silent footage.';
+    $grade=sf_runway_grade($description,$scene,$brief['daypart']??'');
+    $prompt=implode(' ',array_filter([$subject.'.',$pace.'.',$shot.'.',$accent,$cue,$focus,$lighting,$grade,$finish,
+        $silence,'Audio off, no dialogue or music.',"One continuous $seconds-second cinematic shot."]));
     $performance=compact('topic','tone','intensity','camera','movement','expression','variant','loop','seconds','beat')+array_intersect_key($delivery,['delivery'=>true,'accent'=>true]);
     return compact('prompt','performance');
 }

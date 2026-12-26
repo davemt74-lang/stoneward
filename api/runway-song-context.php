@@ -23,6 +23,15 @@ function sf_runway_shared_image(array $brief): string {
         'the night sky'=>'stars?|moon|moonlight|starlight',
         'a doorway'=>'doors?|doorways?',
         'fire'=>'fires?|flames?|embers?',
+        'a train'=>'trains?|railways?|railroads?',
+        'a window'=>'windows?|windowpanes?',
+        'a storm'=>'storms?|thunder|lightning',
+        'a sunrise'=>'sunrise|dawn|daybreak',
+        'a sunset'=>'sunset|dusk|sundown',
+        'a letter'=>'letters?|postcards?',
+        'a mirror'=>'mirrors?|looking glass',
+        'a photograph'=>'photographs?|photos?|snapshots?',
+        'a mountain'=>'mountains?|mountaintops?',
     ] as $image=>$terms){
         $pattern='/\b(?:'.$terms.')\b/iu';
         if(preg_match($pattern,$current)&&preg_match($pattern,$others))return $image;

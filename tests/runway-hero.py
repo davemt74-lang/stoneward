@@ -211,6 +211,7 @@ def browser_test(site,base,admin,browser):
                 'password':'fixture-only-password'},headers={'X-CSRF-Token':csrf}).ok
     login(page,'artist')
     page.goto(base+'/admin/?view=ai')
+    page.locator('[data-ai-tab="runway"]').click()
     studio=page.locator('#runwayStudio')
     studio.wait_for()
     page.locator('#runwayCheck').click()
@@ -225,10 +226,12 @@ def browser_test(site,base,admin,browser):
     expect(page.locator('#runwayNote')).to_have_text('Hero settings saved.')
     assert admin.json(admin_api)['studio']['settings']['mode']=='library'
     (site/'no-ffmpeg').unlink()
+    page.locator('[data-ai-tab="samples"]').click()
+    expect(page.locator('#runwaySettings')).to_be_hidden()
     page.locator('#runwayCreate').click()
     page.locator('.sf-admin-confirm-accept').click()
-    expect(studio.locator('progress')).to_be_visible()
-    expect(studio.locator('video')).to_be_attached(timeout=22000)
+    expect(studio.locator('.runway-create progress')).to_be_visible()
+    expect(studio.locator('.runway-create video')).to_be_attached(timeout=22000)
     if os.getenv('SF_RUNWAY_CAPTURE'):studio.screenshot(path=os.environ['SF_RUNWAY_CAPTURE']+'-preview.png')
     assert 'never-return' not in page.content() and secret not in page.content()
     check(True,'Admin connection, responsive settings, confirmed preview, real-time poll, saved library')

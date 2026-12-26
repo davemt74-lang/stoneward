@@ -9,11 +9,11 @@
   }
   async function mount(){
     const canvas=document.querySelector('#adminCanvas');
-    const anchor=canvas?.querySelector('#aiRoutingForm');
+    const anchor=canvas?.querySelector('#aiConnections');
     if(!anchor||canvas.querySelector('[data-admin-speech-engine]'))return;
     const block=document.createElement('section');block.className='panel';block.dataset.adminSpeechEngine='';
     block.innerHTML='<div class="panel-title"><div><h2>ElevenLabs Speech Engine pilot</h2><p>Reuses the encrypted ElevenLabs API key above. The current voice runtime remains the default.</p></div></div><form data-speech-pilot-form class="form-grid"><label class="field span2">Speech Engine ID<input name="engine_id" placeholder="seng_…" maxlength="101" autocomplete="off"></label><label class="check-field span2"><input name="enabled" type="checkbox">Allow account-level pilot opt-in</label><div class="actions span3"><button type="submit" class="secondary">Save pilot settings</button><button type="button" class="secondary" data-pilot-test>Test provider and gateway</button></div><p class="hint span3" data-pilot-status role="status" aria-live="polite">Loading…</p></form>';
-    anchor.closest('section')?.after(block);
+    anchor.append(block);
     const form=block.querySelector('form'),status=block.querySelector('[data-pilot-status]');const current=++revision;
     try{
       const data=await json('ai-providers.php');if(current!==revision||!block.isConnected)return;
@@ -38,6 +38,6 @@
       }catch(error){status.textContent=error.message;}finally{button.disabled=false;}
     });
   }
-  const observer=new MutationObserver(()=>{const canvas=document.querySelector('#adminCanvas');if(canvas?.querySelector('#aiRoutingForm')&&!canvas.querySelector('[data-admin-speech-engine]'))void mount();});
+  const observer=new MutationObserver(()=>{const canvas=document.querySelector('#adminCanvas');if(canvas?.querySelector('#aiConnections')&&!canvas.querySelector('[data-admin-speech-engine]'))void mount();});
   observer.observe(document.documentElement,{childList:true,subtree:true});
 })();

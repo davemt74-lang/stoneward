@@ -273,6 +273,7 @@
       if(e.key==='Escape'&&!$('#adminAgentBrainDrawer')&&window.SFAdminAgentCanvas?.isPopupOpen?.())
         window.SFAdminAgentCanvas.togglePopup(false);
     });
+    document.addEventListener('runway-open-test',openVideoTest);
     folderInput.addEventListener('change',()=>{const entries=[...folderInput.files].map(f=>({file:f,relativePath:f.webkitRelativePath||f.name,uid:crypto.randomUUID?.()||Math.random().toString(36).slice(2)}));scanEntries(entries,folderInput.files[0]?.webkitRelativePath?.split('/')[0]||'Selected folder');folderInput.value=''});
     updateAdminVoiceControl();bindAgent();
   }
@@ -1199,32 +1200,181 @@
         status.textContent='Could not load this provider’s models. You can enter an ID below.';
     }
   }
+  // Keep controls mounted when moving between tasks. Private keys and edits stay in their fields.
+  const aiSections=[
+    ['providers','Providers','aiConnections','M4 7h16M4 17h16M8 4v6m8 4v6'],
+    ['routing','Routing','aiRouting','M5 20V8m0 0L2 11m3-3 3 3m-3 6c8 0 13-4 13-13m-4 4 4-4 4 4'],
+    ['models','Coding','aiModels','m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5'],
+    ['runway','Runway','aiRunway','M3 6h12v12H3zM15 10l6-3v10l-6-3z'],
+    ['test','Video test','runwayPersonal','M3 5h18v14H3zM10 9l5 3-5 3z'],
+    ['samples','Samples','runwaySamples','M3 8h18v12H3zM6 4h12M8 12h8']
+  ];
+  function selectAITab(id,focus=false){
+    const page=$('#aiProviders',canvas);
+    const tab=page&&aiSections.some(([key])=>key===id)&&$(`[data-ai-tab="${id}"]`,page);
+    if(!tab)return;
+    const previous=page.dataset.tab;
+    page.dataset.tab=id;
+    for(const [key,,target] of aiSections){
+      const selected=key===id,button=$(`[data-ai-tab="${key}"]`,page),panel=$('#'+target,page);
+      button.setAttribute('aria-selected',String(selected));
+      button.tabIndex=selected?0:-1;
+      if(!panel)continue;
+      if(!selected&&previous===key){
+        panel.dispatchEvent(new Event('ai-panel-hidden'));
+        for(const media of $$('video,audio',panel))media.pause();
+      }
+      panel.setAttribute('role','tabpanel');
+      panel.setAttribute('aria-labelledby',button.id);
+      panel.hidden=!selected;
+    }
+    $('#aiRoutingForm',page).hidden=!['routing','models'].includes(id);
+    $('#aiVideo',page).hidden=!['runway','test','samples'].includes(id);
+    const config=$('#runwayConfiguration',page);
+    if(config)config.hidden=id!=='runway';
+    if(focus)tab.focus();
+    if(id==='test'&&page.openComparison!==undefined&&$('#runwayPersonal',page)){
+      const item=page.openComparison;
+      delete page.openComparison;
+      window.SFRunwayStudio?.openTest(item);
+    }
+  }
+  window.SFProviderTabs={
+    open(id){if(!$('#aiProviders',canvas))openView('ai');selectAITab(id,true);},
+    sync(root){
+      const page=root.closest('#aiProviders');
+      if(!page||!root.isConnected)return;
+      selectAITab(page.dataset.tab);
+    }
+  };
+  function openVideoTest(event){
+    if(!$('#aiProviders',canvas))openView('ai');
+    const page=$('#aiProviders',canvas);
+    if(!page)return;
+    page.openComparison=typeof event.detail?.id==='string'?event.detail.id:'';
+    selectAITab('test',true);
+    page.scrollIntoView({block:'start'});
+  }
+
   function renderAIProviders(){
     const p=app.ai.providers||{},r=app.ai.routing||{};
     const codingModels=r.coding_models||{};
+    const modelIds=id=>Array.isArray(codingModels[id])?codingModels[id]:[];
     const codingProviders=[['openai','OpenAI'],['anthropic','Anthropic / Claude']];
-    const codingFields=codingProviders.map(([id,label])=>{
-      const models=Array.isArray(codingModels[id])?codingModels[id].join('\n'):'';
-      return `<div class="field ai-coding-catalog"><label class="field">${label} model catalog<select data-coding-catalog="${id}" aria-describedby="codingCatalogStatus-${id}" disabled></select></label><div class="actions"><button class="secondary" type="button" data-add-coding-model="${id}" disabled>Add model</button></div><p class="hint" id="codingCatalogStatus-${id}" role="status"></p><label class="field">${label} coding model IDs<textarea name="coding_models_${id}" rows="3" spellcheck="false" autocapitalize="none" aria-describedby="codingModelListHelp">${esc(models)}</textarea></label></div>`;
-    }).join('');
-    const card=(id,title,copy,extra='')=>{const x=p[id]||{};
-      const video=x.kind==='video';
-      return `<section class="panel ai-provider-card" data-provider-card="${id}"><div class="panel-title"><div><h2>${esc(title)}</h2><p>${esc(copy)}</p></div><span class="badge ${x.enabled&&x.key_configured?'good':x.key_configured?'':'warn'}">${x.key_configured?esc(x.key_hint||'KEY SAVED'):'NOT CONFIGURED'}</span></div><div class="form-grid"><label class="check-field"><input type="checkbox" data-ai-enabled="${id}" ${x.enabled?'checked':''}>Enable provider</label><label class="field span2">${video?esc(title)+' ':''}API key<input data-ai-key="${id}" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="${x.key_configured?'Stored securely — enter a new key to rotate':'Paste API key'}"></label>
-        ${video?'':`<label class="field span2">${id==='anthropic'?'Manual model ID (used only in Manual mode)':'Model ID'} <input data-ai-model="${id}" value="${esc(x.model||'')}" placeholder="${id==='anthropic'?'claude-sonnet-5-5 (optional manual override)':'Optional provider model ID'}"></label>`}
-        ${extra}<div class="actions span3"><button class="primary" type="button" data-ai-save="${id}">Save ${esc(title)}</button>${x.key_configured?`<button class="danger" type="button" data-ai-clear="${id}">Remove stored key</button>`:''}</div></div><div class="status-line">${x.updated_at?'Updated '+esc(x.updated_at.replace('T',' ').slice(0,19)):'Key material is never returned to this browser after saving.'}</div></section>`;
+    const catalog=(id,label,models)=>`<div class="ai-coding-catalog">
+      <label class="field">${label} model catalog<select data-coding-catalog="${id}" aria-describedby="codingCatalogStatus-${id}" disabled></select></label>
+      <button class="secondary" type="button" data-add-coding-model="${id}" disabled>Add model</button>
+      <p class="hint" id="codingCatalogStatus-${id}" role="status"></p>
+      <label class="field">${label} coding model IDs<textarea name="coding_models_${id}" rows="5" spellcheck="false" autocapitalize="none" aria-describedby="codingModelListHelp">${esc(models)}</textarea></label>
+    </div>`;
+    const providers={
+      openai:['OpenAI / ChatGPT API','Chat and reasoning'],
+      anthropic:['Anthropic / Claude','Chat and reasoning'],
+      jev:['JEV AI','Intent and tool selection'],
+      elevenlabs:['ElevenLabs','Agent speech'],
+      runway:['Runway ML','Video generation and narration']
     };
-    canvas.innerHTML=head('AGENT RUNTIME','AI Providers','Manage provider keys for conversation, decision routing, speech and video.')+`<div class="notice"><strong>Security:</strong> provider keys are encrypted before database storage and never returned to Admin JavaScript. JEV is used only as an optional decision classifier; OpenAI or Claude remains the conversational LLM.</div><section class="panel"><div class="panel-title"><h2>Provider routing</h2><p>Choose the conversational and voice path.</p></div><form id="aiRoutingForm" class="form-grid"><label class="field">Preferred LLM<select name="preferred_llm"><option value="openai" ${r.preferred_llm==='openai'?'selected':''}>OpenAI / ChatGPT API</option><option value="anthropic" ${r.preferred_llm==='anthropic'?'selected':''}>Anthropic / Claude</option></select></label><label class="check-field"><input name="fallback_enabled" type="checkbox" ${r.fallback_enabled?'checked':''}>Fall back to the other enabled LLM</label><label class="field">Claude model routing<select name="claude_mode"><option value="auto" ${r.claude_mode!=='manual'?'selected':''}>Automatic · Haiku for chat / Sonnet for complex tasks</option><option value="manual" ${r.claude_mode==='manual'?'selected':''}>Manual · use Anthropic Model ID below</option></select></label><label class="field">Claude everyday chat model<select name="claude_fast_model"><option value="claude-haiku-5-5" ${r.claude_fast_model!=='claude-sonnet-5-5'?'selected':''}>Claude Haiku 5.5 · fast / economical</option><option value="claude-sonnet-5-5" ${r.claude_fast_model==='claude-sonnet-5-5'?'selected':''}>Claude Sonnet 5.5</option></select></label><label class="field">Claude Agent Brain / complex model<select name="claude_reasoning_model"><option value="claude-sonnet-5-5" ${r.claude_reasoning_model!=='claude-haiku-5-5'?'selected':''}>Claude Sonnet 5.5 · deeper work</option><option value="claude-haiku-5-5" ${r.claude_reasoning_model==='claude-haiku-5-5'?'selected':''}>Claude Haiku 5.5</option></select></label><p class="hint span3">Automatic routing applies only when Anthropic is the selected or fallback LLM. Existing custom model IDs remain available in Manual mode. The Agent Brain never gains permissions from its model choice.</p><label class="field">Cognitive router<select name="decision_provider"><option value="none" ${r.decision_provider!=='jev'?'selected':''}>Local policy only</option><option value="jev" ${r.decision_provider==='jev'?'selected':''}>JEV structured router</option></select></label><label class="check-field"><input name="jev_response_eval" type="checkbox" ${r.jev_response_eval?'checked':''}>JEV post-response grounding evaluation</label><label class="field">Voice provider<select name="voice_provider"><option value="elevenlabs" ${r.voice_provider!=='none'?'selected':''}>ElevenLabs</option><option value="none" ${r.voice_provider==='none'?'selected':''}>No external voice provider</option></select></label><p class="hint span3" id="codingModelListHelp"><strong>Public Coding Agent models.</strong> Add models from the provider catalog or enter one model ID per line. Save routing to update the public picker for enabled providers with saved keys. An empty list removes that provider’s choices. Chat uses the routing above.</p>${codingFields}<div class="actions span3"><button class="secondary" type="submit">Save routing</button></div></form></section>${card('openai','OpenAI / ChatGPT API','Primary or fallback conversational language model.')}${card('anthropic','Anthropic / Claude','Primary or fallback conversational language model.')}${card('jev','JEV AI','Structured cognitive router for intent, tool/action selection, context profile, confirmation gates and optional response evaluation.',`<label class="field span2">Endpoint URL<input data-ai-endpoint="jev" value="${esc(p.jev?.endpoint_url||'')}" placeholder="https://jevai.info/api/jev/run"></label>`) }${card('elevenlabs','ElevenLabs','Text-to-speech output for the Stonefellow agent.',`<label class="field">Voice ID<input data-ai-voice="elevenlabs" value="${esc(p.elevenlabs?.voice_id||'')}" placeholder="ElevenLabs voice ID"></label>`)}
-      ${card('runway','Runway ML','Save a Runway API key for video generation. Saving the key uses no credits.')}
-      <section class="panel" id="runwayStudio"></section>`;
-    window.SFRunwayStudio?.mount($('#runwayStudio',canvas),api,esc);
-    const form=$('#aiRoutingForm',canvas);
+    function card(id){
+      const x=app.ai.providers?.[id]||{},[title,copy]=providers[id],video=id==='runway';
+      const extra=id==='jev'?`<label class="field">Endpoint URL<input data-ai-endpoint="jev" value="${esc(x.endpoint_url||'')}" placeholder="https://jevai.info/api/jev/run"></label>`:
+        id==='elevenlabs'?`<label class="field">Voice ID<input data-ai-voice="elevenlabs" value="${esc(x.voice_id||'')}" placeholder="ElevenLabs voice ID"></label>`:'';
+      return `<section class="panel ai-provider-card" data-provider-card="${id}">
+        <div class="panel-title"><div><h2>${esc(title)}</h2><p>${esc(copy)}</p></div>
+          <span title="${x.updated_at?'Saved '+esc(x.updated_at):'No saved key'}" class="badge ${x.enabled&&x.key_configured?'good':x.key_configured?'':'warn'}">${x.key_configured?esc(x.key_hint||'KEY SAVED'):'NOT CONFIGURED'}</span>
+        </div>
+        <div class="ai-key-fields">
+          <label class="field">${video?'Runway ML ':''}API key<input data-ai-key="${id}" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="${x.key_configured?'Enter a replacement key':'Paste API key'}"></label>
+          ${video?'':`<label class="field">${id==='anthropic'?'Manual model ID':'Model ID'}<input data-ai-model="${id}" value="${esc(x.model||'')}" placeholder="Optional provider model ID"></label>`}
+          ${extra}
+          <label class="ai-check"><input type="checkbox" data-ai-enabled="${id}" ${x.enabled?'checked':''}>Enable provider</label>
+        </div>
+        <div class="actions"><button class="primary" type="button" data-ai-save="${id}">Save ${esc(title)}</button>${x.key_configured?`<button class="danger" type="button" data-ai-clear="${id}">Remove stored key</button>`:''}</div>
+      </section>`;
+    }
+    const tabBar=aiSections.map(([id,title,target,path])=>`<button type="button" id="ai-tab-${id}" role="tab" data-ai-tab="${id}" aria-controls="${target}">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>${title}</button>`).join('');
+    canvas.innerHTML=head('AGENT RUNTIME','AI Providers','Connect your services, choose models and test video messages.',
+      '<button class="secondary" type="button" data-ai-jump="test">Test &amp; compare videos</button>')+`
+    <div id="aiProviders">
+      <div class="ai-tabs" role="tablist" aria-label="AI provider settings">${tabBar}</div>
+      <section id="aiConnections">
+        <div class="ai-intro"><p>API keys are encrypted when saved. Leave a key blank to keep it.</p>
+          <button type="button" data-ai-jump="runway">Manage Runway key →</button></div>
+        <div class="ai-cards">${['openai','anthropic','jev','elevenlabs'].map(card).join('')}</div>
+      </section>
+      <form id="aiRoutingForm">
+        <section id="aiRouting" class="panel">
+          <h2>Provider routing</h2>
+          <div class="ai-flow"><label class="field">Preferred LLM<select name="preferred_llm"><option value="openai" ${r.preferred_llm==='openai'?'selected':''}>OpenAI / ChatGPT API</option><option value="anthropic" ${r.preferred_llm==='anthropic'?'selected':''}>Anthropic / Claude</option></select></label>
+            <label class="ai-check"><input name="fallback_enabled" type="checkbox" ${r.fallback_enabled?'checked':''}>Fall back to the other enabled LLM</label>
+            <label class="field">Claude model routing<select name="claude_mode"><option value="auto" ${r.claude_mode!=='manual'?'selected':''}>Automatic · Haiku for chat / Sonnet for complex tasks</option><option value="manual" ${r.claude_mode==='manual'?'selected':''}>Manual · use Anthropic provider ID</option></select></label>
+            <label class="field">Claude everyday chat model<select name="claude_fast_model"><option value="claude-haiku-5-5" ${r.claude_fast_model!=='claude-sonnet-5-5'?'selected':''}>Claude Haiku 5.5 · fast / economical</option><option value="claude-sonnet-5-5" ${r.claude_fast_model==='claude-sonnet-5-5'?'selected':''}>Claude Sonnet 5.5</option></select></label>
+            <label class="field">Claude Agent Brain / complex model<select name="claude_reasoning_model"><option value="claude-sonnet-5-5" ${r.claude_reasoning_model!=='claude-haiku-5-5'?'selected':''}>Claude Sonnet 5.5 · deeper work</option><option value="claude-haiku-5-5" ${r.claude_reasoning_model==='claude-haiku-5-5'?'selected':''}>Claude Haiku 5.5</option></select></label><p class="hint">Automatic routing selects a Claude model by task. Set a manual model ID under Providers.</p><label class="field">Cognitive router<select name="decision_provider"><option value="none" ${r.decision_provider!=='jev'?'selected':''}>Local policy only</option><option value="jev" ${r.decision_provider==='jev'?'selected':''}>JEV structured router</option></select></label>
+            <label class="ai-check"><input name="jev_response_eval" type="checkbox" ${r.jev_response_eval?'checked':''}>JEV post-response grounding evaluation</label>
+            <label class="field">Voice provider<select name="voice_provider"><option value="elevenlabs" ${r.voice_provider!=='none'?'selected':''}>ElevenLabs</option><option value="none" ${r.voice_provider==='none'?'selected':''}>No external voice provider</option></select></label></div>
+        </section>
+        <section id="aiModels" class="panel">
+          <h2>Coding model catalog</h2>
+          <p class="hint" id="codingModelListHelp">Choose models for the public Coding Agent picker or enter one ID per line. Only enabled providers with a saved key appear. Clear the list to remove a provider’s models.</p>
+          <div class="ai-grid">${codingProviders.map(([id,label])=>catalog(id,label,modelIds(id).join('\n'))).join('')}</div>
+        </section>
+        <div class="actions"><button class="primary" type="submit">Save routing</button><span class="hint">Saves routing and model lists together.</span></div>
+      </form>
+      <div id="aiVideo">
+        <div id="aiRunway" aria-owns="runwayConfiguration">${card('runway')}</div>
+        <div id="aiKeyWarning" role="status" hidden>Save the edited Runway key before rendering. <button type="button" data-ai-jump="runway">Review settings →</button></div>
+        <section class="panel" id="runwayStudio"><p role="status">Loading video settings…</p></section>
+      </div>
+    </div>`;
+    const page=$('#aiProviders',canvas),form=$('#aiRoutingForm',page);
+    const header=page.previousElementSibling;
+    header.classList.add('ai-page-header');
+    $('[data-ai-jump]',header).onclick=()=>selectAITab('test',true);
     form.onsubmit=saveAIRouting;
-    for(const [id] of codingProviders)void bindAICodingModelCatalog(form,id,p[id]||{},Array.isArray(codingModels[id])?codingModels[id]:[]);
-    $$('[data-ai-save]',canvas).forEach(b=>b.onclick=()=>saveAIProvider(b.dataset.aiSave));
-    $$('[data-ai-clear]',canvas).forEach(b=>b.onclick=()=>clearAIProvider(b.dataset.aiClear));
+    for(const [id] of codingProviders)void bindAICodingModelCatalog(form,id,p[id]||{},modelIds(id));
+    page.addEventListener('click',event=>{
+      const b=event.target.closest('button');
+      if(!b)return;
+      if(b.dataset.aiTab||b.dataset.aiJump)selectAITab(b.dataset.aiTab||b.dataset.aiJump,true);
+      if(b.dataset.aiSave)void saveAIProvider(b.dataset.aiSave);
+      if(b.dataset.aiClear)void clearAIProvider(b.dataset.aiClear);
+    });
+    $('.ai-tabs',page).addEventListener('keydown',event=>{
+      if(event.altKey||event.ctrlKey||event.metaKey)return;
+      const count=aiSections.length,index=aiSections.findIndex(([id])=>id===page.dataset.tab);
+      const next={ArrowLeft:(index+count-1)%count,ArrowRight:(index+1)%count,Home:0,End:count-1}[event.key];
+      if(next===undefined)return;
+      event.preventDefault();
+      selectAITab(aiSections[next][0],true);
+    });
+    const warn=()=>{
+      const enabled=$('[data-ai-enabled="runway"]',page);
+      $('#aiKeyWarning',page).hidden=!$('[data-ai-key="runway"]',page).value&&enabled.checked===enabled.defaultChecked;
+    };
+    $('#aiRunway',page).addEventListener('input',warn);
+    // Refresh only the saved service. Other provider fields, routing and studio jobs remain mounted.
+    page.refreshProvider=id=>{
+      $(`[data-provider-card="${id}"]`,page).outerHTML=card(id);
+      const provider=codingProviders.find(([key])=>key===id);
+      if(provider){
+        const list=form.elements['coding_models_'+id];
+        list.closest('.ai-coding-catalog').outerHTML=catalog(id,provider[1],list.value);
+        void bindAICodingModelCatalog(form,id,app.ai.providers[id],modelIds(id));
+      }
+      if(id==='runway'){
+        warn();
+        const root=$('#runwayStudio',page);
+        const next=root.cloneNode(false);
+        next.textContent='Refreshing video settings…';
+        root.replaceWith(next);
+        window.SFRunwayStudio?.mount(next,api,esc);
+      }
+    };
+    selectAITab('providers');
+    window.SFRunwayStudio?.mount($('#runwayStudio',page),api,esc);
   }
-  async function saveAIProvider(provider){const key=$(`[data-ai-key="${provider}"]`,canvas)?.value||'',enabled=!!$(`[data-ai-enabled="${provider}"]`,canvas)?.checked,model=$(`[data-ai-model="${provider}"]`,canvas)?.value||'',voice_id=$(`[data-ai-voice="${provider}"]`,canvas)?.value||'',endpoint_url=$(`[data-ai-endpoint="${provider}"]`,canvas)?.value||'';try{const j=await api('ai-providers.php',{action:'save_provider',provider,enabled,api_key:key,model,voice_id,endpoint_url});app.ai=j.state||app.ai;say((app.ai.providers?.[provider]?.label||provider)+' settings saved.');renderAIProviders()}catch(e){alert(e.message)}}
-  async function clearAIProvider(provider){if(!confirm('Remove the stored API key for this provider?'))return;try{const j=await api('ai-providers.php',{action:'save_provider',provider,enabled:false,clear_key:true,model:$(`[data-ai-model="${provider}"]`,canvas)?.value||'',voice_id:$(`[data-ai-voice="${provider}"]`,canvas)?.value||'',endpoint_url:$(`[data-ai-endpoint="${provider}"]`,canvas)?.value||''});app.ai=j.state||app.ai;say('Stored provider key removed.');renderAIProviders()}catch(e){alert(e.message)}}
+  async function saveAIProvider(provider){const key=$(`[data-ai-key="${provider}"]`,canvas)?.value||'',enabled=!!$(`[data-ai-enabled="${provider}"]`,canvas)?.checked,model=$(`[data-ai-model="${provider}"]`,canvas)?.value||'',voice_id=$(`[data-ai-voice="${provider}"]`,canvas)?.value||'',endpoint_url=$(`[data-ai-endpoint="${provider}"]`,canvas)?.value||'';try{const j=await api('ai-providers.php',{action:'save_provider',provider,enabled,api_key:key,model,voice_id,endpoint_url});app.ai=j.state||app.ai;say((app.ai.providers?.[provider]?.label||provider)+' settings saved.');$('#aiProviders',canvas)?.refreshProvider(provider)}catch(e){alert(e.message)}}
+  async function clearAIProvider(provider){if(!confirm('Remove the stored API key for this provider?'))return;try{const j=await api('ai-providers.php',{action:'save_provider',provider,enabled:false,clear_key:true,model:$(`[data-ai-model="${provider}"]`,canvas)?.value||'',voice_id:$(`[data-ai-voice="${provider}"]`,canvas)?.value||'',endpoint_url:$(`[data-ai-endpoint="${provider}"]`,canvas)?.value||''});app.ai=j.state||app.ai;say('Stored provider key removed.');$('#aiProviders',canvas)?.refreshProvider(provider)}catch(e){alert(e.message)}}
   async function saveAIRouting(e){
     e.preventDefault();
     const f=new FormData(e.currentTarget);
@@ -1233,7 +1383,6 @@
       const j=await api('ai-providers.php',{action:'save_routing',preferred_llm:f.get('preferred_llm'),fallback_enabled:f.get('fallback_enabled')==='on',voice_provider:f.get('voice_provider'),decision_provider:f.get('decision_provider'),jev_response_eval:f.get('jev_response_eval')==='on',claude_mode:f.get('claude_mode'),claude_fast_model:f.get('claude_fast_model'),claude_reasoning_model:f.get('claude_reasoning_model'),coding_models:{openai:codingModels('openai'),anthropic:codingModels('anthropic')}});
       app.ai=j.state||app.ai;
       say('AI provider routing updated.');
-      renderAIProviders();
     }catch(x){alert(x.message)}
   }
   async function renderAgentBrain(filters={}){const q=filters.q||'',phase=filters.phase||'',userId=filters.user_id||0;canvas.innerHTML=head('COGNITIVE ROUTING + AUDIT','Agent Brain','Operational routes and aggregate fan engagement. Private customer conversations stay in each customer Brain.',`<button class="secondary" id="refreshBrain" type="button">Refresh</button><button class="secondary" id="agentProposals" type="button">Agent actions</button>`)+`<section class="panel"><div class="empty">Loading decision ledger…</div></section>`;try{const params=new URLSearchParams({limit:'200'});if(q)params.set('q',q);if(phase)params.set('phase',phase);if(userId)params.set('user_id',String(userId));const j=await api('agent-brain.php?'+params.toString()),st=j.stats||{},rows=j.decisions||[],fan=j.fan_engagements||[];canvas.innerHTML=head('COGNITIVE ROUTING + AUDIT','Agent Brain','Operational routes and aggregate fan engagement. Private customer conversations stay in each customer Brain.',`<button class="secondary" id="refreshBrain" type="button">Refresh</button><button class="secondary" id="agentProposals" type="button">Agent actions</button>`)+`<div class="stats"><div class="stat"><strong>${st.total||0}</strong><span>Decision events</span></div><div class="stat"><strong>${st.jev_routes||0}</strong><span>JEV routes</span></div><div class="stat"><strong>${st.llm_responses||0}</strong><span>LLM responses</span></div><div class="stat"><strong>${st.fan_auto_engagements||0}</strong><span>Fan Agent touches</span></div></div><section class="panel"><div class="form-grid"><label class="field span2">Search<input id="brainSearch" value="${esc(q)}" placeholder="route, action or event phase"></label><label class="field">Phase<select id="brainPhase"><option value="">All phases</option><option value="route" ${phase==='route'?'selected':''}>Route</option><option value="response" ${phase==='response'?'selected':''}>Response</option><option value="response_eval" ${phase==='response_eval'?'selected':''}>Response evaluation</option><option value="fan_engagement" ${phase==='fan_engagement'?'selected':''}>Fan engagement</option></select></label><div class="actions span3"><button class="secondary" id="brainApply" type="button">Apply filters</button></div></div></section><section class="panel"><div class="notice"><strong>Authority model:</strong> JEV selects a structured route. Stonefellow policy maps that route to an allowlisted action, context profile, and confirmation rule. Proactive fan touches use a separate governed local policy with consent/cooldowns and are written here as Agent Brain events.</div>${rows.length?`<table class="data-table brain-table"><thead><tr><th>Time</th><th>User</th><th>Phase</th><th>Route / action</th><th>Context</th><th>LLM?</th><th>Tokens</th><th>Status</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc((r.created_at||'').replace('T',' ').slice(0,19))}</td><td>${esc('Customer #'+r.user_id)}</td><td><span class="badge">${esc(r.phase)}</span></td><td><strong>${esc(r.route||'—')}</strong><div class="file-list">${esc(r.action||'none')}</div></td><td>${esc(r.context_profile||'none')}</td><td>${Number(r.needs_llm)?'yes':'no'}${Number(r.requires_confirmation)?'<div class="file-list">confirm</div>':''}</td><td>${Number(r.input_tokens||0)+Number(r.output_tokens||0)}</td><td>${esc(r.provider_status||'—')}</td></tr>`).join('')}</tbody></table>`:'<div class="empty">No decisions match these filters.</div>'}</section><section class="panel"><div class="panel-title"><h2>Fan engagement ledger</h2><p>Automatic and policy-governed fan interactions</p></div>${fan.length?`<table class="data-table"><thead><tr><th>Time</th><th>Fan</th><th>Trigger</th><th>Channel</th><th>Delivery status</th></tr></thead><tbody>${fan.map(x=>`<tr><td>${esc((x.created_at||'').replace('T',' ').slice(0,19))}</td><td>${esc('Customer #'+x.user_id)}</td><td><span class="badge">${esc(x.trigger_type)}</span></td><td>${esc(x.channel)}</td><td>${esc(x.status||'—')}</td></tr>`).join('')}</tbody></table>`:'<div class="empty">No proactive fan engagements yet.</div>'}</section>`;$('#refreshBrain').onclick=()=>renderAgentBrain(filters);$('#agentProposals').onclick=()=>window.SFAgentCampaigns?.showHistory?.().catch(e=>say(e.message));$('#brainApply').onclick=()=>renderAgentBrain({q:$('#brainSearch').value.trim(),phase:$('#brainPhase').value,user_id:userId});}catch(e){canvas.innerHTML=head('AGENT BRAIN','Unavailable',e.message)}}

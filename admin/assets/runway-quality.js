@@ -10,12 +10,14 @@
       el.className=css;el.textContent=copy;
       return el;
     };
+    const {avatar,names,pictures,quote,stills}=window.SFRunwayCompare;
     const checks='<option value="pending">Unchecked</option><option value="pass">Pass</option><option value="fail">Fail</option>';
     host.innerHTML=`
       <section class="rq-bar">
         <div><h2>Video quality studio</h2><small>Compare takes, approve scenes and see how listeners respond.</small></div>
         <div class="rq-tools">
-          <button id="rqStart" aria-haspopup="dialog">Avatar &amp; lip sync</button>
+          <button id="rqCompareModels">Compare models</button>
+          <button id="rqStart" aria-haspopup="dialog">Active models &amp; avatars</button>
           <button id="rqCompare" aria-haspopup="dialog">Review videos</button>
           <button id="rqInsights" aria-haspopup="dialog">Audience</button>
         </div>
@@ -26,8 +28,8 @@
           <button id="rqClose" aria-label="Close quality studio">Close &nbsp; ×</button>
         </div>
         <div class="rq-nav" role="group" aria-label="Studio view">
-          <button data-rq="Review">Review &amp; compare</button>
-          <button data-rq="Avatar">Avatar &amp; lip sync</button>
+          <button data-rq="Review">Review takes</button>
+          <button data-rq="Avatar">Active models &amp; avatars</button>
           <button data-rq="Scenes">Scene library</button>
           <button data-rq="Audience">Audience</button>
         </div>
@@ -65,7 +67,7 @@
               <label class="rq-option" id="rqShareOption"><input id="rqShare" type="checkbox">Allow this silent visual in listener videos</label>
               <small id="rqSharing"></small>
               <div class="rq-spread rq-bottom">
-                <div class="rq-tools"><button id="rqRemix">Regenerate scene</button><button id="rqTest">Test lip sync</button></div>
+                <div class="rq-tools"><button id="rqFromReview">Compare models</button><button id="rqRemix">Regenerate scene</button><button id="rqTest">Test lip sync</button></div>
                 <div class="rq-tools"><button id="rqReject">Reject</button><button id="rqApprove" class="rc-primary">Approve</button></div>
               </div>
             </div>
@@ -75,15 +77,27 @@
           <div class="rq-columns">
             <form class="rq-panel" id="rqForm" autocomplete="off">
               <div class="rd-kicker">Production settings</div><h3>Artist performance</h3>
-              <label>Runway avatar ID<input id="rqAvatarId" type="text" maxlength="36" placeholder="Custom avatar UUID" spellcheck="false" autocapitalize="off"></label>
-              <small>Create a custom avatar in <a href="https://dev.runwayml.com/" target="_blank" rel="noopener noreferrer">Runway</a> using a sharp portrait with one face in clear view. Paste its ID here.</small>
               <label>Listener video<select id="rqMode">
                 <option value="cinematic">Cinematic · voiceover</option>
+                <option value="auto">Auto · speak for personal moments</option>
                 <option value="hybrid">Hybrid · scene then avatar</option>
                 <option value="avatar">Avatar · speaking portrait</option>
               </select></label>
               <small id="rqModeInfo"></small>
-              <small>Reuse existing in Video sourcing blocks new video purchases, including avatars.</small>
+              <fieldset id="rqActiveModels">
+                <legend>Active voiceover models</legend>
+                ${pictures.map(key=>`<label class="rq-option"><input value="${key}" type="checkbox">${names[key]}<small></small></label>`).join('')}
+              </fieldset>
+              <small id="rqRotation"></small>
+              <label class="rq-option"><input type="checkbox" id="rqAutoScene">Generate matching scenes &amp; avatars</label>
+              <small>Match the light and setting of your banner. Stoneward automatically creates and reuses the avatar ID.</small>
+              <details id="rqManual">
+                <summary>Use an existing avatar ID</summary>
+                <label>Runway avatar ID<input id="rqAvatarId" type="text" maxlength="36" placeholder="Optional custom avatar UUID" spellcheck="false" autocapitalize="off"></label>
+                <small>A saved ID overrides automatic portraits. Clear it to create an avatar from the banner.</small>
+              </details>
+              <small id="rqCostInfo"></small>
+              <small>“Reuse existing” in Video sourcing blocks new footage and avatars for listeners.</small>
               <label>Pronunciation of your first name<input id="rqName" type="text" maxlength="32" placeholder="Use account name"></label>
               <small id="rqNameInfo"></small>
               <label class="rq-option"><input id="rqInteractions" type="checkbox">Offer interactive replies</label>
@@ -92,14 +106,16 @@
             </form>
             <div class="rq-panel">
               <div class="rd-kicker">Private render</div><h3>Test lip sync</h3>
-              <p>Use a saved voice take to animate your Runway avatar. The result is a new speaking portrait in your catalog. Your source stays intact.</p>
+              <p>Pair a saved voice with the artist’s portrait. The new video goes to your private catalog.</p>
               <label>Source video<select id="rqSource"></select></label>
+              <div id="rqAvatarStills"></div>
               <div class="rq-voice" id="rqVoice" hidden>
                 <p id="rqLine"></p>
                 <audio controls preload="none" id="rqAudio" aria-label="Source narration"></audio>
               </div>
               <small id="rqReason"></small>
               <button id="rqGenerate" class="rc-primary rq-bottom" disabled>Generate test</button>
+              <button id="rqToModels">Compare with cinematic models</button>
               <div id="rqJobs" aria-live="polite"></div>
             </div>
           </div>
@@ -112,12 +128,34 @@
         <section id="rqAudience" hidden>
           <div class="rq-spread"><h3>Listener activity</h3><button id="rqRefresh">Refresh activity</button></div>
           <div id="rqStats" class="rd-metrics"></div>
+          <div id="rqOutcomesPanel" class="rq-panel">
+            <div class="rq-spread">
+              <h3>Outcomes by model and topic</h3>
+              <select id="rqBreakdown" aria-label="Filter outcomes by model">
+                <option value="">All models</option>
+                ${Object.entries(names).map(([key,name])=>`<option value="${key}">${name}</option>`).join('')}
+              </select>
+            </div>
+            <small>After five completed or skipped plays of a camera move or gesture, listener feedback can guide future automatic choices. Manual settings take priority.</small>
+            <p id="rqNoOutcomes">Results appear after listeners see an automatic video for this model.</p>
+            <table id="rqOutcomeTable" aria-label="Automatic video outcomes">
+              <thead><tr><th scope="col">Video</th><th scope="col">Shown</th><th scope="col">Finished</th><th scope="col">Skipped</th><th scope="col">Replies</th></tr></thead>
+              <tbody id="rqOutcomes"></tbody>
+            </table>
+            <button id="rqMoreRows" aria-expanded="false" aria-controls="rqOutcomes"></button>
+            <details id="rqHistory">
+              <summary id="rqHistoryTitle">Recent listener videos</summary>
+              <small>Up to 40 recent automatic videos. Each entry has an anonymous reference. Admin previews are excluded.</small>
+              <ol id="rqReceipts"></ol>
+            </details>
+          </div>
           <h3>Responses</h3>
           <div id="rqChoices"></div>
           <small id="rqFooter"></small>
         </section>
       </dialog>`;
     const dialog=$('Dialog'),views=['Review','Avatar','Scenes','Audience'];
+    const modelOptions=[...$('ActiveModels').querySelectorAll('input')];
     const selected=key=>data?.items.find(item=>item.id===$(key).value);
     const playable=url=>{
       try{
@@ -126,6 +164,7 @@
       }catch{return '';}
     };
     const players={};
+    let lastPoll='',stillKey='',presets;
     let data,view,generation=0,busy=false,timer,startId='',errorDelay=0,revision=0;
     const thumbnails='IntersectionObserver' in window?new IntersectionObserver(entries=>{
       for(const {target,isIntersecting} of entries)if(isIntersecting&&target.isConnected){
@@ -133,10 +172,10 @@
         target.src=target.dataset.preview;
       }
     },{root:dialog}):null;
-    function notify(copy,error=false){
+    function notify(copy,error=false,reveal=true){
       $('Note').textContent=copy;
       $('Note').classList.toggle('is-error',error);
-      if(copy)$('Note').scrollIntoView({block:'nearest'});
+      if(copy&&reveal)$('Note').scrollIntoView({block:'nearest'});
     }
     function stop(){
       thumbnails?.disconnect();
@@ -147,12 +186,18 @@
       }
       $('Audio').pause();$('Audio').removeAttribute('src');$('Audio').load();
       $('Line').textContent='';
+      $('AvatarStills').replaceChildren();stillKey='';
     }
     function reset(){
-      generation++;clearTimeout(timer);stop();
+      generation++;clearTimeout(timer);stop();lastPoll='';
       data=null;busy=false;startId='';errorDelay=0;
       $('Form').reset();$('Label').value='';$('Share').checked=false;
-      for(const key of ['A','B','Source','NameInfo','Stats','Choices','Jobs','Library','Note'])$(key).replaceChildren();
+      for(const key of ['A','B','Source','NameInfo','Stats','Choices','Jobs','Library','Note','Reason','CostInfo'])$(key).replaceChildren();
+      presets=null;
+      $('Manual').open=$('History').open=false;
+      $('Breakdown').value='';
+      $('MoreRows').setAttribute('aria-expanded','false');
+      $('Outcomes').replaceChildren();$('Receipts').replaceChildren();
       for(const key of views)$(key).hidden=true;
       $('Retry').hidden=true;
     }
@@ -160,14 +205,15 @@
       if(dialog.open)dialog.close();
       reset();
     }
-    function open(page,id=''){
+    function open(page,id='',models){
       if(!root.open||dialog.open)return;
-      reset();view=page;startId=id;
+      reset();view=page;startId=id;presets=models;
       dialog.showModal();dialog.scrollTop=0;
       request();
     }
     $('Close').onclick=close;
     dialog.oncancel=e=>{e.preventDefault();close();};
+    $('CompareModels').onclick=()=>hooks.toModels('');
     $('Start').onclick=()=>open('Avatar');
     $('Compare').onclick=()=>open('Review');
     $('Insights').onclick=()=>open('Audience');
@@ -175,14 +221,17 @@
     host.querySelectorAll('[data-rq]').forEach(b=>b.onclick=()=>activate(b.dataset.rq));
     function list(key,items,id){
       const field=$(key);
-      field.replaceChildren(...items.map(i=>new Option((i.kind==='avatar'?'Avatar · ':'')+i.title,i.id)));
+      field.replaceChildren(...items.map(i=>{
+        const name=names[i.model]||(i.kind==='avatar'?'Avatar':'');
+        return new Option(!name||i.title.startsWith(name+' · ')?i.title:name+' · '+i.title,i.id);
+      }));
       if(id&&items.some(i=>i.id===id))field.value=id;
     }
-    function activate(page,id=''){
+    function activate(page,id='',other=''){
       view=page;stop();notify('');
       host.querySelectorAll('[data-rq]').forEach(b=>b.setAttribute('aria-pressed',String(page===b.dataset.rq)));
       for(const key of views)$(key).hidden=page!==key;
-      if(page==='Review')compare(id||$('A').value);
+      if(page==='Review')compare(id||$('A').value,other);
       if(page==='Avatar')source(id||$('Source').value);
       if(page==='Scenes')library();
       if(page==='Audience')metrics();
@@ -223,6 +272,7 @@
         'Check the face against your reference and look for flicker. Leave lip sync unchecked for voiceovers.';
       $('Remix').hidden=a.kind==='avatar';
       $('Test').hidden=a.kind==='avatar'&&!data.items.some(i=>i.id===a.parent);
+      $('FromReview').hidden=$('Test').hidden;
       $('Test').textContent=a.kind==='avatar'?'Retest original voice':'Test lip sync';
       reviewLock();
     }
@@ -241,10 +291,13 @@
       if(hooks.remix($('A').value))close();
       else notify('Check the original banner and Runway access, then refresh your catalog.',true);
     };
-    $('Test').onclick=()=>{
+    function original(){
       const a=selected('A');
-      activate('Avatar',a.kind==='avatar'?a.parent:a.id);
-    };
+      return a.kind==='avatar'?a.parent:a.id;
+    }
+    $('Test').onclick=()=>activate('Avatar',original());
+    $('FromReview').onclick=()=>hooks.toModels(original());
+    $('ToModels').onclick=()=>hooks.toModels($('Source').value);
     $('Add').onclick=()=>activate('Review',data.items.find(i=>i.canShare&&!i.shared)?.id);
     function reviewLock(){
       const avatar=selected('A')?.kind==='avatar';
@@ -270,81 +323,132 @@
     }
     $('Approve').onclick=()=>review(true);
     $('Reject').onclick=()=>review(false);
+    const credits=n=>n.toLocaleString()+(n===1?' credit':' credits');
+    const active=j=>!['ready','failed'].includes(j.state);
+    const savedModels=()=>data.settings.activeModels||[data.settings.pictureModel||pictures[0]];
+    const selectedModels=()=>modelOptions.filter(input=>input.checked).map(input=>input.value);
+    const sameModels=keys=>pictures.every(key=>keys.includes(key)===savedModels().includes(key));
     function changed(){
       const settings=data.settings;
       return $('AvatarId').value.trim()!==settings.avatarId||$('Mode').value!==settings.mode||
+        !sameModels(selectedModels())||$('AutoScene').checked!==!!settings.autoScene||
         $('Name').value.trim()!==settings.pronunciation||$('Interactions').checked!==settings.interactions;
     }
     function configure(){
       const s=data.settings;
       $('Mode').value=s.mode;$('AvatarId').value=s.avatarId;
+      for(const input of modelOptions){
+        input.checked=savedModels().includes(input.value);
+        const price=data.format?.quote?.[input.value];
+        input.parentElement.querySelector('small').textContent=price?credits(price):'';
+      }
+      $('AutoScene').checked=!!s.autoScene;
+      $('Manual').open=!!s.avatarId;
       $('Name').value=s.pronunciation;$('Interactions').checked=s.interactions;
       $('NameInfo').textContent='Optional phonetic spelling'+(data.first?' for '+data.first:'')+'. Used when it fits the speech budget. Your display name stays the same.';
       options();
     }
     function options(){
-      const mode=$('Mode').value;
-      $('AvatarId').required=mode!=='cinematic';
+      const mode=$('Mode').value,auto=$('AutoScene').checked;
+      const cinematic=['cinematic','auto'].includes(mode);
+      $('ActiveModels').disabled=busy||!cinematic;
+      if(!cinematic)for(const input of modelOptions)input.checked=savedModels().includes(input.value);
+      const models=selectedModels();
+      $('Rotation').textContent=!cinematic?'These models are saved for voiceover modes.':
+        !models.length?'Choose at least one voiceover model.':
+        'Automatic messages use one model per new video, rotating among active models within budget. Prices cover footage at your current format.';
+      $('Rotation').classList.toggle('is-warning',!models.length);
       $('ModeInfo').textContent={
-        cinematic:'Keep the current voiceover style. Matching approved scenes can save video credits.',
-        hybrid:'Open on a matching scene, then cut to the speaking portrait. With no available scene, start directly on the avatar.',
-        avatar:'Start on your speaking avatar. Each new render uses the voice take and a paid avatar video.'
+        cinematic:'Keep narration over cinematic footage. No lip sync is needed.',
+        auto:'Speak to camera for a question, a thank-you or a welcome back. Use voiceover for other moments.',
+        hybrid:'Open on a matching scene, then cut to the speaking portrait. Without a scene, start directly on the avatar.',
+        avatar:'Speak to camera for every new listener video.'
       }[mode];
-      $('Save').disabled=busy||!changed();
+      const missing=mode!=='cinematic'&&!auto&&!$('AvatarId').value.trim();
+      $('CostInfo').textContent=missing?'Turn on matching scenes or provide an avatar ID for this mode.':
+        auto?'New scenes and portraits use 2 credits each. Matching images are reused.':'Cinematic videos use your original banner.';
+      if(!missing&&models.length&&data.format?.quote){
+        const {quote:q,voiceCost}=data.format;
+        const image=auto?q.scene:0;
+        const scene=Math.max(...models.map(k=>q[k]))+image;
+        const portrait=q[avatar]+(auto&&!$('AvatarId').value.trim()?image+q.portrait:0);
+        const total=voiceCost+(mode==='cinematic'?scene:mode==='auto'?Math.max(scene,portrait):portrait);
+        if(Number.isFinite(total))$('CostInfo').textContent+=' Up to '+credits(total)+' per new listener message with voice.';
+      }
+      $('CostInfo').classList.toggle('is-warning',missing);
+      $('Save').disabled=busy||missing||!models.length||!changed();
       eligible();
     }
+    $('AutoScene').addEventListener('change',()=>{
+      $('Manual').open=!!$('AvatarId').value.trim();
+    });
     $('Form').oninput=$('Form').onchange=options;
     $('Form').onsubmit=async e=>{
       e.preventDefault();
-      if(busy||!data||!changed())return;
+      if(busy||!data||$('Save').disabled||!changed())return;
+      const activeModels=sameModels(selectedModels())?savedModels():selectedModels();
       const body={action:'settings',mode:$('Mode').value,avatarId:$('AvatarId').value.trim(),pronunciation:$('Name').value.trim(),
-        interactions:$('Interactions').checked,confirmed:true};
+        activeModels,pictureModel:activeModels[0],autoScene:$('AutoScene').checked,interactions:$('Interactions').checked,confirmed:true};
       const token=generation;
       const yes=await window.SFAdminConfirm.ask({title:'Save production settings?',
-        description:(body.avatarId?'I have permission to use this Runway avatar. ':'')+
-          'These changes apply to future messages. Saving costs no credits. '+(body.mode==='cinematic'?'The listener video will use cinematic voiceover.':
-          'If automatic rendering is on, new listener messages can use paid avatar generation.'),
+        description:(body.avatarId||body.autoScene?'I have permission to use this artist’s likeness, banner and voice. ':'')+
+          'Saving costs no credits. '+$('ModeInfo').textContent+
+          ($('ActiveModels').disabled?'':' Voiceover models · '+activeModels.map(k=>names[k]).join(', ')+'.')+' '+$('CostInfo').textContent+
+          ' When automatic messages are enabled, new renders can incur Runway charges.',
         actionLabel:'Save settings'});
       if(yes&&dialog.open&&generation===token)request(body);
     };
-    const credits=n=>n.toLocaleString()+(n===1?' credit':' credits');
-    const active=j=>!['ready','failed'].includes(j.state);
+    function blocked(item){
+      if(!item)return 'Save a video with a separate voice track to your active catalog to start.';
+      if(item.reason)return item.reason;
+      if(!playable(item.audio))return 'Choose a video with a separate voice track.';
+      if(changed())return 'Save your production settings before generating a test.';
+      if(data.jobs.some(j=>j.parent===item.id&&active(j)))return 'A test for this source is already in progress.';
+      return '';
+    }
     function eligible(){
-      const a=selected('Source');
-      const reason=!a?'Save a video with a separate voice track to your active catalog to start.':
-        a.reason||(!a.estimate?'This video has no usable voice take.':
-        !data.settings.avatarId||changed()?'Save your avatar settings before generating a test.':
-        data.jobs.some(j=>j.parent===a.id&&active(j))?'A test for this source is already in progress.':'');
+      const a=selected('Source'),s=data.settings;
+      const priced=quote(a,[avatar],s);
+      const estimate=s.avatarId?a?.estimate:a?.quote?.[avatar]?priced.total:0;
+      const reason=blocked(a)||(!s.avatarId&&!s.autoScene?'Turn on matching scenes or enter an avatar ID and save settings.':
+        !estimate?'This video has no usable voice take for a speaking portrait.':'');
       $('Generate').disabled=busy||!!reason;
-      $('Generate').textContent='Generate test'+(a?.estimate?' · ≈ '+credits(a.estimate):'');
-      $('Reason').textContent=reason||'Only the avatar render uses credits. Previewing the saved voice is free.';
+      $('Generate').textContent='Generate test'+(estimate?' · ≈ '+credits(estimate):'');
+      $('Reason').textContent=reason||priced.extras||(s.avatarId?'Use the saved avatar.':a?.autoReady?'Reuse the matching avatar.':'Create a matching avatar from your banner.');
+    }
+    function references(item){
+      const area=$('AvatarStills');
+      if(!item){area.replaceChildren();stillKey='';return;}
+      stillKey=stills(area,item,data,stillKey);
     }
     function source(id){
-      list('Source',data.items.filter(i=>i.kind!=='avatar').sort((a,b)=>!!b.estimate-!!a.estimate),id);
-      const a=selected('Source'),audio=playable(a?.audio);
+      const items=data.items.filter(i=>i.kind!=='avatar').sort((a,b)=>!!b.estimate-!!a.estimate);
+      list('Source',items,id);
+      const a=selected('Source'),url=playable(a?.audio),audio=$('Audio');
       $('Source').disabled=!a;
-      $('Voice').hidden=!audio;
-      $('Audio').pause();$('Audio').removeAttribute('src');
-      if(audio)$('Audio').src=audio;
-      $('Audio').load();
+      $('Voice').hidden=!url;
+      audio.pause();audio.removeAttribute('src');
+      if(url)audio.src=url;
+      audio.load();
       $('Line').textContent=a?.line||'';
-      eligible();
+      references(a);eligible();
     }
     $('Source').onchange=()=>source($('Source').value);
-    // Retain the same token when retrying a submission whose result was lost.
-    // Reopening the studio never resubmits a render.
+    // An uncertain submission can be retried with its original idempotency token.
     let retry;
     $('Generate').onclick=async()=>{
       const a=selected('Source');
       if(!a||busy||$('Generate').disabled)return;
       if(hooks.unsaved()){notify('Save Runway changes in AI Providers before testing.',true);return;}
-      const token=generation;
-      const body={action:'avatar',id:a.id,estimate:a.estimate,avatarId:data.settings.avatarId,confirmed:true};
+      const token=generation,models=[avatar],manual=data.settings.avatarId;
+      const body=manual?{action:'avatar',id:a.id,estimate:a.estimate,avatarId:data.settings.avatarId,confirmed:true}:
+        {action:'compare',id:a.id,models,estimate:quote(a,models,data.settings).total,confirmed:true};
       $('Audio').pause();
       const yes=await window.SFAdminConfirm.ask({
         title:'Generate a lip sync test?',
-        description:'Send the saved narration from “'+a.title+'” to Runway for about '+credits(body.estimate)+
-          '. Your speaking avatar will be saved as a new private video. I have permission to use this voice and avatar.',
+        description:models.map(k=>names[k]).join(' · ')+'. Estimated total for “'+a.title+'” is '+credits(body.estimate)+
+          '. Runway receives the image references and direction for new scenes or footage, and the saved narration for lip sync. '+
+          'I have permission to use this banner, likeness and voice. Results go to my private catalog.',
         actionLabel:'Generate test'});
       if(!yes||!dialog.open||generation!==token||busy)return;
       const key=JSON.stringify(body);
@@ -352,25 +456,30 @@
       request({...body,token:retry.token});
     };
     function jobs(){
-      const rows=[];
-      for(const job of data.jobs){
+      const stages={scene:'Creating scene',portrait:'Creating portrait',casting:'Registering avatar',
+        video:'Rendering scene',avatar:'Syncing voice',download:'Saving take'};
+      const saved=j=>data.items.find(i=>i.id===j.savedId&&i.parent===j.parent);
+      const rows=data.jobs.filter(job=>!job.model||job.model===avatar).map(job=>{
         const row=node('div','','rq-job');
-        row.append(node('strong',job.title),node('small',job.message||job.state));
+        const label=names[job.model]||job.title;
+        const heading=(data.items.find(i=>i.id===job.parent)?.title||label);
+        row.append(node('strong',heading),node('small',job.message||
+          (active(job)?[stages[job.stage]||job.state,job.progress&&job.progress+'%'].filter(Boolean).join(' · '):job.state)));
         if(active(job)){
           const meter=document.createElement('progress');
           meter.max=100;if(job.progress)meter.value=job.progress;
-          meter.setAttribute('aria-label','Avatar render progress');
+          meter.setAttribute('aria-label','Render progress');
           row.append(meter);
         }else if(job.state==='ready'){
-          const saved=data.items.find(i=>i.kind==='avatar'&&i.parent===job.parent&&i.id===job.savedId);
-          if(saved){
-            const compare=node('button',data.items.some(i=>i.id===job.parent)?'Compare with source':'Review avatar');
-            compare.onclick=()=>activate('Review',saved.id);
+          const result=saved(job);
+          if(result){
+            const compare=node('button',data.items.some(i=>i.id===job.parent)?'Compare with source':'Review take');
+            compare.onclick=()=>activate('Review',result.id,job.parent);
             row.append(compare);
           }
         }else row.classList.add('is-error');
-        rows.push(row);
-      }
+        return row;
+      });
       $('Jobs').replaceChildren(...rows);
     }
     function library(){
@@ -398,7 +507,60 @@
       });
       $('Library').replaceChildren(...(rows.length?rows:[node('p','Review a cinematic take and choose to share its silent visual to add the first scene.','rc-empty')]));
     }
+    // Only anonymous counts and recent delivery receipts can reach this view.
+    function outcomes(){
+      const {rows=[],history=[]}=data.outcomes||{};
+      const model=$('Breakdown').value;
+      const matches=item=>!model||item.model===model;
+      const groups=rows.filter(matches),events=history.filter(matches);
+      const labels=new Map([...root.querySelectorAll('#runwayListenerTopic option')].map(o=>[o.value,o.textContent]));
+      function identity(item,tag){
+        const label=node(tag,names[item.model]||'Other');
+        label.append(node('small',labels.get(item.topic)||item.topic?.replace(/_/g,' ')||'Other'));
+        return label;
+      }
+      const expanded=$('MoreRows').getAttribute('aria-expanded')==='true';
+      const visible=expanded?groups:groups.slice(0,5);
+      $('Outcomes').replaceChildren(...visible.map(item=>{
+        const title=identity(item,'th'),row=node('tr','');
+        title.scope='row';
+        row.append(title,node('td',item.shown.toLocaleString()));
+        for(const key of ['completed','skipped','answered']){
+          const cell=node('td',item[key].toLocaleString());
+          cell.append(node('small',item.shown?Math.round(100*item[key]/item.shown)+'%':'—'));
+          row.append(cell);
+        }
+        return row;
+      }));
+      $('Breakdown').disabled=!rows.length;
+      $('OutcomeTable').hidden=!groups.length;
+      $('NoOutcomes').hidden=!!groups.length;
+      $('MoreRows').hidden=groups.length<=5;
+      $('MoreRows').textContent=expanded?'Show top five':'Show all '+groups.length+' groups';
+      $('History').hidden=!events.length;
+      $('HistoryTitle').textContent='Recent listener videos · '+events.length;
+      $('Receipts').replaceChildren(...events.map(item=>{
+        const row=node('li','','rq-receipt');
+        const time=node('time',new Date(item.time*1000).toLocaleString(undefined,{
+          month:'short',day:'numeric',hour:'numeric',minute:'2-digit'
+        }));
+        time.append(node('small',item.ref));
+        const status=node('span',item.outcome,'rd-label '+({completed:'is-ok',skipped:'is-warning'}[item.outcome]||'is-info'));
+        row.append(time,identity(item,'div'),status);
+        if(item.answered)row.append(node('small','Replied','is-ok'));
+        return row;
+      }));
+    }
+    $('Breakdown').onchange=()=>{
+      $('MoreRows').setAttribute('aria-expanded','false');
+      outcomes();
+    };
+    $('MoreRows').onclick=()=>{
+      $('MoreRows').setAttribute('aria-expanded',String($('MoreRows').getAttribute('aria-expanded')!=='true'));
+      outcomes();
+    };
     function metrics(){
+      outcomes();
       const m=data.metrics,percent=n=>m.shown?Math.round(100*n/m.shown)+'%':'—';
       const boxes=[
         ['Shown',m.shown,'Listener videos'],
@@ -421,12 +583,12 @@
         return row;
       });
       $('Choices').replaceChildren(...(rows.length?rows:[node('p','No replies recorded yet.','rc-empty')]));
-      $('Footer').textContent='Since this upgrade, across all listeners. Credits include speech on finished automatic renders. Savings compare against Gen-4 Turbo at the same duration. Scene count reflects your own library.';
+      $('Footer').textContent='Across all listeners. Credits include speech on finished automatic renders. Savings use the selected cinematic model at the same duration. Scene count reflects your library.';
     }
     function lock(){
       host.querySelectorAll('[data-rq]').forEach(b=>b.disabled=busy||!data);
       if(!data)return;
-      for(const key of ['AvatarId','Mode','Name','Interactions','A','B','Label','Face','Sync','Share','Swap','Remix','Test','Refresh']){
+      for(const key of ['AvatarId','Mode','AutoScene','ToModels','FromReview','Name','Interactions','A','B','Label','Face','Sync','Share','Swap','Remix','Test','Refresh']){
         $(key).disabled=busy;
       }
       $('Source').disabled=busy||!selected('Source');
@@ -434,8 +596,14 @@
     }
     function schedule(){
       clearTimeout(timer);
-      const job=data?.jobs.find(active);
-      if(dialog.open&&!busy&&job)timer=setTimeout(()=>request({action:'poll',id:job.id}),errorDelay||5100);
+      const pending=data?.jobs.filter(active)||[];
+      if(!dialog.open||busy||!pending.length)return;
+      // Round robin through a batch so a slow render cannot block a ready take.
+      const next=pending[(pending.findIndex(j=>j.id===lastPoll)+1)%pending.length];
+      timer=setTimeout(()=>{
+        lastPoll=next.id;
+        request({action:'poll',id:next.id});
+      },errorDelay||Math.max(1300,5100/pending.length));
     }
     async function request(body){
       if(!root.open||!dialog.open||busy)return;
@@ -444,7 +612,7 @@
       clearTimeout(timer);
       if(!poll){
         busy=true;lock();$('Retry').hidden=true;
-        notify(!action?'Loading studio…':action==='avatar'?'Submitting your test…':'Saving…');
+        notify(!action?'Loading studio…':['avatar','compare'].includes(action)?'Submitting your test…':'Saving…');
       }
       try{
         const opts={cache:'no-store',credentials:'same-origin'};
@@ -461,19 +629,29 @@
         data=result.quality;errorDelay=0;
         jobs();
         if(first||action==='settings')configure();
-        if(first)activate(view,startId);
-        if(action==='avatar')retry=null;
+        if(action==='settings')document.dispatchEvent(new Event('runway-models-updated'));
+        if(first){
+          activate(view,startId);
+          if(presets?.length&&['cinematic','auto'].includes(data.settings.mode)){
+            for(const input of modelOptions)input.checked=presets.includes(input.value);
+            options();
+          }
+        }else if(view==='Avatar')references(selected('Source'));
+        if(['avatar','compare'].includes(action))retry=null;
         if(!poll){
           if(action==='review'){
             if(view==='Scenes')library();else compare(body.id,$('B').value);
           }
           if(view==='Audience')metrics();
-          notify(({settings:'Production settings saved.',avatar:'Test submitted. Follow the progress below.',
-            review:body?.shared?'Silent scene approved for reuse.':'Review saved.'})[action]||'');
+          notify(({settings:'Production settings saved.',compare:'Test submitted. Follow each take below.',avatar:'Test submitted. Follow the progress below.',
+            review:body?.shared?'Silent scene approved for reuse.':'Review saved.'})[action]||'',false,!['compare','avatar'].includes(action));
+          if(first&&presets?.length)notify('Review and save your model selections to use them for future voiceovers.');
+          if(['compare','avatar'].includes(action))$('Jobs').firstElementChild?.scrollIntoView({block:'nearest'});
         }
         if(poll){
           const job=data.jobs.find(j=>j.id===body.id);
-          if(job&&!active(job)&&view==='Avatar')notify(job.state==='ready'?'Your test is ready to review.':job.message||'The test failed.',job.state==='failed');
+          if(job&&!active(job)&&view==='Avatar')notify(job.state==='ready'?
+            (names[job.model]||'Your test')+' is ready to review.':job.message||'The test failed.',job.state==='failed',false);
         }
         if(!first&&(!poll||!data.jobs.some(j=>j.id===body.id&&active(j))))hooks.refresh();
       }catch(e){

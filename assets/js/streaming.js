@@ -131,6 +131,7 @@
   function updateAgent(allowed){
     if(!owner()||data.viewer.agentAccess===!!allowed)return;
     data.viewer.agentAccess=!!allowed;
+    if(!allowed)document.querySelector('.stage-reply a')?.remove();
     rail();
     if(sheet.open&&modal==='nav')openSheet('nav','Library',navigation());
   }
@@ -482,6 +483,26 @@
     audio,playMessage:player.playMessage,owner,icon,notify,
     candidate:id=>id!==current()?.id?byId.get(id):null,
     chooseNext:player.chooseNext,
+    reply(reply,dismiss){
+      const song=byId.get(reply.track);
+      if(!song||song.teaser||!songMessages())return;
+      const card=document.createElement('aside');
+      card.className='stage-reply';
+      card.setAttribute('aria-label','After your video');
+      card.setAttribute('aria-live','polite');
+      const agent=data.viewer.agentAccess&&/^[a-f0-9]{32}$/.test(reply.ticket||'')?
+        `<a target="_blank" rel="noopener noreferrer" href="?view=agent#video-reply=${reply.ticket}"
+            aria-label="Ask Agent, review a draft in a new tab" title="Review an editable draft in a new tab">Ask Agent ↗︎</a>`:'';
+      card.innerHTML=`<button type="button" class="dismiss" aria-label="Dismiss follow-up">${icon('close')}</button>
+        <strong>${esc(song.title)}</strong><p>${esc(reply.message)}</p>
+        <div><button type="button" data-action="lyrics" data-id="${esc(song.id)}">Lyrics &amp; credits</button>${agent}</div>`;
+      card.addEventListener('click',event=>{
+        if(event.target.closest('button'))dismiss();
+        if(event.target.closest('a'))setTimeout(dismiss,0);
+      });
+      document.body.append(card);
+      return card;
+    },
     canReplay:job=>job.personal===true&&owner()&&stageOpen&&!document.hidden&&!sheet.open,
     available:()=>(!!rehearsal||songMessages())&&!document.hidden&&!sheet.open,
     expand(){
@@ -1024,7 +1045,8 @@
   }
   function account(){
     if(!data.viewer){auth('login','',pricing?.selection());return;}
-    const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Your last video answer can shape messages for 30 days. Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
+    const draft=data.viewer.agentAccess?' Ask Agent opens a draft for you to review before sending.':'';
+    const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Your last video answer can shape messages for 30 days.'+draft+' Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
     openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options"><button data-action="pronunciation">${icon('lyrics')}Name pronunciation</button>${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
   }
   function tick(s){

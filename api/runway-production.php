@@ -3,7 +3,7 @@ declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 
 function sf_runway_model_label(array $job): string {
-    return ($job['kind']??'')==='avatar'?'Runway GWM-1 Avatar':SF_RUNWAY_MODEL_LABEL;
+    return ($job['kind']??'')==='avatar'?'Runway GWM-1 Avatar':(SF_RUNWAY_PICTURES[$job['model']??'gen4_turbo'][0]??SF_RUNWAY_MODEL_LABEL);
 }
 
 /** Keep all private production IDs out of the streaming job pool. */
@@ -113,7 +113,7 @@ function sf_runway_production_studio(array $user): array {
         $media='../api/runway-media.php?id='.$id;
         $renders[]=['id'=>$id,'scope'=>sf_runway_job_scope($job),'title'=>sf_runway_production_title($job),
             'stages'=>sf_runway_production_stages($job),'performance'=>$job['performance']??null,'regenerate'=>$job['regenerate']??null,
-            'state'=>$job['state'],'stage'=>$job['stage'],'created'=>$job['created'],'progress'=>(int)$job['progress'],
+            'state'=>$job['state'],'stage'=>$job['designStage']??$job['stage'],'created'=>$job['created'],'progress'=>(int)$job['progress'],
             'message'=>sf_runway_debug_message($job['message']??''),'scene'=>$job['scene'],'voice'=>$job['voice'],
             'model'=>sf_runway_model_label($job),'savedId'=>$saved[$id]??'','available'=>$available,
             'poster'=>$active?sf_runway_reference($job['source'],$source)['url']:'',

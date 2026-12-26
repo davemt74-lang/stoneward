@@ -3,7 +3,8 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 echo json_encode([
-  'stonefellow'=>'1.3.373',
+  'stonefellow'=>'1.3.374',
+  'runway_models'=>'DDD model comparisons, scene-matched avatars, Seedance, cinematic direction and private follow-up actions',
   'runway_quality'=>'DDD avatar and hybrid tests, reviewed scenes, voice direction, interactive responses and private conversation memory',
   'runway_video_library'=>'Private account videos, recovery of earlier renders and archiving on listener deletion',
   'runway_stage_test'=>'Private song ending test with a saved DDD video, narration and next song',

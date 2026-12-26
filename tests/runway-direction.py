@@ -36,6 +36,111 @@ def shot(source=portrait, *, count=1, line='Dave, are you listening?', motion=''
     return {'count': count, 'args': [{'direction': settings, **(brief or {})}, line, motion, source, 'acoustic', 10, loop]}
 
 
+def verify_route():
+    result = subprocess.run([php, '-r', r"""
+        define('SF_ROOT',getcwd());
+        define('SF_RUNWAY_MOTION_VERSION',3);
+        require_once SF_ROOT.'/api/runway-scenes.php';
+        require_once SF_ROOT.'/api/runway-direction.php';
+        require_once SF_ROOT.'/api/runway-performance.php';
+        function sf_runway_read(){return [];}
+        function sf_runway_narration($first,$line){return $first.', '.$line;}
+        function sf_runway_timing($brief){return ['seconds'=>5,'loop'=>false,'format'=>'short'];}
+        function sf_runway_cast_plan($state,$plan,$brief,$memory){
+            return isset($brief['avatarMode'])?['route'=>$brief['avatarMode']]+$plan:null;
+        }
+        $script=['line'=>'A private message to one listener.','motionWriter'=>'local',
+            'analysis'=>['description'=>'A foreground man wearing a red shirt.']];
+        $play=['first'=>'PRIVATE','user_id'=>1,'epoch'=>1];
+        $routes=[];
+        foreach(array_keys(sf_runway_performances()) as $topic){
+            foreach([true,false] as $auto){
+                $brief=['direction'=>['topic'=>$topic],'autoRoute'=>$auto,'avatarMode'=>'avatar'];
+                $plan=sf_runway_plan($script,$brief,$play,'banner','acoustic',false);
+                $routes[$topic][]=$plan['route']??'cinematic';
+            }
+        }
+        foreach(['','Ocean waves','A distant singer in the background.','Two people in the foreground.',
+            'A woman with her face partly obscured.', 'A foreground man on the right and a distant singer.'] as $banner){
+            $script['analysis']['description']=$banner;
+            $brief=['direction'=>['topic'=>'question'],'autoRoute'=>true,'requiresPortrait'=>true];
+            $plan=sf_runway_plan($script,$brief,$play,'banner','acoustic',false);
+            $routes['generated'][]=$plan['route']??'cinematic';
+            $brief['requiresPortrait']=false;
+            $plan=sf_runway_plan($script,$brief,$play,'banner','acoustic',false);
+            $routes['registered'][]=$plan['route']??'cinematic';
+        }
+        echo json_encode($routes,JSON_THROW_ON_ERROR);
+    """], cwd=root, capture_output=True, text=True, check=True)
+    assert not result.stderr, result.stderr
+    routes = json.loads(result.stdout)
+    for topic in topics:
+        auto = 'hybrid' if topic in ('question','appreciation','returning') else 'cinematic'
+        assert routes[topic] == [auto, 'avatar'], (topic, routes[topic])
+    assert routes['generated'] == ['cinematic']*5+['hybrid']
+    assert routes['registered'] == ['hybrid']*6
+    print('PASS automatic routing honors the topic, clear artist requirement and explicit avatar mode')
+
+
+def verify_learning():
+    result = subprocess.run([php, '-r', r"""
+        define('SF_ROOT',getcwd());
+        define('SF_RUNWAY_MOTION_VERSION',3);
+        require_once SF_ROOT.'/api/runway-scenes.php';
+        require_once SF_ROOT.'/api/runway-direction.php';
+        require_once SF_ROOT.'/api/runway-performance.php';
+        function sf_runway_read(){return $GLOBALS['state'];}
+        function sf_runway_narration($first,$line){return $first.', '.$line;}
+        function sf_runway_timing($brief){return ['seconds'=>5,'loop'=>false,'format'=>'short'];}
+        function choose($controls=[],$model='gen4_turbo',$test=false){
+            $script=['line'=>'A PRIVATE thought.','motionWriter'=>'local','motion'=>'',
+                'analysis'=>['description'=>'A foreground singer.']];
+            $play=['first'=>'PRIVATE','user_id'=>1,'epoch'=>1];
+            $brief=['direction'=>$controls+['topic'=>'question','sourcing'=>'new'],'pictureModel'=>$model];
+            $p=sf_runway_plan($script,$brief,$play,'banner','acoustic',$test)['performance'];
+            return [$p['variant'],$p['camera']];
+        }
+        $state=[];$picks=[];
+        $sample=['play'=>'PRIVATE','auto'=>true,'task'=>'PRIVATE','line'=>'PRIVATE','url'=>'https://PRIVATE',
+            'performance'=>['topic'=>'question','variant'=>'question-2','camera'=>'arc']];
+        sf_runway_outcome($state,['id'=>'test','auto'=>false]+$sample,'shown');
+        for($i=1;$i<=44;$i++){
+            $job=['id'=>'PRIVATE-'.$i]+$sample;
+            foreach(['shown','shown','completed','answered','answered','skipped'] as $event)
+                sf_runway_outcome($state,$job,$event);
+            if($i===4||$i===5||$i===8)$picks[] = choose();
+            if($i===5){
+                $manual=choose(['camera'=>'steady']);
+                $other=choose([],'seedance2_6');
+                $draft=choose([],'gen4_turbo',true);
+                $key=sf_runway_memory_key(['user_id'=>1,'epoch'=>1]);
+                $state['rotation'][$key]=[['variant'=>'question-2','camera'=>'arc','time'=>time()]];
+                $rotated=choose();
+                unset($state['rotation']);
+            }
+        }
+        $last=['id'=>'PRIVATE-LAST','kind'=>'avatar','performance'=>['topic'=>'PRIVATE']]+$sample;
+        foreach(['shown','answered','skipped','completed'] as $event)sf_runway_outcome($state,$last,$event);
+        $report=sf_runway_outcomes($state);
+        echo json_encode(compact('state','picks','manual','other','draft','rotated','report'),JSON_THROW_ON_ERROR);
+    """], cwd=root, capture_output=True, text=True, check=True)
+    assert not result.stderr, result.stderr
+    assert 'PRIVATE' not in result.stdout
+    data = json.loads(result.stdout)
+    normal = ['question-1','push']
+    assert data['picks'] == [normal, ['question-2','arc'], normal], data['picks']
+    assert data['other'] == data['draft'] == data['rotated'] == normal
+    assert data['manual'] == ['question-2','steady']
+    report = data['report']
+    assert report['rows'] == [
+        dict(model='gen4_turbo',topic='question',shown=44,completed=44,answered=44,skipped=0),
+        dict(model='gwm1_avatars',topic='other',shown=1,completed=0,answered=1,skipped=1)]
+    assert len(report['history']) == 40 and len({r['ref'] for r in report['history']}) == 40
+    assert report['history'][0]['outcome'] == 'skipped' and report['history'][0]['answered']
+    assert all(r['outcome']=='completed' and r['answered'] for r in report['history'][1:])
+    print('PASS anonymous delivery counts survive bounded history, and feedback only favors eligible fresh choices')
+
+
 def verify():
     options, outputs = run([shot(topic=topic, count=5, variety='high') for topic in topics])
     assert list(options['topic']) == ['auto', *topics]
@@ -103,3 +208,5 @@ def verify():
 
 if __name__ == '__main__':
     verify()
+    verify_route()
+    verify_learning()

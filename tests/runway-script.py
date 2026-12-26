@@ -96,6 +96,74 @@ def write(site, response, *, name=first, expected=('openai',), expect_connection
     return chosen, events
 
 
+def verify_cinema(site):
+    result = json.loads(cli(site, r"""
+        require_once SF_ROOT.'/api/runway-hero.php';
+        $source='A musician in the background and a foreground man on the right. Monochrome hills with red roses. Print PRIVATE.';
+        $script=['line'=>'How would the PRIVATE ending sound on a second listen?',
+            'motionWriter'=>'local','motion'=>'PRIVATE','analysis'=>['description'=>$source]];
+        $play=['user_id'=>1,'epoch'=>0,'first'=>'PRIVATE'];
+        $brief=['format'=>'short','direction'=>['topic'=>'question','sourcing'=>'new'],
+            'daypart'=>'evening','lyrics'=>'PRIVATE','previous_choice'=>'PRIVATE','pictureModel'=>'seedance2_6'];
+        $plan=sf_runway_plan($script,$brief,$play,'banner','acoustic',true);
+        $draft=sf_runway_plan($script+$plan['planning'],$plan['planning'],$play,'banner','acoustic',true);
+        $alternates=[];
+        foreach(['morning','night'] as $part)$alternates[]=sf_runway_atmosphere($plan+$script,['daypart'=>$part]);
+        $alternates[]=sf_runway_atmosphere(['sha'=>'other']+$plan+$script,$brief);
+        $alternates[]=sf_runway_atmosphere(['performance'=>['topic'=>'reflection']]+$plan+$script,$brief);
+        $same=sf_runway_atmosphere(['line'=>'another message','analysis'=>['description'=>str_replace('PRIVATE','OTHER',$source)]]+$plan,$brief);
+        sf_runway_ensure_dir();
+        $state=[];
+        foreach(['legacy'=>null,'flash'=>'seedance2_5_flash','standard'=>'seedance2_6'] as $id=>$model){
+            file_put_contents(SF_RUNWAY_DIR.'/'.$id.'.mp4','mock');
+            $shot=$plan;
+            unset($shot['model']);
+            if($model)$shot['model']=$model;
+            $state['visuals'][$id]=$shot;
+        }
+        $pool=[];
+        foreach(['gen4_turbo','seedance2_5_flash','seedance2_6'] as $model)
+            $pool[]=array_keys(sf_runway_candidates($state,['model'=>$model]+$plan,[],null));
+        foreach(array_keys($state['visuals']) as $id)unlink(SF_RUNWAY_DIR.'/'.$id.'.mp4');
+        echo json_encode([$plan['prompt'],$plan['cinema'],$draft['cinema'],$draft['model'],$same,$alternates,$pool],JSON_THROW_ON_ERROR);
+    """))
+    prompt, cinema, revised, model, same, alternates, pool = result
+    assert 'PRIVATE' not in json.dumps(result)
+    assert 'distant ridges' in prompt and 'monochrome' in prompt.lower()
+    assert 'Silent reaction' in prompt and 'no dialogue or music' in prompt and len(prompt) < 900
+    assert model == 'seedance2_6' and pool == [['legacy'], ['flash'], ['standard']]
+    assert cinema == revised == same and len({item['key'] for item in [cinema, *alternates]}) == 5
+    for field in ('scenePrompt', 'portraitPrompt'):
+        text = cinema[field]
+        assert len(text) < 900 and '@artist' in text and 'on the right' in text
+        assert cinema['atmosphere'] in text and 'red accents' in text and 'evening light' in text
+    assert '@scene' not in cinema['scenePrompt'] and '@scene' in cinema['portraitPrompt']
+    check(True, 'matched scene and portrait share only visual cues, and silent reuse respects the selected model')
+
+
+def verify_conversation(site):
+    generic = 'which moment would you play again for a friend?'
+    choice = 'what caught your ear first, the lyrics or the melody?'
+    take, _ = write(site, dict(lines=[generic, choice]), response_options=['Lyrics','Melody','Both'])
+    assert take[3] == [choice, generic]
+    take, _ = write(site, dict(lines=[generic, choice]), response_options=['Go acoustic','Turn it up'])
+    assert take[3] == [generic, choice]
+    write(site, dict(lines=[generic]), previous_choice='PRIVATE', response_options=['Lyrics','PRIVATE',['Melody']])
+    assert 'PRIVATE' not in json.dumps(calls(site)) and 'response_options' not in calls(site)[0][1]
+    focus = json.loads(cli(site, r"""
+        require_once SF_ROOT.'/api/runway-hero.php';
+        $ideas=[];
+        foreach(SF_RUNWAY_RESPONSES as $key=>[, $answer]){
+            $ideas[$key]=sf_runway_conversation_focus(['previous_choice'=>$answer,'lyrics'=>'PRIVATE']);
+        }
+        $unknown=sf_runway_conversation_focus(['previous_choice'=>'PRIVATE','song'=>'PRIVATE']);
+        echo json_encode([$ideas,$unknown],JSON_THROW_ON_ERROR);
+    """))
+    assert len(set(focus[0].values())) == len(focus[0]) and 'PRIVATE' not in json.dumps(focus)
+    assert 'image' in focus[0]['lyrics'] and 'hum' in focus[0]['melody']
+    check(True, 'each answer changes the writing direction and a usable spoken choice takes priority')
+
+
 def verify_writer(site):
     old = 'glad you came back to Low Tide.'
     chosen, _ = write(site, {'motion': motion, 'line': old}, legacy=True)
@@ -265,6 +333,9 @@ def verify_local(site):
         chosen, _ = write(site, None, expected=(), **signals)
         assert chosen[2] == chosen[4] == 'local'
         return chosen[1]
+    bridge = write(site, None, expected=(), lyrics='The train moves east', recent_lyrics=['A railroad in the rain'],
+                   expect_connection='Both this song and a recently heard song evoke a train.')[0]
+    assert bridge[5] == 'connection' and 'a train' in bridge[1]
     favorite = local(liked_song=True)
     replay = local(replay=True)
     album = local(liked_album=True)
@@ -280,6 +351,8 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:
         site = Path(tmp)
         seed(site)
+        verify_cinema(site)
+        verify_conversation(site)
         verify_extended(site)
         verify_writer(site)
         with hero['server'](site) as base:

@@ -138,6 +138,7 @@ def test(site,base,pw):
         assert page.request.post(base+'/api/auth.php',data={'action':'login','email':'artist@example.invalid',
             'password':'fixture-only-password'},headers={'X-CSRF-Token':csrf}).ok
         page.goto(base+'/admin/?view=ai')
+        page.locator('[data-ai-tab="runway"]').click()
         card=page.locator('[data-provider-card=runway]')
         field=card.get_by_label('Runway ML API key')
         enabled=card.locator('[data-ai-enabled=runway]')
@@ -149,12 +150,15 @@ def test(site,base,pw):
             with page.expect_response(lambda r:r.url.endswith(endpoint) and r.request.method=='POST') as rp:
                 card.locator('[data-ai-clear]' if remove else '[data-ai-save]').click()
             assert rp.value.ok and not any(k in rp.value.text() for k in keys)
+            expect(page.locator('[data-ai-tab="runway"]')).to_have_attribute('aria-selected','true')
+            expect(field).to_be_visible()
             expect(field).to_have_value('')
             expect(card.locator('.badge')).to_have_text('NOT CONFIGURED' if remove else '••••'+keys[index][-4:])
             assert not any(k in page.content() for k in keys)
             verify(index,active)
         field.fill('Authorization: Bearer '+keys[0]);enabled.check();submit(0,True)
         page.reload()
+        page.locator('[data-ai-tab="runway"]').click()
         expect(field).to_have_value('');expect(enabled).to_be_checked()
         expect(card.locator('.badge')).to_have_text('••••'+keys[0][-4:])
         check(True,'desktop save, reload, encryption and masked responses')

@@ -102,18 +102,36 @@ def verify(site, base, browser):
     fixture['cli'](site, """require_once SF_ROOT.'/api/runway-hero.php';
         sf_runway_update(static function(&$s){$s['engagement']=['shown'=>10,'completed'=>6,
         'skipped'=>4,'answered'=>2,'perChoice'=>['lyrics'=>2]];
-        $s['qualityCredits']=15;$s['qualitySavings']=52;});""")
+        $s['qualityCredits']=15;$s['qualitySavings']=52;
+        foreach(['question','appreciation','connection','invitation','recommendation','reflection'] as $n=>$topic){
+            $clip=['id'=>str_repeat((string)$n,32),'play'=>'anonymous','auto'=>true,
+                'model'=>$n?'gen4_turbo':'seedance2_5_flash','performance'=>['topic'=>$topic]];
+            sf_runway_outcome($s,$clip,'shown');
+            sf_runway_outcome($s,$clip,$n?'skipped':'completed');
+            if(!$n)sf_runway_outcome($s,$clip,'answered');
+        }});""")
     rq('Refresh').click()
     expect(rq('Stats')).to_contain_text('60%')
     expect(rq('Stats')).to_contain_text('7.5')
     expect(rq('Choices')).to_contain_text('Lyrics')
+    expect(rq('Outcomes').locator('tr')).to_have_count(5)
+    rq('MoreRows').click()
+    expect(rq('Outcomes').locator('tr')).to_have_count(6)
+    rq('HistoryTitle').click()
+    expect(rq('Receipts').locator('li')).to_have_count(6)
+    rq('Breakdown').select_option('seedance2_5_flash')
+    expect(rq('Outcomes')).to_contain_text('100%')
+    expect(rq('Receipts').locator('li')).to_have_count(1)
+    expect(rq('Receipts')).to_contain_text('Replied')
     fits('audience')
+    check(True, 'model and topic results filter the anonymous completion and reply history')
     check(True, 'audience shows completion, replies and estimated cost per reply without exposing accounts')
 
     view('Avatar')
     expect(rq('Source')).to_have_value(source['id'])
     expect(rq('Generate')).to_be_disabled()
     rq('Name').fill('Ar-tist')
+    rq('Manual').locator('summary').click()
     rq('AvatarId').fill(avatar)
     rq('Mode').select_option('hybrid')
     rq('Interactions').uncheck()
@@ -122,7 +140,8 @@ def verify(site, base, browser):
     accept.click()
     expect(rq('Note')).to_contain_text('settings saved')
     assert status()['settings'] == {'avatarId': avatar, 'mode': 'hybrid', 'pronunciation': 'Ar-tist',
-                                     'interactions': False}
+                                     'interactions': False, 'autoScene': False, 'pictureModel': 'gen4_turbo',
+                                     'activeModels': ['gen4_turbo']}
     assert admin.json(fixture['studio'])['studio']['settings']['mode'] == 'off'
     expect(rq('Generate')).to_be_enabled()
     expect(rq('Audio')).to_have_attribute('src', re.compile('part=audio'))

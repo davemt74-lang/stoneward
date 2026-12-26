@@ -177,7 +177,7 @@ function sf_runway_complete(array $job): bool {
 }
 
 function sf_runway_view(array $job,bool $admin=false): array {
-    $view=['id'=>$job['id'],'state'=>$job['state'],'progress'=>$job['progress'],'stage'=>$job['stage']]+sf_runway_timing($job);
+    $view=['id'=>$job['id'],'state'=>$job['state'],'progress'=>$job['progress'],'stage'=>$job['designStage']??$job['stage']]+sf_runway_timing($job);
     if($admin)$view+=['source'=>$job['source'],'scene'=>$job['scene'],'voice'=>$job['voice'],'message'=>$job['message']??'',
         'prompt'=>$job['prompt'],'line'=>$job['line']];
     if($job['state']==='ready'){
@@ -272,38 +272,44 @@ function sf_runway_save_job(array &$job,bool $rejected=false): void {
         $stored=$state[$bucket][$job['id']]??null;
         if(!$stored||in_array($stored['state'],['ready','failed'],true))return 0;
         $job['reservation']=$stored['reservation'];
-        if(!$rejected&&$stored['stage']==='writing'&&$job['stage']!=='writing'){
-            // A listener job reserves the format maximum before writing, then only the actual text length.
-            $actual=($job['avatarCost']??($job['reuse']?0:5*$job['seconds']))+$job['speechCredits'];
-            $state['reserved']-=$job['reservation']['credits']-$actual;
-            $job['reservation']['credits']=$actual;
-            $job['reservation']['speech']=$job['speechCredits'];
-        }
-        // No avatar request can follow a failed voice stage. Retain any speech charge of
-        // uncertain status. Before a successful handoff shrink the hold to measured audio.
-        if(isset($job['avatarCost'])&&$stored['stage']==='voice'){
-            if($job['stage']==='avatar'){
-                $actual=$job['avatarCost']+$job['reservation']['speech'];
-                if($actual>$job['reservation']['credits'])throw new SfRunwayError('The narration exceeds the approved avatar budget.');
+        if(isset($job['spent'])){
+            $amount=sf_runway_settle_pipeline($state,$job,$rejected);
+        }else{
+            if(!$rejected&&$stored['stage']==='writing'&&$job['stage']!=='writing'){
+                // A listener job reserves the format maximum before writing, then only the actual text length.
+                $actual=($job['avatarCost']??($job['reuse']?0:5*$job['seconds']))+$job['speechCredits'];
                 $state['reserved']-=$job['reservation']['credits']-$actual;
                 $job['reservation']['credits']=$actual;
-            }elseif($job['state']==='failed'&&!$rejected){
-                $job['reservation']['credits']-=$job['avatarCost'];
-                $state['reserved']-=$job['avatarCost'];
+                $job['reservation']['speech']=$job['speechCredits'];
             }
+            // No avatar request can follow a failed voice stage. Retain any speech charge of
+            // uncertain status. Before a successful handoff shrink the hold to measured audio.
+            if(isset($job['avatarCost'])&&$stored['stage']==='voice'){
+                if($job['stage']==='avatar'){
+                    $actual=$job['avatarCost']+$job['reservation']['speech'];
+                    if($actual>$job['reservation']['credits'])throw new SfRunwayError('The narration exceeds the approved avatar budget.');
+                    $state['reserved']-=$job['reservation']['credits']-$actual;
+                    $job['reservation']['credits']=$actual;
+                }elseif($job['state']==='failed'&&!$rejected){
+                    $job['reservation']['credits']-=$job['avatarCost'];
+                    $state['reserved']-=$job['avatarCost'];
+                }
+            }
+            $amount=$rejected?sf_runway_release_rejected($state,$job):0;
         }
-        $amount=$rejected?sf_runway_release_rejected($state,$job):0;
         if(in_array($job['state'],['ready','failed','draft'],true)||($stored['state']==='sending'&&$job['state']==='pending'))
             $state['balanceChanged']=microtime(true);
         $state[$bucket][$job['id']]=$job;
         if(isset($job['play'])&&$job['state']==='ready'){
             $state['qualityCredits']=($state['qualityCredits']??0)+$job['reservation']['credits'];
-            $avoided=!empty($job['reuse'])?5*$job['seconds']:(isset($job['avatarCost'])?max(0,5*$job['seconds']-$job['avatarCost']):0);
+            $baseline=empty($job['reuse'])?($job['pictureModel']??'gen4_turbo'):($job['model']??'gen4_turbo');
+            $equivalent=sf_runway_picture_cost($baseline,$job['seconds']);
+            $avoided=!empty($job['reuse'])?$equivalent:(isset($job['avatarCost'])?max(0,$equivalent-$job['avatarCost']-($job['spentImages']??0)):0);
             $state['qualitySavings']=($state['qualitySavings']??0)+$avoided;
         }
         if(isset($job['play'])&&!isset($job['avatarId'])&&empty($job['reuse'])&&$job['state']==='ready'){
             $state['visuals'][$job['id']]=['sha'=>$job['sha'],'scene'=>$job['scene'],'seconds'=>$job['seconds']??5,
-                'motionVersion'=>$job['motionVersion']??1]+array_intersect_key($job,array_flip(['performance','prompt']));
+                'motionVersion'=>$job['motionVersion']??1]+array_intersect_key($job,array_flip(['performance','prompt','model','cinema']));
         }
         return $amount;
     });
@@ -311,7 +317,7 @@ function sf_runway_save_job(array &$job,bool $rejected=false): void {
 }
 
 function sf_runway_fail(array &$job,string $message,bool $rejected=false): void {
-    sf_runway_problem($job['stage']==='writing'?'script':$job['stage'],new SfRunwayError($message));
+    sf_runway_problem($job['stage']==='writing'?'script':($job['designStage']??$job['stage']),new SfRunwayError($message));
     $unsent=$job['state']==='queued'||$job['stage']==='writing';
     $job['state']='failed';
     $job['message']=$message;
@@ -334,7 +340,9 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
             $job=array_replace($job,sf_runway_script($job['brief'],$source,$listener,$listener['track_id']));
             if(isset($job['canRender'])&&!$job['canRender'])throw new SfRunwayError($job['reason']);
             $job['speechCredits']=sf_runway_speech_cost(sf_runway_narration($listener['first'],$job['line']));
-            if(($job['avatarCost']??(empty($job['reuse'])?5*$job['seconds']:0))+$job['speechCredits']>$job['reservation']['credits'])
+            $actual=isset($job['routing'])?sf_runway_route_listener($job):
+                ($job['avatarCost']??(empty($job['reuse'])?5*$job['seconds']:0))+$job['speechCredits'];
+            if($actual>$job['reservation']['credits'])
                 throw new SfRunwayError('The new message exceeds the earlier reservation. Start a new listen.');
             $job['recipient']=hash('sha256',$listener['play_id'].'|'.$listener['first']);
             unset($job['brief']);
@@ -347,24 +355,47 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
             return;
         }
     }
+    if($job['state']==='preparing')$job['state']='queued';
+    if(isset($job['routing'])&&($job['state']==='queued'||isset($job['artTask']))){
+        $routing=sf_runway_routing(sf_runway_read());
+        if($routing!==$job['routing'])throw new SfRunwayRejected('Production settings changed before submission.');
+        if(isset($job['draftStamp'])){
+            sf_runway_test_recheck(['testOwner'=>$job['catalogOwner'],'id'=>$job['parent'],'stamp'=>$job['draftStamp'],
+                'state'=>'draft','created'=>$job['created']]);
+            if(!$video&&isset($job['voiceFrom'])){
+                sf_runway_shared_voice($job);
+                return;
+            }
+        }
+        if(($video||!isset($job['group']))&&isset($job['artKey'])&&empty($job['artDone'])&&sf_runway_art_step($job,$source))return;
+    }
     if($job['state']==='queued'){
         if($video&&!$avatar){
             if(($job['regenerate']??'')!=='video'&&!in_array($job['voice'],SF_RUNWAY_VOICES,true))sf_runway_voice_payload($job['voice']);
-            $image??=sf_runway_image($source);
+            $image??=isset($job['artKey'])?sf_runway_art_uri($job['artKey'],'scene'):sf_runway_image($source);
         }
-        if(isset($job['avatarId'])&&$listener){
+        if(isset($job['avatarId'])&&$listener&&!isset($job['routing'])){
             $quality=sf_runway_read()['quality']??[];
             if(($quality['avatarId']??'')!==$job['avatarId']||($quality['mode']??'cinematic')!==$job['avatarMode'])
                 throw new SfRunwayRejected('Avatar settings changed before submission.');
         }
         $request=$job;
+        if(!$video&&isset($job['spoken']))$request['line']=$job['spoken'];
         if(!$video&&($listener||$testFirst!==null)){
             $request['line']=sf_runway_spoken((int)($listener['user_id']??$job['testOwner']),$listener['first']??$testFirst,$job['line']);
             if($listener)$job['recipient']=hash('sha256',$listener['play_id'].'|'.$listener['first']);
         }
+        if(isset($job['spent'])){
+            $job['exposure']=$avatar?$job['avatarCost']:($video?
+                sf_runway_picture_cost($job['model'],$job['seconds']):$job['speechCredits']);
+        }
         $job['state']='sending';
         sf_runway_save_job($job);
         $job['task']=$avatar?sf_runway_avatar_submit($request):sf_runway_create($request,$video?$image:null);
+        if(isset($job['spent'])){
+            $job['spent']+=$job['exposure'];
+            unset($job['exposure']);
+        }
         sf_runway_log($job['stage'],'ok',$video?'Video task accepted. Waiting for processing.':'Speech task accepted. Waiting for processing.');
         $job['state']='pending';
         $job['next']=microtime(true)+5;
@@ -394,10 +425,13 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
             $job['analysisExt']=$job['audio'];
             $job['audio']='';
             sf_runway_log('delivery','ok','Synchronized avatar video ready.');
+        }elseif(!$video&&isset($job['group'])){
+            sf_runway_attach_take($job,$ext);
         }elseif(!$video&&isset($job['avatarId'])){
             $job['audio']=$ext;
             $take=sf_runway_take($base.'.'.$ext,$ext);
             if($take['credits']>$job['avatarCost'])throw new SfRunwayError('Narration too long for this avatar budget. Only speech was submitted.');
+            if(isset($job['spent']))$job['target']=$job['spent']+$take['credits'];
             $job['avatarCost']=$take['credits'];
             $job['estimatedSeconds']=(int)ceil($take['seconds']);
             $job['stage']='avatar';$job['state']='queued';$job['progress']=25;$job['next']=0;

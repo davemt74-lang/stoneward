@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
+require_once __DIR__.'/runway-outcomes.php';
 
 /** Direction is separate from the credential and billing form. No listener can set these controls. */
 function sf_runway_preferences(mixed $choices): array {
@@ -68,6 +69,7 @@ function sf_runway_candidates(array $state,array $plan,array $memory,?int $admin
     foreach($pool as $id=>$shot){
         $p=$shot['performance']??[];
         if(!$p||($shot['motionVersion']??0)!==SF_RUNWAY_MOTION_VERSION||$shot['sha']!==$plan['sha']||
+            ($shot['model']??'gen4_turbo')!==($plan['model']??'gen4_turbo')||
             $shot['scene']!==$plan['scene']||$shot['seconds']!==$plan['seconds']||$p['intensity']!==$wanted['intensity']||
             ($choices['camera']!=='auto'&&$p['camera']!==$wanted['camera'])||
             ($choices['tone']!=='auto'&&$p['tone']!==$wanted['tone'])||
@@ -104,13 +106,34 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
     $estimate=max(1,(int)ceil(count(preg_split('/\s+/u',$spoken))/2.45));
     $timing=sf_runway_timing($brief);
     if($timing['format']==='dynamic')$timing['seconds']=$estimate<=5?5:10;
+    $scores=$test?[]:sf_runway_direction_scores($state,$brief['pictureModel']??'gen4_turbo');
     $direct=sf_runway_direct($brief,$script['line'],$script['motionWriter']==='local'?'':$script['motion'],
-        $script['analysis']['description']??'',$scene,$timing['seconds'],$timing['loop'],$memory);
+        $script['analysis']['description']??'',$scene,$timing['seconds'],$timing['loop'],$memory,$scores);
     $plan=$direct+$timing+['sha'=>$sha,'scene'=>$scene,'direction'=>$choices,'motionVersion'=>SF_RUNWAY_MOTION_VERSION,
         'estimatedSeconds'=>$estimate,'reuse'=>null,'catalogShot'=>null,'shotIds'=>[],'canRender'=>true,'reason'=>''];
+    $plan['cinema']=sf_runway_atmosphere($plan+$script,$brief);
+    if(!$test||isset($brief['pictureModel']))$plan['model']=$brief['pictureModel']??'gen4_turbo';
+    if(!empty($brief['autoRoute'])){
+        $face=empty($brief['requiresPortrait'])||sf_runway_visible_subject($script['analysis']['description']??'')[4];
+        if($face&&in_array($plan['performance']['topic'],['question','appreciation','returning'],true))$brief['avatarMode']='hybrid';
+        else unset($brief['avatarMode']);
+    }
     if(!$test&&function_exists('sf_runway_cast_plan')&&($cast=sf_runway_cast_plan($state,$plan,$brief,$memory)))return $cast;
     $pool=$choices['sourcing']==='new'?[]:sf_runway_candidates($state,$plan,$memory,$test?(int)$play['user_id']:null);
     $mustReuse=$choices['sourcing']==='reuse'||!empty($brief['voiceOnlyBudget']);
+    // A voice-only reservation can use another enabled engine's saved shot.
+    // It can never start a new video or use a disabled model.
+    if(!$test&&$mustReuse&&!$pool&&function_exists('sf_runway_cast_plan')){
+        foreach($state['quality']['activeModels']??[] as $other){
+            if($other===$plan['model'])continue;
+            $alternate=['model'=>$other]+$plan;
+            if($cast=sf_runway_cast_plan($state,$alternate,$brief,$memory))return $cast;
+            if($pool=sf_runway_candidates($state,$alternate,$memory,null)){
+                $plan=$alternate;
+                break;
+            }
+        }
+    }
     $threshold=$state['settings']['variants']??3;
     if($pool&&($mustReuse||count($pool)>=$threshold)){
         $id=array_key_first($pool);
@@ -118,6 +141,7 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
         $plan[$candidate['private']?'catalogShot':'reuse']=$id;
         $plan['performance']=$candidate['shot']['performance'];
         $plan['prompt']=$candidate['shot']['prompt'];
+        $plan['cinema']=$candidate['shot']['cinema']??sf_runway_atmosphere($plan+$script,$brief);
         unset($pool[$id]);
     }elseif($mustReuse){
         $plan['canRender']=false;
@@ -133,8 +157,9 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
             if(count($seen)>=min(3,ceil($estimate/$timing['seconds'])))break;
         }
     }
-    if($test)$plan['planning']=['direction'=>$choices,'suggestedTopic'=>$brief['suggestedTopic']??'',
+    if($test)$plan['planning']=['direction'=>$choices,'daypart'=>$brief['daypart']??'unspecified','suggestedTopic'=>$brief['suggestedTopic']??'',
         'format'=>$timing['format'],'motion'=>$script['motion'],'motionWriter'=>$script['motionWriter']];
+    if($test&&isset($plan['model']))$plan['planning']['pictureModel']=$plan['model'];
     return $plan;
 }
 
@@ -174,8 +199,19 @@ function sf_runway_production_stages(array $job,bool $redact=false): array {
             if(!$avatar&&isset($performance['beat']))$stages[]='Motion peak · About '.$performance['beat'].' seconds';
         }
     }
+    if(isset($job['artKey'])){
+        $parts=['scene'=>'Matching scene'];
+        if(!empty($job['autoAvatar']))$parts+=['portrait'=>'Matching portrait','casting'=>'Avatar registration'];
+        foreach($parts as $part=>$label){
+            if(empty($job['artDone'])&&($job['designStage']??'scene')===$part){
+                $stages[]=$label.' · '.ucfirst($job['state']);
+                return $stages;
+            }
+            $stages[]=$label.' · Ready';
+        }
+    }
     if($avatar){
-        $stages[0]='Reference · Custom avatar';
+        if(empty($job['autoAvatar']))$stages[0]='Reference · Custom avatar';
         if(!empty($job['leadId']))$stages[]='Opening · Approved silent scene';
         $stages[]='Voice · '.($job['stage']==='voice'?ucfirst($job['state']):'Ready');
         $stages[]='Avatar lip sync · '.($job['stage']==='avatar'?ucfirst($job['state']):'Waiting');

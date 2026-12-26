@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  let testPanel;
   function mount(root,api,esc){
     if(!root)return;
     let studio,timer,player,closeTest,refreshTest,cycle=0,checking=false;
@@ -40,6 +41,22 @@
       closeTest?.();
       closeTest=mountPersonal(data);
     }
+    let modelQuote;
+    function refreshModelQuote(){
+      const current=studio;
+      if(!current||!root.isConnected)return;
+      modelQuote=request().then(({studio:latest})=>{
+        if(current!==studio||!root.isConnected)return;
+        studio.personalCost=latest.personalCost;
+        $('#runwayCostSummary').textContent=costSummary(latest);
+        syncBudget(latest);
+        return true;
+      }).catch(()=>{
+        report('Refresh Runway settings to verify your new model prices.');
+        return false;
+      });
+    }
+    document.addEventListener('runway-models-updated',refreshModelQuote);
     document.addEventListener('runway-listener-changed',listenerChanged);
     document.addEventListener('runway-personal-changed',personalChanged);
     const report=text=>{if($('#runwayNote'))$('#runwayNote').textContent=text;};
@@ -71,19 +88,20 @@
     const watcher=new MutationObserver(()=>{
       if(root.isConnected)return;
       document.removeEventListener('runway-voices-changed',voicesChanged);
+      document.removeEventListener('runway-models-updated',refreshModelQuote);
       document.removeEventListener('runway-listener-changed',listenerChanged);
       document.removeEventListener('runway-personal-changed',personalChanged);
       key?.removeEventListener('input',refreshKey);
       enabled?.removeEventListener('change',refreshKey);
       clearTimeout(timer);player?.destroy();closeTest?.();cycle++;watcher.disconnect();
     });
-    watcher.observe(root.parentElement,{childList:true});
+    watcher.observe(root.closest('#adminCanvas')||root.parentElement,{childList:true,subtree:true});
     function draw(data){
       player?.destroy();closeTest?.();clearTimeout(timer);cycle++;
-      studio=data;
+      studio=data;modelQuote=null;
       const s=data.settings;
-      root.innerHTML=`<div class="panel-title"><div><h2>Hero video</h2>
-        <p>Gen-4 Turbo · AI voiceover</p></div>
+      root.innerHTML=`<section id="runwayConfiguration"><div class="panel-title"><div><h2>Hero video</h2>
+        <p>Runway · Cinematic videos and speaking avatars</p></div>
         <div class="actions">
           <button type="button" class="secondary" id="runwayCheck" ${data.enabled?'':'disabled'}>Check connection</button>
           <button type="button" class="secondary" data-runway-debug>Video production · DDD</button>
@@ -102,9 +120,9 @@
           <p class="hint"><span id="runwayCostSummary">${esc(costSummary(data))}</span> Choose a format in Video production. <span id="runwayToday">${data.today}</span> of ${s.daily} renders used today (UTC). Stoneward has reserved <span id="runwayReserved">${data.reserved}</span> of ${s.budget} local credits. Confirmed rejections release the unused amount. Open Video production for your Runway API balance and saved videos.</p>
           <p class="hint">Opening the stage only shows videos saved for the signed-in account. Existing videos remain available even when generation is off. At halfway, eligible signed-in listeners get a new script based on the song, their activity, locale and local time. The message appears only after they finish. Chat provider usage is billed separately. Without a chat provider, Stoneward composes the message locally. Runway receives the published image, motion prompt and a private voice line starting with the listener’s first name.</p>
           <div class="actions"><button class="primary">Save hero settings</button></div>
-        </form>
+        </form></section>
         <section id="runwayPersonal" aria-labelledby="runwayPersonalTitle"></section>
-        <div class="runway-create">
+        <section id="runwaySamples"><div class="runway-create">
           <h3>Studio sample</h3>
           <div class="runway-fields">
             <label class="field">Studio sample banner<select id="runwaySource">${options(data.sources)}</select></label>
@@ -118,7 +136,7 @@
             <p>${esc(data.sources[j.source]||'Unpublished banner')} · ${esc(j.state)}</p></div>
             <div class="actions"><button type="button" class="secondary" data-review="${j.id}" ${j.active&&data.enabled?'':'disabled'}>${j.state==='ready'?'Preview':j.state==='failed'?'Details':'Resume'}</button>
             <button type="button" class="danger" data-remove="${j.id}">Remove</button></div></div>`).join(''):'<p class="hint">No clips yet. Preview a scene above to save your first one.</p>'}
-        </div>`;
+        </div></section>`;
       closeTest=mountPersonal(data);
       refreshKey();
       $('#runwayCheck').onclick=async()=>{
@@ -133,6 +151,10 @@
         const mode=form.get('mode');
         if(form.get('voice')?.startsWith('custom:')&&form.get('voice')!==s.voice&&
            !await ask({title:'Use your custom voice?',description:'This changes the default for new samples and personalized renders, including automatic listener messages when enabled.',actionLabel:'Use voice'}))return;
+        if(mode==='auto'&&modelQuote&&!await modelQuote){
+          refreshModelQuote();
+          if(!await modelQuote)return;
+        }
         if(mode==='auto'&&!await ask({title:'Enable automatic renders?',description:'Halfway through eligible songs, Stoneward may use your configured chat provider and up to '+studio.personalCost+' Runway credits per message. The first name goes to Runway for private speech. Skipped songs may still cost credits.',actionLabel:'Enable automatic renders'}))return;
         try{
           const r=await request({action:'save',confirmed:true,mode,variants:Number(form.get('variants')),voice:form.get('voice'),daily:Number(form.get('daily')),budget:Number(form.get('budget'))});
@@ -153,6 +175,8 @@
         try{draw((await request({action:'remove',id:btn.dataset.remove})).studio);}
         catch(err){error(err);}
       });
+      $('#runwaySamples').addEventListener('ai-panel-hidden',()=>player?.stop());
+      window.SFProviderTabs?.sync(root);
     }
     // Private tests and studio samples have independent players and polling lifetimes.
     function mountPersonal(data){
@@ -160,11 +184,21 @@
       if(!personal)return;
       const {tracks,defaultTrack,hasHistory,first,reason}=personal;
       let job=personal.job,timeout,preview,revision=0,busy=false,referenceUrl,loaded=false,unverified=false;
+      let models;
+      const pause=()=>{preview?.stop();models?.pause();};
+      panel.addEventListener('ai-panel-hidden',pause);
       const live=token=>panel.isConnected&&token===revision;
-      const close=()=>{revision++;clearTimeout(timeout);preview?.destroy();refreshTest=null;};
+      const close=()=>{
+        revision++;clearTimeout(timeout);preview?.destroy();refreshTest=null;
+        panel.removeEventListener('ai-panel-hidden',pause);
+        if(testPanel===models)testPanel=null;
+        models?.close();
+      };
       panel.innerHTML=`
         <div class="runway-test-heading"><h3 id="runwayPersonalTitle">Personalized video test</h3>
           <span class="badge">Private${first?' · '+esc(first):''}</span></div>
+        <div id="rqSourcePicker"></div>
+        <div id="runwayFresh">
         <p class="hint">${esc(reason||'Preview your end-of-song message without playing a song or changing your listening history.')}</p>
         <label class="rl-details-toggle"><input type="checkbox" id="runwayPersonalDetails">Show production details</label>
         <div id="runwayPersonalChoices">
@@ -207,7 +241,9 @@
         </div>
         <div class="runway-preview"></div>
         <div class="runway-status" id="runwayPersonalStatus" role="status"></div>
-        <div class="actions">
+        </div>
+        <div id="rqModels"></div>
+        <div class="actions" id="runwayTestActions">
           <button class="primary" type="button" id="runwayPersonalStart" hidden>Generate private video</button>
           <button class="secondary" type="button" id="runwayPersonalResume" hidden>Resume test</button>
           <button class="secondary" type="button" id="runwayPersonalRemove" hidden>Remove test</button>
@@ -265,6 +301,7 @@
       }
       function checkDraft(){
         draft.disabled=busy||!!reason||!track.value||!source.value||!loaded;
+        models?.update();
         if(job?.state!=='draft'||busy)return;
         if(job.takes?.length&&job.takes[job.take??0]!==job.line)unverified=true;
         const changed=job.track!==track.value||!sameSource()||job.voice!==studio.settings.voice;
@@ -280,6 +317,7 @@
           limit?'The daily render limit or credit budget has been reached.':'Review your draft before generating the video.');
       }
       function present(){
+        models?.refresh();
         const editable=!job||job.state==='draft';
         $('#runwayPersonalChoices').hidden=$('#runwayPersonalDraftActions').hidden=!!reason||!editable;
         $('#runwayPersonalReview').hidden=remove.hidden=!job;
@@ -322,6 +360,7 @@
         if(!polling){
           busy=true;
           for(const element of [track,source,draft,start,remove,take])element.disabled=true;
+          models?.update();
           status.textContent=body.action==='personal_draft'?'Reviewing the banner and writing your prompt and voice script…':
             body.action==='personal_take'?'Saving the voice script…':
             body.action==='personal_start'?'Checking your Runway key and balance before rendering…':'Removing test…';
@@ -389,6 +428,13 @@
         if(await ask({title:'Remove your private test?',description:'This deletes the draft and any saved test media. Runway may still charge for work already submitted.',actionLabel:'Remove test',danger:true})&&panel.isConnected)
           submit({action:'personal_remove',id});
       };
+      testPanel=models=window.SFRunwayCompare?.mount(panel,api,{
+        job:()=>job,
+        disabled:()=>busy||unsaved()||!studio.enabled,
+        verified:()=>!unverified&&loaded&&job?.track===track.value&&sameSource()&&job.voice===studio.settings.voice,
+        pause:()=>preview?.stop(),
+        syncBudget
+      });
       present();
       return close;
     }
@@ -428,5 +474,5 @@
     }
     request().then(r=>{if(root.isConnected)draw(r.studio);}).catch(e=>{root.textContent=e.message;});
   }
-  window.SFRunwayStudio={mount};
+  window.SFRunwayStudio={mount,openTest:id=>testPanel?.open(id)};
 })();

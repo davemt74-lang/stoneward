@@ -79,7 +79,14 @@ def api(site,base):
     assert other.json(stage,vote)['accepted']
     other.json(stage,dict(target,event='skipped'))
     assert not other.json(stage,dict(answer,choice='both'))['accepted']
-    assert admin.json(quality)['quality']['metrics']['skipped']==1
+    dashboard=admin.json(quality)['quality']
+    assert dashboard['metrics']['skipped']==1
+    outcomes=dashboard['outcomes']
+    assert outcomes['rows']==[dict(model='gen4_turbo',topic='question',shown=2,completed=1,skipped=1,answered=2)]
+    assert [record['outcome'] for record in outcomes['history']]==['skipped','completed']
+    assert all(record['answered'] and re.fullmatch('[a-f0-9]{8}',record['ref']) for record in outcomes['history'])
+    assert not any(field in str(outcomes) for field in [first['id'],second['id'],'Dave','song-0',first['line']])
+    check(True,'DDD reports one anonymous delivery per clip with independent reply and playback outcomes')
     render(admin)
     assert 'previous_choice' not in briefs(site)[-1]
     check(True,'a coarse answer follows only its account across logins and only valid published picks are accepted')

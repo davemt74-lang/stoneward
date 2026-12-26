@@ -1,5 +1,5 @@
 (() => {
-  window.STONEFELLOW_APP_BUILD='1.3.373';
+  window.STONEFELLOW_APP_BUILD='1.3.374';
   const streamingSite=!!window.STONEFELLOW_SITE?.streamingSite,agentAvailable=window.STONEFELLOW_SITE?.agentAvailable!==false;
   const streamingAgent=streamingSite&&agentAvailable;
   const backToMusic=()=>location.replace(new URL('?view=home',document.baseURI));
@@ -6100,6 +6100,30 @@
   // The server renders the collapsed class before CSS and JS arrive, so the
   // footer cannot flash on first paint. A zzz reveal lasts for this page only.
   document.body.classList.add('sf-agent-chatbar-collapsed');
+  // An explicit video reply opens an editable draft. It never sends or starts a voice turn.
+  async function reviewVideoReply(){
+    const ticket=location.hash.match(/^#video-reply=([a-f0-9]{32})$/)?.[1];
+    if(!ticket||!streamingAgent||new URL(location.href).searchParams.get('view')!=='agent')return;
+    history.replaceState(history.state,'',location.pathname+location.search);
+    const owner=Number(st.auth.user?.id||0);
+    const empty=()=>owner&&owner===Number(st.auth.user?.id)&&input&&!input.value&&!st.conversationOn&&
+      !recognitionActive&&!voiceTurnBusy&&!speechPilotActive&&window.SFPublicAgentCanvas?.active?.();
+    if(!empty())return;
+    try{
+      const {draft}=await secureJsonPost('streaming-stage.php',{action:'agent_draft',owner,ticket});
+      if(!empty())return;
+      if(!draft)throw new Error();
+      setChatFooterHidden(false);
+      input.value=draft;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.focus();
+    }catch{
+      if(empty()){
+        setChatFooterHidden(false);
+        popupEntry('notice','This video reply is no longer available. You can start a new conversation here.');
+      }
+    }
+  }
   if(chatFooterRestore)chatFooterRestore.onclick=()=>setChatFooterHidden(false);
   if(chatFooterHide)chatFooterHide.onclick=()=>setChatFooterHidden(true);
   let zSequence=0,lastZ=0;
@@ -6527,6 +6551,7 @@
     try{
       window.StonefellowBoot?.step(68,agentAvailable?'Building Agent Canvas':'Loading page');
       await routeFromLocation();
+      void reviewVideoReply();
       window.StonefellowBoot?.step(88,'Loading atmosphere');
       const activeAtmosphere=window.SFPublicAgentCanvas?.active?.()?window.SFPublicAgentCanvas.getAtmosphere?.():null;
       const atmosphereAsset=activeAtmosphere==='lunar'?'assets/images/agent-atmosphere-lunar.webp':activeAtmosphere==='ember'?'assets/images/agent-atmosphere-ember.webp':null;

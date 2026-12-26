@@ -162,6 +162,7 @@ def browser_test(site, base, browser, forbidden):
     assert page.request.post(base+'/api/auth.php', headers={'X-CSRF-Token': csrf}, data={
         'action': 'login', 'email': 'artist@example.invalid', 'password': 'fixture-only-password'}).ok
     page.goto(base+'/admin/?view=ai')
+    page.locator('[data-ai-tab="runway"]').click()
     modal = page.locator('#runwayDebug')
     opener = page.locator('#runwayStudio [data-runway-debug]')
     opener.wait_for()
@@ -178,7 +179,9 @@ def browser_test(site, base, browser, forbidden):
     expect(modal).not_to_be_visible()
     field.fill('')
     focus = page.locator('#runwayCheck')
+    expect(focus).to_be_enabled()
     focus.focus()
+    expect(focus).to_be_focused()
     with page.expect_response(lambda res: res.url.endswith('/'+studio) and res.request.method == 'POST') as automatic:
         page.keyboard.type('DdD')
     assert automatic.value.request.post_data_json == {'action': 'balance'}
@@ -339,11 +342,13 @@ def browser_test(site, base, browser, forbidden):
     # Use the existing draft, accepting the video but rejecting only speech. No real provider calls.
     page.wait_for_load_state('networkidle')
     page.goto(base+'/admin/?view=ai')
+    page.locator('[data-ai-tab="test"]').click()
     responses(site, balance=974.25, failure='text_to_speech', code=403)
     page.locator('#runwayPersonalStart').click()
     confirm.locator('[data-accept]').click()
     expect(page.locator('#runwayReserved')).to_have_text('52')
     responses(site, balance=949.25, failure='text_to_speech', code=403)
+    page.locator('[data-ai-tab="runway"]').click()
     opener.click()
     expect(balance).to_contain_text('949.25 credits')
     expect(page.locator('#runwayReserved')).to_have_text('51', timeout=14000)

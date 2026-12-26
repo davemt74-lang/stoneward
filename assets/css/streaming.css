@@ -646,7 +646,7 @@ body:has(#sheet[open]){overflow:hidden}
 
 /* A finished song can deliver its message on another page without moving the listener. */
 .song-message.in-stage{display:contents}
-.song-message:not(.in-stage),.song-message-progress{
+.song-message:not(.in-stage),.song-message-progress,.stage-reply{
   position:fixed;z-index:4;right:calc(14px + var(--right));bottom:calc(var(--player) + var(--bottom) + 12px);
   width:min(352px,calc(100vw - 28px - var(--left) - var(--right)));overflow:hidden;
   border:1px solid #ffffff48;border-radius:16px;box-shadow:0 8px 30px #0006;background:#121212;color:#fff
@@ -659,6 +659,21 @@ body:has(#sheet[open]){overflow:hidden}
 .song-message:not(.in-stage) .runway-line{width:100%;text-align:center;margin:0}
 .song-message .stage-film-controls button{padding-inline:10px;min-height:36px}
 .song-message-progress{display:flex;align-items:center;gap:12px;width:auto;max-width:calc(100vw - 28px - var(--left) - var(--right));padding:9px 14px;font-size:12px;pointer-events:none}
+.stage-reply{
+  max-height:calc(100dvh - var(--player) - var(--bottom) - var(--mast) - 24px);overflow:auto;
+  padding:16px;background:var(--surface);border-color:var(--line);color:var(--ink)
+}
+.stage-reply .dismiss{position:absolute;right:4px;top:4px;width:40px}
+.stage-reply strong{display:block;font-size:20px;line-height:1.2;padding-right:30px}
+.stage-reply p{margin:8px 0 14px;color:var(--quiet);font-size:14px}
+.stage-reply div{display:flex;gap:8px;flex-wrap:wrap}
+.stage-reply div :is(button,a){
+  display:inline-flex;min-height:40px;align-items:center;border-radius:22px;padding:0 12px;
+  border:1px solid var(--edge);font-size:13px;font-weight:600;text-decoration:none;color:inherit
+}
+.stage-reply div a{background:var(--button);color:var(--button-ink);border-color:transparent}
+.stage-reply div button:hover{background:var(--selected)}
+.stage-reply div a:hover{background:var(--button-hover)}
 .song-message-progress progress{width:72px;height:6px;accent-color:white}
 @media(max-width:1110px){
   #hero .song-message.in-stage .stage-film-controls{flex-wrap:wrap;justify-content:center;border-radius:15px;gap:6px;padding:7px}

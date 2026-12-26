@@ -27,7 +27,7 @@ function sf_runway_debug_message(string $message): string {
 /** Pass only fixed application messages. Keep logging isolated from paid job transactions. */
 function sf_runway_log(string $stage,string $level,string $message,int $http=0,?int $elapsedMs=null): void {
     try{
-        if(!in_array($stage,['settings','connection','trigger','reference','analysis','script','budget','video','avatar','poll','voice','download','delivery','storage','studio'],true)
+        if(!in_array($stage,['settings','connection','trigger','reference','analysis','script','budget','scene','portrait','casting','video','avatar','poll','voice','download','delivery','storage','studio'],true)
             ||!in_array($level,['ok','warning','error','info'],true))return;
         $message=sf_runway_debug_message($message);
         $context=$GLOBALS['sf_runway_trace']??['scope'=>'Studio','ref'=>''];
@@ -97,7 +97,7 @@ function sf_runway_listener_status(int $uid,array $checks,?array $s,array $balan
         !$checks['curl']||!$checks['storage']||!$checks['banners']=>['blocked','Check the server and reference banner in Connection.'],
         $s['today']>=$s['daily']=>['blocked','Daily render limit reached. Resets at midnight UTC.'],
         $left<$s['voiceCost']=>['blocked','The local credit budget cannot reserve fresh speech.'],
-        isset($s['portraitMode'])&&$left<$s['personalCost']=>['blocked','The local budget cannot reserve the avatar and voice.'],
+        in_array($s['portraitMode']??'',['avatar','hybrid'],true)&&$left<$s['personalCost']=>['blocked','The local budget cannot reserve the avatar and voice.'],
         $api!==null&&$api<1=>['blocked','Runway has less than one API credit available.'],
         $connection&&$connection['level']==='error'&&in_array($connection['http'],[401,403],true)
             =>['blocked','Runway rejected the key. Check access in Connection.'],
@@ -151,7 +151,7 @@ function sf_runway_diagnostics(int $uid): array {
                     (int)(isset($job['play'])||isset($job['testOwner'])),
                 'reserved'=>($job['reservation']['credits']??0)-$released,'released'=>$released,
                 'ref'=>substr(hash('sha256','runway-debug:'.$job['id']),0,8),'created'=>$job['created'],
-                'stage'=>$job['state']==='draft'?'review':$job['stage'],'state'=>$job['state'],
+                'stage'=>$job['state']==='draft'?'review':($job['designStage']??$job['stage']),'state'=>$job['state'],
                 'progress'=>(int)$job['progress'],'retry'=>(int)($job['errors']??0),
                 'reuse'=>!empty($job['reuse']),'writer'=>$job['writer']??'',
                 'available'=>$job['state']==='ready'&&sf_runway_complete($job)&&isset($sources[$job['source']])
@@ -161,8 +161,10 @@ function sf_runway_diagnostics(int $uid): array {
         usort($jobs,static fn($a,$b)=>$b['created']<=>$a['created']);
     }catch(Throwable){$checks['index']=false;}
     $listener=sf_runway_listener_status($uid,$checks,$settings,$balance,$events,(int)($state['heroUpdated']??0));
-    if(isset($settings['portraitMode']))foreach($listener['formats'] as $index=>$spec)
-        $listener['formats'][$index]['portraitCost']=$spec['voiceCost']+sf_runway_avatar_limit($spec);
+    if(isset($state))foreach($listener['formats'] as $index=>$spec){
+        $listener['formats'][$index]['maxCost']=sf_runway_listener_cost(['direction'=>['sourcing'=>'new']]+$state,$spec);
+        if(isset($settings['portraitMode']))$listener['formats'][$index]['portraitCost']=$spec['voiceCost']+sf_runway_avatar_limit($spec);
+    }
     $listener+=['options'=>sf_runway_direction_options(),'direction'=>sf_runway_preferences($state['direction']??[])];
     return ['time'=>time(),'checks'=>$checks,'balance'=>$balance,'settings'=>$settings,'listener'=>$listener,
         'jobs'=>array_slice($jobs,0,16),'events'=>$events];
