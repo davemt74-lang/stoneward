@@ -18,4 +18,5 @@ try{
     $part=sf_song_editor_translate((int)$user['id'],$body['track_id'],$lyrics,$language,$body['index']);
     sf_json_response(['ok'=>true]+$part);
 }catch(InvalidArgumentException $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage()],422);}
+catch(SfLyricsTranslationFailure $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage()],503);}
 catch(Throwable $e){sf_json_response(['ok'=>false,'message'=>'Translation unavailable. Check the active text model in AI Providers.'],503);}

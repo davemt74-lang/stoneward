@@ -17,12 +17,20 @@ try{
     if($action==='enqueue'||$action==='prepare'){
         sf_song_lyrics_import_schema();sf_song_lyrics_import_recover();
         $job=sf_song_lyrics_import_enqueue($adminId,$trackId);
-        if($action==='prepare')$job['duration_note']=sf_song_editor_check_length($job,sf_track_map()[$trackId]??[]);
+        if($action==='prepare'){
+            $job=sf_song_lyrics_import_job_view(sf_song_editor_latest($job));
+            $job['duration_note']=sf_song_editor_check_length($job,sf_track_map()[$trackId]??[]);
+        }
         sf_log_admin_action($adminId,'song_lyrics_import_queued','track',$job['track_id'],['job_id'=>$job['id'],'model'=>$job['model']]);
         sf_json_response(['ok'=>true,'job'=>$job]);
     }
     $id=filter_var($body['job_id']??null,FILTER_VALIDATE_INT);if($id===false||$id<1)throw new InvalidArgumentException('Choose a song lyric import.');
-    if($action==='draft')sf_json_response(['ok'=>true]+sf_song_editor_draft($adminId,$trackId,$id));
+    if($action==='draft')sf_json_response(['ok'=>true]+sf_song_editor_draft($adminId,$trackId,$id,true));
+    if($action==='rescan'){
+        $next=sf_song_editor_rescan($adminId,$trackId,$id,$body);
+        sf_log_admin_action($adminId,'song_lyrics_rescan','track',$trackId,['job_id'=>$next['id'],'previous'=>$id,'parts'=>$body['parts']]);
+        sf_json_response(['ok'=>true,'job'=>$next]);
+    }
     if($trackId!==''||$action==='transcribe'){
         $job=sf_song_editor_job($trackId,$id);
         if($action==='transcribe')sf_song_editor_check_length($job,sf_track_map()[$trackId]??[]);

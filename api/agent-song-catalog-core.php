@@ -183,6 +183,7 @@ function sf_song_catalog_request_state(array $user,string $id,string $status,?st
 function sf_song_catalog_transport(array $provider,array $clip): array {
     $body=['file'=>new CURLFile($clip['path'],$clip['mime'],'song-section.'.$clip['extension']),
         'model'=>SF_SONG_CATALOG_MODEL,'response_format'=>'json'];
+    if(isset($clip['vocal_prompt']))$body['prompt']=$clip['vocal_prompt'];
     $handle=curl_init('https://api.openai.com/v1/audio/transcriptions');$response='';
     if($handle===false)throw new RuntimeException('Transcription transport unavailable.');
     try{

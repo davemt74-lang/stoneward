@@ -62,3 +62,50 @@
   #artistKnowledge summary small {display:block;margin-left:0}
   #artistKnowledge button {flex:1 1 110px}
 }
+
+/* The transcription stays separate from the editable song until it is loaded. */
+#lyricsReview {
+  border:1px solid var(--line2);border-radius:8px;background:var(--panel2);
+  padding:clamp(12px,1.5vw,20px);margin:12px 0 22px;color:var(--ink);
+}
+.lyric-review-heading,.lyric-review-controls {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px;
+}
+.lyric-review-heading span,#lyricsSelection,.lyric-review-part time {
+  font-variant-numeric:tabular-nums;color:var(--accent);font-size:.9rem;
+}
+#trackLyrics #lyricsReview .hint {color:var(--ink);opacity:.86;font-size:.9rem}
+#lyricsSelection {margin-right:auto}
+#lyricsReview button {min-height:40px;white-space:normal}
+.lyric-review-list {
+  max-height:min(45vh,410px);overflow-y:auto;overscroll-behavior:contain;
+  margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:6px;
+}
+.lyric-review-part {display:flex;align-items:baseline;flex-wrap:wrap;padding:0 12px;border-left:3px solid transparent}
+.lyric-review-part+.lyric-review-part {border-top:1px solid var(--line)}
+.lyric-review-part.weak {border-left-color:var(--accent);background:#caa96d09}
+.lyric-review-part label {
+  display:flex;align-items:center;flex-wrap:wrap;flex:1;gap:4px 12px;padding:12px 10px 12px 0;
+  font-size:.92rem;letter-spacing:0;text-transform:none;color:var(--ink);cursor:pointer;
+}
+.lyric-review-part input[type=checkbox] {width:18px;height:18px;flex:none;margin:0;accent-color:var(--accent)}
+.lyric-review-part time {color:inherit;white-space:nowrap}
+.lyric-word-count {margin-left:auto;font-size:.84rem}
+.weak .lyric-word-count {color:var(--accent)}
+.lyric-review-part details {margin:0;padding:0;border:0;min-width:0}
+.lyric-review-part summary {cursor:pointer;min-width:106px;padding:12px 0;color:var(--accent);font-size:.9rem}
+.lyric-review-part details[open] {flex-basis:100%}
+.lyric-review-part details[open] summary {padding-top:0}
+.lyric-review-part details p {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;margin:0 0 14px}
+.lyric-review-controls:last-child:has(button:not([hidden])) {margin-top:14px}
+@media(max-width:720px) {
+  .lyric-review-part label {flex-basis:100%;padding-right:0}
+  .lyric-review-part summary {padding:2px 0 12px 30px}
+  #lyricsRescan {width:100%}
+}
+@media(max-width:500px) {
+  .lyric-review-part {padding:0 9px}
+  .lyric-review-part label {gap:6px 9px}
+  .lyric-word-count {margin-left:27px;flex-basis:100%}
+  .lyric-review-part summary {padding-left:27px}
+}

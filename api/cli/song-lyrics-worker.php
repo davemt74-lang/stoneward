@@ -13,7 +13,8 @@ try{
     sf_song_lyrics_import_admin($adminId);
     sf_song_lyrics_import_schema();
     sf_song_lyrics_import_recover();
-    $query=sf_db()->query("SELECT id FROM song_lyrics_import_jobs WHERE status='queued' AND pause_requested=0 ORDER BY id LIMIT 1");
+    $query=sf_db()->prepare("SELECT id FROM song_lyrics_import_jobs WHERE status='queued' AND pause_requested=0 AND profile=? ORDER BY id LIMIT 1");
+    $query->execute([SF_LYRICS_IMPORT_PROFILE]);
     $id=(int)$query->fetchColumn();$query->closeCursor();
     if($id<1){echo "No queued song lyric blocks.\n";exit;}
     $result=sf_song_lyrics_import_advance($adminId,$id);

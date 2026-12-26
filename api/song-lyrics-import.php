@@ -261,6 +261,8 @@ function sf_song_lyrics_import_finish_cached(array $user,array $job,array $chunk
 function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport=null,bool $editor=false): array {
     $user=sf_song_lyrics_import_admin($adminId);sf_song_lyrics_import_schema();sf_song_lyrics_import_recover();$db=sf_db();
     $job=sf_song_lyrics_import_job($id);if(!$job)throw new InvalidArgumentException('Song lyric import not found.');
+    if(!$editor&&$job['profile']!==SF_LYRICS_IMPORT_PROFILE)
+        throw new InvalidArgumentException('Resume section rescans in the Catalog song editor.');
     if($job['status']!=='queued')return ['ok'=>true,'job'=>sf_song_lyrics_import_job_view($job),'advanced'=>false];
     $q=$db->prepare("SELECT * FROM song_lyrics_import_chunks WHERE job_id=? AND status<>'completed' ORDER BY chunk_index LIMIT 1");$q->execute([$id]);$chunk=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
     if(!$chunk){sf_song_lyrics_import_set_state($id,'ready');return ['ok'=>true,'job'=>sf_song_lyrics_import_job_view(sf_song_lyrics_import_job($id)),'advanced'=>false];}
@@ -318,6 +320,9 @@ function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport
         if(!sf_song_catalog_provider_ready())throw new RuntimeException('Song processing authorization changed.');
         $key=sf_ai_provider_secret('openai');if($key==='')throw new RuntimeException('Transcription credential is unavailable.');
         $provider=['provider'=>'openai','model'=>SF_SONG_CATALOG_MODEL,'api_key'=>$key];
+        if($editor)$clip['vocal_prompt']=$job['profile']===SF_LYRICS_IMPORT_PROFILE
+            ?'Song recording. Transcribe the audible sung and spoken words in their original language, including repeated lines and backing vocals. Use natural line breaks. Leave instrumental passages empty.'
+            :'Listen for sung vocals over instruments, including quiet voices, sustained notes and repeated choruses. Return only the words you hear in the original language. Leave unclear or instrumental sections empty.';
         $providerStarted=true;$response=($transport??'sf_song_catalog_transport')($provider,$clip);
         if(!is_array($response)||!is_string($response['text']??null))throw new RuntimeException('Invalid transcription response.');
         $clean=preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u','',$response['text']);

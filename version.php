@@ -3,7 +3,8 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 echo json_encode([
-  'stonefellow'=>'1.3.377',
+  'stonefellow'=>'1.3.378',
+  'lyrics_recovery'=>'Timestamped review and selective rescanning of missing vocals',
   'lyrics_duration'=>'Measured listening copies, preview checks and MP3 duration corrections',
   'runway_sessions'=>'Cinematic listening sessions, artist stories, private preferences and engagement intelligence',
   'runway_interactions'=>'Stage conversations, optional next-song videos and a free DDD simulator',

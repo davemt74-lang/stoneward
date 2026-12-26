@@ -263,12 +263,14 @@
     const trackId=String(track.id);
     const canTranscribe=track.public_visible!==false&&!['draft','hidden','archived','deleted','private'].includes(track.state)&&
       /^api\/media\.php\?id=M[A-F0-9]{20}(?:&variant=original)?$/.test(track.audio||'')&&track.audio!==track.private_master_audio;
+    start.textContent='Transcribe lyrics';
+    $('#lyricsHelp').textContent='Transcribe the published recording as sung. Completed scans reopen for review without another charge. For a different language, use Translations below.';
     if(!canTranscribe){
       start.disabled=true;
       $('#lyricsHelp').textContent='Publish a full MP3 or PCM WAV listening copy from the Media Library to transcribe audio. You can still paste lyrics and translate them.';
     }
     languagesHost.innerHTML=`<h4>Translations</h4>
-      <p class="hint">Choose or type a language to translate the words above. Each language stays private until you approve it and publish the original lyrics.</p>
+      <p class="hint">Translate the words in the editor into another language. This uses the text model without scanning the recording. Each translation stays private until you approve it and publish the original lyrics.</p>
       <div class="song-editor-row">
         <label class="field">Add a language<input id="lyricsLanguage" list="lyricsLanguages" maxlength="60" autocomplete="off" placeholder="Choose or type a language"></label>
         <datalist id="lyricsLanguages">${languages.map(name=>`<option value="${esc(name)}"></option>`).join('')}</datalist>
@@ -323,6 +325,8 @@
       pause.hidden=kind!=='audio';pause.disabled=false;
       language.disabled=choice.disabled=approval.disabled=!!kind;
       translated.readOnly=!!kind;
+      review.inert=!!kind;
+      if(!kind)updateReview();
     }
     async function translate(name,replace=false){
       const original=lyrics.value,clean=name.trim().replace(/ +/g,' ');
@@ -351,45 +355,142 @@
         if(existing<0)versions.push({language:clean,text});else versions[existing].text=text;
         language.value='';showVersion(existing<0?versions.length-1:existing);
         changed(translated);notice.textContent=`${clean} is ready for review. Save the track to keep this version.`;
-      }catch(e){notice.textContent=e.message;}
+      }catch(e){notice.textContent='Translation stopped. '+e.message;}
       finally{if(active())busy('');}
     }
     $('#addLanguage').onclick=()=>translate(language.value);
     $('#redoLanguage').onclick=()=>translate(versions[Number(choice.value)].language,true);
     language.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();translate(language.value);}};
 
-    const post=(action,job)=>api('song-lyrics-import.php',{action,track_id:trackId,job_id:job?.id});
-    let durationNote='';
+    const review=document.createElement('section');
+    review.id='lyricsReview';review.hidden=true;
+    review.setAttribute('aria-label','Review transcription');
+    status.after(review);
+    const post=(action,job,extra)=>api('song-lyrics-import.php',{action,track_id:trackId,job_id:job?.id,...extra});
+    const stamp=ms=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
+    let durationNote='',started=false,stop=false,updateReview=()=>{},lastLoaded=null;
     const show=job=>{
       progress.hidden=false;progress.max=job.total_chunks;progress.value=job.completed_chunks;
       status.textContent=durationNote+`${job.completed_chunks} of ${job.total_chunks} parts complete. `;
       if(job.status==='paused'){
         status.textContent+=job.error_code==='daily_import_budget'&&!site.lyrics_budget_override
           ?'Daily limit reached. Wait for the rolling 24-hour allowance or enable Override daily lyrics budget in Admin → Settings → Public Site.'
-          :'Paused. Select Translate Lyrics to resume from the next part.';
+          :'Paused. Select Transcribe lyrics to resume from the next part.';
       }else if(job.status==='unknown')status.textContent+='Provider outcome unknown. Check usage before requesting another transcription.';
-      else if(job.status==='ready')status.textContent+='Select Translate Lyrics to load the complete draft without transcribing again.';
-      else if(job.status==='failed')status.textContent+='Check the recording and AI Providers, then select Translate Lyrics to retry.';
+      else if(job.status==='ready')status.textContent+='Checking the transcription for missing words…';
+      else if(job.status==='failed')status.textContent+='Check the recording and AI Providers, then select Transcribe lyrics to retry.';
       else if(job.status==='stale')status.textContent+='The recording changed. Reopen the song.';
       else if(form.dataset.lyricsBusy)status.textContent+='Keep this editor open to continue.';
-      else status.textContent+='Select Translate Lyrics to continue.';
+      else status.textContent+='Select Transcribe lyrics to continue.';
     };
-    let started=false,stop=false;
-    // A read must never start a paid job or replace a newer response.
+    // Explain the last attempt without attributing a stale job to a republished recording.
     if(canTranscribe)api('song-lyrics-import.php?track_id='+encodeURIComponent(trackId)).then(r=>{
-      if(active()&&!started&&r.jobs?.[0])show(r.jobs[0]);
-    }).catch(()=>{if(active()&&!started)status.textContent='Select Translate Lyrics to check transcription availability.';});
-    pause.onclick=()=>{
-      stop=true;pause.disabled=true;status.textContent='Pausing after the current request…';
-    };
-    start.onclick=async()=>{
+      if(!active()||started)return;
+      const last=r.jobs?.[0];
+      if(last)status.textContent=`Last scan for this song · ${last.completed_chunks} of ${last.total_chunks} parts complete. Select Transcribe lyrics to check the current recording.`;
+    }).catch(()=>{if(active()&&!started)status.textContent='Select Transcribe lyrics to check transcription availability.';});
+
+    function reviewDraft(job,draft,before,keepEdits){
+      if(typeof draft.lyrics!=='string'||draft.total!==job.total_chunks||
+          !Array.isArray(draft.sections)||draft.sections.length!==draft.total||
+          draft.sections.some((row,i)=>row.part!==i+1||!Number.isFinite(row.start_ms)||!Number.isFinite(row.end_ms)))
+        throw new Error('The transcription is missing a section.');
+      const sections=draft.sections;
+      const missing=sections.filter(row=>row.issue==='empty');
+      const sparse=sections.filter(row=>row.issue==='sparse');
+      const hasWords=!!draft.lyrics.trim(),partial=!!draft.partial||!!missing.length||!hasWords;
+      const warning=[
+        hasWords?(missing.length?'No words detected in parts '+missing.map(row=>row.part).join(', ')+'.':''):'No words were detected in this scan.',
+        sparse.length?'Very few words in parts '+sparse.map(row=>row.part).join(', ')+'.':''
+      ].filter(Boolean).join(' ');
+      const report=durationNote+(draft.total===1?'One part processed. ':`All ${draft.total} parts processed. `)+(warning?warning+' ':'');
+      review.innerHTML=`
+        <div class="lyric-review-heading">
+          <h4>Review transcription</h4><span>${stamp(job.duration_ms)} · ${sections.length} ${sections.length===1?'part':'parts'}</span>
+        </div>
+        <p class="hint">${warning?'Check the highlighted parts against the recording. They may be instrumental. ':''}Select any parts to scan again. Unselected parts keep their previous transcription.</p>
+        <div class="lyric-review-controls">
+          <button type="button" class="secondary" id="lyricsSelectAll">Select all</button>
+          <span id="lyricsSelection" role="status"></span>
+          <button type="button" class="primary" id="lyricsRescan">Rescan selected</button>
+        </div>
+        <div class="lyric-review-list" role="group" aria-label="Parts to rescan">
+          ${sections.map(row=>{
+            const weak=row.issue==='empty'||row.issue==='sparse';
+            const count=esc(row.words)+(row.words===1?' word':' words');
+            const label=row.issue==='empty'?'No words':row.issue==='sparse'?'Check vocals · '+count:count;
+            return `<div class="lyric-review-part${weak?' weak':''}">
+              <label><input type="checkbox" name="lyricsPart" value="${row.part}" ${weak?'checked':''}>
+                <span>Part ${row.part}</span>
+                <time>${stamp(row.start_ms)} – ${stamp(row.end_ms)}</time>
+                <span class="lyric-word-count">${label}</span>
+              </label>
+              ${row.text?`<details><summary>Review text</summary><p dir="auto">${esc(row.text)}</p></details>`:''}
+            </div>`;
+          }).join('')}
+        </div>
+        <div class="lyric-review-controls">
+          <button type="button" id="lyricsUseDraft" class="secondary">${partial?'Use available text':'Use draft'}</button>
+          <button type="button" id="lyricsRestore" class="secondary" hidden>Undo load</button>
+        </div>`;
+      review.hidden=false;
+      const checks=[...review.querySelectorAll('[name=lyricsPart]')];
+      const use=$('#lyricsUseDraft'),undo=$('#lyricsRestore'),rescan=$('#lyricsRescan'),selectAll=$('#lyricsSelectAll');
+      const selected=()=>checks.filter(box=>box.checked).map(box=>Number(box.value));
+      updateReview=()=>{
+        const count=selected().length;
+        $('#lyricsSelection').textContent=`${count} of ${checks.length} selected`;
+        selectAll.textContent=count===checks.length?'Clear all':'Select all';
+        rescan.disabled=!count;
+        use.disabled=!hasWords;
+      };
+      review.onchange=updateReview;
+      selectAll.onclick=()=>{
+        const select=selected().length!==checks.length;
+        checks.forEach(box=>box.checked=select);
+        updateReview();
+      };
+      rescan.onclick=()=>{
+        const parts=selected();
+        if(!parts.length||form.dataset.lyricsBusy)return;
+        if(!confirm(`Rescan ${parts.length} selected ${parts.length===1?'part':'parts'}? Only selected audio goes to OpenAI. Long parts are split into shorter overlapping clips. This may incur additional charges. Your saved lyrics will stay unchanged.`))return;
+        void run(job,parts);
+      };
+      function load(){
+        if(!hasWords)return;
+        const previous={text:lyrics.value,id:state.jobId};
+        state.jobId=job.id;lastLoaded=draft.lyrics;
+        if(previous.text!==draft.lyrics){lyrics.value=draft.lyrics;changed(lyrics);}
+        use.hidden=true;undo.hidden=previous.text===draft.lyrics;
+        undo.onclick=()=>{
+          if(lyrics.value!==draft.lyrics&&!confirm('Discard edits since loading this draft and restore the previous words?'))return;
+          state.jobId=previous.id;lastLoaded=null;lyrics.value=previous.text;changed(lyrics);
+          use.hidden=false;undo.hidden=true;
+          status.textContent=report+'Previous words restored.';
+        };
+        status.textContent=report+(partial?'Available text loaded. Check the missing sections before saving.':'Review the words and save the track.');
+      }
+      use.onclick=()=>{
+        if(lyrics.value.trim()&&!confirm('Replace the words in the editor with this draft? The saved song stays unchanged until you save the track.'))return;
+        load();
+      };
+      updateReview();
+      if(!partial&&!keepEdits&&lyrics.value===before)load();
+      else status.textContent=report+'The words in the editor were kept. '+(hasWords?'Review the sections before using this draft.':'Select parts to rescan or enter the words manually.');
+    }
+
+    async function run(previous,parts){
+      if(form.dataset.lyricsBusy||!active())return;
       const before=lyrics.value;
-      if(before.trim()&&!confirm('Replace the editable words with the full recording’s transcript? The saved song stays unchanged until you save the track.'))return;
-      started=true;stop=false;busy('audio');status.textContent='Checking the full recording…';
+      const keepEdits=!!previous&&before!==lyrics.defaultValue&&before!==lastLoaded;
+      if(!previous&&before.trim()&&!confirm('Load a complete transcription into the editor? The saved song stays unchanged until you save the track.'))return;
+      started=true;stop=false;busy('audio');progress.hidden=true;
+      status.textContent=previous?'Preparing selected audio…':'Checking the full recording…';
       try{
-        let {job}=await post('prepare');
-        durationNote=job.duration_note?job.duration_note+' ':'';
+        let {job}=previous?await post('rescan',previous,{parts,confirmed:true}):await post('prepare');
         if(!active())return;
+        if(job.duration_note||!previous)durationNote=job.duration_note?job.duration_note+' ':'';
+        review.hidden=true;review.replaceChildren();updateReview=()=>{};
         if(job.status==='paused'&&!stop)({job}=await post('resume',job));
         else if(job.status==='failed'&&!stop)({job}=await post('retry',job));
         if(!active())return;
@@ -400,24 +501,22 @@
           if(!active())return;
           job=result.job;show(job);
           if(!result.advanced&&job.status==='queued'){
-            status.textContent+='Another request is active. Select Translate Lyrics to continue later.';return;
+            status.textContent+='Another request is active. Select Transcribe lyrics to continue later.';return;
           }
         }
         if(job.status!=='ready'){
-          if(job.status==='processing')status.textContent+='A part is processing. Select Translate Lyrics again when it finishes.';
+          if(job.status==='processing')status.textContent+='A part is processing. Select Transcribe lyrics again when it finishes.';
           return;
         }
         const draft=await post('draft',job);
-        if(!active())return;
-        if(lyrics.value!==before){status.textContent='Your edits were kept. Select Translate Lyrics again to load the finished draft.';return;}
-        if(!draft.lyrics||draft.total!==job.total_chunks)throw new Error('Incomplete draft. Existing words were kept.');
-        if(draft.silent_blocks.length&&!confirm(`No words detected in parts ${draft.silent_blocks.join(', ')} of ${draft.total}. These may be instrumental. Load the draft for review?`))return;
-        state.jobId=job.id;lyrics.value=draft.lyrics;changed(lyrics);
-        status.textContent=durationNote+`All ${draft.total} parts processed. Review the words and save the track.`;
-        if(draft.silent_blocks.length)status.textContent+=` Check parts ${draft.silent_blocks.join(', ')} for missing vocals.`;
+        if(active())reviewDraft(job,draft,before,keepEdits);
       }catch(e){status.textContent=e.message+' Your saved lyrics are unchanged.';}
       finally{if(active())busy('');}
+    }
+    pause.onclick=()=>{
+      stop=true;pause.disabled=true;status.textContent='Pausing after the current request…';
     };
+    start.onclick=()=>run();
   }
 
   function collect(form,patch){
