@@ -25,6 +25,12 @@ if(($body['action']??'')==='pronunciation'){
 }
 $library=in_array($body['action']??'',['library','played','delete'],true);
 try{
+    if(($body['action']??null)==='conversation'){
+        if(!$uid)sf_json_response(['ok'=>false],401);
+        try{sf_json_response(['ok'=>true]+sf_runway_conversation($body,$user,$token));}
+        catch(InvalidArgumentException){sf_json_response(['ok'=>false,'message'=>'Choose a current reply or enter a short message.'],422);}
+        catch(SfRunwayError){sf_json_response(['ok'=>false,'message'=>'This conversation is unavailable or has changed.'],409);}
+    }
     if(($body['action']??null)==='engage'){
         $agent=($body['event']??null)==='answered'&&sf_streaming_agent_allowed($user);
         $accepted=sf_runway_engage($body,$uid,$token,$reply,$agent);
@@ -50,11 +56,13 @@ try{
         'message'=>is_string($body['id']??null)?sf_runway_message($body['id'],$uid,$token):['state'=>'still'],
         default=>['state'=>'still']
     };
+    if(isset($job['dialogue']))$job['dialogue']['agent']=sf_streaming_agent_allowed($user);
     sf_json_response(['ok'=>true,'job'=>$job]);
 }catch(Throwable $e){
     if(in_array($body['action']??'',['prepare','message'],true)&&isset($GLOBALS['sf_runway_trace']))
         sf_runway_problem('delivery',$e);
     if(!$e instanceof SfRunwayError)error_log('Hero video unavailable: '.get_class($e));
+    if(($body['action']??null)==='conversation')sf_json_response(['ok'=>false,'message'=>'Conversation unavailable.'],503);
     if($library)sf_json_response(['ok'=>false,'message'=>'Your video library could not be updated. Refresh and try again.'],503);
     sf_json_response(['ok'=>true,'job'=>['state'=>'still']]);
 }

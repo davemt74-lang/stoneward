@@ -107,7 +107,7 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
     $timing=sf_runway_timing($brief);
     if($timing['format']==='dynamic')$timing['seconds']=$estimate<=5?5:10;
     $scores=$test?[]:sf_runway_direction_scores($state,$brief['pictureModel']??'gen4_turbo');
-    $direct=sf_runway_direct($brief,$script['line'],$script['motionWriter']==='local'?'':$script['motion'],
+    $direct=sf_runway_direct($brief,$script['line'],$script['motionWriter']==='local'&&!isset($brief['transition'])?'':$script['motion'],
         $script['analysis']['description']??'',$scene,$timing['seconds'],$timing['loop'],$memory,$scores);
     $plan=$direct+$timing+['sha'=>$sha,'scene'=>$scene,'direction'=>$choices,'motionVersion'=>SF_RUNWAY_MOTION_VERSION,
         'estimatedSeconds'=>$estimate,'reuse'=>null,'catalogShot'=>null,'shotIds'=>[],'canRender'=>true,'reason'=>''];

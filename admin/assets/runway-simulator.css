@@ -1,0 +1,58 @@
+/* The simulator is a single modal on narrow screens. Keep the queue and
+   response controls outside the scrolling transcript. */
+#runwayDebug #rsDialog{width:min(984px,calc(100vw - 24px));padding:clamp(12px,2.4vw,26px);box-sizing:border-box}
+#rsDialog [hidden]{display:none!important}
+#rsDialog :is(ol,p){margin:0}
+#rsDialog .rs-tools,#rsDialog .rs-summary,#rsDialog .rs-player{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#rsDialog .rs-summary{padding-block:11px;gap:8px 14px;border-block:1px solid var(--line)}
+#rsDialog .rs-summary strong{font-size:.83rem;color:var(--good);white-space:nowrap}
+#rsDialog .rs-summary strong:before{content:'';display:inline-block;border-radius:50%;width:7px;height:7px;margin-right:7px;background:currentColor;vertical-align:1px}
+#rsStatus:not(:empty){padding-block:10px;font-size:.86rem}
+#rsDialog .rs-pickers,#rsDialog .rs-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:clamp(14px,2vw,24px);align-items:start}
+#rsDialog .rs-pickers{margin-block:16px}
+#rsDialog label{font:550 .82rem/1.35 system-ui,sans-serif;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+#runwayDebug #rsDialog :is(input,select){width:100%;min-width:0;min-height:42px;box-sizing:border-box;text-overflow:ellipsis;border:1px solid var(--line2);padding:10px;border-radius:5px;background:var(--bg);color:var(--ink);font:400 .9rem/1.35 system-ui}
+#rsDialog .rs-stage{border:1px solid var(--line2);border-radius:9px;padding:clamp(10px,1.7vw,18px);background:var(--panel)}
+#rsSteps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));list-style:none;gap:6px;padding:0;color:var(--muted);font-size:.76rem}
+#rsSteps li{padding:0 0 6px;border-bottom:2px solid var(--line2)}
+#rsSteps li[aria-current]{border-color:var(--accent);color:var(--accent)}
+#rsTranscript{max-height:clamp(170px,30vh,270px);overflow:auto;overscroll-behavior:contain;margin:16px 0;padding:0 5px 0 0}
+#rsTranscript p{max-width:92%;width:fit-content}
+#rsTranscript p+p{margin-top:13px}
+#rsTranscript .rs-artist{font:400 clamp(1.15rem,1.6vw,1.4rem)/1.4 Georgia,serif}
+#rsTranscript .rs-listener{background:var(--bg);margin-left:auto;padding:7px 13px;border-radius:12px 12px 2px}
+#rsTranscript small{font:550 .74rem/1.45 system-ui;margin-bottom:4px}
+#rsTranscript .rs-artist small{color:var(--accent)}
+#rsDialog #rsChoices button{border-radius:22px;background:var(--bg);color:var(--accent);padding:8px 16px}
+#rsDialog #rsChoices button:hover{border-color:var(--accent)}
+#rsForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;margin-top:12px}
+#rsActions{margin-top:8px}
+#rsDialog #rsActions button{padding:5px 3px;min-height:37px;color:var(--muted);background:none;border-color:transparent}
+#rsDialog #rsActions button:hover{color:var(--ink);text-decoration:underline}
+#rsFeedback:not(:empty){color:var(--good);padding-block:6px}
+#rsDialog .rs-player{border-top:1px solid var(--line2);padding-top:14px;margin-top:12px;justify-content:space-between}
+#rsDialog .rs-player>div{flex:1 1 90px;min-width:0}
+#rsDialog .rs-player strong{font-weight:550}
+#rsDialog .rs-player button{background:var(--accent);color:#07121d;min-height:44px;padding-inline:18px;font-weight:700}
+#rsDialog #rsPlay:before{content:'';display:inline-block;border-left:8px solid currentColor;border-block:5px solid transparent;margin-right:9px}
+#rsDialog aside section{font-size:.88rem}
+#rsDialog aside section+section{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}
+#rsDialog aside small{margin-top:6px}
+#rsMemory{display:flex;gap:5px;flex-wrap:wrap}
+#rsMemory span{color:var(--accent);background:var(--panel);border:1px solid var(--line2);padding:4px 9px;border-radius:6px}
+#rsDialog #rsSkip{margin-top:10px}
+#rsDetails{margin-top:10px}
+#rsDetails summary{color:var(--accent);cursor:pointer;font-size:.84rem}
+#rsDetails p{font-size:.8rem;margin-bottom:9px}
+@media(max-width:740px){
+ #rsDialog .rs-layout{grid-template-columns:100%}
+ #rsDialog .rs-pickers{grid-template-columns:1fr 1fr;gap:8px}
+ #rsDialog .rs-pickers label{min-width:0}
+ #runwayDebug #rsDialog :is(input,select){font-size:1rem}
+ #rsDialog .rd-popup-head{align-items:flex-start;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+ #rsDialog .rd-popup-head .rs-tools{flex:0 0 auto}
+ #rsDialog .rs-tools{gap:5px}
+ #rsDialog #rsChoices button{padding-inline:10px}
+ #rsDialog #rsActions button{font-size:.77rem;padding-inline:2px}
+ #rsSteps{font-size:.68rem}
+}

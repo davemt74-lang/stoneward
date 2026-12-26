@@ -140,7 +140,7 @@ def verify(site, base, browser):
     accept.click()
     expect(rq('Note')).to_contain_text('settings saved')
     assert status()['settings'] == {'avatarId': avatar, 'mode': 'hybrid', 'pronunciation': 'Ar-tist',
-                                     'interactions': False, 'autoScene': False, 'pictureModel': 'gen4_turbo',
+                                     'interactions': False, 'videoReplies': False, 'adaptive': True, 'autoScene': False, 'pictureModel': 'gen4_turbo',
                                      'activeModels': ['gen4_turbo']}
     assert admin.json(fixture['studio'])['studio']['settings']['mode'] == 'off'
     expect(rq('Generate')).to_be_enabled()

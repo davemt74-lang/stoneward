@@ -84,8 +84,16 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     $context=sf_runway_script_context($play,$trackId,$tracks);
     $state=sf_runway_read();
     $interactive=$state['quality']['interactions']??true;
-    if($interactive)$context+=sf_runway_answer_context($brief+$context,$play+['track_id'=>$trackId],$state);
+    if(isset($brief['transition'])){
+        $interactive=false;
+        $brief['direction']['topic']='invitation';
+    }elseif($interactive){
+        $context+=sf_runway_answer_context($brief+$context,$play+['track_id'=>$trackId],$state);
+        $memory=sf_runway_conversation_memory($state,$play);
+        if($memory)$context['conversation_signals']=$memory;
+    }
     $sources=[];
+    if(isset($context['conversation_signals']))$sources[]='Recent listening preferences';
     if(isset($context['previous_choice']))$sources[]='Previous answer';
     if(isset($context['lyrics']))$sources[]='Published lyrics';
     if(isset($context['song_note']))$sources[]='Published song note';
@@ -98,7 +106,18 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     $connection='';
     $written=sf_runway_write($brief+$context,$unauthorized,$play['first'],$connection);
     [$motion,,$writer,$original,$motionWriter]=$written;
-    $answers=$writer==='local'?sf_runway_answer_takes($brief+$context,$play['first']):[];
+    if(isset($brief['transition'])){
+        // Discard generic takes which never lead to the chosen song.
+        $title=preg_quote($brief['related_song'],'~');
+        $original=$writer==='local'?[]:array_values(array_filter($original,static fn($text)=>
+            str_contains($text,'?')&&preg_match('~(?:'.$title.'|\bnext (?:song|track|one)\b)~iu',$text)));
+        if(!$original){
+            $original=[$brief['transition']['line']];
+            $writer='local';
+        }
+        if($motionWriter==='local')$motion=$brief['transition']['motion'];
+    }
+    $answers=$writer==='local'&&!isset($brief['transition'])?sf_runway_answer_takes($brief+$context,$play['first']):[];
     if($answers)$original=array_slice(array_unique(array_merge($answers,$original)),0,3);
     $takes=sf_runway_fresh_takes($original,$play);
     $line=$takes[0];
@@ -166,37 +185,47 @@ function sf_runway_prepare(array $body,int $uid,string $token): array {
     sf_runway_image($source);
     $job=sf_runway_update(static function(&$state)use($play,$brief,$scene,$key,$source,$duration){
         if($state['settings']['mode']!=='auto'||$state['settings']['format']!==$brief['format'])return null;
-        $format=sf_runway_format($brief['format']);
         foreach($state['jobs'] as $existing){
             if(($existing['play']??null)===$play['play_id'])return $existing;
         }
-        if(sf_runway_preferences($state['direction']??[])!==$brief['direction'])return null;
-        // The initial hold caps spending. No performance is selected before the script exists.
-        $policy=$brief['direction']['sourcing'];
-        $routing=sf_runway_routing($state);
-        [$brief['pictureModel'],$cost]=sf_runway_pick_model($state,$format);
-        $voiceOnly=$policy==='reuse'||($policy==='auto'&&in_array($routing['mode'],['auto','cinematic'],true)&&!sf_runway_room($state,$cost));
-        if($voiceOnly){
-            if(empty($state['visuals'])&&!array_filter(array_column($state['catalog']??[],'shared')))return null;
-            $cost=$format['voiceCost'];
-        }elseif($routing['mode']!=='cinematic'){
-            $brief['requiresPortrait']=$routing['avatarId']==='';
-            if($routing['mode']==='auto')$brief['autoRoute']=true;
-            else $brief['avatarMode']=$routing['mode'];
-        }
-        if(!sf_runway_room($state,$cost))return null;
-        $brief['voiceOnlyBudget']=$voiceOnly;
-        $id=bin2hex(random_bytes(16));
-        return $state['jobs'][$id]=[
-            'reservation'=>sf_runway_reserve($state,$cost),'routing'=>$routing,'pictureModel'=>$brief['pictureModel'],
-            'id'=>$id,'play'=>$play['play_id'],'duration'=>$duration,'source'=>$key,'sha'=>$source['sha'],
-            'scene'=>$scene,'brief'=>$brief,'voice'=>$state['settings']['voice'],'reuse'=>null,
-            'auto'=>true,'state'=>'queued','progress'=>0,'stage'=>'writing','created'=>time(),'next'=>0,'audio'=>'']+sf_runway_timing($brief);
+        if(sf_runway_cooling($state,$play))return false;
+        return sf_runway_queue_listener($state,$play,$brief,$scene,$key,$source,$duration);
     });
+    if($job===false){
+        sf_runway_log('trigger','info','Giving this listener an uninterrupted song after recent skips or unanswered messages.');
+        return $none;
+    }
     if(!$job)return $skip('No render reserved. Check the daily limit, remaining local budget and streaming mode.');
     sf_runway_trace('Listener',$job['id']);
     sf_runway_log('trigger','ok',empty($job['reuse'])?'Halfway request accepted for a new video and voice.':'Halfway request accepted for fresh speech with a matching video.');
     return sf_runway_message($job['id'],$uid,$token);
+}
+
+/** Primary and conversation renders draw from the same daily limit, model rotation and credit pool. */
+function sf_runway_queue_listener(array &$state,array $play,array $brief,string $scene,string $key,array $source,int $duration,?string $parent=null): ?array {
+    $format=sf_runway_format($brief['format']);
+    if(sf_runway_preferences($state['direction']??[])!==$brief['direction'])return null;
+    // The initial hold caps spending. No performance is selected before the script exists.
+    $policy=$brief['direction']['sourcing'];
+    $routing=sf_runway_routing($state);
+    [$brief['pictureModel'],$cost]=sf_runway_pick_model($state,$format);
+    $voiceOnly=$policy==='reuse'||($policy==='auto'&&in_array($routing['mode'],['auto','cinematic'],true)&&!sf_runway_room($state,$cost));
+    if($voiceOnly){
+        if(empty($state['visuals'])&&!array_filter(array_column($state['catalog']??[],'shared')))return null;
+        $cost=$format['voiceCost'];
+    }elseif($routing['mode']!=='cinematic'){
+        $brief['requiresPortrait']=$routing['avatarId']==='';
+        if($routing['mode']==='auto')$brief['autoRoute']=true;
+        else $brief['avatarMode']=$routing['mode'];
+    }
+    if(!sf_runway_room($state,$cost))return null;
+    $brief['voiceOnlyBudget']=$voiceOnly;
+    $id=bin2hex(random_bytes(16));
+    return $state['jobs'][$id]=($parent?['bridgeOf'=>$parent]:[])+[
+        'reservation'=>sf_runway_reserve($state,$cost),'routing'=>$routing,'pictureModel'=>$brief['pictureModel'],
+        'id'=>$id,'play'=>$play['play_id'],'duration'=>$duration,'source'=>$key,'sha'=>$source['sha'],
+        'scene'=>$scene,'brief'=>$brief,'voice'=>$state['settings']['voice'],'reuse'=>null,
+        'auto'=>true,'state'=>'queued','progress'=>0,'stage'=>'writing','created'=>time(),'next'=>0,'audio'=>'']+sf_runway_timing($brief);
 }
 
 function sf_runway_owner(array $job,int $uid=0,string $token=''): ?array {
@@ -222,7 +251,10 @@ function sf_runway_message(string $id,int $uid,string $token): array {
     if(!sf_runway_finished($p,$job['duration']))return ['id'=>$id,'state'=>'waiting','progress'=>100,'stage'=>'voice'];
     $status['line']=sf_runway_narration($p['first'],$job['line']);
     $status['engagement']=true;
+    if(isset($job['bridgeOf']))return $status+['bridge'=>true];
     if(!empty($job['interactive'])&&($state['quality']['interactions']??true)){
+        try{$status['dialogue']=sf_runway_conversation_open($state,$job,$p);}
+        catch(Throwable){sf_runway_log('delivery','warning','Conversation unavailable. Continuing playback.');}
         $status['interactive']=true;
         if(empty($state['responseReceipts'][$id]['answered']))$status['responses']=sf_runway_responses($job,$p);
     }

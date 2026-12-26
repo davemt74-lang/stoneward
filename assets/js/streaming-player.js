@@ -68,7 +68,7 @@
       function finish(){
         if(interlude!==pending||!lifecycle.isCurrent(token))return;
         interlude=null;
-        done();
+        done(pending);
       }
       let wait;
       try{wait=show(pending.signal);}catch{pending.abort();}
@@ -79,7 +79,10 @@
     function playMessage(show){
       const resume=!audio.paused&&!audio.ended;
       if(resume)pause();else interrupt();
-      hold(show,()=>{if(resume)void play();});
+      hold(show,pending=>{
+        if(pending.playSong&&audio.ended)continueQueue(pending);
+        else if(resume||pending.playSong)void play();
+      });
     }
     function cancel() {
       interrupt();
@@ -309,6 +312,24 @@
       publish();
       return true;
     }
+    // A late, manually opened message resumes the current song. At a natural ending,
+    // follow the same repeat/queue rules as continueQueue. An explicit Play song
+    // can supply a new track at the end of a playlist without enabling repeat.
+    function messageSong(signal,ensure=false) {
+      if(interlude?.signal!==signal||signal.aborted||!track()||preview())return null;
+      if(ensure)interlude.playSong=true;
+      if(!audio.ended)return track();
+      if(nextPick?.from===track()&&nextPick.to===order[index+1])return nextPick.to;
+      if(repeat==='one')return track();
+      if(order[index+1])return order[index+1];
+      if(repeat==='all')return order[0];
+      const fallback=catalog.find(row=>row.id!==track().id&&!row.teaser);
+      if(ensure){
+        if(fallback)chooseNext(fallback.id,signal);
+        else interlude.replayLast=true;
+      }
+      return fallback||track();
+    }
     function remove(i) {
       if (i<=index || !order[i]) return;
       const [song]=order.splice(i,1);
@@ -348,13 +369,14 @@
         else fail('This recording is unavailable. Try another song.');
       }
     });
-    function continueQueue(){
+    function continueQueue({replayLast=false}={}){
       if(!audio.ended||locked||!track())return;
       if(station && index===order.length-1 && repeat!=='one')refill();
       if(nextPick?.from===track()&&nextPick.to===order[index+1])start(index+1);
       else if (repeat==='one') start(index);
       else if (index+1<order.length) start(index+1);
       else if (repeat==='all') start(0);
+      else if(replayLast)start(index);
       else { wantsPlay=false; publish(); }
     }
     audio.addEventListener('ended',()=>{
@@ -375,7 +397,7 @@
       wantsPlay=true;waiting=false;publish();
     });
     for (const event of ['pause','loadedmetadata','durationchange','seeked']) audio.addEventListener(event,publish);
-    return {state,select,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,chooseNext,pause,
+    return {state,select,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,chooseNext,messageSong,pause,
       toggle:()=>audio.paused && !waiting ? play() : pause()};
   }
   window.StonefellowStreamingPlayer={create};

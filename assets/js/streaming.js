@@ -482,7 +482,30 @@
   },{
     audio,playMessage:player.playMessage,owner,icon,notify,
     candidate:id=>id!==current()?.id?byId.get(id):null,
-    chooseNext:player.chooseNext,
+    chooseNext:player.chooseNext,messageSong:player.messageSong,
+    finishedSong:()=>byId.get(current()?.id),
+    eligible:songMessages,
+    songAction(action,song){
+      if(!song||song.teaser||!byId.has(song.id))return;
+      const control=document.createElement('button');
+      control.type='button';
+      control.textContent=action.label;
+      control.dataset.id=song.id;
+      switch(action.id){
+        case 'lyrics':control.dataset.action='lyrics';break;
+        case 'playlist':control.dataset.action='add';break;
+        case 'favorite':
+          control.dataset.action='like';
+          control.setAttribute('aria-pressed',String(liked.includes(song.id)));
+          break;
+        case 'album':
+          if(!song.releaseId||!albums.some(item=>item.id===song.releaseId))return;
+          control.dataset.go='album';control.dataset.id=song.releaseId;
+          break;
+        default:return;
+      }
+      return control;
+    },
     reply(reply,dismiss){
       const song=byId.get(reply.track);
       if(!song||song.teaser||!songMessages())return;
@@ -760,7 +783,7 @@
     if(page==='search')search.focus();else $('#music').focus({preventScroll:true});
   }
   function openSheet(kind,title,body){
-    if(films?.showing())films.skip();
+    if(films?.showing()&&!(films.chatting()&&['lyrics','playlist'].includes(kind)))films.skip();
     modal=kind;
     sheet.dataset.kind=kind;
     sheet.innerHTML=`<div class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2>${button('close','close','Close')}</div>${body}`;
@@ -1046,7 +1069,7 @@
   function account(){
     if(!data.viewer){auth('login','',pricing?.selection());return;}
     const draft=data.viewer.agentAccess?' Ask Agent opens a draft for you to review before sending.':'';
-    const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Your last video answer can shape messages for 30 days.'+draft+' Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
+    const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Music preferences from your replies can shape messages for 30 days.'+draft+' Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
     openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options"><button data-action="pronunciation">${icon('lyrics')}Name pronunciation</button>${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
   }
   function tick(s){
@@ -1133,7 +1156,7 @@
       if(e.clientX<box.left || e.clientX>box.right || e.clientY<box.top || e.clientY>box.bottom)sheet.close();
     }
   });
-  sheet.addEventListener('close',()=>{if(!sheet.open){modal='';sheet.replaceChildren();}});
+  sheet.addEventListener('close',()=>{if(!sheet.open){modal='';sheet.replaceChildren();films?.resumeChat();}});
   document.addEventListener('click',async e=>{
     const btn=e.target.closest('button,a[data-go]');
     if(!btn||btn.disabled)return;

@@ -37,7 +37,7 @@
     function clearOffer(){
       offer?.remove();offer=null;
     }
-    function offerMessage(job){
+    function offerMessage(job,request){
       clearReply();clearOffer();
       const node=document.createElement('aside');
       node.className='song-message song-offer';
@@ -50,7 +50,7 @@
       play.onclick=()=>{
         if(offer!==node||turn||!view.available())return;
         clearOffer();
-        view.playMessage(signal=>begin(null,signal,job));
+        view.playMessage(signal=>begin(request,signal,job));
       };
       dismiss.onclick=clearOffer;
       node.append(play,dismiss);offer=node;
@@ -72,6 +72,7 @@
     function finish(session,keep=false,animate=false,outcome='skipped'){
       if(!session||session!==turn)return;
       session.engage?.(outcome);
+      session.chat?.destroy();
       turn=null;
       if(outcome==='completed'&&session.reply)afterReply(session);
       clearTimeout(session.timer);
@@ -92,6 +93,24 @@
         else session.resolve();
       }
     }
+    // Typing keeps the original queue hold while the first voice finishes normally.
+    // A replacement clip uses that same hold, so only the final close advances music.
+    function ended(session,node,outcome){
+      if(session!==turn||session.node!==node||!session.player)return;
+      const pause=outcome==='completed'&&!session.reply&&node.querySelector('.stage-reply-open');
+      if(!session.chat&&!pause){finish(session,false,true,outcome);return;}
+      clearTimeout(session.timer);
+      session.engage?.(outcome);
+      session.engage=null;
+      session.player.destroy();
+      session.player=null;
+      node.querySelectorAll('video').forEach(video=>video.remove());
+      if(session.chat)session.chat.silent();
+      else{
+        node.querySelector('.stage-mute')?.remove();
+        session.timer=setTimeout(()=>finish(session,false,true,'completed'),2500);
+      }
+    }
     // Allow the full recording, including natural pauses or a slower speaking voice.
     // A stalled soundtrack cannot keep the queue on a repeating silent shot.
     function watchPlayback(session,node){
@@ -110,7 +129,7 @@
         // The player hands control to the picture only once audible speech has finished.
         // Recover that picture once, without seeking the song or the narration.
         else if(media.tagName==='VIDEO'&&!media.loop&&at>0&&!media.seeking){
-          if(media.ended){finish(session,false,true,'completed');return;}
+          if(media.ended){ended(session,node,'completed');return;}
           if(!recovered&&!document.hidden&&media.readyState>=2&&Number.isFinite(media.duration)){
             recovered=true;
             try{
@@ -119,12 +138,71 @@
             }catch{/* Keep the original stall deadline. */}
           }
         }
-        if(now>=deadline){finish(session,false,true,'stalled');return;}
+        if(now>=deadline){ended(session,node,'stalled');return;}
         session.timer=setTimeout(tick,Math.min(1000,deadline-now));
       }
       tick();
     }
-    // Render only choices from a verified song ending. Replies never block the queue.
+    // Quick answers remain non-blocking. Only an explicit Reply opens a conversation.
+    function conversation(session,job,panel,owner){
+      if(session.replay||!owner||!job.id||(!job.dialogue&&!job.bridge))return;
+      const node=session.node;
+      const current=()=>turn===session&&session.node===node&&owner===view.owner()&&!session.signal.aborted;
+      const song=ensure=>view.messageSong(session.signal,ensure);
+      const play=()=>{
+        if(!current())return;
+        song(true);
+        finish(session,false,true);
+      };
+      const button=panel.lastElementChild;
+      button.textContent='Play song';
+      button.className='stage-play-song';
+      button.onclick=play;
+      if(!job.dialogue||!window.SFStageConversation)return;
+      button.previousElementSibling.classList.add('stage-mute');
+      const reply=document.createElement('button');
+      reply.type='button';
+      reply.className='stage-reply-open';
+      reply.textContent='Reply';
+      const start=choice=>{
+        if(!current()||session.chat||!view.available())return;
+        if(!session.player)clearTimeout(session.timer);
+        const stop=()=>ended(session,node,'skipped');
+        session.chat=window.SFStageConversation.open({
+          panel,owner,job,send,view,current,song,stop,track:session.request?.track,
+          refresh:()=>library?.refresh(),
+          close:()=>finish(session,false,true),
+          next:clip=>{
+            if(!current()||!view.available())return;
+            stop();
+            session.chat.destroy();
+            session.chat=null;
+            session.reply=null;
+            node.remove();
+            try{deliver(session,clip);}catch{finish(session);}
+          }
+        });
+        session.reply=null;
+        if(choice)session.chat.pick(choice);
+      };
+      // A quick response is already counted. Carry it into the chat as the
+      // first turn when the listener chooses to keep talking.
+      reply.onclick=()=>start(job.dialogue.choices.find(c=>c.id===session.quickAnswer));
+      button.before(reply);
+      if(panel.querySelector('.stage-choices'))return;
+      const suggestions=document.createElement('div');
+      suggestions.className='stage-choices';
+      suggestions.setAttribute('role','group');
+      suggestions.setAttribute('aria-label','Suggested replies');
+      for(const choice of job.dialogue.choices||[]){
+        if(choice.id==='play'||job.dialogue.limit)continue;
+        const quick=document.createElement('button');
+        quick.type='button';quick.textContent=choice.label;
+        quick.onclick=()=>start(choice);
+        suggestions.append(quick);
+      }
+      if(suggestions.childElementCount)panel.querySelector('.runway-line').after(suggestions);
+    }
     function interactions(session,job,panel,owner){
       if(session.replay||!owner||!job.engagement||!job.id)return;
       let shown=false,answered=false;
@@ -140,6 +218,7 @@
       };
       const options=job.responses;
       if(!options?.choices?.length)return;
+      if(job.dialogue?.preferChoices&&options.choices.some(c=>c.track)&&window.SFStageConversation)return;
       const group=document.createElement('div'),label=document.createElement('span');
       group.className='stage-choices';group.setAttribute('role','group');
       group.setAttribute('aria-label',options.label);
@@ -164,6 +243,7 @@
             if(current())label.textContent=song?'Queued · Answer not saved':'Answer not saved';
           };
           session.owner=owner;
+          session.quickAnswer=choice.id;
           session.reply=post('answered',choice).then(result=>result.accepted?result.reply:failed(),failed);
         };
         group.append(button);
@@ -178,7 +258,7 @@
         session.node?.remove();
         library.highlight(job.id);
       }else{
-        if(!view.available()){finish(session);offerMessage(job);return;}
+        if(!view.available()){finish(session);if(!job.bridge)offerMessage(job,session.request);return;}
         library?.mount(null);
       }
       if(session.request)discard(session.request);
@@ -192,11 +272,11 @@
       panel.setAttribute('aria-live','polite');
       node.append(panel);
       banners?.hold(true);
-      if(!session.replay)view.expand();
+      if(!session.replay&&!job.bridge)view.expand();
       present(document.getElementById('hero'));
       const owner=view.owner(),seen=new Set();
       session.player=window.SFRunwayVideo.message(node,panel,job,view.audio,outcome=>{
-        if(session.node===node)finish(session,false,true,outcome);
+        ended(session,node,outcome);
       },shot=>{
         if(!owner||!job.id||session!==turn||session.node!==node||owner!==view.owner()||seen.has(shot))return;
         // One observation per viewed shot. Never count preloading, buffering or repeat passes.
@@ -205,6 +285,7 @@
         void send({action:'played',id:job.id,owner,shot}).catch(()=>{});
       });
       interactions(session,job,panel,owner);
+      conversation(session,job,panel,owner);
       const video=node.querySelector('video');
       watchPlayback(session,node);
       library?.watch(video,job);
@@ -276,7 +357,7 @@
         if(job.state==='ready'&&request.done){
           discard(request);
           if(turn?.request===request)deliver(turn,job);
-          else offerMessage(job);
+          else offerMessage(job,request);
         }else if(job.state==='waiting'||job.state==='ready'){
           // The server withholds the caption and both private files until completion.
           request.badge.setAttribute('role','status');
@@ -315,7 +396,7 @@
       requested=play;
       const badge=document.createElement('div');
       badge.className='song-message-progress';
-      const next={owner,play,view:lastView,source:banners?.source()||undefined,badge,errors:0};
+      const next={owner,play,track:view.finishedSong?.(),view:lastView,source:banners?.source()||undefined,badge,errors:0};
       pending.set(play,next);
       window.SFRunwayVideo.progress(badge,{stage:'writing'});
       document.body.append(badge);
@@ -337,6 +418,7 @@
     });
     window.addEventListener('pagehide',reset);
     return {visit,listen,present,mount,reset,cancelAutomatic,afterSong,playSaved,
+      chatting:()=>!!turn?.chat,resumeChat:()=>turn?.chat?.cue(),
       showing:()=>!!turn?.node,replaying:()=>!!turn?.replay,skip:()=>finish(turn)};
   }
   window.SFRunwayStage={create};

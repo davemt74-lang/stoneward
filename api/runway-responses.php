@@ -145,6 +145,37 @@ function sf_runway_engagement_summary(?array $state=null): array {
     return $summary;
 }
 
+function sf_runway_receipt(array &$state,array $job,string $event,string $key,?string $choice=null,?string $track=null,?string $ticket=null): bool {
+    $id=$job['id'];
+    $receipt=&$state['responseReceipts'][$id];
+    $stats=&$state['engagement'];
+    if(!isset($receipt['created'])){
+        $receipt['created']=$job['created'];
+        $stats['shown']=($stats['shown']??0)+1;
+        sf_runway_outcome($state,$job,'shown');
+    }
+    if($event==='answered'){
+        if(!empty($receipt['answered']))return false;
+        $receipt['answered']=true;
+        if($ticket)$receipt['draft']=['digest'=>hash('sha256',$ticket),'until'=>time()+300,'choice'=>$choice,'track'=>$track];
+        if($choice!==null){
+            $state['answers'][$key]=['time'=>time(),'choice'=>$choice];
+            $stats['perChoice'][$choice]=($stats['perChoice'][$choice]??0)+1;
+        }
+        $stats['answered']=($stats['answered']??0)+1;
+        sf_runway_outcome($state,$job,'answered');
+    }elseif($event!=='shown'&&empty($receipt['outcome'])){
+        $receipt['outcome']=$event;
+        $stats[$event]=($stats[$event]??0)+1;
+        sf_runway_outcome($state,$job,$event);
+    }
+    if(!isset($job['bridgeOf'])&&($state['quality']['interactions']??true)&&($state['quality']['adaptive']??true)){
+        $outcome=!empty($receipt['answered'])?'answered':($receipt['outcome']??'');
+        if($outcome!=='')sf_runway_cadence_add($state,$key,$id,$outcome);
+    }
+    return true;
+}
+
 /** A live delivery can have one impression, one terminal event, and one answer in any arrival order.
  * Admin previews and library replays have no active playback receipt and never post these events. */
 function sf_runway_engage(array $body,int $uid,string $token,?array &$reply=null,bool $agent=false): bool {
@@ -172,27 +203,7 @@ function sf_runway_engage(array $body,int $uid,string $token,?array &$reply=null
     $accepted=sf_runway_update(static function(&$state)use($id,$job,$event,$key,$choice,$track,$ticket){
         if($state['settings']['mode']!=='auto'||($state['jobs'][$id]['play']??null)!==$job['play']
             ||($event==='answered'&&!($state['quality']['interactions']??true)))return false;
-        $receipt=&$state['responseReceipts'][$id];
-        $stats=&$state['engagement'];
-        if(!isset($receipt['created'])){
-            $receipt['created']=$job['created'];
-            $stats['shown']=($stats['shown']??0)+1;
-            sf_runway_outcome($state,$job,'shown');
-        }
-        if($event==='answered'){
-            if(!empty($receipt['answered']))return false;
-            $receipt['answered']=true;
-            if($ticket)$receipt['draft']=['digest'=>hash('sha256',$ticket),'until'=>time()+300,'choice'=>$choice,'track'=>$track];
-            $state['answers'][$key]=['time'=>time(),'choice'=>$choice];
-            $stats['perChoice'][$choice]=($stats['perChoice'][$choice]??0)+1;
-            $stats['answered']=($stats['answered']??0)+1;
-            sf_runway_outcome($state,$job,'answered');
-        }elseif($event!=='shown'&&empty($receipt['outcome'])){
-            $receipt['outcome']=$event;
-            $stats[$event]=($stats[$event]??0)+1;
-            sf_runway_outcome($state,$job,$event);
-        }
-        return true;
+        return sf_runway_receipt($state,$job,$event,$key,$choice,$track,$ticket);
     });
     if($accepted&&$choice){
         $reply=['track'=>$track,'message'=>sf_runway_reply_idea($choice,$play)[0]];

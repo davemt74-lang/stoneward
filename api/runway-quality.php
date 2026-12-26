@@ -5,9 +5,14 @@ require_once __DIR__.'/runway-avatar.php';
 
 require_once __DIR__.'/runway-models.php';
 
-const SF_RUNWAY_QUALITY=['mode'=>'cinematic','avatarId'=>'','interactions'=>true,'pictureModel'=>'gen4_turbo','autoScene'=>false];
+const SF_RUNWAY_QUALITY=['mode'=>'cinematic','avatarId'=>'','interactions'=>true,'videoReplies'=>false,'adaptive'=>true,'pictureModel'=>'gen4_turbo','autoScene'=>false];
 
 function sf_runway_quality_settings(array $user,array $body): void {
+    foreach(['videoReplies','adaptive'] as $flag){
+        if(array_key_exists($flag,$body)&&!is_bool($body[$flag]))throw new SfRunwayError('Review the conversation settings.');
+    }
+    if(!empty($body['videoReplies'])&&(($body['confirmVideoReplies']??false)!==true||empty($body['interactions'])))
+        throw new SfRunwayError('Enable interactions and confirm the additional paid video.');
     $mode=$body['mode']??null;
     $avatar=$body['avatarId']??'';
     if($avatar!=='')$avatar=sf_runway_avatar_id($avatar);
@@ -32,6 +37,8 @@ function sf_runway_quality_settings(array $user,array $body): void {
     sf_runway_update(static function(&$state)use($mode,$avatar,$body,$autoScene,$active){
         if(sf_runway_routing($state)['activeModels']!==$active)$state['modelCursor']=0;
         $state['quality']=['mode'=>$mode,'avatarId'=>$avatar,'interactions'=>$body['interactions'],'autoScene'=>$autoScene,
+            'adaptive'=>$body['adaptive']??$state['quality']['adaptive']??true,
+            'videoReplies'=>$body['interactions']&&($body['videoReplies']??$state['quality']['videoReplies']??false),
             'pictureModel'=>$active[0],'activeModels'=>$active];
         $state['heroUpdated']=time();
     });

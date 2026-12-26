@@ -11,6 +11,7 @@ require_once __DIR__.'/runway-direction.php';
 require_once __DIR__.'/runway-performance.php';
 require_once __DIR__.'/runway-voices.php';
 require_once __DIR__.'/runway-quality.php';
+require_once __DIR__.'/runway-conversation.php';
 
 const SF_RUNWAY_DIR=SF_ROOT.'/storage/runway';
 const SF_RUNWAY_COST=26; // Five-second studio samples and pre-upgrade accounting.
@@ -77,7 +78,10 @@ function sf_runway_update(callable $edit): mixed {
         if($state['date']!==gmdate('Y-m-d')){
             $state['date']=gmdate('Y-m-d');$state['today']=0;
             foreach($state['responseReceipts']??[] as $id=>$row)if($row['created']<time()-86400)unset($state['responseReceipts'][$id]);
-            foreach($state['answers']??[] as $key=>$entry)if(($entry['time']??0)<=time()-30*86400)unset($state['answers'][$key]);
+            foreach(['answers','conversationMemory','cadence','threads'] as $bucket){
+                $cutoff=time()-($bucket==='threads'?1:30)*86400;
+                foreach($state[$bucket]??[] as $key=>$entry)if(($entry['time']??0)<=$cutoff)unset($state[$bucket][$key]);
+            }
             foreach($state['rotation']??[] as $key=>$entries){
                 if(($entries[0]['time']??0)<=time()-30*86400)unset($state['rotation'][$key]);
             }
@@ -332,6 +336,11 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
     if($job['state']==='sending')throw new SfRunwayError('Submission interrupted. Check the Runway dashboard before retrying.');
     $listener=null;
     if(isset($job['play'])){
+        if(isset($job['bridgeOf'])&&in_array($job['state'],['queued','preparing'],true)){
+            $current=sf_runway_read();
+            if(!sf_runway_video_replies($current)||!isset($current['jobs'][$job['bridgeOf']]))
+                throw new SfRunwayRejected('Video replies were disabled or the original video was removed.');
+        }
         $listener=sf_runway_owner($job);
         if(!$listener)throw new SfRunwayError('Playback no longer eligible.');
         if($job['stage']==='writing'){

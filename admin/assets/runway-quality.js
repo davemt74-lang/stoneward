@@ -20,6 +20,7 @@
           <button id="rqStart" aria-haspopup="dialog">Active models &amp; avatars</button>
           <button id="rqCompare" aria-haspopup="dialog">Review videos</button>
           <button id="rqInsights" aria-haspopup="dialog">Audience</button>
+          <button id="rqSimulator" aria-haspopup="dialog">Interaction simulator</button>
         </div>
       </section>
       <dialog id="rqDialog" class="rd-popup" aria-labelledby="rqTitle">
@@ -101,7 +102,11 @@
               <label>Pronunciation of your first name<input id="rqName" type="text" maxlength="32" placeholder="Use account name"></label>
               <small id="rqNameInfo"></small>
               <label class="rq-option"><input id="rqInteractions" type="checkbox">Offer interactive replies</label>
-              <small>These settings apply to new messages. Automatic generation stays under Listener messages.</small>
+              <small>Listeners can choose an answer or type a reply. The Agent can use your configured AI provider to continue the conversation.</small>
+              <label class="rq-option"><input id="rqVideoReplies" type="checkbox">Generate a follow-up video</label>
+              <small>After enough new detail, one extra video per conversation can introduce the next song. This can spend Runway credits within your daily and credit limits.</small>
+              <label class="rq-option"><input id="rqAdaptive" type="checkbox">Space messages based on listener activity</label>
+              <small>Give listeners a break after skips. Automatic generation stays under Listener messages.</small>
               <button class="rc-primary rq-bottom" type="submit" id="rqSave">Save settings</button>
             </form>
             <div class="rq-panel">
@@ -155,6 +160,7 @@
         </section>
       </dialog>`;
     const dialog=$('Dialog'),views=['Review','Avatar','Scenes','Audience'];
+    const simulator=window.SFRunwaySimulator.mount(root,$('Simulator'));
     const modelOptions=[...$('ActiveModels').querySelectorAll('input')];
     const selected=key=>data?.items.find(item=>item.id===$(key).value);
     const playable=url=>{
@@ -332,7 +338,8 @@
       const settings=data.settings;
       return $('AvatarId').value.trim()!==settings.avatarId||$('Mode').value!==settings.mode||
         !sameModels(selectedModels())||$('AutoScene').checked!==!!settings.autoScene||
-        $('Name').value.trim()!==settings.pronunciation||$('Interactions').checked!==settings.interactions;
+        $('Name').value.trim()!==settings.pronunciation||$('Interactions').checked!==settings.interactions||
+        $('VideoReplies').checked!==!!settings.videoReplies||$('Adaptive').checked!==(settings.adaptive!==false);
     }
     function configure(){
       const s=data.settings;
@@ -345,6 +352,7 @@
       $('AutoScene').checked=!!s.autoScene;
       $('Manual').open=!!s.avatarId;
       $('Name').value=s.pronunciation;$('Interactions').checked=s.interactions;
+      $('VideoReplies').checked=!!s.videoReplies;$('Adaptive').checked=s.adaptive!==false;
       $('NameInfo').textContent='Optional phonetic spelling'+(data.first?' for '+data.first:'')+'. Used when it fits the speech budget. Your display name stays the same.';
       options();
     }
@@ -352,6 +360,8 @@
       const mode=$('Mode').value,auto=$('AutoScene').checked;
       const cinematic=['cinematic','auto'].includes(mode);
       $('ActiveModels').disabled=busy||!cinematic;
+      $('VideoReplies').disabled=busy||!$('Interactions').checked;
+      if(!$('Interactions').checked)$('VideoReplies').checked=false;
       if(!cinematic)for(const input of modelOptions)input.checked=savedModels().includes(input.value);
       const models=selectedModels();
       $('Rotation').textContent=!cinematic?'These models are saved for voiceover modes.':
@@ -388,13 +398,15 @@
       if(busy||!data||$('Save').disabled||!changed())return;
       const activeModels=sameModels(selectedModels())?savedModels():selectedModels();
       const body={action:'settings',mode:$('Mode').value,avatarId:$('AvatarId').value.trim(),pronunciation:$('Name').value.trim(),
-        activeModels,pictureModel:activeModels[0],autoScene:$('AutoScene').checked,interactions:$('Interactions').checked,confirmed:true};
+        activeModels,pictureModel:activeModels[0],autoScene:$('AutoScene').checked,interactions:$('Interactions').checked,
+        videoReplies:$('VideoReplies').checked,confirmVideoReplies:$('VideoReplies').checked,adaptive:$('Adaptive').checked,confirmed:true};
       const token=generation;
       const yes=await window.SFAdminConfirm.ask({title:'Save production settings?',
         description:(body.avatarId||body.autoScene?'I have permission to use this artist’s likeness, banner and voice. ':'')+
           'Saving costs no credits. '+$('ModeInfo').textContent+
           ($('ActiveModels').disabled?'':' Voiceover models · '+activeModels.map(k=>names[k]).join(', ')+'.')+' '+$('CostInfo').textContent+
-          ' When automatic messages are enabled, new renders can incur Runway charges.',
+          ' When automatic messages are enabled, new renders can incur Runway charges.'+
+          (body.videoReplies?' Each conversation can generate one additional paid video.':''),
         actionLabel:'Save settings'});
       if(yes&&dialog.open&&generation===token)request(body);
     };
@@ -588,7 +600,7 @@
     function lock(){
       host.querySelectorAll('[data-rq]').forEach(b=>b.disabled=busy||!data);
       if(!data)return;
-      for(const key of ['AvatarId','Mode','AutoScene','ToModels','FromReview','Name','Interactions','A','B','Label','Face','Sync','Share','Swap','Remix','Test','Refresh']){
+      for(const key of ['AvatarId','Mode','AutoScene','ToModels','FromReview','Name','Interactions','Adaptive','A','B','Label','Face','Sync','Share','Swap','Remix','Test','Refresh']){
         $(key).disabled=busy;
       }
       $('Source').disabled=busy||!selected('Source');
@@ -665,7 +677,7 @@
         }
       }
     }
-    return {open,close};
+    return {open,close(){simulator.close();close();},simulating:()=>simulator.open};
   }
   window.SFRunwayQuality={mount};
 })();
