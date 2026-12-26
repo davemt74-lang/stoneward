@@ -32,7 +32,7 @@
       },
       reportHalfway:(play,seconds)=>!filmPlays.has(play)&&!preview()&&!track()?.teaser&&reportHalfway?.(play,seconds),
       onComplete:id=>{completedPlay=id;},
-      details:()=>({surface:station?'radio':'streaming',release_id:track()?.releaseId||''}),
+      details:()=>({surface:filmReplay?'film':station?'radio':'streaming',release_id:track()?.releaseId||''}),
       isRecovering:()=>!!restore||!!vp3?.isRenewing(),
       canComplete:()=>!track()?.teaser && !(preview() && (track()?.duration>60 || audio.currentTime>=59.8)) &&
         duration()>0 && audio.currentTime>=duration()-2

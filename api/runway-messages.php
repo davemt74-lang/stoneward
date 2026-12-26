@@ -15,6 +15,7 @@ function sf_runway_first_name(string $displayName): string {
 function sf_runway_play(string $id,int $uid=0,string $token=''): ?array {
     if(!preg_match('/^[a-f0-9]{32}$/D',$id)||!sf_listening_playback_exists())return null;
     $q=sf_db()->prepare("SELECT p.*,u.display_name FROM listening_playbacks p
+        JOIN listening_audience a ON a.play_id=p.play_id AND a.preview=0 AND a.channel<>'film'
         JOIN users u ON u.id=p.user_id WHERE p.play_id=? AND p.playback_method='main' AND u.status='active'");
     $q->execute([$id]);$p=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
     if(!$p||($uid&&((int)$p['user_id']!==$uid||!$token||!hash_equals($p['actor_hash'],hash('sha256',$token.'|'.$id)))))return null;
@@ -148,6 +149,9 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     if(isset($context['partnership'])){
         $original=sf_runway_gift_lines($original,$brief+$context,$play['first'],$writer);
         if($writer==='local')$plans=[];
+        foreach($plans as $take=>$pair)foreach($pair as $button){
+            if(sf_runway_commercial_claim($button['label']??''))unset($plans[$take]);
+        }
     }
     if($writer==='local'&&isset($brief['story'])&&!isset($context['partnership'])&&
         !isset($context['listening_question'])&&!isset($brief['transition'])&&$carry===''&&
@@ -248,6 +252,10 @@ function sf_runway_prepare(array $body,int $uid,string $token): array {
     $forecast=sf_director_window($state,$play,$duration);
     if(!$duration||$play['last_position']<$forecast['start']||$play['last_position']>=$duration||
         $play['listened_seconds']<$forecast['minimum'])return $skip('Recorded playback has not met the '.($forecast['adaptive']?'scheduled listening':'halfway').' requirement. Check the track duration and listening time.');
+    if(!sf_video_due($state,$play)){
+        sf_runway_log('trigger','info','Waiting for the next song in the selected video interval.');
+        return $none;
+    }
     $sources=sf_runway_sources();
     $key=$body['source']??array_key_first($sources);
     $session=sf_runway_session_read($state,sf_runway_memory_key($play));
@@ -273,6 +281,10 @@ function sf_runway_prepare(array $body,int $uid,string $token): array {
         $experience=sf_runway_experience($play,$state,$format,$partnerContext);
         if($experience)$brief['experience']=$experience;
     }catch(Throwable){sf_runway_log('trigger','warning','Optional listener references unavailable. Continuing with the standard scene.');}
+    if(sf_video_sponsored_only($state)&&empty($brief['experience']['offer'])){
+        sf_runway_log('trigger','info','Sponsored videos only. No eligible funded partnership for this song. No render reserved.');
+        return $none;
+    }
     // Test readability before committing a reservation. Never store the image in the job index.
     sf_runway_image($source);
     $hold='';
@@ -288,7 +300,9 @@ function sf_runway_prepare(array $body,int $uid,string $token): array {
         sf_runway_log('trigger','info',$hold);
         return $none;
     }
-    if(!$job)return $skip('No render reserved. Check the daily limit, remaining local budget and streaming mode.');
+    if(!$job)return $skip(sf_video_sponsored_only($state)?
+        'No sponsored render reserved. Check campaign funding, availability and the Runway budget.':
+        'No render reserved. Check the daily limit, remaining local budget and streaming mode.');
     sf_runway_trace('Listener',$job['id']);
     sf_runway_log('trigger','ok',($forecast['adaptive']?'Scheduled':'Halfway').' request accepted for '.(empty($job['reuse'])?'a new video and voice.':'fresh speech with a matching video.'));
     return sf_runway_message($job['id'],$uid,$token);
@@ -319,7 +333,8 @@ function sf_runway_queue_listener(array &$state,array $play,array $brief,string 
     unset($brief['experience']);
     // A scene uses the standard listen's one picture reservation. No second submission.
     $music=!empty($brief['story']['filmBeat']);
-    if($music&&!$cfg['film'])return null;
+    if($music&&(!sf_music_films_enabled($state)||!sf_film_listener_enabled($cfg)))return null;
+    if(sf_video_sponsored_only($state)&&empty($x['offer']))return null;
     if($music&&$routing['autoScene'])$x['songFilm']=true;
     if($x&&$policy!=='reuse'&&in_array($routing['mode'],['auto','cinematic'],true)){
         $prior=$state['modelCursor']??0;
@@ -344,6 +359,9 @@ function sf_runway_queue_listener(array &$state,array $play,array $brief,string 
             if(isset($x['offer']))$brief['campaignLedger']=['job'=>$id,'offer'=>$x['offer']];
         }else $state['modelCursor']=$prior;
     }else $x=[];
+    // Re-check inside the reservation lock. A race for the last voucher,
+    // model or campaign credits must never become an artist-funded fallback.
+    if(sf_video_sponsored_only($state)&&empty($x['offer']))return null;
     if(!$x)[$brief['pictureModel'],$cost]=sf_runway_pick_model($state,$format);
     $voiceOnly=$policy==='reuse'||($policy==='auto'&&in_array($routing['mode'],['auto','cinematic'],true)&&!sf_runway_room($state,$cost));
     if($music&&$voiceOnly){
@@ -369,6 +387,8 @@ function sf_runway_queue_listener(array &$state,array $play,array $brief,string 
         $brief['makeScene']=$routing['autoScene']&&!$voiceOnly;
         $brief['sessionTheme']=$film['sessionTheme'];
     }
+    // Keep film renders private even if a story reset removes their chapter metadata mid-render.
+    if($music&&!$voiceOnly)$private['musicFilm']=true;
     $brief['voiceOnlyBudget']=$voiceOnly;
     $job=$private+($x?['experience'=>$x]:[])+$film+($parent?['bridgeOf'=>$parent]:[])+[
         'reservation'=>sf_runway_reserve($state,$cost),'routing'=>$routing,'pictureModel'=>$brief['pictureModel'],

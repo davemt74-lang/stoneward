@@ -100,6 +100,7 @@
 }
 .story-setting input{width:20px;height:20px;flex:none;margin:1px 0 0;accent-color:var(--ink)}
 .story-setting strong{display:block;margin-bottom:4px;color:var(--ink);font-size:15px}
+.story-setting #film-availability{display:block;margin-top:5px;color:var(--ink)}
 .story-heading,.story-footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .story-history{margin:20px 0 8px;padding-top:18px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .story-history :is(ol,ul){margin:12px 0;padding:0;list-style:none}

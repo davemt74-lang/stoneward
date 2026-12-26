@@ -242,6 +242,13 @@
         <span class="film-action">${icon('play')}${item.complete?'Watch film':'Watch preview'}</span></span>
       </button>`;
     }
+    function filmHint({film,filmsEnabled,filmAvailable},hasFilms){
+      if(film===false)return 'Music films are off in your Video preferences.';
+      if(filmsEnabled===false)return hasFilms?'New scenes are paused. You can still watch your films.':'New music films are paused across the site.';
+      if(hasFilms)return 'Watch with the original recording. Replaying a film uses no render credits.';
+      if(filmAvailable===false)return 'Check your story memory, listening and video preferences to unlock scenes.';
+      return 'Your first scene will appear here after an eligible listen. Return to the same song to build its film.';
+    }
     function earnedBonus(item){
       const bonus=item?.bonus;
       return bonus&&['audio','art'].includes(bonus.kind)&&/^[a-f0-9]{32}$/.test(item.id)&&
@@ -273,9 +280,8 @@
       host.innerHTML=`
         <h2>My collection</h2>
         <h3>Music films</h3>
-        ${cards?`<div class="listener-films">${cards}</div>
-          <p class="collection-note">Watch with the original recording. Replaying a film uses no render credits.</p>`:
-          `<p class="collection-note">Turn on music films in Video preferences. Each eligible new scene brings a song closer to its full film.</p>`}
+        ${cards?`<div class="listener-films">${cards}</div>`:''}
+        <p class="collection-note">${filmHint(collection,!!cards)}</p>
         <button type="button" class="collection-settings" data-action="experience">${icon('settings')}Video preferences</button>
         <h3>Story keepsakes${keepsakes.length?' · '+keepsakes.length:''}</h3>
         ${keepsakes.length?`<div class="keepsake-grid">${keepsakes.map(keepsakeCard).join('')}</div>`:
@@ -297,14 +303,14 @@
         const result=await sendStage({owner:account,action:'collection',...(remove?{remove,confirmed:true}:{})});
         if(owner()!==uid||account!==uid||task!==collectionTicket)return false;
         if(result.owner!==uid||!Array.isArray(result.keepsakes)||!Array.isArray(result.films))throw Error();
-        const {films,keepsakes}=result;
+        const {films,keepsakes,film,filmsEnabled,filmAvailable}=result;
         const active=sheet.querySelector('[data-print-id],[data-film-id]')?.dataset;
         if(active?.printId){
           const item=keepsakes.find(k=>k.id===active.printId);
           if(!item||active.reward!==JSON.stringify(earnedBonus(item)))dismissViewer();
         }
         if(active?.filmId&&!films.some(f=>f.track===active.filmId&&f.scenes.map(s=>s.id).join('.')===active.clips))dismissViewer();
-        collectError='';collection={films,keepsakes};drawCollection();
+        collectError='';collection={films,keepsakes,film,filmsEnabled,filmAvailable};drawCollection();
         return true;
       }catch{
         if(task===collectionTicket){
@@ -587,8 +593,10 @@
           ${allowed?'':'<p class="note">Videos need listening history and personalization turned on.</p>'}
           <label class="story-setting"><input type="checkbox" name="enabled" ${enabled?'checked':''} ${allowed?'':'disabled'}>
             <span><strong>Remember my story</strong>Use my listening and choices to continue my storyline across videos. Turning this off clears the story memory.</span></label>
-          <label class="story-setting"><input type="checkbox" name="film" ${profile.film?'checked':''}>
-            <span><strong>Make my music films</strong>Watch scenes with the song in your Inbox. Eligible listens unlock scenes when automatic videos use Cinematic or Auto mode and allow new footage. Story memory is required. Your likeness is optional.</span></label>
+          <label class="story-setting"><input type="checkbox" name="film" aria-labelledby="film-label" aria-describedby="film-info film-availability" ${profile.film?'checked':''} ${allowed?'':'disabled'}>
+            <span><strong id="film-label">Make my music films</strong>
+              <span id="film-info">On by default. Photos are optional. To appear in your films, add 1–3 photos and enable your likeness in Account.</span>
+              <span id="film-availability" aria-live="polite"></span></span></label>
           <label class="story-setting"><input type="checkbox" name="surprises" ${profile.surprises?'checked':''}>
             <span><strong>Include surprise moments</strong>Celebrate listening milestones and special occasions in my story.</span></label>
           <div class="birthday-fields">
@@ -617,10 +625,17 @@
         control('length').value=length;
         function updateControls(){
           const canSave=allowed&&control('enabled').checked;
-          control('film').disabled=control('surprises').disabled=!canSave;
+          control('surprises').disabled=!canSave;
+          fields.querySelector('#film-availability').textContent=
+            !allowed?'Listening history and personalization are required.':
+            !control('film').checked?'Your films stay hidden while this is off.':
+            !profile.filmsEnabled?'New scenes are paused across the site. You can still save your preference.':
+            !canSave?'Turn on Remember my story to unlock scenes.':
+            control('frequency').value==='off'?'Allow videos after songs to unlock scenes.':
+            'Eligible listens can add scenes to your private films in the Inbox.';
           fields.querySelector('.birthday-fields').hidden=!canSave||!control('surprises').checked;
         }
-        control('enabled').onchange=control('surprises').onchange=updateControls;
+        for(const key of ['enabled','surprises','film','frequency'])control(key).onchange=updateControls;
         updateControls();
         const monthInput=control('month'),dayInput=control('day');
         monthInput.onchange=()=>{
@@ -641,7 +656,7 @@
           if(surprises&&monthInput.value&&!dayInput.value){error.textContent='Choose the day or clear the month.';return;}
           const birthday=surprises&&monthInput.value?monthInput.value+'-'+dayInput.value:'';
           update({preferences:{
-            enabled:remember,film:remember&&control('film').checked,surprises,birthday,review:allowed&&control('review').checked,
+            enabled:remember,...(allowed?{film:control('film').checked}:{}),surprises,birthday,review:allowed&&control('review').checked,
             frequency:control('frequency').value,length:control('length').value
           }});
         };

@@ -64,10 +64,16 @@ function sf_runway_read(): array {
 }
 
 /** Public switches only. Recheck at the midpoint, even when the player opened before a mode change. */
-function sf_runway_stream_flags(): array {
-    $mode=is_file(SF_RUNWAY_DIR.'/index.json')?sf_runway_read()['settings']['mode']:'off';
+function sf_runway_stream_flags(?array $listener=null): array {
+    $state=is_file(SF_RUNWAY_DIR.'/index.json')?sf_runway_read():[];
+    $mode=$state['settings']['mode']??'off';
     $enabled=$mode!=='off'&&sf_runway_enabled();
-    return ['heroVideo'=>$enabled,'songMessages'=>$enabled&&$mode==='auto'];
+    $flags=['heroVideo'=>$enabled,'songMessages'=>$enabled&&$mode==='auto'];
+    if($listener&&$flags['songMessages']){
+        if(!sf_video_due($state,$listener))$flags['intervalDue']=false;
+        elseif(sf_video_sponsored_only($state))$flags['awaitFunding']=true;
+    }
+    return $flags;
 }
 
 function sf_runway_ensure_dir(): void {
@@ -163,7 +169,18 @@ function sf_runway_listener_settings(array $body,int $uid): void {
     if($enabled&&(($body['confirmed']??false)!==true||!sf_runway_enabled()))
         throw new SfRunwayError('Enable Runway and confirm automatic rendering before saving.');
     $direction=array_key_exists('direction',$body)?sf_runway_preferences($body['direction']):null;
-    sf_runway_update(static function(&$state)use($format,$enabled,$uid,$direction){
+    if(array_key_exists('interval',$body)&&!in_array($body['interval'],SF_VIDEO_INTERVALS,true))
+        throw new SfRunwayError('Choose Intelligent or an interval from 1 to 5 songs.');
+    $interval=$body['interval']??null;
+    if(array_key_exists('sponsoredOnly',$body)&&!is_bool($body['sponsoredOnly']))
+        throw new SfRunwayError('Choose whether an automatic video needs a funded partner.');
+    $sponsoredOnly=$body['sponsoredOnly']??null;
+    sf_runway_update(static function(&$state)use($format,$enabled,$uid,$direction,$interval,$sponsoredOnly){
+        if($sponsoredOnly!==null)$state['sponsoredOnly']=$sponsoredOnly;
+        if($interval!==null&&$interval!==sf_video_interval($state)){
+            $state['videoInterval']=$interval;
+            unset($state['videoCounts']);
+        }
         if($direction!==null)$state['direction']=$direction;
         $settings=&$state['settings'];
         if($enabled&&!sf_runway_voice_allowed($uid,$settings['voice']))throw new SfRunwayError('Choose a ready voice.');
@@ -336,7 +353,7 @@ function sf_runway_save_job(array &$job,bool $rejected=false): void {
             $avoided=!empty($job['reuse'])?$equivalent:(isset($job['avatarCost'])?max(0,$equivalent-$job['avatarCost']-($job['spentImages']??0)):0);
             $state['qualitySavings']=($state['qualitySavings']??0)+$avoided;
         }
-        if(empty($job['experience'])&&empty($job['story']['filmBeat'])&&isset($job['play'])&&!isset($job['avatarId'])&&empty($job['reuse'])&&$job['state']==='ready'){
+        if(empty($job['experience'])&&empty($job['musicFilm'])&&empty($job['story']['filmBeat'])&&isset($job['play'])&&!isset($job['avatarId'])&&empty($job['reuse'])&&$job['state']==='ready'){
             $state['visuals'][$job['id']]=['sha'=>$job['sha'],'scene'=>$job['scene'],'seconds'=>$job['seconds']??5,
                 'motionVersion'=>$job['motionVersion']??1]+array_intersect_key($job,array_flip(['performance','prompt','model','cinema','filmKey','artKey']));
         }
@@ -384,8 +401,17 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
                 throw new SfRunwayRejected('The listener ended this session before submission.');
         }
         if(!$listener)throw new SfRunwayError('Playback no longer eligible.');
-        if(isset($job['forecast'])&&sf_story_settings(sf_runway_read(),$listener)['frequency']==='off')
-            throw new SfRunwayRejected('The listener has turned off personal videos.');
+        $musicFilm=!empty($job['musicFilm'])||isset($job['story']['filmBeat']);
+        $current=sf_runway_read();
+        if(sf_video_sponsored_only($current)&&empty($job['experience']['offer']))
+            throw new SfRunwayRejected('Sponsored videos only is on. No campaign funded this automatic video.');
+        if(isset($job['forecast'])||$musicFilm){
+            $prefs=sf_story_settings($current,$listener);
+            if($prefs['frequency']==='off')throw new SfRunwayRejected('The listener has turned off personal videos.');
+            if($musicFilm&&(!sf_music_films_enabled($current)||!sf_film_listener_enabled($prefs)||
+                empty($job['story'])||!sf_story_current($current,$job['story'])))
+                throw new SfRunwayRejected('Personalized music video production stopped before the next step.');
+        }
         if(!empty($job['experience'])&&!sf_runway_experience_current($job['experience'],(int)$listener['user_id'],$listener['track_id'],$job['id'],$offer))
             throw new SfRunwayRejected('The private scene or offer is no longer available.');
         if(isset($offer)&&in_array($job['state'],['queued','preparing'],true)&&!sf_partner_budget_approved($offer,$job['id']))

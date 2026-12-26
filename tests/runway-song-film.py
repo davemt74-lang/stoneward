@@ -19,13 +19,21 @@ def run(site,base):
         ['at_ms'=>18600,'end_ms'=>31600],['at_ms'=>32400,'end_ms'=>36500]],50));"""))
     assert cuts==[0,.324,.648,1],cuts
     check(True,'published phrase changes align scene cuts near thirds without replacing the original recording')
-    assert not memory()['film'] and not collection()['films']
+    control='admin/api/runway-music-films.php'
+    def switch(enabled):
+        assert admin.json(control,dict(action='save',enabled=enabled))['enabled'] is enabled
+        assert admin.json(control,dict(action='status'))['enabled'] is enabled
+    assert memory()['film'] and not memory()['filmsEnabled'] and not collection()['films']
+    assert collection()['filmAvailable'] and not collection()['filmsEnabled']
+    switch(True)
+    assert memory()['filmsEnabled'] and collection()['filmsEnabled']
+    check(True,'listeners start on while production starts off until explicitly enabled in DDD')
     admin.json(api,dict(owner=2,action='collection'),409)
     for bad in ['02-31','01-00','2002-01-01','@',False]:
         user.json(api,dict(owner=2,action='experience',preferences=dict(birthday=bad)),422)
     date=php("""echo (new DateTimeImmutable('now',new DateTimeZone('America/Phoenix')))->format('m-d');""").strip()
-    assert memory(preferences=dict(enabled=True,frequency='often',film=True,birthday=date))['film']
-    check(True,'music films are opt-in, full dates are refused and only a month and day can be saved')
+    assert memory(preferences=dict(enabled=True,frequency='often',birthday=date))['film']
+    check(True,'music films default on across unrelated edits, full dates are refused and only a month and day can be saved')
     data=site/'data/catalog.json'
     catalog=json.loads(data.read_text());catalog[0]['lyrics']='Rain on the rail\nThe moon above me\nWater down below';data.write_text(json.dumps(catalog))
     php("""sf_songbook_save(['track_id'=>'song-0','language'=>'en','status'=>'published',
@@ -74,7 +82,13 @@ def run(site,base):
         assert admin.get(scene['video'])[0]==404
     assert calls==len(m['calls'](site))
     check(True,'approved public imagery reaches motion prompts, no raw lyrics reach the film and private replays make no requests to providers')
+    switch(False)
+    assert not collection()['filmsEnabled'] and collection()['films'][0]['complete']
+    assert memory()['film'] and calls==len(m['calls'](site))
+    check(True,'pausing sitewide production leaves existing private films available')
     assert memory(preferences=dict(film=False))['film']==False and not collection()['films']
+    switch(True)
+    assert not memory()['film'] and not collection()['filmAvailable'] and not collection()['films']
     assert memory(preferences=dict(film=True))['film'] and collection()['films'][0]['complete']
     user.json(api,dict(owner=2,action='delete',confirmed=True,id=ids[1]))
     assert collection()['films'][0]['count']==1

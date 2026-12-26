@@ -20,6 +20,7 @@ def test(site,base,mode):
     def report():
         return json.loads(cli(site,f"require_once SF_ROOT.'/api/partnerships.php';echo json_encode(sf_partner_budget_report('{key}',100));"))
     if mode=='personal':
+        admin.json('admin/api/runway-music-films.php',dict(action='save',enabled=True))
         profile=user.json(l['api']+'?owner=2')['profile']
         for i in range(1,4):
             profile=l['post'](user,dict(action='upload',owner=2,revision=profile['revision'],slot=i),l['png'](250+i))
@@ -90,8 +91,13 @@ def test(site,base,mode):
         assert db.execute('SELECT did_brief,did_image,did_video,did_ready,did_shown FROM video_partner_usage').fetchall()==[(1,1,1,1,1)]
     check(True,mode+' scene, exact script costs, owned voucher, replay idempotence and usage')
     if mode=='personal':
+        collection=dict(owner=2,action='collection')
+        assert user.json(api,collection)['films'][0]['scenes'][0]['id']==gift['id']
         l['post'](user,dict(action='settings',enabled=0,consent=0,revision=profile['revision'],owner=2))
         assert not user.json(api,dict(owner=2,action='library'))['items']
+        assert not user.json(api,collection)['films']
+        state=json.loads((site/'storage/runway/index.json').read_text())
+        assert not any(story.get('films') for story in state['stories'].values())
         assert user.get('api/runway-media.php?library=1&id='+gift['id'])[0]==404
         assert len(user.json(p['inbox'])['vouchers'])==1
         check(True,'withdrawing likeness consent revokes access to footage while retaining the earned voucher')
@@ -100,7 +106,7 @@ if __name__=='__main__':
     for mode in ['personal','sponsor','reject','limited']:
         with tempfile.TemporaryDirectory() as temp:
             site=Path(temp)
-            m['seed'](site)
+            m['seed'](site,sponsored_only=mode!='limited')
             a['install'](site)
             f=site/'api/agent-runtime.php'
             f.write_text(f.read_text().replace('return $reply(json_encode([\'line\'=>$copy',"""return ['usage'=>['input_tokens'=>825,'output_tokens'=>75]]+$reply(json_encode(['frame'=>'Golden light across the stage.','line'=>$copy"""))

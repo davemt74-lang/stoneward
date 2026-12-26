@@ -105,14 +105,17 @@ function sf_runway_journey_profile(array $body,int $uid): array {
 function sf_runway_journey_observe(int $uid,array $receipt,string $event): void {
     if(!empty($receipt['replayed'])||!is_file(SF_RUNWAY_DIR.'/index.json'))return;
     $key=sf_runway_memory_key(['user_id'=>$uid,'epoch'=>$receipt['privacy_epoch']]);
-    $row=sf_runway_session_read(sf_runway_read(),$key);
-    if(!$row)return;
+    $state=sf_runway_read();
+    $row=sf_runway_session_read($state,$key);
+    $counting=$event==='complete'&&$state['settings']['mode']==='auto'&&(int)sf_video_interval($state)>1;
+    if(!$row&&!$counting)return;
     $privacy=sf_privacy_profile($uid);
     if(!$privacy['listening_history_enabled']||!$privacy['personalization_enabled'])return;
     // The telemetry API acknowledges late events even after a play has ended.
     // Require a newly recorded canonical event before updating the session.
     $q=sf_db()->prepare("SELECT p.track_id,p.attribution_json,p.state,p.completed,p.last_position,p.listened_seconds,e.duration_seconds
         FROM listening_playbacks p JOIN listening_events e ON e.play_id=p.play_id AND e.event_id=?
+        JOIN listening_audience a ON a.play_id=p.play_id AND a.preview=0 AND a.channel<>'film'
         WHERE p.play_id=? AND p.user_id=? AND p.privacy_epoch=? AND p.playback_method='main' AND e.event_type IN (?,?)");
     $q->execute([$receipt['event_id'],$receipt['play_id'],$uid,$receipt['privacy_epoch'],$event==='begin'?'start':$event,$event==='begin'?'resume':$event]);
     $play=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
@@ -120,6 +123,7 @@ function sf_runway_journey_observe(int $uid,array $receipt,string $event): void 
     $id=$play['track_id'];
     $tags=[];
     $finished=$event==='complete'&&sf_runway_finished($play,(int)$play['duration_seconds']);
+    if(!$row&&!$finished)return;
     if($finished&&!empty($row['memory'])){
         $track=array_column(sf_streaming_catalog(false)['tracks'],null,'id')[$id]??null;
         if($track){
@@ -127,7 +131,8 @@ function sf_runway_journey_observe(int $uid,array $receipt,string $event): void 
             $tags=array_values(array_intersect(sf_runway_dialogue_match($terms),['acoustic','electric','quiet','lift','tension']));
         }
     }
-    sf_runway_update(static function(&$state)use($event,$key,$id,$receipt,$tags,$play,$finished){
+    sf_runway_update(static function(&$state)use($event,$key,$id,$receipt,$tags,$play,$finished,$counting){
+        if($finished&&$counting)sf_video_count_completion($state,$key);
         $row=sf_runway_session_read($state,$key);
         if(!$row)return;
         $isBegin=$event==='begin';

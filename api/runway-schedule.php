@@ -2,6 +2,33 @@
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 
+const SF_VIDEO_INTERVALS=['intelligent','1','2','3','4','5'];
+
+// Only an explicit admin opt-out permits an artist-funded automatic render.
+function sf_video_sponsored_only(array $state): bool {
+    return ($state['sponsoredOnly']??true)!==false;
+}
+
+function sf_video_interval(array $state): string {
+    $value=$state['videoInterval']??null;
+    return in_array($value,SF_VIDEO_INTERVALS,true)?$value:'intelligent';
+}
+
+function sf_video_due(array $state,array $play): bool {
+    $every=(int)sf_video_interval($state);
+    return $every<=1||($state['videoCounts'][sf_runway_memory_key($play)]??0)===$every-1;
+}
+
+// Count only newly accepted main-player completions. A fixed interval of N
+// starts work DURING song N, leaving time to finish before the music ends.
+function sf_video_count_completion(array &$state,string $key): void {
+    $every=(int)sf_video_interval($state);
+    if($every<=1||$state['settings']['mode']!=='auto'||($state['storySettings'][$key]['frequency']??'auto')==='off')return;
+    $count=($state['videoCounts'][$key]??0)+1;
+    if($count>=$every)unset($state['videoCounts'][$key]);
+    else $state['videoCounts'][$key]=$count;
+}
+
 /** Estimate wall time end-to-end (including provider queues and poll delays).
  * Fewer than three comparable successes keeps the existing halfway behavior. */
 function sf_director_forecast(array $state,int $duration,string $model,?int $example=null): array {
@@ -41,6 +68,9 @@ function sf_director_schedule(int $uid,string $id,string $token): ?array {
     $duration=(int)$q->fetchColumn();
     if($duration<=0)return null;
     $state=sf_runway_read();
+    // No adaptive timing write on intermediate songs. The ordinary midpoint
+    // receipt still picks up interval changes made while the song is playing.
+    if(!sf_video_due($state,$play))return null;
     $schedule=sf_director_clock($state,$play,$duration);
     if($schedule['adaptive']&&$schedule['enabled']){
         $schedule=sf_runway_update(static function(&$state)use($schedule,$id){
@@ -118,5 +148,7 @@ function sf_director_spacing(array &$state,array $play): string {
             return 'Respecting the listener’s music break.';
         }
     }
+    if(sf_video_interval($state)!=='intelligent')
+        return sf_video_due($state,$play)?'':'Waiting for the next song in the selected video interval.';
     return $settings['frequency']==='often'?'':sf_runway_spacing($state,$play);
 }

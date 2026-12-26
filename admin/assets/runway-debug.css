@@ -115,6 +115,8 @@ html.rd-open,html.rd-open body{overflow:hidden}
  #runwayDebugConnection:before,#runwayDebug #runwayDebugLive:before{margin-right:4px}
 }
 @media(max-width:570px){
+ #runwayDebug .rd-tools{flex-wrap:wrap}
+ #runwayDebug .rd-tools button{overflow-wrap:normal;white-space:nowrap}
  #runwayDebug #runwayDebugHealth{grid-template-columns:repeat(2,minmax(0,1fr))}
  #runwayDebug #runwayDebugHealth .rd-metric:last-child{grid-column:1/-1;display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
  #runwayDebug #runwayDebugHealth .rd-metric:last-child span{margin-left:auto}
@@ -139,14 +141,19 @@ html.rd-open,html.rd-open body{overflow:hidden}
 }
 #runwayDebug #runwayDebugListener [hidden],#runwayDebug #runwayListenerDialog [hidden]{display:none}
 #runwayListenerControls{margin-top:12px;border-top:1px solid var(--line2);padding-top:12px}
-#runwayDebug .rl-settings,#runwayDebug .rl-meta,#runwayDebug .rl-actions,#runwayDebug .rl-heading,#runwayListenerPlayer{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
-#runwayDebug .rl-settings{font-weight:500;color:var(--ink)}
-#runwayDebug #runwayListenerFormat{flex:auto;min-width:0;background:var(--bg)}
+#runwayDebug .rl-message-actions,#runwayDebug .rl-meta,#runwayDebug .rl-actions,#runwayDebug .rl-heading,#runwayListenerPlayer{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#runwayDebug .rl-settings{display:grid;align-items:center;grid-template-columns:max-content minmax(0,1fr) auto;gap:10px;font-weight:500;color:var(--ink)}
+#runwayDebug .rl-settings select{width:100%;min-width:0;background:var(--bg)}
+#runwayDebug .rl-message-actions{grid-row:1;grid-column:3}
+#runwayDebug #runwayListenerIntervalHint{padding-left:8px;font-weight:400}
 #runwayDebug .rl-switch{display:inline-flex;align-items:center;gap:9px;cursor:pointer;margin-inline:8px;min-height:36px}
-#runwayDebug #runwayListenerEnabled{appearance:none;width:36px;height:20px;min-height:0;border-radius:20px;background:var(--line2);border:1px solid var(--muted);padding:2px;margin:0;cursor:pointer}
-#runwayListenerEnabled:before{content:"";display:block;width:14px;height:14px;border-radius:50%;background:var(--ink)}
-#runwayDebug #runwayListenerEnabled:checked{background:var(--accent);border-color:var(--accent)}
-#runwayListenerEnabled:checked:before{transform:translateX(16px);background:#08101b}
+#runwayDebug .rl-sponsor-switch{margin-inline:0}
+#runwayDebug .rl-sponsor-help{grid-column:2/-1;font-weight:400}
+#runwayDebug #runwayListenerSponsorHint{color:var(--ink)}
+#runwayDebug .rl-switch input{appearance:none;width:36px;height:20px;min-height:0;flex-shrink:0;border-radius:20px;background:var(--line2);border:1px solid var(--muted);padding:2px;margin:0;cursor:pointer}
+#runwayDebug .rl-switch input:before{content:"";display:block;width:14px;height:14px;border-radius:50%;background:var(--ink)}
+#runwayDebug .rl-switch input:checked{background:var(--accent);border-color:var(--accent)}
+#runwayDebug .rl-switch input:checked:before{transform:translateX(16px);background:#08101b}
 #runwayDebug .rl-meta{justify-content:space-between;margin-top:6px;font-size:.76rem;gap:4px 12px}
 #runwayListenerNote,#runwayListenerStatus,#runwayListenerFormatInfo{color:var(--accent)}
 #runwayListenerDialog .rl-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}
@@ -168,15 +175,20 @@ html.rd-open,html.rd-open body{overflow:hidden}
 #runwayListenerStatus progress{display:block;width:100%;accent-color:var(--accent)}
 #runwayDebug .rl-actions{justify-content:flex-end}
 #runwayListenerRemove{margin-right:auto}
+@media(max-width:1100px){
+ #runwayDebug .rl-settings{grid-template-columns:max-content minmax(0,1fr)}
+ #runwayDebug .rl-message-actions,#runwayDebug #runwayListenerIntervalHint{grid-column:1/-1;grid-row:auto;padding-left:0}
+}
 @media(max-width:760px){
- #runwayDebug .rl-settings{gap:7px}
+ #runwayDebug .rl-settings,#runwayDebug .rl-message-actions{gap:7px}
  #runwayDebug .rl-switch{margin:0;flex-grow:1}
  #runwayDebug .rl-settings button{flex:auto}
- #runwayDebug #runwayListenerFormat,#runwayDebug #runwayListenerDialog select{font-size:16px}
- #runwayDebug .rl-settings label:first-child{flex-basis:100%}
+ #runwayDebug .rl-settings select,#runwayDebug #runwayListenerDialog select{font-size:16px}
 }
 @media(max-width:570px){
- #runwayDebug #runwayListenerFormat,#runwayDebug .rl-switch{flex-basis:100%}
+ #runwayDebug .rl-settings{grid-template-columns:minmax(0,1fr)}
+ #runwayDebug .rl-sponsor-help{grid-column:1/-1}
+ #runwayDebug .rl-switch{flex-basis:100%}
  #runwayListenerDialog .rl-grid{grid-template-columns:minmax(0,1fr)}
  #runwayListenerDialog .rl-reference{display:block}
  #runwayListenerImage{width:100%;max-height:145px;margin-bottom:8px}

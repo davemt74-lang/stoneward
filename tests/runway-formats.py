@@ -35,7 +35,7 @@ def prepare(site, rejected=False):
 
 
 def settings(key, enabled=True):
-    return dict(action='listener_settings', format=key, enabled=enabled, confirmed=True)
+    return dict(action='listener_settings', format=key, enabled=enabled, confirmed=True, sponsoredOnly=False)
 
 
 def report(admin, key, mode='auto'):

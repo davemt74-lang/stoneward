@@ -105,6 +105,7 @@ function sf_likeness_retire_media(string $revision,bool $deferred=false): void {
                     unset($state['artwork'][$job['artKey']]);
                     @unlink(sf_runway_art_file($job['artKey'],'scene'));
                 }
+                sf_film_forget_clip($state,$job);
                 sf_runway_delete_files($job);
                 unset($state['jobs'][$id],$state['visuals'][$id],$state['listenerArchive'][$id]);
             }

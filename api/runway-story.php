@@ -4,7 +4,7 @@ if(!defined('SF_ROOT'))exit;
 
 /** The private path belongs to a listening epoch, independently of a public
  * session theme. Only the scene descriptions below enter writer requests. */
-const SF_STORY_DEFAULTS=['enabled'=>true,'review'=>false,'frequency'=>'auto','length'=>'auto','film'=>false,'surprises'=>true,'birthday'=>''];
+const SF_STORY_DEFAULTS=['enabled'=>true,'review'=>false,'frequency'=>'auto','length'=>'auto','film'=>true,'surprises'=>true,'birthday'=>''];
 const SF_STORY_PLACES=[
     'studio'=>['The writing room','warm tape reels','Choose the first sound of a new arrangement','melody'],
     'backstage'=>['Backstage','velvet curtains','Decide how to open the set','opening'],
@@ -41,6 +41,7 @@ const SF_STORY_CHOICES=[
 function sf_story_settings(array $state,array $play): array {
     $key=sf_runway_memory_key($play);
     $prefs=($state['storySettings'][$key]??[])+SF_STORY_DEFAULTS;
+    if(isset($state['filmOptOuts'][sf_film_preference_key((int)$play['user_id'])]))$prefs['film']=false;
     // An earlier explicit session-memory opt-out also governs the new feature.
     if(!isset($state['storySettings'][$key])&&($state['journeys'][$key]['memory']??true)===false)$prefs['enabled']=false;
     return $prefs;
@@ -79,6 +80,9 @@ function sf_story_account(array $body,int $uid): array {
             $config=$prefs+sf_story_settings($state,$play);
             if(!$config['enabled']||!empty($body['reset']))sf_story_clear($state,$key);
             $state['storySettings'][$key]=$config;
+            $account=sf_film_preference_key((int)$play['user_id']);
+            if(!$config['film'])$state['filmOptOuts'][$account]=true;
+            else unset($state['filmOptOuts'][$account]);
         });
     }
     $state=sf_runway_read();
@@ -104,7 +108,7 @@ function sf_story_account(array $body,int $uid): array {
         if($memory['lastChoice']??'')$profile[]='Last choice · '.SF_STORY_CHOICES[$memory['lastChoice']][0];
         if($memory['lastProduct']??'')$profile[]='Last gift opened · '.$memory['lastProduct'];
     }
-    return $prefs+compact('allowed','chapters','profile','recent')+['relationship'=>sf_story_relationship($memory)];
+    return $prefs+compact('allowed','chapters','profile','recent')+['filmsEnabled'=>sf_music_films_enabled($state),'relationship'=>sf_story_relationship($memory)];
 }
 
 function sf_story_shorter(array $memory): bool {
@@ -190,7 +194,7 @@ function sf_story_context(array $state,array $play,array $brief,array $track): a
         catch(Throwable){sf_runway_log('trigger','warning','No milestone selected for this chapter.');}
     }
     $story=$enabled?sf_story_compose($key,$memory,$brief,$signals,$digest,$state['storyGeneration'][$key]??''):[];
-    if($story&&$config['film']&&($brief['direction']['sourcing']??'auto')!=='reuse'&&
+    if($story&&sf_music_films_enabled($state)&&sf_film_listener_enabled($config)&&($brief['direction']['sourcing']??'auto')!=='reuse'&&
         in_array(sf_runway_routing($state)['mode'],['auto','cinematic'],true)){
         $story=sf_film_direct($story,sf_film_plan($memory,$track,$story));
     }
@@ -243,7 +247,9 @@ function sf_story_observe(array &$state,array $job,string $event,?string $cue=nu
         $m['history'][]=array_intersect_key($s,array_flip(['title','place','light','brand','heard']))+
             ['id'=>$id,'outcome'=>'shown','time'=>time(),'tone'=>$job['performance']['topic']??'',
                 'sponsored'=>!empty($job['experience']['offer'])];
-        if(!empty($job['play'])&&empty($state['storySettings'][$key]['film']))unset($s['filmBeat']);
+        if(!empty($job['play'])&&isset($s['filmBeat'])&&
+            (!sf_music_films_enabled($state)||!sf_film_listener_enabled(($state['storySettings'][$key]??[])+SF_STORY_DEFAULTS)))
+            unset($s['filmBeat']);
         sf_chapter_remember($m,$s,$job['experience']['offer']??null,empty($job['play'])?($job['created']??time()):time());
         sf_collection_seen($state,$job);
         $m['history']=array_slice($m['history'],-12);

@@ -1,4 +1,4 @@
-/* The director uses local scoring only. Review settings have a separate explicit save. */
+/* Rehearsals and storyboards use local scoring. Only explicit live controls change production. */
 (()=>{
   'use strict';
   let open;
@@ -10,7 +10,7 @@
         <div><div class="rd-kicker">Video production &nbsp; / &nbsp; DDD</div><h2 id="sdTitle">Smart Video Director</h2></div>
         <button id="sdClose" aria-label="Close director">Close ×</button>
       </header>
-      <nav aria-label="Director views"><button data-page="Rehearse">Rehearse</button><button data-page="Storyboard">Storyboard</button><button data-page="Timing">Timing</button><button data-page="Surprises">Surprises</button><button data-page="Review">Live review</button></nav>
+      <nav aria-label="Director views"><button data-page="Rehearse">Rehearse</button><button data-page="Storyboard">Storyboard</button><button data-page="Timing">Timing</button><button data-page="Films">Music videos</button><button data-page="Surprises">Surprises</button><button data-page="Review">Live review</button></nav>
       <p id="sdStatus" role="status"></p>
       <section id="sdRehearse">
         <div class="sd-note"><strong>0 credits</strong> Fictional listeners · No provider calls, live history or vouchers
@@ -81,7 +81,7 @@
             <label>Extra stills allowed<select id="sdBoardRetries"><option>0</option><option selected>1</option><option>2</option></select></label>
             <label>Est. tokens per video<input id="sdBoardTokens" type="number" min="0" max="1000000" value="0"></label>
           </div>
-          <label class="sd-options"><input id="sdBoardFilm" type="checkbox" checked> Simulate music video opt-in</label>
+          <label class="sd-options"><input id="sdBoardFilm" type="checkbox" checked> Simulate music videos in this storyboard only</label>
           <label class="sd-options"><input id="sdBoardDuo" type="checkbox" checked> Include a fictional listener in scenes</label>
           <small>Use the same songs and times for both listeners. Choices change the next scene. Changing listeners or the opening song clears decisions. Revising an earlier choice resets later decisions for that listener.</small>
         </details>
@@ -107,6 +107,25 @@
         <small>Use zero for observed times. Rehearsing these values won’t change live playback.</small>
         <div id="sdWhen" class="sd-stats"></div><div id="sdBar"><span></span></div>
         <p id="sdWhy"></p><h3>Recent live productions</h3><div id="sdRuns"></div>
+      </section>
+      <section id="sdFilms" hidden>
+        <div class="sd-note"><strong>Live settings</strong> All listeners
+          <button id="sdFilmRefresh" type="button">Refresh</button></div>
+        <div class="sd-film-setting">
+          <div class="sd-film-heading">
+            <h3 id="sdFilmTitle">Personalized music videos</h3>
+            <button id="sdFilmSwitch" type="button" role="switch" aria-checked="false" aria-labelledby="sdFilmTitle"
+              aria-describedby="sdFilmImpact sdFilmCost" disabled hidden><span aria-hidden="true"></span><b>Off</b></button>
+          </div>
+          <p id="sdFilmStatus" role="status"></p>
+          <p id="sdFilmImpact">Repeat listens can unlock three scenes per song. Turning this off stops new scenes and keeps unlocked ones available.</p>
+        </div>
+        <h3>Listener preferences</h3>
+        <p>Music videos are on by default. Listeners can opt out in Account → Video preferences. Saved choices stay in place.</p>
+        <p>Reference photos are optional. Listeners can add 1–3 photos and enable their likeness to appear in scenes.</p>
+        <h3>When scenes are created</h3>
+        <p>Enable personal messages after songs and new footage in Cinematic or Auto. Listeners need history, personalization and story memory.</p>
+        <p id="sdFilmCost">Live scenes use the message’s Runway budget. This switch and Storyboard spend no credits.</p>
       </section>
       <section id="sdSurprises" hidden>
         <div class="sd-note"><strong>Live settings</strong> Private bonus for a listening milestone
@@ -175,7 +194,45 @@
         if(!bonus)void bonusRequestFor();
       }
       if(name==='Surprises')void bonusRequestFor();
+      if(name==='Films')void musicFilms();
     }
+    // Read this site-wide setting independently of fictional listener decisions.
+    // If the director reopens during a save, wait for it before reading again.
+    const filmSwitch=$('FilmSwitch'),filmStatus=$('FilmStatus'),filmRefresh=$('FilmRefresh');
+    let filmSave=null;
+    async function musicFilms(enabled){
+      if(!d.open||!data||filmRefresh.disabled)return;
+      const generation=session,saving=typeof enabled==='boolean';
+      filmRefresh.disabled=filmSwitch.disabled=true;
+      filmStatus.textContent=saving?'Saving live setting…':'Checking live setting…';
+      if(!saving)filmSwitch.hidden=true;
+      try{
+        if(filmSave)await filmSave.catch(()=>{});
+        if(generation!==session||!d.open)return;
+        const request=api('music-films',saving?{action:'save',enabled}:{action:'status'});
+        if(saving)filmSave=request;
+        const result=await request;
+        if(generation!==session||!d.open)return;
+        if(typeof result.enabled!=='boolean'||(saving&&result.enabled!==enabled))throw Error();
+        filmSwitch.setAttribute('aria-checked',String(result.enabled));
+        filmSwitch.querySelector('b').textContent=result.enabled?'On':'Off';
+        filmSwitch.hidden=filmSwitch.disabled=false;
+        filmStatus.textContent=saving?'Saved. Music videos are '+(result.enabled?'on.':'off.'):'';
+      }catch{
+        if(generation!==session||!d.open)return;
+        filmSwitch.hidden=true;
+        filmStatus.textContent='Couldn’t confirm the live setting. Refresh to check again.';
+      }finally{
+        if(saving)filmSave=null;
+        if(generation===session)filmRefresh.disabled=false;
+      }
+    }
+    filmRefresh.onclick=()=>musicFilms();
+    filmSwitch.onclick=()=>{
+      const enable=filmSwitch.getAttribute('aria-checked')!=='true';
+      if(enable&&!confirm('Turn on personalized music videos for eligible listeners? New scenes can spend Runway credits within your live budget.'))return;
+      void musicFilms(enable);
+    };
     // A storyboard is reconstructed from a selected pair and explicit choices.
     // No live listener identifier, photo, job, campaign ID or provider key is submitted.
     let board,days=7,day=1,decisions=[],boardSequence=0;
@@ -554,6 +611,7 @@
     };
     $('Close').onclick=()=>d.close();
     d.onclose=()=>{
+      filmRefresh.disabled=false;filmSwitch.hidden=filmSwitch.disabled=true;filmStatus.textContent='';
       ++bonusRequest;bonus=null;bonusLoading=false;
       $('GiftForm').reset();$('GiftForm').hidden=$('GiftSummary').hidden=true;
       ++sequence;++session;++boardSequence;board=null;decisions=[];clearFile();paths={};data=preview=config=null;$('Image').removeAttribute('src');};
@@ -561,12 +619,14 @@
     open=async song=>{
       if(d.open)return;
       d.showModal();const generation=++session;
+      const filmsTab=d.querySelector('[data-page="Films"]');
+      filmsTab.disabled=true;
       page('Rehearse');status('Loading rehearsal…');
       d.querySelectorAll('section').forEach(s=>s.hidden=true);
       try{
         const [options,settings]=await Promise.all([api('director'),api('frame-check')]);
         if(generation!==session||!d.open)return;
-        data=options;select($('Song'),data.songs,'title');
+        data=options;filmsTab.disabled=false;select($('Song'),data.songs,'title');
         if(song&&data.songs.some(item=>item.id===song))$('Song').value=song;
         select($('Model'),data.models,'title');$('Model').value=data.model;
         $('Source').replaceChildren(...data.images.map(i=>new Option(i.name,i.url)));

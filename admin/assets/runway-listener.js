@@ -5,6 +5,8 @@
     topic:'Engagement topic',tone:'Emotional tone',intensity:'Movement intensity',
     camera:'Camera direction',sourcing:'Video sourcing',variety:'Performance variety'
   };
+  const intervals=['Intelligent','1 song','2 songs','3 songs','4 songs','5 songs'];
+  const billing='Runway bills your connected account. Sponsored costs count against the campaign budget.';
   const label=(choices,key,value)=>choices?.[key]?.[value]||String(value||'').replace(/[_-]/g,' ');
   function performanceText(p,choices){
     if(!p||p.variant==='custom')return '';
@@ -34,9 +36,21 @@
       <div class="rl-settings">
         <label for="runwayListenerFormat">Message format</label>
         <select id="runwayListenerFormat" aria-describedby="runwayListenerTerms"></select>
-        <label class="rl-switch"><input type="checkbox" role="switch" id="runwayListenerEnabled">Personal messages after songs</label>
-        <button id="runwayListenerSave" disabled>Save settings</button>
-        <button id="runwayListenerTest" class="rc-primary" aria-haspopup="dialog">Test privately</button>
+        <label for="runwayListenerInterval">Generate video interval</label>
+        <select id="runwayListenerInterval" aria-describedby="runwayListenerIntervalHint"></select>
+        <small id="runwayListenerIntervalHint"></small>
+        <label class="rl-switch rl-sponsor-switch">
+          <input type="checkbox" role="switch" id="runwayListenerSponsoredOnly" aria-describedby="runwayListenerSponsorHint runwayListenerBilling" checked>Sponsored videos only
+        </label>
+        <div class="rl-sponsor-help">
+          <small id="runwayListenerSponsorHint"></small>
+          <small id="runwayListenerBilling"></small>
+        </div>
+        <div class="rl-message-actions">
+          <label class="rl-switch"><input type="checkbox" role="switch" id="runwayListenerEnabled">Personal messages after songs</label>
+          <button id="runwayListenerSave" disabled>Save settings</button>
+          <button id="runwayListenerTest" class="rc-primary" aria-haspopup="dialog">Test privately</button>
+        </div>
       </div>
       <div class="rl-meta"><span id="runwayListenerTerms"></span><span id="runwayListenerNote" role="status"></span></div>
       <div class="rl-direction" id="runwayListenerDirection"></div>
@@ -58,7 +72,12 @@
     dialog.id='runwayListenerDialog';dialog.className='rd-popup';
     dialog.setAttribute('aria-labelledby','runwayListenerHeading');
     root.append(dialog);
-    const format=$('Format'),enabled=$('Enabled'),save=$('Save'),test=$('Test'),note=$('Note');
+    const format=$('Format'),interval=$('Interval'),enabled=$('Enabled'),save=$('Save'),test=$('Test'),note=$('Note');
+    const sponsoredOnly=$('SponsoredOnly');
+    const sponsorRule=()=>sponsoredOnly.checked?'Skip automatic renders unless a matching partner has enough budget.':
+      'Allow artist-only videos from the normal budget when no funded partner matches.';
+    $('Billing').textContent=billing;
+    interval.replaceChildren(...intervals.map((text,i)=>new Option(text,i?String(i):'intelligent')));
     const duration=f=>f.targetSeconds===0?'Dynamic':f.id==='loop'?f.seconds+' sec loop':(f.targetSeconds||f.seconds)+' sec';
     const description=f=>duration(f)+' · '+f.minWords+'–'+f.maxWords+' words';
     const ask=question=>window.SFAdminConfirm.ask(question);
@@ -66,7 +85,10 @@
     const selected=()=>formats.find(f=>f.id===format.value);
     const direction=()=>Object.fromEntries(Object.entries(menus).map(([key,menu])=>[key,menu.value]));
     const changed=()=>Object.keys(menus).some(k=>menus[k].value!==(settings.direction?.[k]||''));
-    const dirty=()=>!!settings&&(format.value!==settings.format||enabled.checked!==settings.enabled||changed());
+    const intervalChanged=()=>!!settings&&interval.value!==settings.interval;
+    const sponsorChanged=()=>!!settings&&sponsoredOnly.checked!==settings.sponsoredOnly;
+    const messageChanged=()=>!!settings&&(format.value!==settings.format||enabled.checked!==settings.enabled||changed());
+    const dirty=()=>messageChanged()||intervalChanged()||sponsorChanged();
     const maximum=f=>f.maxCost||f.portraitCost||f.cost;
     const sourcing=(d,f)=>d.sourcing==='reuse'
       ?'Only a matching saved shot · Up to '+f.voiceCost+' credits for voice'
@@ -77,7 +99,11 @@
       save.disabled=saving||!f||!dirty()||enabled.checked&&!available;
       test.disabled=saving||!f||!available;
       enabled.disabled=saving||!available&&!enabled.checked;
-      format.disabled=saving;
+      sponsoredOnly.disabled=interval.disabled=format.disabled=saving;
+      const n=Number(interval.value);
+      $('IntervalHint').textContent=n?'Generation starts during songs '+n+', '+(n*2)+', '+(n*3)+' and so on. Skips don’t count.':
+        'Adapts to each listener’s responses and recent skips.';
+      $('SponsorHint').textContent=sponsorRule();
       for(const menu of Object.values(menus))menu.disabled=saving;
       $('Terms').textContent=!available?'Enable and save your Runway key in AI Providers to start rendering.':f?sourcing(dir,f):'';
       $('Memory').textContent=dir.sourcing==='reuse'?'Without a compatible shot, Stoneward skips the render.':
@@ -87,7 +113,7 @@
       const presets=report.listener?.formats;
       host.hidden=!report.settings||!presets?.length;
       if(host.hidden||saving)return;
-      const editing=dirty();
+      const editing=messageChanged(),editingInterval=intervalChanged(),editingSponsor=sponsorChanged();
       if(JSON.stringify(formats)!==JSON.stringify(presets)){
         const old=format.value;
         formats=presets;
@@ -105,7 +131,10 @@
       }
       $('Direction').hidden=!options.topic;
       settings={format:report.settings.format,enabled:report.listener.enabled,direction:report.listener.direction,
+        interval:report.listener.interval??'intelligent',sponsoredOnly:report.listener.sponsoredOnly!==false,
         available:report.checks.enabled&&report.checks.configured};
+      if(!editingInterval)interval.value=settings.interval;
+      if(!editingSponsor)sponsoredOnly.checked=settings.sponsoredOnly;
       if(!editing){
         format.value=settings.format;
         enabled.checked=settings.enabled;
@@ -113,9 +142,9 @@
       }
       controls();
     }
-    for(const field of [format,enabled,...Object.values(menus)])field.onchange=()=>{
+    for(const field of [format,interval,sponsoredOnly,enabled,...Object.values(menus)])field.onchange=()=>{
       controls();
-      note.textContent=dirty()?(test.disabled?'Unsaved changes.':'Unsaved changes. Test privately before saving.') :'';
+      note.textContent=dirty()?(test.disabled||!messageChanged()?'Unsaved changes.':'Unsaved changes. Test privately before saving.') :'';
     };
     async function request(body){
       const opts={credentials:'same-origin',cache:'no-store'};
@@ -133,13 +162,17 @@
       if(save.disabled)return;
       const token=version,f=selected();
       const next={format:f.id,enabled:enabled.checked};
+      if(intervalChanged())next.interval=interval.value;
+      if(sponsorChanged())next.sponsoredOnly=sponsoredOnly.checked;
       if(changed())next.direction=direction();
       if(next.enabled&&(hooks.unsaved()||!settings.available)){note.textContent='Enable and save your Runway key first.';return;}
       saving=true;controls();
       try{
         if(next.enabled){
           const ok=await ask({title:settings.enabled?'Change automatic messages?':'Enable automatic messages?',
-            description:description(f)+(menus.sourcing.value==='reuse'?'. Only saved shots will be used. Voice can reserve up to '+f.voiceCost:'. A new render reserves up to '+maximum(f))+' Runway credits. Halfway through an eligible song, writing and rendering can incur charges even if a listener skips. Runway receives the listener’s first name for speech.',
+            description:description(f)+' · Video interval · '+interval.selectedOptions[0].text+'. '+sponsorRule()+' '+
+              (menus.sourcing.value==='reuse'?'Saved shots only. Voice can reserve up to '+f.voiceCost:'A new render reserves up to '+maximum(f))+
+              ' Runway credits. '+billing+' Charges may apply even if a listener skips. Runway receives the listener’s first name for speech.',
             actionLabel:settings.enabled?'Save settings':'Enable messages'});
           if(!ok||token!==version)return;
         }
@@ -148,7 +181,7 @@
         document.dispatchEvent(new CustomEvent('runway-listener-changed',{detail:result.studio}));
         if(token!==version)return;
         settings={...settings,...next};
-        note.textContent=next.enabled?'Saved. The new setting applies at the next eligible halfway point.':'Saved. Automatic messages are off.';
+        note.textContent=next.enabled?'Saved. Settings apply to eligible listens.':'Saved. Automatic messages are off.';
         hooks.refresh();
       }catch(e){
         if(token===version)note.textContent=e.message||'Refresh to verify the saved settings.';

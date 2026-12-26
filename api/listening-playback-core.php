@@ -79,7 +79,7 @@ function sf_listening_playback_request(array $body):array {
     if($out['playback_rate']<.25)throw new InvalidArgumentException('Use a supported native playback rate.');
     if($type==='seek'&&isset($body['seek_from_seconds']))$out['seek_from_seconds']=sf_listening_playback_number($body['seek_from_seconds']);
     if($action==='begin'){
-        if(in_array($body['surface']??null,['streaming','radio'],true))$out['surface']=$body['surface'];
+        if(in_array($body['surface']??null,['streaming','radio','film'],true))$out['surface']=$body['surface'];
         if(is_string($body['release_id']??null)&&strlen($body['release_id'])<=180)$out['release_id']=$body['release_id'];
         if(!is_string($body['track_id']??null)||strlen($body['track_id'])>180)throw new InvalidArgumentException('Choose a public track.');
         if(!in_array($body['playback_method']??null,['main','independent'],true))throw new InvalidArgumentException('Choose a host playback method.');

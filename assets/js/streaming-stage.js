@@ -595,6 +595,8 @@
           {action:'prepare',play,owner,source:request.source,view:request.view});
         if(pending.get(play)!==request)return;
         if(!job.id||['still','failed'].includes(job.state)){abandon(request);return;}
+        // Only show a sponsored render once the server has reserved campaign funds.
+        if(!id&&!request.badge.isConnected&&!request.done)document.body.append(request.badge);
         request.id=job.id;
         if(job.state==='ready'&&request.done){
           discard(request);
@@ -632,6 +634,8 @@
         if(!request.busy)schedule(request,0);
         return;
       }
+      // A held song must never flash a generation meter or submit a paid request.
+      if(result.video?.intervalDue===false){requested=play;return;}
       if(request||requested===play||type!=='progress'||result.state!=='playing'||!(duration>0)||
         point?.enabled===false||event.position_seconds<(point?.start??duration*.5)||event.position_seconds>=duration||
         result.listened_seconds<(point?.minimum??duration*.45))return;
@@ -642,7 +646,7 @@
       const next={owner,play,track:view.finishedSong?.(),view:lastView,source:banners?.source()||undefined,badge,errors:0};
       pending.set(play,next);
       window.SFRunwayVideo.progress(badge,{stage:'writing'});
-      document.body.append(badge);
+      if(!result.video?.awaitFunding)document.body.append(badge);
       void advance(next);
     }
     function cancelAutomatic(){

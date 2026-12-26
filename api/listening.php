@@ -33,7 +33,7 @@ try{
         if($uid&&($b['check_song_message']??false)===true&&($b['event_type']??'')==='progress'){
             try{
                 require_once __DIR__.'/runway-hero.php';
-                $receipt['video']=sf_runway_stream_flags();
+                $receipt['video']=sf_runway_stream_flags(['user_id'=>$uid,'epoch'=>$session['privacy_epoch']]);
             }catch(Throwable){
                 $receipt['video']=['heroVideo'=>false,'songMessages'=>false];
             }

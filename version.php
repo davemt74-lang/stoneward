@@ -3,7 +3,9 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 echo json_encode([
-  'stonefellow'=>'1.3.385',
+  'stonefellow'=>'1.3.386',
+  'video_interval'=>'Intelligent or every 1–5 songs with sponsored-only funding and artist-led partnership scenes',
+  'music_video_controls'=>'DDD controls new scenes sitewide. Listener films default on with individual opt-out and optional likeness.',
   'music_films'=>'Private song films, story arcs, returning places, personal collections, campaign chapters and DDD storyboards',
   'smart_video_director'=>'Private story paths, choice-driven scenes, still review, campaign analytics and adaptive production timing',
   'listener_gifts'=>'Private likeness, partner video targeting, campaign budgets, usage and voucher inbox',

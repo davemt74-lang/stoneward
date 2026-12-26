@@ -638,10 +638,13 @@
     // Trackpad momentum can outlast the height transition. Finish just
     // this short burst, then release the catalog even on a continuous scroll.
     const now=performance.now();
+    // A slow banner paint can leave the next input queued for hundreds of
+    // milliseconds. Measure idle time up to arrival, not handler execution.
+    const arrival=e.timeStamp>0&&e.timeStamp<=now?e.timeStamp:now;
     const small=e.deltaMode===0&&e.deltaY<=280;
     if(!stageOpen)openingGesture=small?{first:now,last:now}:null;
     else{
-      const continuing=small&&openingGesture&&now-openingGesture.last<=220&&now-openingGesture.first<=850;
+      const continuing=small&&openingGesture&&arrival-openingGesture.last<=220&&arrival-openingGesture.first<=850;
       const changing=hero.getAnimations?.().some(a=>a.transitionProperty==='min-height'&&a.playState==='running');
       if(!changing&&!continuing){openingGesture=null;return;}
       if(openingGesture)openingGesture.last=now;

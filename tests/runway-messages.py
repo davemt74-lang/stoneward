@@ -9,7 +9,7 @@ api=r['stage_api']
 admin_api=r['admin_api']
 settings={**r['settings'],'daily':20,'variants':2}
 
-def seed(site, *, intercept_request=None):
+def seed(site, *, intercept_request=None, sponsored_only=False):
     r['prepare'](site,intercept_request=intercept_request)
     path=site/'api/agent-runtime.php'
     code=path.read_text()
@@ -47,20 +47,24 @@ def seed(site, *, intercept_request=None):
         sf_db()->exec("UPDATE users SET display_name='Dave Evans' WHERE id=2");
         sf_privacy_save_profile(2,['timezone'=>'America/Phoenix','locale'=>'en-US','listening_history_enabled'=>true,'personalization_enabled'=>true]);""")
 
+    if not sponsored_only:
+        # These scenarios exercise the optional artist-funded path without a live sponsor.
+        cli(site,"require_once SF_ROOT.'/api/runway-hero.php';sf_runway_update(static function(&$s){$s['sponsoredOnly']=false;});")
+
 def briefs(site):
     return [json.loads(x) for x in (site/'briefs').read_text().splitlines()] if (site/'briefs').exists() else []
 
 def visions(site):
     return [json.loads(x) for x in (site/'visions').read_text().splitlines()] if (site/'visions').exists() else []
 
-def record(site,client):
+def record(site,client,*,surface='streaming'):
     auth=client.json('api/listening.php?protocol=2')
     play=secrets.token_hex(16)
-    def event(name,pos,elapsed):
+    def event(name,pos,elapsed,*,checkpoint=False):
         if name!='start':
             with sqlite3.connect(site/'fixture.sqlite') as db:
                 db.execute('UPDATE listening_playbacks SET last_at_ms=last_at_ms-15000 WHERE play_id=?',(play,))
-        return client.json('api/listening.php',dict(protocol=2,action='begin' if name=='start' else 'event',
+        return client.json('api/listening.php',dict(protocol=2,surface=surface,check_song_message=checkpoint,action='begin' if name=='start' else 'event',
             track_id='song-0',event_type=name,play_id=play,event_id=secrets.token_hex(16),session_token=auth['session_token'],
             privacy_epoch=auth['privacy_epoch'],playback_method='main',context={'app':True},
             duration_seconds=14,position_seconds=pos,elapsed_played_seconds=elapsed))
@@ -213,7 +217,9 @@ def browser_test(site,base,browser,mobile,*,late=False,enable_midplay=None):
         assert not matches and len(calls(site))==before
         if enable_midplay:
             enable_midplay.json(admin_api,{**settings,'variants':3})
-        expect(page.locator('.song-message-progress')).to_be_visible()
+        # Halfway is at 7s. Wait from 3s through the interval check and the
+        # provider reservation, still strictly before the 14s fixture ends.
+        expect(page.locator('.song-message-progress')).to_be_visible(timeout=8500)
     if not late:finish_render(site,submitted.value.json()['job'])
     if enable_midplay:
         report=enable_midplay.json('admin/api/runway-debug.php')['report']['listener']

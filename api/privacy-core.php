@@ -48,14 +48,17 @@ function sf_privacy_profile(int $userId): array {
     $r['user_id']=(int)$r['user_id'];$r['listening_history_enabled']=!empty($r['listening_history_enabled']);$r['personalization_enabled']=!empty($r['personalization_enabled']);return $r;
 }
 // Call after committing the privacy change to avoid nesting the media lock in a DB transaction.
-function sf_privacy_retire_story(int $uid,int $epoch): void {
+function sf_privacy_retire_story(int $uid,int $epoch,bool $closed=false): void {
     if(!is_file(SF_ROOT.'/storage/runway/index.json')||sf_db()->inTransaction())return;
     try{
         require_once __DIR__.'/runway-hero.php';
         $key=sf_runway_memory_key(['user_id'=>$uid,'epoch'=>$epoch]);
-        sf_runway_update(static function(&$state)use($key){
+        sf_runway_update(static function(&$state)use($key,$uid,$closed){
+            $account=sf_film_preference_key($uid);
+            if($closed)unset($state['filmOptOuts'][$account]);
+            elseif(($state['storySettings'][$key]['film']??true)===false)$state['filmOptOuts'][$account]=true;
             sf_story_clear($state,$key);
-            unset($state['storySettings'][$key]);
+            unset($state['storySettings'][$key],$state['videoCounts'][$key]);
         });
     }catch(Throwable){error_log('Unable to clear retired video story memory.');}
 }
@@ -236,7 +239,7 @@ function sf_privacy_close_account(int $userId,array $user,string $password,strin
       sf_privacy_video_name($userId,true);
       $retired=sf_likeness_revoke($userId,true);
       $pdo->commit();
-      sf_privacy_retire_story($userId,$storyEpoch);
+      sf_privacy_retire_story($userId,$storyEpoch,true);
       sf_likeness_retire_media($retired);
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     if(function_exists('sf_canvas_gallery_cleanup_files'))sf_canvas_gallery_cleanup_files($galleryIds);

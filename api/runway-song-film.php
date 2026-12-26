@@ -4,6 +4,21 @@ if(!defined('SF_ROOT'))exit;
 
 const SF_FILM_SCENES=3;
 
+// The administrator enables live production separately from each listener's preference.
+// A missing switch (including an upgrade) never authorizes new renders.
+function sf_music_films_enabled(array $state): bool {
+    return ($state['musicFilmsEnabled']??false)===true;
+}
+
+function sf_film_listener_enabled(array $prefs): bool {
+    return $prefs['film']===true&&$prefs['enabled']===true&&$prefs['frequency']!=='off';
+}
+
+// Unlike story progress, a listener's opt-out must survive clearing listening history.
+function sf_film_preference_key(int $uid): string {
+    return hash('sha256','music-films|'.$uid);
+}
+
 // Anchor changes to the start of sung phrases, favoring a breath between
 // lines. A sparse or missing timeline leaves the affected cut at its third.
 function sf_film_cuts(array $lines,int $duration): array {
@@ -157,8 +172,13 @@ function sf_film_collection(array $state,array $user): array {
     $play=['user_id'=>$uid,'epoch'=>sf_listening_playback_epoch($uid)];
     $key=sf_runway_memory_key($play);
     $cfg=sf_story_settings($state,$play);
+    $privacy=sf_privacy_profile($uid);
+    $allowed=$privacy['personalization_enabled']&&$privacy['listening_history_enabled'];
+    $status=['filmsEnabled'=>sf_music_films_enabled($state),'film'=>$allowed&&$cfg['film'],
+        'filmAvailable'=>$allowed&&sf_film_listener_enabled($cfg)];
+    // Pausing production does not remove a listener's existing private films.
     $films=[];
-    if(!$cfg['enabled']||!$cfg['film']||empty($state['stories'][$key]['films']))return compact('films');
+    if(!$allowed||!$cfg['enabled']||!$cfg['film']||empty($state['stories'][$key]['films']))return $status+compact('films');
     $library=sf_runway_library_records($state,$user);
     $tracks=array_column(sf_streaming_catalog(false)['tracks'],null,'id');
     $banners=sf_stream_published_banners();
@@ -178,5 +198,5 @@ function sf_film_collection(array $state,array $user): array {
         $films[]=['track'=>(string)$track,'title'=>$tracks[$track]['title'],'total'=>SF_FILM_SCENES,
             'count'=>$count,'until'=>$film['cuts'][$count]??($count/SF_FILM_SCENES),'complete'=>$count===SF_FILM_SCENES,'scenes'=>$scenes];
     }
-    return ['films'=>array_reverse($films)];
+    return $status+['films'=>array_reverse($films)];
 }

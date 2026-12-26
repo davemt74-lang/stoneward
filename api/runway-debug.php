@@ -166,7 +166,8 @@ function sf_runway_diagnostics(int $uid): array {
         $listener['formats'][$index]['maxCost']=sf_runway_listener_cost(['direction'=>['sourcing'=>'new']]+$state,$spec);
         if(isset($settings['portraitMode']))$listener['formats'][$index]['portraitCost']=$spec['voiceCost']+sf_runway_avatar_limit($spec);
     }
-    $listener+=['options'=>sf_runway_direction_options(),'direction'=>sf_runway_preferences($state['direction']??[])];
+    $listener+=['interval'=>sf_video_interval($state??[]),'sponsoredOnly'=>sf_video_sponsored_only($state??[]),
+        'options'=>sf_runway_direction_options(),'direction'=>sf_runway_preferences($state['direction']??[])];
     return ['time'=>time(),'checks'=>$checks,'balance'=>$balance,'settings'=>$settings,'listener'=>$listener,
         'jobs'=>array_slice($jobs,0,16),'events'=>$events];
 }
