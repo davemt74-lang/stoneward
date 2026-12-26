@@ -270,11 +270,24 @@ def listener(site, browser, base):
     before = costs(site)
     expect(page.locator(replay+' .runway-line')).to_contain_text('Dave,', timeout=10500)
     expect(page.locator('.stage-library')).not_to_be_visible()
+    # A caption can appear before decoding. Check real picture and sound,
+    # the complete five-second shot and choice hold, then the next audio start.
+    page.wait_for_function("""()=>{
+        const frame=document.querySelector('#hero.stage-open .song-message.in-stage video');
+        return frame && !frame.paused && frame.currentTime>0 && window.speech &&
+            !speech.paused && speech.currentTime>0 && !speech.muted;
+    }""", timeout=4500)
+    page.wait_for_function("""()=>{
+        const frame=document.querySelector('#hero.stage-open .song-message.in-stage video');
+        return frame && frame.currentTime>=4 && document.querySelector('#persistentAudio').paused;
+    }""", timeout=6000)
+    expect(page.locator('#hero.stage-open .stage-song-actions')).to_be_visible()
+    expect(toggle).to_have_attribute('aria-expanded','false',timeout=4500)
     page.wait_for_function("""()=>{
         const song=document.querySelector('#persistentAudio');
-        return !document.querySelector('#hero.stage-open') && !song.paused && song.currentTime>.4 &&
+        return !song.paused && song.currentTime>.4 &&
             !document.querySelector('#playing').textContent.includes('Daily Delusions');
-    }""", timeout=9000)
+    }""", timeout=3000)
     items = open_library(page, True)
     assert list(items) == [render['id']]
     job = items[render['id']]

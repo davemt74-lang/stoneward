@@ -49,6 +49,11 @@
           <span>Review <a href="https://dev.runway.com/" target="_blank" rel="noopener noreferrer">Runway request history</a> first. Only release a deleted request you verified was rejected.</span>
         </div><button id="runwayDebugReview">Review reservation</button></section>
         <section id="runwayDebugCatalogSection" aria-label="Private video catalog"></section>
+        <section aria-labelledby="runwayDebugPlaybackTitle">
+          <div class="rd-title"><h2 id="runwayDebugPlaybackTitle">Playback timeline</h2>
+            <select id="runwayDebugPlaybackRender" aria-label="Listener render"></select></div>
+          <div id="runwayDebugPlayback"></div>
+        </section>
         <section><div class="rd-title"><h2>Render history</h2><span id="runwayDebugMode"></span></div>
           <div id="runwayDebugJobs"></div></section>
         <section><div class="rd-title"><h2>Activity</h2><select aria-label="Filter activity" id="runwayDebugFilter">
@@ -97,6 +102,7 @@
     };
     $('Refresh').onclick=()=>refresh(true);
     $('Filter').onchange=renderEvents;
+    $('PlaybackRender').onchange=renderPlayback;
     $('Copy').onclick=async()=>{
       if(!report)return;
       const text=JSON.stringify(report,null,2);
@@ -163,6 +169,45 @@
       'No halfway request in recent activity.';
     latest.append(element('div',last?.message||empty,last&&!last.beforeSettings?'is-'+last.level:''));
     replace('ListenerInfo',[current,latest]);
+  }
+  function renderPlayback(){
+    const jobs=report.jobs.filter(job=>job.playback);
+    const select=$('PlaybackRender');
+    select.hidden=!jobs.length;
+    const key=jobs.map(job=>job.ref).join(',');
+    if(select.dataset.refs!==key){
+      const previous=select.value;
+      select.replaceChildren(new Option('Latest listener render',''),...jobs.map(j=>new Option(time(j.created)+' · '+j.ref,j.ref)));
+      select.dataset.refs=key;
+      if(jobs.some(j=>j.ref===previous))select.value=previous;
+    }
+    const job=jobs.find(j=>j.ref===select.value)||jobs[0];
+    if(!job){
+      replace('Playback',[element('p','Live listener videos from the past 24 hours appear here. Replays and admin tests are excluded.','rd-empty')]);
+      return;
+    }
+    const {steps,nextPlay}=job.playback;
+    const status=job.state==='ready'&&!job.available?'media unavailable':job.state;
+    const tone=status==='ready'?'is-ok':['failed','media unavailable'].includes(status)?'is-error':'is-info';
+    const summary=element('div','','rd-render-summary');
+    const generation=steps.length?job.stages.filter(stage=>!stage.startsWith('Delivery ·')):job.stages;
+    summary.append(element('strong',time(job.created)+' · '+job.ref),
+      element('span','Render '+status+' · '+job.progress+'%','rd-label '+tone),
+      element('small',generation.join('  /  '),'rl-detail rd-stages'));
+    const list=element('ol','','rd-playback-steps');
+    for(const step of steps){
+      const error=['videoError','voiceError','stalled','failed'].includes(step.event);
+      const warning=['waiting','interrupted','blocked','voiceBlocked'].includes(step.event);
+      const item=element('li','',error?'is-error':warning?'is-warning':'');
+      item.append(element('time','+'+(step.ms/1000).toFixed(2)+'s'),element('span',step.label));
+      list.append(item);
+    }
+    const nodes=[summary];
+    if(steps.length)nodes.push(list);
+    else nodes.push(element('p',job.state==='ready'?'No playback reported.':'Playback requires a ready render.','rd-empty'));
+    if(steps.length||nextPlay)nodes.push(element('small',nextPlay?'A subsequent song start was confirmed by listening history.':
+      'No subsequent song start confirmed yet.',nextPlay?'rd-handoff is-ok':'rd-handoff'));
+    replace('Playback',nodes);
   }
   function render(){
     const {checks:c,settings:s,jobs,events,balance:b}=report;
@@ -232,6 +277,7 @@
       return row;
     });
     replace('Jobs',records.length?records:[element('p','No drafts or renders yet. A private test will appear here when you create a draft.','rd-empty')]);
+    renderPlayback();
     renderEvents();
   }
   function controls(){
@@ -375,7 +421,8 @@
     document.documentElement.classList.remove('rd-open');
     modal.close();
     delete $('Connection').dataset.health;
-    for(const id of ['ListenerInfo','Last','Health','Checks','Jobs','Events','Probes','Note','ConnectionNote','Time','Mode','LegacyAmount'])$(id).replaceChildren();
+    delete $('PlaybackRender').dataset.refs;
+    for(const id of ['ListenerInfo','Last','Health','Checks','Jobs','PlaybackRender','Playback','Events','Probes','Note','ConnectionNote','Time','Mode','LegacyAmount'])$(id).replaceChildren();
     $('Text').value='';$('Text').hidden=true;
     if(opener?.isConnected)opener.focus({preventScroll:true});
     document.dispatchEvent(new Event('runway-quality-closed'));

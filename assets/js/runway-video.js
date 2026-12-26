@@ -245,7 +245,7 @@
   }
   // Embedded avatars and separate clips share the same controls. Never change the music source or
   // use it for narration, since the listening observer measures only the persistent music element.
-  function message(frame,controls,job,music,finish,played,icon,settings){
+  function message(frame,controls,job,music,finish,played,icon,settings,note){
     const video=document.createElement('video');
     video.className='runway-film';
     video.playsInline=true;video.defaultMuted=!!job.audio;video.muted=true;video.setAttribute('aria-hidden','true');
@@ -260,7 +260,7 @@
     frame.append(video);
     const opening=portrait(frame,video,job);
     let removed=false,attempt=0,quiet=false,blocked=false,override=false;
-    let waiting=false,retried=false,started=false;
+    let waiting=false,retried=false,started=false,interrupted=false;
     const beforeFrame=()=>!video.currentTime&&(!started||video.played?.length===0);
     const clock=timing(job,video,voice,outcome=>{
       if(removed||waiting)return;
@@ -282,20 +282,24 @@
     }
     function followMusic(){override=false;volume();clock.complete();}
     // Speech is optional. An interrupted or unavailable voice never closes a playable film.
-    function fallback(){
+    function fallback(error){
       if(removed||blocked)return;
+      note?.(error?.name==='NotAllowedError'?'voiceBlocked':'voiceError');
       blocked=true;volume();
       if(voice!==video)voice.pause();
       clock.complete();
     }
     // Browser policy can also reject a muted picture. Keep the same stage, controls
     // and queue hold available for a real tap, bounded by the stage stall watchdog.
-    function recoverPicture(retry=true){
+    function recoverPicture(retry=true,reason='interrupted'){
       if(removed||waiting)return;
+      interrupted=true;
+      note?.(reason);
       // A bad source at startup is worth a manual reload, not an automatic loop.
       if(!retry&&!beforeFrame()){finish('failed');return;}
       ++attempt;
       waiting=!retry||retried;
+      if(waiting)note?.('waiting');
       retried=true;blocked=true;
       volume();
       if(voice!==video)voice.pause();
@@ -309,8 +313,10 @@
         await media.play();
       }catch(error){
         if(removed||attempt!==ticket||waiting)return;
-        if(media!==video){fallback();return;}
-        recoverPicture(media.error?media.error.code<=2:error?.name==='NotAllowedError'||error?.name==='AbortError');
+        if(media!==video){fallback(error);return;}
+        const denied=error?.name==='NotAllowedError';
+        recoverPicture(media.error?media.error.code<=2:denied||error?.name==='AbortError',
+          denied?'blocked':error?.name==='AbortError'?'interrupted':'videoError');
       }
     }
     function start(){
@@ -325,13 +331,17 @@
     sound.onclick=()=>{
       // An explicit request for this line must not unmute the next track.
       if(!waiting&&(music.muted||music.volume===0)&&voice.muted)override=true;
-      if(blocked){start();return;}
-      quiet=!voice.muted;volume();clock.complete();
+      if(blocked){note?.('tap');start();return;}
+      quiet=!voice.muted;volume();note?.(voice.muted?'muted':'unmuted');clock.complete();
     };
     skip.onclick=()=>finish('skipped');
     video.onplaying=()=>{
       if(removed||waiting)return;
-      started=true;video.classList.add('on');played?.();clock.prepare();
+      started=true;video.classList.add('on');
+      note?.('frame');
+      if(interrupted)note?.('recovered');
+      if(voice===video&&!voice.muted)note?.('voice');
+      played?.();clock.prepare();
     };
     video.onpause=()=>{
       if(beforeFrame()&&video.paused&&!video.ended&&!video.error)recoverPicture();
@@ -342,8 +352,12 @@
       advance(event);
     };
     if(!mix)captions(line,job.line,video,voice,clock);
-    video.onerror=()=>recoverPicture(video.error?.code<=2);
-    if(voice!==video){voice.onerror=fallback;voice.src=job.audio;}
+    video.onerror=()=>recoverPicture(video.error?.code<=2,'videoError');
+    if(voice!==video){
+      voice.onerror=fallback;
+      voice.onplaying=()=>{if(!removed&&!voice.muted)note?.('voice');};
+      voice.src=job.audio;
+    }
     music.addEventListener('volumechange',followMusic);
     video.src=job.video;
     start();

@@ -88,6 +88,7 @@ function sf_song_editor_check_length(array $job,array $track): string {
 function sf_song_editor_draft(int $adminId,string $trackId,int $id,bool $review=false): array {
     $job=sf_song_editor_job($trackId,$id);
     $result=sf_song_editor_review(sf_song_editor_complete_rows($adminId,$job));
+    if($review&&sf_song_editor_repair($job))$result['previous_id']=(int)substr($job['profile'],strlen('editor-rescan-v1-'));
     if(!$review&&$result['lyrics']==='')throw new InvalidArgumentException('This scan contains no words. Select sections to rescan before saving.');
     return $result;
 }

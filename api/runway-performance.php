@@ -14,7 +14,7 @@ function sf_runway_preferences(mixed $choices): array {
     return $choices+$defaults;
 }
 
-/** Rotation records contain opaque shot IDs and gestures only, scoped to the current history epoch. */
+/** Rotation records contain shot IDs, direction labels and non-verbatim opening marks, scoped to the current history epoch. */
 function sf_runway_memory_key(array $play): string {
     return hash('sha256','stage|'.$play['user_id'].'|'.($play['epoch']??$play['privacy_epoch']));
 }
@@ -45,7 +45,9 @@ function sf_runway_remember(?array $user,mixed $id,mixed $extra=null): void {
             if(!$performance)return;
         }
         if(($entries[0]['shot']??null)===$shot&&$entries[0]['time']>time()-3)return;
-        $entry=['time'=>time(),'shot'=>$shot]+array_intersect_key($performance,array_flip(['topic','variant','camera']));
+        $entry=['time'=>time(),'shot'=>$shot]+array_intersect_key($performance,array_flip(['topic','variant','camera','tone']));
+        if($extra===null&&!empty($job['line']))
+            $entry+=sf_runway_opening_marks($job['line'])+['question'=>sf_runway_question_label($job)];
         array_unshift($entries,$entry);
         $state['rotation'][$key]=array_slice($entries,0,16);
     });

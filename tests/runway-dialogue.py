@@ -27,6 +27,7 @@ function sf_anthropic_call(...$args){return fake_reflection(...$args);}
 runner = r'''
 define('SF_ROOT',getcwd());
 require_once SF_ROOT.'/api/runway-dialogue.php';
+require_once SF_ROOT.'/api/runway-session.php';
 function sf_ai_llm_candidates($kind){
     $GLOBALS['calls'][]=$kind;
     return array_map(fn($id)=>['provider'=>$id],array_keys($GLOBALS['config']['replies']??[]));
@@ -44,12 +45,13 @@ foreach(json_decode(stream_get_contents(STDIN),true,64,JSON_THROW_ON_ERROR) as $
     $history=[$turn];
     foreach($config['turns'] as $input){
         try{
-            $turn=sf_runway_dialogue_turn($context,$turn,$input,$config['online']??false);
+            $turn=sf_runway_dialogue_turn($context,$turn,$input,$config['online']??false,sf_runway_journey_intent($input));
             $history[]=$turn;
         }catch(InvalidArgumentException){$history[]='invalid';}
     }
     $video=sf_runway_dialogue_video($context,$turn);
-    $rows[]=compact('history','calls','video');
+    $chain=sf_runway_dialogue_chain($context,$turn);
+    $rows[]=compact('history','calls','video','chain');
 }
 echo json_encode($rows,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
 '''
@@ -143,6 +145,35 @@ def writer():
     print('Configured writer, fallback, schema enforcement and minimized provider payload pass.')
 
 
+def continuity():
+    filler, corrected, notes, music, combined, later, remembered, recalled = run(
+        chat({'text': 'OK'}, {'text': 'quiet guitar'}),
+        chat({'text': 'melody'}, {'text': 'lyrics and a picture'}, memory=['lyrics']),
+        chat({'text': 'Why was the guitar recorded?'}, {'text': 'melody'}),
+        chat({'text': 'Play a quiet acoustic song'}),
+        chat({'text': 'A quiet guitar'}, {'text': 'The chorus'}),
+        chat({'choice': 'lyrics'}, {'choice': 'image'}, {'text': 'Drums'}),
+        chat({'text': 'melody'}, {'text': 'opening'}, memory=['melody']),
+        chat({'text': 'The chorus'}, memory=['QuietPrivateTest', 'voice', 'lyrics', 'opening', 'image'],
+             online=True, replies={'openai': False}),
+    )
+    for row in [filler, corrected, notes, remembered]:
+        assert row['chain']['stage'] == 'learning' and row['chain']['turns'] == 1
+        assert not row['history'][-1]['ready']
+    assert notes['history'][1]['signals'] == [] and music['history'][1]['signals'] == []
+    assert music['chain']['stage'] == 'music' and not music['chain']['followup']
+    assert combined['chain']['stage'] == 'ready' and combined['chain']['turns'] == 2
+    assert combined['chain']['fresh'] == ['A quiet moment', 'Instruments', 'The chorus']
+    assert combined['chain']['next'] == 'Quiet River' and combined['chain']['followup'].endswith('?')
+    assert later['chain']['stage'] == 'sent' and later['chain']['focus'] == 'Lyrics + An image'
+    assert 'picture' in later['video']['line'] and 'voice' in later['chain']['followup']
+    assert 'QuietPrivateTest' not in json.dumps(recalled)
+    assert recalled['chain']['recalled'] == ['Lyrics', 'An image']
+    assert json.loads(recalled['calls'][1]['message'])['prior_listening_cues'] == ['Lyrics', 'An image']
+    assert 'picture' in recalled['history'][1]['message'] and 'chorus' in recalled['history'][1]['message']
+    print('Independent replies, playback priority, immutable transition, shared simulation and bounded recall pass.')
+
+
 def bridge():
     safe = ['Sea', 'Lune à midi', 'Line In The Water', 'Where’s Eve']
     skipped = ['one two three four five six', '木' * 72, 'https://invalid.test/', 'Hear! Me?', 'track 123456', '']
@@ -160,4 +191,5 @@ def bridge():
 if __name__ == '__main__':
     offline()
     writer()
+    continuity()
     bridge()

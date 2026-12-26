@@ -182,9 +182,12 @@ function sf_runway_action_fallback(string $line,array $tracks,string $trackId,st
     }
     $named=sf_runway_action_mentions($line,$eligible);
     $question=preg_match('/([^?!.]+\?)$/u',$line,$parts)?$parts[1]:$line;
-    $signals=$album===null?sf_runway_dialogue_match($question,true):[];
-    $directions=array_intersect($signals,['acoustic','electric','album','surprise','lift','quiet']);
-    if($directions)$signals=$directions;
+    $signals=$album===null&&!$named?sf_runway_dialogue_alternatives($question):[];
+    if(!$signals&&$album===null){
+        $signals=sf_runway_dialogue_match($question,true);
+        $directions=array_intersect($signals,['acoustic','electric','album','surprise','lift','quiet']);
+        if($directions)$signals=$directions;
+    }
     $pool=sf_runway_action_options($tracks,$trackId,['related_song'=>$related,'conversation_signals'=>$signals],$seed);
     $actions=[];
     $add=static function($id,$cue)use(&$actions,$eligible){

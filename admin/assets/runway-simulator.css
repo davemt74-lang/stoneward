@@ -148,3 +148,13 @@
 #rsDialog #rsSongButtons{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:8px;margin:12px 0}
 #rsDialog #rsSongButtons button{min-width:0;min-height:46px;text-align:left;color:var(--ink);white-space:normal;overflow-wrap:anywhere}
 #rsDialog #rsSongButtons small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:400;margin-top:3px}
+#rsDialog .rs-tabs{flex-wrap:wrap}
+#rsDialog .rs-tabs button{white-space:nowrap}
+#rsLab{overflow-wrap:anywhere}
+#rsLab p{margin:8px 0;line-height:1.45}
+#rsLab select{min-width:0;max-width:100%;width:100%}
+#rsEvidence>div,#rsTakes>div{border-left:2px solid var(--line2);padding:5px 10px;margin:10px 0}
+#rsTakes>div:first-child{border-color:var(--accent);background:rgba(110,183,245,.07)}
+#rsTrace{margin:12px 0 0;padding:0;list-style:none}
+#rsTrace li{display:grid;grid-template-columns:4.5em 1fr;padding:6px 0;border-top:1px solid var(--line2)}
+#rsTrace span{color:var(--accent);font-variant-numeric:tabular-nums}

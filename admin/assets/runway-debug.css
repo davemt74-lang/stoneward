@@ -227,3 +227,11 @@ html.rd-open,html.rd-open body{overflow:hidden}
 #runwayPersonal .runway-stages{grid-column:1/-1}
 #runwayPersonal .rl-details-toggle{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:.84rem;min-height:34px}
 #runwayStudio #runwayPersonal .rl-details-toggle input{appearance:auto;width:16px;min-height:0;height:16px;accent-color:var(--accent);margin:0}
+#runwayDebugPlayback{border:1px solid var(--line);padding:14px 18px;background:var(--panel)}
+#runwayDebug .rd-render-summary{display:flex;align-items:center;gap:6px 15px;flex-wrap:wrap}
+#runwayDebug .rd-render-summary small{width:100%}
+#runwayDebug .rd-playback-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));list-style:none;gap:10px 16px;border-block:1px solid var(--line);padding:14px 0;margin:12px 0;font-size:.84rem}
+#runwayDebug .rd-playback-steps li{border-left:2px solid var(--line2);padding-left:10px}
+#runwayDebug .rd-playback-steps :is(.is-error,.is-warning){border-color:currentColor}
+#runwayDebugPlayback .rd-empty{margin-top:12px;border-bottom:0;padding:12px 0 0}
+#runwayDebugPlayback .rd-handoff.is-ok{color:var(--good)}

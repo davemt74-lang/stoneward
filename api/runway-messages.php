@@ -85,11 +85,14 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     $context=sf_runway_script_context($play,$trackId,$catalog);
     $state=sf_runway_read();
     $interactive=$state['quality']['interactions']??true;
+    $carry='';
     sf_runway_journey_brief($brief,$context,$state,$play,$trackId,$catalog);
     if(isset($brief['transition'])){
         $interactive=false;
         $brief['direction']['topic']='invitation';
     }elseif($interactive){
+        if(empty($context['listening_question'])&&($carry=sf_runway_follow_through($state,$play,$trackId,$catalog))!=='')
+            $context['listening_question']=$carry;
         $context+=sf_runway_answer_context($brief+$context,$play+['track_id'=>$trackId],$state);
         $memory=sf_runway_conversation_memory($state,$play);
         if($memory)$context['conversation_signals']=sf_runway_dialogue_memory([...($context['conversation_signals']??[]),...$memory]);
@@ -113,6 +116,9 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     // A song link is a playback control. Only chat, learning and answers require interactions.
     $songs=isset($brief['transition'])?[]:sf_runway_action_options($catalog,$trackId,$brief+$context,$seed);
     $plans=[];
+    $recent=array_slice(sf_runway_memory($state,$play),0,match($brief['direction']['variety']??'medium'){'low'=>1,'high'=>12,default=>5});
+    $scores=$interactive?sf_runway_opening_scores(sf_runway_insights($state['insights']??[])):[];
+    if(!isset($brief['transition']))$context['recent_styles']=array_slice(array_column($recent,'opening'),0,2);
     $written=sf_runway_write($brief+$context,$unauthorized,$play['first'],$connection,$songs,$catalog[$trackId]??[],$plans);
     [$motion,,$writer,$original,$motionWriter]=$written;
     if(isset($brief['transition'])){
@@ -128,14 +134,32 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     }
     $answers=$writer==='local'&&!isset($brief['transition'])?sf_runway_answer_takes($brief+$context,$play['first']):[];
     if($answers)$original=array_slice(array_unique(array_merge($answers,$original)),0,3);
-    if($writer==='local'&&isset($context['listening_question'])){
+    $localCarry=false;
+    if($carry!==''&&($brief['format']??'short')==='short'&&preg_match('/^en(?:$|[-_])/i',($brief['locale']??'')?:'en')){
+        // Only this delivery's first subsequent play can continue the exchange.
+        // Keep useful writer takes and their song plans. Never attach the plan
+        // for an unrelated answer to a locally composed follow-through.
+        $sourceId=sf_runway_session_read($state,sf_runway_memory_key($play))['delivery']['job']??'';
+        $prior=strtolower(trim($state['jobs'][$sourceId]['line']??''," .?!\t\n\r"));
+        $matching=array_values(array_filter($original,static fn($take)=>
+            strtolower(trim($take," .?!\t\n\r"))!==$prior&&sf_runway_carry_matches($take,$carry)));
+        $errors=[];
+        if($matching)$original=$matching;
+        elseif(sf_runway_takes([$carry],$brief+$context,$play['first'],$errors)){
+            $original=[$carry];
+            $writer='local';
+            $localCarry=true;
+            $plans=[];
+        }
+    }elseif($writer==='local'&&isset($context['listening_question'])){
         $question=$context['listening_question'];
         $errors=[];
         if(sf_runway_takes([$question],$brief+$context,$play['first'],$errors))$original=[$question];
     }
-    $takes=sf_runway_fresh_takes($original,$play);
+    $takes=sf_runway_fresh_takes(sf_runway_rotate_lines($original,$recent,$scores),$play);
     $line=$takes[0];
-    if(in_array($line,$answers,true)){
+    if($localCarry)$brief['suggestedTopic']='question';
+    elseif(in_array($line,$answers,true)){
         // A local reply can replace the original take. Direct the actual line that will play.
         $options=$context['response_options']??[];
         $brief['suggestedTopic']=$options&&!in_array('Lyrics',$options,true)?'invitation':'question';
@@ -212,16 +236,17 @@ function sf_runway_prepare(array $body,int $uid,string $token): array {
     $brief['direction']=sf_runway_preferences($state['direction']??[]);
     // Test readability before committing a reservation. Never store the image in the job index.
     sf_runway_image($source);
-    $job=sf_runway_update(static function(&$state)use($play,$brief,$scene,$key,$source,$duration){
+    $hold='';
+    $job=sf_runway_update(static function(&$state)use($play,$brief,$scene,$key,$source,$duration,&$hold){
         if($state['settings']['mode']!=='auto'||sf_runway_listening_format($state,$play)!==$brief['format'])return null;
         foreach($state['jobs'] as $existing){
             if(($existing['play']??null)===$play['play_id'])return $existing;
         }
-        if(sf_runway_cooling($state,$play))return false;
+        if(($hold=sf_runway_spacing($state,$play))!=='')return false;
         return sf_runway_queue_listener($state,$play,$brief,$scene,$key,$source,$duration);
     });
     if($job===false){
-        sf_runway_log('trigger','info','Giving this listener an uninterrupted song after recent skips or unanswered messages.');
+        sf_runway_log('trigger','info',$hold);
         return $none;
     }
     if(!$job)return $skip('No render reserved. Check the daily limit, remaining local budget and streaming mode.');

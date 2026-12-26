@@ -1,4 +1,5 @@
 """Exercise blocked end-of-song media and older album questions with a real, local player."""
+import hashlib
 import json
 import os
 import re
@@ -143,8 +144,21 @@ def scenario(site, base, browser, admin, mobile):
     assert page.evaluate('filmEnds')==1 and actions.count('played')==1, actions
     check(True, ('blocked video and speech' if mobile else 'interrupted voice')+
           ' leave the actions accessible and allow a tap to resume before a single queue advance')
+    def playback():
+        ref = hashlib.sha256(('runway-debug:'+job['id']).encode()).hexdigest()[:8]
+        jobs = admin.json('admin/api/runway-debug.php')['report']['jobs']
+        return next(row['playback'] for row in jobs if row['ref']==ref)
+
+    timeline = playback()
+    events = {step['event'] for step in timeline['steps']}
+    assert {'open','frame','tap','voice','completed'} <= events and timeline['nextPlay'], timeline
     if mobile:
+        assert {'blocked','waiting','recovered'} <= events, timeline
         replay(site, page, admin, job, starts, actions)
+        assert playback()==timeline
+    else:
+        assert 'voiceError' in events, timeline
+    check(True, 'DDD reports live recovery, picture, voice and subsequent listening without recording library replays')
     assert not errors, errors
     page.close()
 

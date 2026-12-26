@@ -3,6 +3,7 @@ declare(strict_types=1);
 require __DIR__.'/bootstrap.php';
 require_once SF_ROOT.'/api/runway-hero.php';
 require_once __DIR__.'/runway-simulator-session.php';
+require_once __DIR__.'/runway-simulator-lab.php';
 require_once SF_ROOT.'/api/runway-knowledge.php';
 header('Cache-Control: private, no-store');
 
@@ -49,7 +50,7 @@ function sf_simulator_step(array $body,array $state,array $user): array {
     $memory=$body['memory']??[];
     $turns=$body['turns']??[];
     if(array_diff(array_keys($body),['song','source','turns','events','memory','theme','chapter','mode','intent','demo',
-        'history','remember','visited','continuity','queue','jumped','storySeen'])
+        'history','remember','visited','continuity','queue','jumped','storySeen','lab'])
         ||!is_array($events)||!array_is_list($events)||count($events)>24
         ||!is_array($memory)||!array_is_list($memory)||count($memory)>8
         ||!is_array($turns)||!array_is_list($turns)||count($turns)>SF_RUNWAY_TURNS)
@@ -65,6 +66,8 @@ function sf_simulator_step(array $body,array $state,array $user): array {
     if(!$rehearsal['remember'])$memory=[];
     if($rehearsal['queue']!=='')$next=$tracks[array_search($rehearsal['queue'],$ids,true)];
     $options=$rehearsal['options'];
+    $lab=sf_simulator_lab($body['lab']??[],$state,$rehearsal['insights'],$quality,$rehearsal['remember']);
+    $options['spacing']=$lab['spacing'];
     $options['knowledge']??=sf_runway_journey_facts($tracks);
     $moments=static fn($t)=>$options['knowledge'][$t['id']]['moments']??[];
     $cue=$moments($track)[0]??null;
@@ -75,6 +78,8 @@ function sf_simulator_step(array $body,array $state,array $user): array {
         $options['followup']=$cue['question']??'';
     }
     $lyrics=!$example&&sf_runway_public_lyrics($track['id'])!=='';
+    if($source==='continue'&&$memory&&!empty($body['history'])&&!$options['followup'])
+        $line=sf_runway_carry_question($memory);
     $context=['song'=>sf_clean_text($track['title'],72),'next'=>sf_clean_text($next['title'],72),
         'album'=>$track['releaseId']!==''?sf_clean_text($track['release'],72):'','format'=>$spec['id']]
         +compact('first','topic','line','lyrics','memory');
@@ -95,8 +100,8 @@ function sf_simulator_step(array $body,array $state,array $user): array {
               isset($input['text'])&&is_string($input['text'])&&trim($input['text'])!==''&&sf_runway_length($input['text'])<=280))
             throw new SfRunwayError('Choose a current response or type a short reply.');
         $prior=$dialogue;
-        $dialogue=sf_runway_dialogue_turn($context,$prior,$input,false);
         $intent=sf_runway_journey_intent($input);
+        $dialogue=sf_runway_dialogue_turn($context,$prior,$input,false,$intent);
         if($intent!=='chat'){
             $dialogue['ready']=false;
             $dialogue['bridged']=!empty($prior['bridged']);
@@ -112,6 +117,15 @@ function sf_simulator_step(array $body,array $state,array $user): array {
     $options['intent']=$rehearsal['intent']?:$intent;
     $plan=sf_runway_journey_preview($tracks,$track,$signals,$rehearsal['theme'],$rehearsal['chapter'],
         $quality['adaptive']?$events:[],$rehearsal['heard'],$options);
+    $plan['chain']=sf_runway_dialogue_chain($context,$dialogue);
+    // Keep audience results tied to the actual simulated opening, separate
+    // from the alternative sample lines shown on the Test lab tab.
+    $direction=sf_runway_preferences($state['direction']??[]);
+    if($direction['camera']==='auto'&&$options['continuity'])$direction['camera']=$plan['scene']['camera'];
+    $shot=sf_runway_direct(compact('direction'),$opening,'','A person facing the camera with both hands visible.','',5,false,$rehearsal['rotation']);
+    $lab['marks']=['opening'=>sf_runway_opening_marks($opening)['opening']]
+        +array_intersect_key($shot['performance'],array_flip(['variant','tone','camera']));
+    $plan['lab']=$lab;
     $plan['storySeen']=$storySeen;
     $plan['currentMoment']=$cue;
     $plan['nextMoment']=($plan['discovery']['id']??'')===$next['id']?$plan['discovery']:($moments($next)[0]??null);

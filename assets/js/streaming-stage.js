@@ -155,6 +155,7 @@
       const song=ensure=>view.messageSong(session.signal,ensure);
       const play=()=>{
         if(!current())return;
+        session.mark?.('song');
         song(true);
         finish(session,false,true);
       };
@@ -171,6 +172,7 @@
       reply.textContent='Reply';
       const start=choice=>{
         if(!current()||session.chat||!view.available())return;
+        session.mark?.('reply');
         if(!session.player)clearTimeout(session.timer);
         const stop=()=>ended(session,node,'skipped');
         session.chat=window.SFStageConversation.open({
@@ -240,7 +242,8 @@
           if(!view.discover(song.id,0,session.signal)){view.notify('That song is unavailable.');return;}
           if(!session.replay&&job.engagement&&job.interactive&&job.responses){
             session.owner=owner;
-            session.reply=send({action:'engage',owner,id:job.id,event:'answered',cta:true,choice:choice.id,track:song.id})
+            session.mark?.('choice');
+            session.reply=send({action:'engage',owner,id:job.id,event:'answered',cta:true,choice:choice.id,track:song.id,trace:session.trace})
               .then(result=>result.accepted?result.reply:null).catch(()=>null);
           }
           // Keep the tap's playback permission on mobile. Neither the receipt nor
@@ -306,13 +309,20 @@
       if(session.replay||!owner||!job.engagement||!job.id)return;
       let shown=false,answered=false;
       const current=()=>session===turn&&owner===view.owner()&&!session.signal.aborted;
-      const post=(event,choice)=>send({action:'engage',owner,id:job.id,event,choice:choice?.id,track:choice?.track});
+      const post=(event,choice)=>send({action:'engage',owner,id:job.id,event,choice:choice?.id,track:choice?.track,trace:session.trace});
       session.engage=event=>{
-        if(owner!==view.owner()||!['shown','completed','skipped'].includes(event))return;
+        if(owner!==view.owner())return;
         if(event==='shown'){
           if(shown)return;
           shown=true;
-        }else if(!shown)return;
+          session.mark?.('frame');
+        }else if(['failed','stalled','waiting'].includes(event)||(!shown&&event==='skipped')){
+          // No impression or skip should be counted when the picture never started.
+          if(!session.mark)return;
+          session.mark(event==='skipped'?'dismissed':event);
+          event='playback';
+        }else if(shown&&['completed','skipped'].includes(event))session.mark?.(event);
+        else return;
         void post(event).catch(()=>{});
       };
       const options=job.responses;
@@ -343,6 +353,7 @@
           };
           session.owner=owner;
           session.quickAnswer=choice.id;
+          session.mark?.('choice');
           session.reply=post('answered',choice).then(result=>result.accepted?result.reply:failed(),failed);
         };
         group.append(button);
@@ -376,6 +387,17 @@
       if(session.replay||!job.bridge)view.expand();
       present(document.getElementById('hero'));
       const owner=view.owner(),seen=new Set();
+      // A fresh clock per live clip, including a follow-up in the same queue hold.
+      // Library replays and DDD rehearsals never send production playback timings.
+      const started=performance.now();
+      const live=session.request&&!session.replay&&owner&&job.engagement&&job.id;
+      const trace=session.trace=live?{open:0}:undefined;
+      session.mark=live?event=>{
+        if(session!==turn||session.node!==node||owner!==view.owner()||event in trace)return;
+        trace[event]=Math.min(600000,Math.round(performance.now()-started));
+        // A blocked startup may have no frame or terminal receipt until the listener taps.
+        if(event==='waiting')session.engage?.('waiting');
+      }:undefined;
       session.player=window.SFRunwayVideo.message(node,panel,job,view.audio,outcome=>{
         ended(session,node,outcome);
       },shot=>{
@@ -384,7 +406,7 @@
         seen.add(shot);
         if(shot===undefined)session.engage?.('shown');
         void send({action:'played',id:job.id,owner,shot}).catch(()=>{});
-      },view.icon,playbackSettings);
+      },view.icon,playbackSettings,session.mark);
       interactions(session,job,panel,owner);
       conversation(session,job,panel,owner);
       const video=node.querySelector('video');

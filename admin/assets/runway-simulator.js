@@ -50,6 +50,7 @@
           <aside aria-label="Production notes">
             <div class="rs-tabs" role="group" aria-label="Simulation notes">
               <button data-rs-pane="Director" aria-pressed="true">Director</button>
+              <button data-rs-pane="Lab" aria-pressed="false">Test lab</button>
               <button data-rs-pane="Profile" aria-pressed="false">Profile</button>
               <button data-rs-pane="Results" aria-pressed="false">Results</button>
             </div>
@@ -98,6 +99,51 @@
                 <small id="rsVisitInfo"></small>
               </section>
             </div>
+            <div id="rsLab" hidden>
+              <section>
+                <div class="rd-kicker">Conversation memory</div>
+                <p id="rsRecall"></p><small id="rsCarry"></small>
+              </section>
+              <section>
+                <div class="rd-kicker">Video follow-up</div>
+                <p id="rsChain"></p><small id="rsChainReason"></small><p id="rsBridge"></p>
+                <button id="rsPair">Try two replies</button>
+                <small>Starts a new conversation with two sample replies on this song.</small>
+              </section>
+              <section>
+                <div class="rd-kicker">Message timing</div>
+                <label class="rs-setting">Listening pace<select id="rsPace">
+                  <option value="normal">Steady listening</option><option value="rapid">Two quick skips</option>
+                  <option value="abandoned">Left a suggestion early</option>
+                </select></label>
+                <p id="rsTiming"></p><small>Choose Play song and Finish song to test a break in the queue.</small>
+              </section>
+              <section>
+                <div class="rd-kicker">Audience response</div>
+                <label class="rs-setting">Evidence<select id="rsAudience">
+                  <option value="session">This rehearsal</option><option value="detail">Sample · details win</option>
+                  <option value="choice">Sample · choices win</option>
+                </select></label>
+                <label class="rs-setting">Compare<select id="rsMetric"></select></label>
+                <div id="rsEvidence"></div>
+                <small>Five completed or skipped videos qualify a pattern. Replies and continued listening improve its score. Sample results stay here.</small>
+              </section>
+              <section>
+                <div class="rd-kicker">Performance variety</div>
+                <small>Compare short sample openings for the same portrait. Saved camera and tone choices stay fixed.</small>
+                <div id="rsTakes"></div><button id="rsAnother">Another take</button>
+              </section>
+              <section>
+                <div class="rd-kicker">Playback timeline</div>
+                <label class="rs-setting">Test outcome<select id="rsPlayback">
+                  <option value="completed">Plays to the end</option><option value="blocked">Autoplay blocked</option>
+                  <option value="recovered">Tap to recover</option><option value="choice">Song button tapped</option>
+                  <option value="skipped">Video skipped</option><option value="failed">Video error</option>
+                </select></label>
+                <small>Simulated events and timings. See Recent renders for recorded events.</small>
+                <ol id="rsTrace"></ol>
+              </section>
+            </div>
             <div id="rsResults" hidden>
               <div class="rs-tools"><button id="rsWarnings" aria-pressed="false">Try warning examples</button></div>
               <small id="rsSample"></small>
@@ -136,7 +182,7 @@
       for(const name of ['Song','Source','Transcript','SongButtons','Choices','Actions','Feedback','Track','Memory',
         'Draft','Prompt','Motion','Question','Cost','Mode','Cadence','Forecast','Status','Board','Frame','Theme',
         'Report','Story','Moment','Signals','Description','Queue','Pick','Reason','Preference','Sample',
-        'Decision','Quote','Why','Scene','ProfileName','MemoryScene','VisitInfo'])$(name).replaceChildren();
+        'Recall','Carry','Chain','ChainReason','Bridge','Timing','Evidence','Metric','Takes','Trace','Decision','Quote','Why','Scene','ProfileName','MemoryScene','VisitInfo'])$(name).replaceChildren();
     }
     function status(message='',error=false){
       $('Status').textContent=message;$('Status').classList.toggle('is-error',error);
@@ -225,6 +271,56 @@
       }
       displayStory();
     }
+    function labChange(changes){
+      if(controller)return;
+      request({...session,lab:{...active().lab.controls,...changes}},{retain:true,playingSong:playing});
+    }
+    $('Pace').onchange=e=>labChange({pace:e.target.value});
+    $('Audience').onchange=e=>labChange({audience:e.target.value,take:0});
+    $('Playback').onchange=e=>labChange({playback:e.target.value});
+    $('Another').onclick=()=>labChange({take:(active().lab.controls.take+1)%13});
+    $('Pair').onclick=()=>request({...session,source:'question',turns:[{choice:'lyrics'},{choice:'image'}],
+      memory:[],events:[],intent:'',jumped:undefined,storySeen:false,lab:{...active().lab.controls,pace:'normal'}});
+    function evidence(){
+      const {stats}=active().lab;
+      const rows=stats.groups.filter(g=>g.type===$('Metric').value).sort((a,b)=>(b.score??-101)-(a.score??-101));
+      $('Evidence').replaceChildren(...rows.slice(0,5).map(g=>{
+        const row=element('div','');
+        row.append(element('strong',g.label+' · '+(g.score===null?'Learning':'Score '+g.score)),
+          element('small',g.answered+' replies / '+g.shown+' shown · '+g.accepted+' picks · '+g.retained+' listened 30s+'));
+        return row;
+      }));
+      if(!rows.length)$('Evidence').textContent='Play a simulated song or try a sample audience.';
+    }
+    $('Metric').onchange=evidence;
+    function rehearsal(){
+      const {lab,chain,remember,openingDecision,replyDecision}=active(),c=lab.controls;
+      $('Pace').value=c.pace;$('Audience').value=c.audience;$('Playback').value=c.playback;
+      $('Recall').textContent=(chain.recalled.length?'Recalled · '+chain.recalled.join(', '):'No prior cues')+
+        (chain.fresh.length?' / New · '+chain.fresh.join(', '):'');
+      $('Carry').textContent=!remember?'Memory is off for the next song.':chain.followup?
+        'Next question · '+chain.followup:'Answer in the listener preview, then play a song to carry preferences forward.';
+      $('Chain').textContent=Math.min(2,chain.turns)+' of 2 replies with new cues'+(chain.focus?' · '+chain.focus:'');
+      $('ChainReason').textContent=chain.reason;
+      $('Bridge').textContent=step.draft?format[replyDecision.action]+' · '+(replyDecision.action==='wait'?replyDecision.reason:
+        step.first+', '+step.draft.line):'';
+      $('Timing').textContent=!lab.adaptive?'Quick-skip spacing requires adaptive timing, interactions and preference memory.':
+        format[openingDecision.action]+' · '+openingDecision.reason;
+      const selected=$('Metric').value,types=[...new Set(['opening',...lab.stats.groups.map(g=>g.type)])];
+      $('Metric').replaceChildren(...types.map(t=>new Option(t[0].toUpperCase()+t.slice(1),t)));
+      if(types.includes(selected))$('Metric').value=selected;
+      evidence();
+      $('Takes').replaceChildren(...lab.takes.map((t,i)=>{
+        const row=element('div','');
+        row.append(element('strong','Take '+(c.take+1-i)+' · '+t.opening),element('p',step.first+', '+t.line),
+          element('small',t.tone+' · '+t.camera+' · '+t.movement));
+        return row;
+      }));
+      $('Another').textContent=c.take===12?'Restart takes':'Another take';
+      $('Trace').replaceChildren(...lab.trace.map(e=>{
+        const item=element('li',e.label);item.prepend(element('span',(e.ms/1000).toFixed(2)+'s'));return item;
+      }));
+    }
     function notes(){
       const p=active(),{decision,scene}=p;
       $('Theme').value=p.themeId;
@@ -238,7 +334,7 @@
       $('Why').textContent=decision.reason;
       $('Scene').textContent=p.continuity?scene.action:'Keep the original setting and reference.';
       window.SFRunwayStory.board($('Board'),$('Frame'),p);
-      songTools();profile();report();
+      songTools();profile();report();rehearsal();
     }
     function editMemory(memory){
       request({...session,source:'continue',turns:[],intent:'',queue:'',memory,remember:available('Remember')},
@@ -278,6 +374,14 @@
         if(passed)line('Message paused','The listener gets a music-only song.','note');
         line('Stage closed','Playing “'+song(step.song)+'”','artist');
         if(session.jumped&&step.plan.currentMoment)line('Jumped to '+clock(step.plan.currentMoment.seconds),step.plan.currentMoment.label,'note');
+      }else if(session.turns.length&&!reply){
+        line('Opening video · script',first+', '+step.opening,'artist');
+        for(const turn of session.turns)line('Listener',turn.text||preferences.find(c=>c.id===turn.choice)?.label||turn.choice,'listener');
+        line('Agent',d.message,'agent');
+        if(draft){
+          line('Video reply · script',first+', '+draft.line,'artist');
+          $('Transcript').lastChild.dataset.draft='true';
+        }
       }else if(reply){
         line('Listener',reply,'listener');
         line('Agent',d.message,'agent');
@@ -393,8 +497,9 @@
       const seconds=Math.max(0,(action?.duration??p.nextDuration)-(jumped?p.nextMoment?.seconds||0:0));
       const credits=p.openingDecision.cost+(step.draft?p.replyDecision.cost:0);
       const row=[step.song,outcome,turn.turn,choice,kind,!!(action||p.recommendation),!!action||p.selected,p.visited,
-        seconds,credits,p.chapter,p.storySeen||!!session.storySeen&&!!p.knowledge.story,jumped];
+        seconds,credits,p.chapter,p.storySeen||!!session.storySeen&&!!p.knowledge.story,jumped,p.lab.marks];
       request({song:action?.track??step.next,source:'continue',turns:[],memory,events:[...session.events,outcome].slice(-24),
+        lab:{...p.lab.controls,pace:outcome==='passed'?'normal':p.lab.controls.pace},
         history:[...(session.history||[]),row].slice(-12),demo:p.demo,theme:p.themeId,mode:p.mode,jumped:jumped?p.nextMoment.seconds:undefined,
         chapter:p.chapter%4+1,continuity:p.continuity,remember:p.remember,intent:'song'},
         {playingSong:true,passed:outcome==='passed'});
@@ -408,7 +513,7 @@
     $('Play').onclick=()=>play(step.dialogue.turn?'answered':'completed');
     $('Skip').onclick=()=>play('skipped');
     $('Finish').onclick=()=>{
-      if(step.adaptive&&step.cooldown>0)play('passed');else request({...session,intent:''});
+      if(active().lab.spacing||(step.adaptive&&step.cooldown>0))play('passed');else request({...session,intent:''});
     };
     $('Text').oninput=lock;
     $('Form').onsubmit=e=>{

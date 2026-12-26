@@ -156,7 +156,8 @@ function sf_runway_diagnostics(int $uid): array {
                 'reuse'=>!empty($job['reuse']),'writer'=>$job['writer']??'',
                 'available'=>$job['state']==='ready'&&sf_runway_complete($job)&&isset($sources[$job['source']])
                     &&sf_runway_valid($job,$sources[$job['source']]),
-                'message'=>$job['state']==='failed'?sf_runway_debug_message($job['message']??'Render failed.'):'']+sf_runway_timing($job);
+                'message'=>$job['state']==='failed'?sf_runway_debug_message($job['message']??'Render failed.'):'']+sf_runway_timing($job)
+                +($bucket==='jobs'&&!empty($job['auto'])&&isset($job['play'])?['playback'=>sf_runway_playback_report($state,$job)]:[]);
         }
         usort($jobs,static fn($a,$b)=>$b['created']<=>$a['created']);
     }catch(Throwable){$checks['index']=false;}

@@ -109,3 +109,8 @@
   .lyric-word-count {margin-left:27px;flex-basis:100%}
   .lyric-review-part summary {padding-left:27px}
 }
+#lyricsReview .song-editor-row {margin:12px 0}
+.lyric-source {font-size:.8rem;opacity:.85}
+#lyricsReview .lyric-listen,#lyricsReview .lyric-audition {font-size:.85rem;padding:6px 12px;margin:4px 10px 4px 0}
+.lyric-review-part audio {width:100%;margin:4px 0 12px}
+#lyricsReview pre {width:100%;max-height:16em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}

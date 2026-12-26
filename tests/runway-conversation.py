@@ -102,6 +102,10 @@ def run(site, base, admin, user):
     m['check'](True,'two independent cues produce exactly one private video, fresh writing, speech, no recursion or stored transcript')
     second = render(site, other)
     assert 'An image' in m['briefs'](site)[-1]['conversation_signals']
+    carry = m['briefs'](site)[-1]['listening_question']
+    assert 'pulse' in carry and second['line'] == 'Dave, ' + carry
+    assert len({a['track'] for a in second['actions']}) == 2 and second['dialogue']['message'].endswith('?')
+    m['check'](True, 'the next real playback continues the latest cue even when the provider repeats the first line')
     other.json(api, key(second, text='I love the lyrics'))
     assert 'job' not in other.json(api, key(second, turn=1, text='An image'))
     admin.json(quality, dict(settings, videoReplies=False, interactions=False))
@@ -171,6 +175,52 @@ def generic(site, base, admin, user):
     m['check'](True, 'an unrelated writing response falls back to a cue-specific question about the selected next song')
 
 
+def continuity(site, base, admin, user):
+    admin.json(quality, settings)
+    primary = render(site, user)
+    for i, text in enumerate(['Why did you record the guitar?', 'Play a quiet song', 'OK', 'Lyrics and imagery']):
+        result = user.json(api, key(primary, turn=i, text=text))
+        assert 'job' not in result and not result['dialogue']['ready']
+    assert state(site)['today'] == 1
+    details = state(site)['threads'][primary['id']]['dialogue']
+    assert details['signals'] == ['lyrics', 'image'] and set(details['evidence'].values()) == {4}
+    runtime = site/'api/agent-runtime.php'
+    runtime.write_text(runtime.read_text().replace("    $copy=$brief['liked_song']", """
+    if(isset($brief['listening_question']))return $reply(json_encode([
+        'lines'=>['what caught your ear first, the lyrics or the melody?',
+                  'did the scene come from the tune or the words?'],
+        'actions'=>[[],[['song'=>'S1','label'=>'Hear the tune','cue'=>'melody'],
+                          ['song'=>'S2','label'=>'Hear the words','cue'=>'lyrics']]],
+        'motion'=>'Move slowly to the left and reveal the hills.']));
+    $copy=$brief['liked_song']"""))
+    second = render(site, user)
+    question = m['briefs'](site)[-1]['listening_question']
+    assert 'picture' in question and 'scene' in second['line'], second
+    assert [row['label'] for row in second['actions']] == ['Hear the tune', 'Hear the words']
+    checks = json.loads(m['cli'](site, """
+        require_once SF_ROOT.'/api/runway-hero.php';
+        $s=sf_runway_read();
+        $row=reset($s['journeys']);
+        $d=$row['delivery'];
+        $p=sf_runway_play($d['play']);
+        $id=$p['track_id'];
+        $carry=static fn($state,$play)=>sf_runway_follow_through($state,$play,$id,[$id=>[]]);
+        $result=[$carry($s,$p)];
+        foreach(['play_id'=>'other','user_id'=>1,'privacy_epoch'=>-1,'track_id'=>'other'] as $k=>$v)
+            $result[]=$carry($s,[$k=>$v]+$p);
+        $changed=$s;$changed['quality']['interactions']=false;$result[]=$carry($changed,$p);
+        $changed=$s;$changed['jobs'][$d['job']]['libraryHidden']=true;$result[]=$carry($changed,$p);
+        $changed=$s;$changed['threads'][$d['job']]['time']=time()-86401;$result[]=$carry($changed,$p);
+        $changed=$s;$changed['journeys'][sf_runway_memory_key($p)]['delivery']['time']=time()-86401;
+        $result[]=$carry($changed,$p);
+        $result[]=sf_runway_reply_times(['time'=>time(),'signals'=>['lyrics','image'],
+            'times'=>['lyrics'=>time()-31*86400,'image'=>time()]]);
+        echo json_encode($result);
+    """))
+    assert checks[0] == question and not any(checks[1:-1]) and list(checks[-1]) == ['image'], checks
+    m['check'](True, 'strong writer variation keeps its song plan, carry is private to one play and each cue expires independently')
+
+
 def quick_to_chat(site, base, admin, user):
     admin.json(quality, settings)
     job = render(site, user)
@@ -190,7 +240,7 @@ def quick_to_chat(site, base, admin, user):
 
 
 if __name__ == '__main__':
-    for test in [run, cooldown, budget, interruption, generic, quick_to_chat]:
+    for test in [run, cooldown, budget, interruption, generic, quick_to_chat, continuity]:
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             m['seed'](site)

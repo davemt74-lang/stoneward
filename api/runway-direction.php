@@ -267,6 +267,14 @@ function sf_runway_direct(array $brief,string $line,string $motion,string $descr
     $variant=sf_runway_fresh_direction(array_keys($variants),array_column($recent,'variant'),$scores[$topic]['variant']??[]);
     $movement=$variants[$variant];
     if(($controls['tone']??'auto')!=='auto')$tone=$controls['tone'];
+    elseif($portrait&&$variety!=='low'&&($recent[0]['tone']??'')===$tone){
+        $alternates=match($tone){
+            'playful','excited','confident'=>['confident','playful','warm'],
+            'intimate','thoughtful'=>['thoughtful','intimate','warm'],
+            default=>['warm','curious','thoughtful']
+        };
+        $tone=sf_runway_fresh_direction(array_unique([$tone,...$alternates]),array_column($recent,'tone'));
+    }
     $expression=$portrait?match($tone){
         'curious'=>'bright eyes and raised eyebrows',
         'thoughtful'=>'a reflective gaze and a relaxed brow',

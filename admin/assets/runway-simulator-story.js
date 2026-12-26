@@ -113,12 +113,14 @@
     for(const type of types)filter.add(new Option(type.slice(0,1).toUpperCase()+type.slice(1),type));
     if(types.includes(selected))filter.value=selected;
     function draw(){
-      list.replaceChildren(...groups.filter(group=>group.type===filter.value).map(group=>{
+      list.replaceChildren(...groups.filter(group=>group.type===filter.value).sort((a,b)=>(b.score??-101)-(a.score??-101)).map(group=>{
         const row=node('li'),bar=node('progress');
         const text=group.label.replace(/_/g,' ');
         bar.value=group.answered;bar.max=Math.max(1,group.shown);bar.setAttribute('aria-label',text+' reply rate');
         row.append(node('span',text),bar,node('strong',rate(group.answered,group.shown)),
-          node('small',group.shown+' views · '+group.answered+' replies · '+ group.completed+' finished · '+group.skipped+' skips · '+group.credits+' cr'));
+          node('small',group.shown+' views · '+group.answered+' replies · '+ group.completed+' finished · '+group.skipped+' skips · '+group.credits+' cr'),
+          node('small',group.accepted+' of '+group.recommended+' picks · '+group.retained+' of '+group.afterPlays+' listened 30s+ · '+
+            (group.score==null?'Learning':'Score '+group.score)));
         return row;
       }));
     }

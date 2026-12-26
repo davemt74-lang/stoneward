@@ -6,10 +6,16 @@ A finished scan reopens its cached results for the same audio. Starting a first 
 
 ## When words are missing
 
-1. In **Review transcription**, use the timestamps to check recognized words against the song. **No words** and **Few words** are review suggestions. An instrumental passage may need no correction.
-2. Leave just the sections you want to retry selected. You can also mark a section that missed lyrics even if it has no warning. Choose **Rescan selected** and confirm the additional transcription cost. A selected minute becomes three overlapping requests. A section up to 24 seconds needs one. Previously successful sections outside your selection are copied without a new request.
-3. If the result is incomplete, the editor retains your text. **Use available text** loads the partial draft for manual correction. **Undo load** restores the previous words before saving. An empty transcription cannot replace the original.
-4. Check the complete text, including repeated choruses and the ending. Save when ready. Saving changes an already published Songbook. No scan publishes automatically.
+1. Select **Transcribe lyrics** to reopen a completed scan. The progress meter counts processed audio. The review separately counts sections with recognized words. A completed request can contain no text. Sections averaging fewer than 15 words per minute over at least eight seconds get a review flag. Instrumental breaks and languages without spaces can also trigger this flag.
+2. Select **Listen** next to a timestamp to hear that part of the published recording. Check that it contains the vocals you expect. **Preview vocal focus** plays up to ten seconds from the middle through the local filter for free. Select **Listen** again to return to the original mix. Each row identifies the mix and any language hint used for that request.
+3. Set **Language sung** to the performance language if you know it. Keep automatic detection for multilingual songs. Choose **Vocal focus** to attenuate bass, emphasize consonants and control peaks. Choose **Original mix** to bypass filtering, particularly if the vocals are panned hard left or right. Settings affect upcoming requests. Reopening a completed scan does not send audio again.
+4. Select only the sections to retry. **Standard** uses clips up to 24 seconds long. **Deep** splits them further into clips up to 13 seconds. For example, a selected 60-second section costs three standard requests or six deep requests. The count and estimated audio duration include two seconds of overlap at each boundary. Confirm **Rescan selected** only after checking this estimate. A short clip already within the limit stays one request.
+5. Unselected sections keep their text. **Compare previous text** retrieves the previous draft without a provider call. An empty scan cannot replace any lyrics. A partial scan keeps existing words until you choose **Use available text**. If the editor was empty, a draft with words in every section may appear automatically with review warnings. **Undo load** restores the previous words before saving.
+6. Check repeated choruses and the ending, then save. Saving updates an already published Songbook. A scan never publishes automatically. No model is asked to invent missing lines.
+
+### Audio processing on the host
+
+Only the verified, published listening copy is eligible. Filtering happens on temporary clips, leaving the original audio unchanged. PCM WAV works in PHP without external tools. For MP3, the host needs permission to run FFmpeg at `/usr/bin/ffmpeg` or `/usr/local/bin/ffmpeg`. If the host cannot filter a clip or preserve its duration, **Original mix (fallback)** identifies that request. The fallback uses a single request, with any selected language hint. Shorter scans and language hints also work without FFmpeg. A PCM WAV intended for public listening can use the filter on restricted hosts. Keep private masters private.
 
 ## When lengths differ
 

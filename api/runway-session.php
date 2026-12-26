@@ -59,7 +59,7 @@ function sf_runway_journey_profile(array $body,int $uid): array {
         if($op==='save'){
             $row['preferences']=$prefs;
             $row['memory']=$body['memory'];
-            if(!$row['memory'])unset($row['learned'],$row['evidence'],$row['shorter']);
+            if(!$row['memory'])unset($row['learned'],$row['evidence'],$row['shorter'],$row['pace']);
         }
         $row['time']=time();
         $state['journeys'][$key]=$row;
@@ -148,6 +148,13 @@ function sf_runway_journey_observe(int $uid,array $receipt,string $event): void 
                 $elapsed=(int)$play['listened_seconds'];
                 $state['insights'][$hash]['afterSeconds']=$elapsed;
                 $state['insights'][$hash]['afterSkipped']=$event==='skip'&&$elapsed<30;
+            }
+            if(!empty($row['memory'])&&($state['quality']['adaptive']??true)&&($state['quality']['interactions']??true)){
+                if($event==='skip'){
+                    $suggestion=($delivery['play']??null)===$pid&&!empty($state['insights'][$hash]['accepted'])
+                        &&($state['responseReceipts'][$source]['suggested']??null)===$id;
+                    $row['pace']=sf_runway_pace_event($row['pace']??[],$pid,(int)$play['listened_seconds'],$suggestion,time());
+                }elseif($finished)unset($row['pace']);
             }
             if($event!=='pause'&&($row['active']['play']??null)===$pid&&($row['active']['resume']??null)===$id){
                 $s=&$row['active'];
@@ -288,7 +295,8 @@ function sf_runway_suggestion(array &$state,array $job,array $view): void {
     if(!$recommendation)return;
     $state['responseReceipts'][$id]['suggested']=$recommendation['id'];
     $unmatched=$recommendation['reason']==='Try a different song from the catalog.';
-    sf_runway_insight_record($state,$job,['recommended'=>true,'ignored'=>$unmatched&&!empty($state['threads'][$id]['dialogue']['signals'])]);
+    $kind=$unmatched?'Catalog discovery':(!empty($view['discovery'])?'Listening moment':'Preference match');
+    sf_runway_insight_record($state,$job,['recommended'=>true,'recommendation'=>$kind,'ignored'=>$unmatched&&!empty($state['threads'][$id]['dialogue']['signals'])]);
 }
 
 /** An explicit question about a recording is answered from published facts, with no artist invention. */

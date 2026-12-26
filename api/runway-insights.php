@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
+require_once __DIR__.'/runway-adaptation.php';
 
 /** One bounded, anonymous production row per listener render. Neither content nor
  * listener identifiers are part of the administrator's report. */
@@ -16,6 +17,8 @@ function sf_runway_insight_record(array &$state,array $job,array $fields): void 
     $voice=preg_match('/^[a-zA-Z ]{1,32}$/D',$voice)?$voice:'Custom voice';
     $rows=&$state['insights'];
     $row=$rows[$key]??[
+        'opening'=>sf_runway_opening_marks($job['line']??'')['opening'],
+        'tone'=>$performance['tone']??'','gesture'=>sf_runway_gesture_label($performance['variant']??''),
         'created'=>time(),'model'=>$job['model']??'gen4_turbo','voice'=>$voice,
         'topic'=>$performance['topic']??'other','camera'=>$performance['camera']??'other',
         'line'=>hash('sha256',strtolower(trim($job['line']??''))),
@@ -73,11 +76,12 @@ function sf_runway_insights(array $rows): array {
         $streak=$cam!==''&&$cam===$lastCamera?$streak+1:1;
         $lastCamera=$cam;
         if($streak>=3&&$cam!=='other')$repeat=true;
-        foreach(['model','voice','topic','question','choice','camera'] as $type){
+        foreach(['model','voice','topic','question','choice','camera','gesture','tone','opening','recommendation'] as $type){
             $label=$r[$type]??'';
             if(!is_string($label)||$label==='')continue;
             $key=$type.'|'.$label;
-            $groups[$key]??=compact('type','label')+array_fill_keys(['shown','answered','completed','skipped','credits','meaningful'],0);
+            $groups[$key]??=compact('type','label')+array_fill_keys(['shown','answered','completed','skipped','credits','meaningful',
+                'recommended','accepted','afterPlays','retained','early','settledReplies'],0);
             $g=&$groups[$key];
             ++$g['shown'];
             $g['answered']+=(int)$answered;
@@ -85,6 +89,14 @@ function sf_runway_insights(array $rows): array {
             $g['skipped']+=(int)$skipped;
             $g['credits']+=$credits;
             $g['meaningful']+=(int)$meaningful;
+            $g['recommended']+=(int)!empty($r['recommended']);
+            $g['accepted']+=(int)!empty($r['accepted']);
+            if($completed||$skipped){
+                $g['settledReplies']+=(int)$answered;
+                $g['afterPlays']+=(int)isset($r['afterSeconds']);
+                $g['retained']+=(int)(($r['afterSeconds']??0)>=30);
+                $g['early']+=(int)!empty($r['afterSkipped']);
+            }
             unset($g);
         }
     }
@@ -95,7 +107,8 @@ function sf_runway_insights(array $rows): array {
     if($stalled>=3)$warn('Stalled conversations','At least three multi-turn conversations have no recorded next step. Check the song choices.');
     if($early>=2)$warn('Recommendations skipped','At least two accepted suggestions ended within 30 seconds. Review the fit.');
     if($ignored>=2)$warn('Missed preferences','Multiple suggestions lacked a match for the recent listening cues. Check catalog tags and moments.');
-    foreach($groups as $g){
+    foreach($groups as $index=>$g){
+        $groups[$index]['score']=sf_runway_signal_score($g);
         if($g['shown']<4)continue;
         if($g['type']==='question'&&$g['label']!=='Observation'&&$g['label']!=='Next song'&&$g['answered']*5<$g['shown'])
             $warn('Low response rate','Try a different question. “'.$g['label'].'” received '.$g['answered'].' replies in '.$g['shown'].' deliveries.');

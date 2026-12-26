@@ -67,6 +67,7 @@ function sf_runway_journey_decide(array $events,array $options): array {
         $intent==='song'=>['play','Continue the queue immediately.',0],
         $intent==='story'=>['chat','Answer from published song information and leave the music within reach.',0],
         $intent==='chat'||($intent==='transition'&&empty($options['ready']))=>['chat','Keep talking until two independent new details emerge.',0],
+        $intent==='opening'&&!empty($options['spacing'])=>['wait',$options['spacing'],0],
         ($hold=sf_runway_cadence($events))>0=>['wait','Leave '.$hold.' eligible '.($hold===1?'song':'songs').' uninterrupted.',0],
         !($options['allowed']??true)=>['wait','The render switch or spending limit prevents a purchase.',0],
         !empty($options['reuse'])=>['reuse','Use matching silent footage with a new private voice track.',(int)($options['voiceCost']??2)],

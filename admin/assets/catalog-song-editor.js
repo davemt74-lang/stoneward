@@ -264,7 +264,25 @@
     const canTranscribe=track.public_visible!==false&&!['draft','hidden','archived','deleted','private'].includes(track.state)&&
       /^api\/media\.php\?id=M[A-F0-9]{20}(?:&variant=original)?$/.test(track.audio||'')&&track.audio!==track.private_master_audio;
     start.textContent='Transcribe lyrics';
-    $('#lyricsHelp').textContent='Transcribe the published recording as sung. Completed scans reopen for review without another charge. For a different language, use Translations below.';
+    $('#lyricsHelp').textContent='New scans use OpenAI and Active Tokens. Vocal focus reduces bass and lifts consonants when available. Completed scans reopen free. Change these settings and rescan selected parts to try again.';
+    const scanControls=document.createElement('div');
+    scanControls.hidden=!canTranscribe;
+    scanControls.innerHTML=`<div class="song-editor-row">
+      <label class="field">Recording mix<select id="lyricsMix">
+        <option value="focus">Vocal focus</option><option value="original">Original mix</option>
+      </select></label>
+      <label class="field">Language sung<select id="lyricsSungLanguage">
+        <option value="">Detect automatically</option>
+        <option value="en">English</option><option value="es">Spanish</option>
+        <option value="fr">French</option><option value="pt">Portuguese</option>
+        <option value="it">Italian</option><option value="de">German</option>
+        <option value="nl">Dutch</option><option value="hi">Hindi</option>
+        <option value="ja">Japanese</option><option value="ko">Korean</option><option value="zh">Chinese</option>
+      </select></label>
+    </div>`;
+    $('#lyricsHelp').after(scanControls);
+    const mix=$('#lyricsMix'),sung=$('#lyricsSungLanguage');
+
     if(!canTranscribe){
       start.disabled=true;
       $('#lyricsHelp').textContent='Publish a full MP3 or PCM WAV listening copy from the Media Library to transcribe audio. You can still paste lyrics and translate them.';
@@ -323,7 +341,8 @@
       for(const button of form.querySelectorAll('#trackLyrics button,button[type="submit"]'))button.disabled=!!kind;
       start.disabled=!!kind||!canTranscribe;
       pause.hidden=kind!=='audio';pause.disabled=false;
-      language.disabled=choice.disabled=approval.disabled=!!kind;
+      language.disabled=choice.disabled=approval.disabled=mix.disabled=sung.disabled=!!kind;
+      if(kind)review.querySelector('audio')?.pause();
       translated.readOnly=!!kind;
       review.inert=!!kind;
       if(!kind)updateReview();
@@ -399,6 +418,7 @@
       const missing=sections.filter(row=>row.issue==='empty');
       const sparse=sections.filter(row=>row.issue==='sparse');
       const hasWords=!!draft.lyrics.trim(),partial=!!draft.partial||!!missing.length||!hasWords;
+      const fallback=sections.some(row=>row.mix==='fallback');
       const warning=[
         hasWords?(missing.length?'No words detected in parts '+missing.map(row=>row.part).join(', ')+'.':''):'No words were detected in this scan.',
         sparse.length?'Very few words in parts '+sparse.map(row=>row.part).join(', ')+'.':''
@@ -408,7 +428,11 @@
         <div class="lyric-review-heading">
           <h4>Review transcription</h4><span>${stamp(job.duration_ms)} · ${sections.length} ${sections.length===1?'part':'parts'}</span>
         </div>
-        <p class="hint">${warning?'Check the highlighted parts against the recording. They may be instrumental. ':''}Select any parts to scan again. Unselected parts keep their previous transcription.</p>
+        <p class="hint">${sections.filter(row=>row.words>0).length} of ${sections.length} parts contain words. ${warning?'Listen to the highlighted sections. Try setting the language sung and choosing shorter clips. ':''}Only selected parts will be rescanned.</p>
+        ${fallback?'<p class="hint">Vocal focus was unavailable for some clips. Those used the original mix. Try a deep rescan or a complete PCM WAV listening copy.</p>':''}
+        <div class="song-editor-row"><label class="field">Rescan length
+          <select id="lyricsRescanMode"><option value="standard">Standard · up to 24 seconds</option><option value="deep">Deep · up to 13 seconds</option></select>
+        </label></div>
         <div class="lyric-review-controls">
           <button type="button" class="secondary" id="lyricsSelectAll">Select all</button>
           <span id="lyricsSelection" role="status"></span>
@@ -424,22 +448,89 @@
                 <span>Part ${row.part}</span>
                 <time>${stamp(row.start_ms)} – ${stamp(row.end_ms)}</time>
                 <span class="lyric-word-count">${label}</span>
+                <span class="lyric-source">${row.mix==='focus'?'Vocal focus':row.mix==='fallback'?'Original mix (fallback)':'Original mix'}${row.sung_language?' · '+esc(row.sung_language.toUpperCase()):''}</span>
               </label>
+              <button type="button" class="secondary lyric-listen" data-part="${row.part}" aria-label="Listen to original part ${row.part}">Listen</button>
               ${row.text?`<details><summary>Review text</summary><p dir="auto">${esc(row.text)}</p></details>`:''}
             </div>`;
           }).join('')}
         </div>
         <div class="lyric-review-controls">
+          ${draft.previous_id?'<button type="button" id="lyricsPrevious" class="secondary">Compare previous text</button>':''}
           <button type="button" id="lyricsUseDraft" class="secondary">${partial?'Use available text':'Use draft'}</button>
           <button type="button" id="lyricsRestore" class="secondary" hidden>Undo load</button>
         </div>`;
       review.hidden=false;
+      for(const listen of review.querySelectorAll('.lyric-listen')){
+        listen.onclick=()=>{
+          if(!active()||!canTranscribe)return;
+          review.querySelector('.lyric-audition')?.remove();
+          const prior=review.querySelector('audio');
+          prior?.pause();prior?.remove();
+          const row=sections[Number(listen.dataset.part)-1];
+          const audio=document.createElement('audio');
+          audio.controls=true;
+          audio.setAttribute('aria-label','Original recording, part '+row.part);
+          audio.src='../'+track.audio+'#t='+row.start_ms/1000+','+row.end_ms/1000;
+          audio.ontimeupdate=()=>{if(!active()||!audio.isConnected||audio.currentTime>=row.end_ms/1000)audio.pause();};
+          const sample=document.createElement('button');
+          sample.type='button';sample.className='secondary lyric-audition';
+          sample.textContent='Preview vocal focus · free';
+          sample.onclick=async()=>{
+            if(!active()||!audio.isConnected||sample.disabled)return;
+            sample.disabled=true;audio.pause();
+            sample.textContent='Preparing vocal focus…';
+            try{
+              const result=await post('audition',job,{part:row.part});
+              if(!active()||!sample.isConnected||!audio.isConnected)return;
+              if(result.mix!=='focus'||!result.wav){
+                sample.textContent='Vocal focus unavailable · original mix only';return;
+              }
+              sample.textContent='Vocal focus · '+stamp(result.start_ms)+' – '+stamp(result.end_ms);
+              audio.setAttribute('aria-label','Vocal focus sample, part '+row.part);
+              audio.ontimeupdate=()=>{if(!active()||!audio.isConnected)audio.pause();};
+              audio.src='data:audio/wav;base64,'+result.wav;
+              audio.play().catch(()=>{if(active()&&audio.isConnected)status.textContent='Press play to check vocal focus.';});
+            }catch(e){
+              sample.textContent='Try vocal focus again';sample.disabled=false;
+              if(active()&&audio.isConnected)status.textContent=e.message;
+            }
+          };
+          listen.parentElement.append(sample,audio);
+          audio.play().catch(()=>{if(active()&&audio.isConnected)status.textContent='Press play to check the original audio.';});
+        };
+      }
+      const previous=$('#lyricsPrevious');
+      if(previous)previous.onclick=async()=>{
+        if(previous.nextElementSibling.matches('pre')){
+          previous.nextElementSibling.remove();previous.textContent='Compare previous text';return;
+        }
+        previous.disabled=true;
+        try{
+          const old=await post('draft',{id:draft.previous_id});
+          if(!active()||!previous.isConnected)return;
+          const copy=document.createElement('pre');
+          copy.dir='auto';copy.textContent=old.lyrics||'No words in the previous scan.';
+          previous.after(copy);previous.textContent='Hide previous text';
+        }catch(e){status.textContent=e.message;}
+        finally{previous.disabled=false;}
+      };
+      const mode=$('#lyricsRescanMode');
       const checks=[...review.querySelectorAll('[name=lyricsPart]')];
       const use=$('#lyricsUseDraft'),undo=$('#lyricsRestore'),rescan=$('#lyricsRescan'),selectAll=$('#lyricsSelectAll');
       const selected=()=>checks.filter(box=>box.checked).map(box=>Number(box.value));
+      const estimate=()=>{
+        let requests=0,ms=0;
+        for(const part of selected()){
+          const row=sections[part-1];
+          const n=mode.value==='deep'?row.deep_requests:row.rescan_requests;
+          requests+=n;ms+=row.end_ms-row.start_ms+2000*(n-1);
+        }
+        return `${requests} OpenAI ${requests===1?'request':'requests'} · about ${stamp(ms)} of audio`;
+      };
       updateReview=()=>{
         const count=selected().length;
-        $('#lyricsSelection').textContent=`${count} of ${checks.length} selected`;
+        $('#lyricsSelection').textContent=`${count} of ${checks.length} selected`+(count?' · '+estimate():'');
         selectAll.textContent=count===checks.length?'Clear all':'Select all';
         rescan.disabled=!count;
         use.disabled=!hasWords;
@@ -453,8 +544,8 @@
       rescan.onclick=()=>{
         const parts=selected();
         if(!parts.length||form.dataset.lyricsBusy)return;
-        if(!confirm(`Rescan ${parts.length} selected ${parts.length===1?'part':'parts'}? Only selected audio goes to OpenAI. Long parts are split into shorter overlapping clips. This may incur additional charges. Your saved lyrics will stay unchanged.`))return;
-        void run(job,parts);
+        if(!confirm(`Rescan ${parts.length} selected ${parts.length===1?'part':'parts'}? ${estimate()} including overlap. This uses Active Tokens and may incur additional charges. Your saved lyrics will stay unchanged.`))return;
+        void run(job,parts,mode.value==='deep');
       };
       function load(){
         if(!hasWords)return;
@@ -468,27 +559,35 @@
           use.hidden=false;undo.hidden=true;
           status.textContent=report+'Previous words restored.';
         };
-        status.textContent=report+(partial?'Available text loaded. Check the missing sections before saving.':'Review the words and save the track.');
+        status.textContent=report+(partial?'Available text loaded. Check the highlighted sections before saving.':'Review the words and save the track.');
       }
       use.onclick=()=>{
         if(lyrics.value.trim()&&!confirm('Replace the words in the editor with this draft? The saved song stays unchanged until you save the track.'))return;
         load();
       };
       updateReview();
-      if(!partial&&!keepEdits&&lyrics.value===before)load();
+      // Never replace prior words with a low-density scan. A blank editor may
+      // still display a draft when every section has at least some text.
+      if(!keepEdits&&lyrics.value===before&&(!partial||(!before.trim()&&hasWords&&!missing.length)))load();
       else status.textContent=report+'The words in the editor were kept. '+(hasWords?'Review the sections before using this draft.':'Select parts to rescan or enter the words manually.');
     }
 
-    async function run(previous,parts){
+    async function run(previous,parts,deep=false){
       if(form.dataset.lyricsBusy||!active())return;
       const before=lyrics.value;
       const keepEdits=!!previous&&before!==lyrics.defaultValue&&before!==lastLoaded;
       if(!previous&&before.trim()&&!confirm('Load a complete transcription into the editor? The saved song stays unchanged until you save the track.'))return;
+      review.querySelector('audio')?.pause();review.querySelector('.lyric-audition')?.remove();
       started=true;stop=false;busy('audio');progress.hidden=true;
       status.textContent=previous?'Preparing selected audio…':'Checking the full recording…';
       try{
-        let {job}=previous?await post('rescan',previous,{parts,confirmed:true}):await post('prepare');
+        const options={mix:mix.value,sung_language:sung.value};
+        let {job}=previous?await post('rescan',previous,{parts,deep,confirmed:true,...options}):await post('prepare');
         if(!active())return;
+        if(job.scan_options){
+          options.mix=mix.value=job.scan_options.mix;
+          options.sung_language=sung.value=job.scan_options.language;
+        }
         if(job.duration_note||!previous)durationNote=job.duration_note?job.duration_note+' ':'';
         review.hidden=true;review.replaceChildren();updateReview=()=>{};
         if(job.status==='paused'&&!stop)({job}=await post('resume',job));
@@ -497,7 +596,7 @@
         show(job);
         while(active()&&job.status==='queued'){
           if(stop){show((await post('pause',job)).job);return;}
-          const result=await post('transcribe',job);
+          const result=await post('transcribe',job,options);
           if(!active())return;
           job=result.job;show(job);
           if(!result.advanced&&job.status==='queued'){

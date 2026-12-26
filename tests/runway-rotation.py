@@ -190,7 +190,9 @@ def verify(site, base):
         played(user, 2, ready)
         history, = state(site)['rotation'].values()
         assert history[0]['shot'] == ready['id'] and len(history) == i+1
-        assert all(set(entry) <= {'time','shot','topic','variant','camera'} for entry in history)
+        assert all(set(entry) <= {'time','shot','topic','variant','camera','tone','intro','opening','question'} for entry in history)
+        assert re.fullmatch('[a-f0-9]{20}', history[0]['intro']) and history[0]['tone']=='warm'
+        assert all(secret not in json.dumps(history) for secret in [line[:16], 'Dave', 'Evans', 'track_id', 'user_id'])
     pool = state(site)['visuals']
     assert set(pool) == set(originals)
     assert not any(v in json.dumps(pool) for v in ['Dave', 'Evans', 'track_id', 'user_id', 'recipient', line])

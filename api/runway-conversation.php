@@ -53,11 +53,42 @@ function sf_runway_cooling(array &$state,array $play): bool {
     return true;
 }
 
+/** A new answer must not refresh unrelated cues, inferred tastes, or old preferences. */
+function sf_runway_reply_times(array $row): array {
+    $times=[];
+    foreach(sf_runway_dialogue_memory($row['signals']??[]) as $id){
+        $time=$row['times'][$id]??$row['time']??0;
+        if($time>time()-30*86400)$times[$id]=$time;
+    }
+    return $times;
+}
+
 function sf_runway_conversation_memory(array $state,array $play): array {
-    $row=$state['conversationMemory'][sf_runway_memory_key($play)]??[];
-    $cues=($row['time']??0)>time()-30*86400?$row['signals']:[];
-    $profile=sf_runway_session_read($state,sf_runway_memory_key($play));
-    return sf_runway_dialogue_memory([...$cues,...sf_runway_session_signals($profile)]);
+    $key=sf_runway_memory_key($play);
+    $times=sf_runway_reply_times($state['conversationMemory'][$key]??[]);
+    $profile=sf_runway_session_read($state,$key);
+    return sf_runway_dialogue_memory([...array_keys($times),...sf_runway_session_signals($profile)]);
+}
+
+/** Connect only the first authenticated playback after a delivered, answered video.
+ * The session observer binds it to the exact play, even when the queue changes.
+ * Reopening a library item, account switches and later plays cannot claim it.
+ */
+function sf_runway_follow_through(array $state,array $play,string $trackId,array $catalog): string {
+    if(empty($play['play_id'])||empty($play['user_id'])||!isset($play['privacy_epoch'])
+        ||!isset($catalog[$trackId])||($play['track_id']??'')!==$trackId
+        ||!($state['quality']['interactions']??true)||($state['settings']['mode']??'')!=='auto')return '';
+    $key=sf_runway_memory_key($play);
+    $delivery=sf_runway_session_read($state,$key)['delivery']??[];
+    $id=$delivery['job']??'';
+    $job=$state['jobs'][$id]??[];
+    $thread=$state['threads'][$id]??[];
+    if(($delivery['play']??'')!==$play['play_id']||($delivery['track']??'')!==$trackId
+        ||empty($delivery['origin'])||$delivery['origin']===$play['play_id']||($job['play']??'')!==$delivery['origin']
+        ||!empty($job['libraryHidden'])||empty($job['interactive'])||isset($job['bridgeOf'])
+        ||empty($state['responseReceipts'][$id]['answered'])||($thread['owner']??'')!==$key
+        ||($thread['time']??0)<=time()-86400)return '';
+    return sf_runway_carry_question(array_keys($thread['dialogue']['evidence']??[]));
 }
 
 function sf_runway_video_replies(array $state): bool {
@@ -122,7 +153,7 @@ function sf_runway_transition(array $state,array $job,array $play,array $track,a
     $brief['direction']=sf_runway_preferences($state['direction']??[]);
     $brief['transition']=sf_runway_dialogue_video($context,$dialogue);
     $brief['related_song']=$context['next'];
-    $brief['conversation_signals']=sf_runway_dialogue_memory($dialogue['signals']);
+    $brief['conversation_signals']=sf_runway_dialogue_memory($dialogue['bridgeSignals']??$dialogue['signals']);
     return compact('brief','source');
 }
 
@@ -180,11 +211,8 @@ function sf_runway_conversation(array $body,array $user,string $token): array {
     });
     try{
         $intent=sf_runway_journey_intent($input);
-        $dialogue=sf_runway_dialogue_turn($context,$prior,$input,$agent&&$intent==='chat');
-        if($intent!=='chat'){
-            $dialogue['ready']=false;
-            $dialogue['bridged']=!empty($prior['bridged']);
-        }elseif($dialogue['ready'])$intent='transition';
+        $dialogue=sf_runway_dialogue_turn($context,$prior,$input,$agent&&$intent==='chat',$intent);
+        if($dialogue['ready'])$intent='transition';
         $journey=sf_runway_journey_live($state,$job,$play,$dialogue,$intent);
         $dialogue['message']=sf_runway_journey_answer($intent,$input,$journey['knowledge']??[],$dialogue['message']);
         $transition=sf_runway_transition($state,$job,$play,$track,$context,$dialogue);
@@ -197,12 +225,17 @@ function sf_runway_conversation(array $body,array $user,string $token): array {
             $thread['dialogue']=$dialogue;
             if($intent==='story')$thread['dialogue']['message']='See the published artist notes for this recording.';
             $thread['time']=time();
-            $signals=sf_runway_dialogue_memory([...sf_runway_conversation_memory($state,$play),...$dialogue['signals']]);
-            if($signals)$state['conversationMemory'][$key]=['time'=>time(),'signals'=>$signals];
+            if($dialogue['changes']){
+                $times=sf_runway_reply_times($state['conversationMemory'][$key]??[]);
+                $signals=sf_runway_dialogue_memory([...array_keys($times),...$dialogue['changes']]);
+                foreach($dialogue['changes'] as $cue)$times[$cue]=time();
+                $state['conversationMemory'][$key]=['time'=>time(),'signals'=>$signals,
+                    'times'=>array_intersect_key($times,array_flip($signals))];
+            }
             sf_runway_receipt($state,$job,'answered',$key);
             $row=sf_runway_session_read($state,$key);
-            if(!empty($row['memory'])){
-                sf_runway_learn($row,$dialogue['signals'],'Conversation');
+            if(!empty($row['memory'])&&$dialogue['changes']){
+                sf_runway_learn($row,$dialogue['changes'],'Conversation');
                 $state['journeys'][$key]=$row;
             }
             $fields=['turns'=>$dialogue['turn']];

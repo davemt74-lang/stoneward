@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
+require_once __DIR__.'/runway-playback.php';
 
 // Only a fixed, artist-facing vocabulary can reach a later script. No browser-supplied prose.
 const SF_RUNWAY_RESPONSES=[
@@ -205,13 +206,15 @@ function sf_runway_engage(array $body,int $uid,string $token,?array &$reply=null
     $id=$body['id']??null;
     $event=$body['event']??null;
     if(!$uid||!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id)
-        ||!in_array($event,['shown','answered','completed','skipped'],true))return false;
+        ||!in_array($event,['shown','answered','completed','skipped','playback'],true))return false;
     $state=sf_runway_read();
     $job=$state['jobs'][$id]??null;
     if(!$job||$state['settings']['mode']!=='auto'||!sf_runway_complete($job)
         ||!($play=sf_runway_owner($job,$uid,$token))||!sf_runway_finished($play,$job['duration']))return false;
     $choice=$track=$ticket=null;
     $songChoice=false;
+    $button=null;
+    $trace=$body['trace']??null;
     if($event==='answered'){
         if(!sf_runway_thread_active($state,$job)||!sf_runway_enabled())return false;
         $choice=$body['choice']??null;
@@ -220,9 +223,10 @@ function sf_runway_engage(array $body,int $uid,string $token,?array &$reply=null
         $options=($body['cta']??false)===true?sf_runway_stage_actions($job,$play['track_id']):
             (sf_runway_responses($job,$play)['choices']??[]);
         $selected=null;
-        foreach($options as $option){
+        foreach($options as $index=>$option){
             if($option['id']===$choice&&($option['track']??null)===($body['track']??null)){
                 $selected=$option;
+                if(($body['cta']??false)===true)$button=(int)$index;
                 break;
             }
         }
@@ -232,10 +236,13 @@ function sf_runway_engage(array $body,int $uid,string $token,?array &$reply=null
         if($agent&&$choice!=='play')$ticket=bin2hex(random_bytes(16));
     }
     $key=sf_runway_memory_key($play);
-    $accepted=sf_runway_update(static function(&$state)use($id,$job,$event,$key,$choice,$track,$ticket,$songChoice){
+    $accepted=sf_runway_update(static function(&$state)use($id,$job,$event,$key,$choice,$track,$ticket,$songChoice,$trace,$button){
         if($state['settings']['mode']!=='auto'||($state['jobs'][$id]['play']??null)!==$job['play']
             ||($event==='answered'&&!sf_runway_thread_active($state,$job)))return false;
-        return sf_runway_receipt($state,$job,$event,$key,$choice,$track,$ticket,$songChoice);
+        if($event==='playback')return sf_runway_playback_record($state,$job,$trace,$event,null);
+        if(!sf_runway_receipt($state,$job,$event,$key,$choice,$track,$ticket,$songChoice))return false;
+        sf_runway_playback_record($state,$job,$trace,$event,$button);
+        return true;
     });
     if($accepted&&$choice&&$choice!=='play'){
         $reply=['track'=>$track,'message'=>sf_runway_reply_idea($choice,$play,$track)[0]];

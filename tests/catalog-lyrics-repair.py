@@ -32,7 +32,8 @@ def setup(site):
         song['lyrics']=saved_text
     catalog.write_text(json.dumps(songs))
     # Replace only the transport, after the real extractor, source and metering guards.
-    (site/'responses.json').write_text(json.dumps(['','  ','[Music]',tail,*repairs,'Second pass']))
+    deep=['Distinct short section number '+str(i) for i in range(6)]
+    (site/'responses.json').write_text(json.dumps(['','  ','[Music]',tail,*repairs,'Second pass',*deep]))
     (site/'calls.log').write_text('')
     source=site/'api/agent-song-catalog-core.php'
     php=source.read_text()
@@ -42,6 +43,8 @@ def setup(site):
         $i=count(file($log));
         $texts=json_decode(file_get_contents(SF_ROOT.'/responses.json'),true);
         file_put_contents($log,json_encode([$clip['start_ms'],$clip['end_ms']])."\\n",FILE_APPEND);
+        if($i>=8&&($clip['sung_language']!=='en'||$clip['mix']!=='original'||$clip['extension']!=='mp3'
+            ||empty($clip['vocal_prompt'])))throw new RuntimeException('Missing selected language, mix or vocal instructions.');
         if(!isset($texts[$i]))throw new RuntimeException('Unexpected provider retry.');
         return ['text'=>$texts[$i]];
     """+php[offset:])
@@ -157,16 +160,66 @@ def run(site,base,page):
     assert prepare('song-1')['id']==recovered['id'] and draft(recovered)['lyrics']==final['lyrics']
     check(len(calls())==7 and counts()==(3,7),'save keeps the repaired draft and a stale rescan request cannot replay provider work')
 
-    short=admin.json(api,dict(request,track_id='song-0',job_id=empty['id'],parts=[2]))['job']
+    short=admin.json(api,dict(request,track_id='song-0',job_id=empty['id'],parts=[2],mix='original',sung_language='es'))['job']
     assert short['total_chunks']==2 and short['completed_chunks']==1
+    admin.json(api,dict(action='pause',track_id='song-0',job_id=short['id']))
+    assert prepare('song-0')['scan_options']==dict(mix='original',language='es')
+    admin.json(api,dict(action='resume',track_id='song-0',job_id=short['id']))
     done=admin.json(api,dict(action='transcribe',track_id='song-0',job_id=short['id']))['job']
     assert done['status']=='ready' and counts()==(4,8) and len(calls())==8
     a,b=calls()[-1]
     assert 58000<=a<=58100 and 75900<=b<=76000
     partial=draft(done)
+    assert partial['sections'][1]['sung_language']=='es' and partial['sections'][1]['mix']=='original'
     assert [s['issue'] for s in partial['sections']]==['empty','sparse']
     check(partial['lyrics']=='Second pass' and saved('song-0')==saved_text,
           'rescanning a short ending costs one request and sparse words remain available for review')
+
+    # Confirm a deeper scan for just one weak minute. The short ending stays untouched.
+    open_scan('song-0')
+    assert counts()==(4,8)
+    invalid=dict(request,track_id='song-0',job_id=done['id'])
+    for bad in [dict(mix='url'),dict(sung_language='en,es'),dict(deep='1')]:
+        admin.json(api,dict(invalid,**bad),422)
+    assert counts()==(4,8)
+    part2.uncheck()
+    expect(page.locator('#lyricsSelection')).to_contain_text('3 OpenAI requests')
+    page.select_option('#lyricsRescanMode','deep')
+    page.select_option('#lyricsMix','original')
+    page.select_option('#lyricsSungLanguage','en')
+    expect(page.locator('#lyricsSelection')).to_contain_text('6 OpenAI requests · about 1:10')
+    review.locator('.lyric-listen').first.click()
+    expect(review.locator('audio')).to_have_attribute('src',re.compile(r'^\.\./api/media\.php\?id=M[A-F0-9]{20}#t=0,60$'))
+    audition=dict(action='audition',track_id='song-0',job_id=done['id'],part=1)
+    listener.json(api,audition,403)
+    admin.json(api,dict(audition,part=999),422)
+    sample=review.locator('.lyric-audition')
+    sample.click()
+    expect(sample).to_have_text(re.compile(r'Vocal focus (·|unavailable)'),timeout=15000)
+    if 'unavailable' not in sample.inner_text():
+        expect(review.locator('audio')).to_have_attribute('src',re.compile('^data:audio/wav;base64,UklGR'))
+        expect(sample).to_contain_text('0:25 – 0:35')
+    assert counts()==(4,8) and len(calls())==8
+    check(True,'a ten-second focus audition has no provider, usage or job side effects')
+    prompts=[]
+    page.once('dialog',lambda d:(prompts.append(d.message),d.accept()))
+    rescan.click()
+    expect(page.locator('#lyricsStatus')).to_contain_text('All 7 parts processed',timeout=25000)
+    assert len(prompts)==1 and '6 OpenAI requests' in prompts[0] and 'charges' in prompts[0]
+    windows=calls()[8:]
+    assert len(windows)==6 and windows[0][0]<=100 and windows[-1][1]>=59900
+    assert all(0<=a<b<=60000 and b-a<=13000 for a,b in windows)
+    assert all(a<c<b<d for (a,b),(c,d) in zip(windows,windows[1:]))
+    result=draft(prepare('song-0'))
+    assert result['previous_id']==done['id'] and result['partial']
+    assert all(s['sung_language']=='en' and s['mix']=='original' and s['deep_requests']==1
+               for s in result['sections'][:-1])
+    assert result['sections'][-1]['text']=='Second pass'
+    expect(words).to_have_value(saved_text)
+    page.click('#lyricsPrevious')
+    expect(review.locator('pre')).to_have_text('Second pass')
+    assert saved('song-0')==saved_text and counts()==(5,14) and len(calls())==14
+    check(True,'deep scan costs exactly the confirmed six clips, retains the ending and keeps prior words available without another provider call')
 
 
 if __name__=='__main__':

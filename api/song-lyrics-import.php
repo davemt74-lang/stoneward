@@ -3,6 +3,7 @@ declare(strict_types=1);
 /** 91B22A — import each published listening source once; playback only reads saved lyrics. */
 require_once __DIR__.'/agent-song-catalog-core.php';
 require_once __DIR__.'/song-moments-core.php';
+require_once __DIR__.'/song-lyrics-vocals.php';
 
 const SF_LYRICS_IMPORT_PROFILE='catalog-60s-overlap2-v1';
 const SF_LYRICS_IMPORT_MAX_MS=900000;
@@ -258,7 +259,8 @@ function sf_song_lyrics_import_finish_cached(array $user,array $job,array $chunk
     return ['ok'=>true,'job'=>sf_song_lyrics_import_job_view(sf_song_lyrics_import_job($id)),'advanced'=>true];
 }
 /** At most one bounded provider operation. Lost/uncertain calls are never automatically retried. */
-function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport=null,bool $editor=false): array {
+function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport=null,bool $editor=false,array $options=[]): array {
+    if($editor)$options=sf_song_vocal_options($options);
     $user=sf_song_lyrics_import_admin($adminId);sf_song_lyrics_import_schema();sf_song_lyrics_import_recover();$db=sf_db();
     $job=sf_song_lyrics_import_job($id);if(!$job)throw new InvalidArgumentException('Song lyric import not found.');
     if(!$editor&&$job['profile']!==SF_LYRICS_IMPORT_PROFILE)
@@ -272,6 +274,10 @@ function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport
         return $claim->rowCount()===1?sf_song_lyrics_import_finish_cached($user,$job,$chunk,$editor):['ok'=>true,'job'=>sf_song_lyrics_import_job_view(sf_song_lyrics_import_job($id)),'advanced'=>false];
     }
     if($chunk['status']!=='queued')return ['ok'=>true,'job'=>sf_song_lyrics_import_job_view($job),'advanced'=>false];
+    if($editor){
+        $pending=json_decode((string)$chunk['usage_json'],true)['scan']??null;
+        if(is_array($pending))$options=sf_song_vocal_options($pending);
+    }
     if(!sf_song_catalog_provider_ready()||sf_ai_provider_secret('openai')==='')throw new RuntimeException('Enable OpenAI in AI Providers before starting the queued lyric import.');
     // Read before taking the writer lock (app_meta initialization may issue DDL).
     $override=$editor&&sf_lyrics_budget_override();
@@ -309,6 +315,7 @@ function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport
         if(!hash_equals((string)$job['source_fingerprint'],$source['fingerprint']))sf_song_catalog_error('song_source_changed',409,'The song source changed.');
         $clip=sf_song_audio_extract($source['path'],$source['extension'],(int)$chunk['start_ms'],(int)$chunk['end_ms']);
         sf_song_catalog_check_excerpt($clip,$chunk);
+        if($editor)$clip=sf_song_vocal_excerpt($clip,$chunk,$options);
         $amount=max(12,(int)ceil((int)($clip['audio_duration_ms']??$clip['duration_ms'])/1000)*4);
         $allowed=sf_can_use_ai($user,$amount);if(empty($allowed['ok']))throw new RuntimeException('Active Tokens are required.');
         $reservation=sf_ai_reserve_tokens($user,$amount,$tokenSource);
@@ -320,9 +327,7 @@ function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport
         if(!sf_song_catalog_provider_ready())throw new RuntimeException('Song processing authorization changed.');
         $key=sf_ai_provider_secret('openai');if($key==='')throw new RuntimeException('Transcription credential is unavailable.');
         $provider=['provider'=>'openai','model'=>SF_SONG_CATALOG_MODEL,'api_key'=>$key];
-        if($editor)$clip['vocal_prompt']=$job['profile']===SF_LYRICS_IMPORT_PROFILE
-            ?'Song recording. Transcribe the audible sung and spoken words in their original language, including repeated lines and backing vocals. Use natural line breaks. Leave instrumental passages empty.'
-            :'Listen for sung vocals over instruments, including quiet voices, sustained notes and repeated choruses. Return only the words you hear in the original language. Leave unclear or instrumental sections empty.';
+        if($editor)$clip['vocal_prompt']='Song with lead vocals over instruments. The singer may hold vowels, pause between phrases and repeat a chorus. Transcribe each audible sung or spoken phrase as performed, including repetitions and quiet passages through the end. Keep the original language and line breaks. Omit instrumental sounds and unclear words. Never complete missing lines.';
         $providerStarted=true;$response=($transport??'sf_song_catalog_transport')($provider,$clip);
         if(!is_array($response)||!is_string($response['text']??null))throw new RuntimeException('Invalid transcription response.');
         $clean=preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u','',$response['text']);
@@ -333,6 +338,10 @@ function sf_song_lyrics_import_advance(int $adminId,int $id,?callable $transport
         $prior=$db->prepare("SELECT raw_text FROM song_lyrics_import_chunks WHERE job_id=? AND chunk_index=? AND status='completed'");$prior->execute([$id,(int)$chunk['chunk_index']-1]);$previous=(string)($prior->fetchColumn()?:'');$prior->closeCursor();
         $deduped=sf_song_lyrics_import_dedupe($previous,$text);
         $usage=['provider'=>'openai','model'=>SF_SONG_CATALOG_MODEL];
+        if($editor){
+            $usage['mix']=$clip['mix'];
+            $usage['sung_language']=$clip['sung_language'];
+        }
         foreach(['input_tokens','output_tokens'] as $field){$value=$response['usage'][$field]??0;$usage[$field]=is_int($value)&&$value>=0&&$value<=1000000?$value:0;}
         $db->beginTransaction();
         $q=$db->prepare("UPDATE song_lyrics_import_chunks SET status='cached',raw_text=?,transcript_text=?,actual_start_ms=?,actual_end_ms=?,usage_json=?,token_amount=? WHERE job_id=? AND chunk_index=? AND status='processing' AND operation_key=?");

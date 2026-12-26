@@ -124,6 +124,7 @@ function sf_runway_script_instructions(array $brief): string {
     }
     $rhythm=implode("\n",$guide);
     $focus=$brief['transition']??sf_runway_conversation_focus($brief);
+    if(!empty($brief['recent_styles']))$focus.=' '.sf_runway_variety_hint($brief['recent_styles']);
     $buttons=isset($brief['song_options'])?sf_runway_action_instructions():'';
     return <<<TEXT
 Write as the artist talking to one person immediately after the music ends. Sound like someone sharing a thought aloud. Use everyday phrasing, contractions and natural pauses. The app adds the listener's first name and a comma. Start straight into the thought. Never output a name, placeholder, greeting, sales pitch, listening statistics, stock sign-off or a claim to know the listener's life, mood or intentions.
@@ -441,12 +442,14 @@ function sf_runway_write(array $brief,array $unauthorized=[],string $first='',st
         $brief['conversation_signals']=array_map(static fn($id)=>SF_RUNWAY_DIALOGUE_CUES[$id][1],$signals);
         if(isset($brief['transition']))$brief['transition']=sf_runway_dialogue_video([],['signals'=>$signals])['prompt'];
     }else unset($brief['transition']);
+    $styles=is_array($brief['recent_styles']??null)?array_filter($brief['recent_styles'],'is_string'):[];
     // Keep clip IDs, memory, sourcing and any future operational settings off the writing service.
     $brief=array_intersect_key($brief,array_flip([
         'song','album','scene','locale','daypart','liked_song','liked_album','replay','recently_viewed',
         'other_recent_songs','format','shot_seconds','min_words','max_words','max_characters',
         'listening_question','listening_session','returning_listener','banner_description','lyrics','song_note','recent_lyrics','related_song','previous_choice','response_options','transition','conversation_signals',
     ]));
+    if($styles)$brief['recent_styles']=array_values(array_intersect(SF_RUNWAY_OPENING_TYPES,$styles));
     if($songs)$brief['song_options']=sf_runway_action_brief($songs,$current);
     // Keep imported and legacy drafts on the same fixed answer vocabulary as live sessions.
     if(!in_array($brief['previous_choice']??null,array_column(SF_RUNWAY_RESPONSES,1),true))unset($brief['previous_choice']);

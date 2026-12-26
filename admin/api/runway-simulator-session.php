@@ -34,12 +34,13 @@ function sf_simulator_activity(array $body,array $catalog,array $state): array {
     $history=$body['history']??[];
     if(!is_array($history)||!array_is_list($history)||count($history)>12)
         throw new SfRunwayError('Reset the rehearsal history.');
-    $rows=$heard=[];
+    $rows=$heard=$rotation=[];
+    $directions=sf_runway_direction_options();
     $model=sf_runway_routing($state)['activeModels'][0];
     $voice=$state['settings']['voice'];
     if(!preg_match('/^[a-zA-Z ]{1,32}$/D',$voice))$voice='Custom voice';
     foreach($history as $entry){
-        if(!is_array($entry)||!array_is_list($entry)||count($entry)!==13)
+        if(!is_array($entry)||!array_is_list($entry)||!in_array(count($entry),[13,14],true))
             throw new SfRunwayError('Invalid rehearsal event.');
         [$id,$kind,$turns,$choice,$question,$recommended,$accepted,$returned,$seconds,$cost,$chapter,$story,$jump]=$entry;
         if(!is_string($id)||!isset($catalog[$id])||!in_array($kind,['skipped','answered','completed','passed'],true)
@@ -52,7 +53,21 @@ function sf_simulator_activity(array $body,array $catalog,array $state): array {
             throw new SfRunwayError('Invalid rehearsal outcome.');
         $heard[]=$id;
         if($kind==='passed')continue;
-        $rows[]=[
+        $marks=[];
+        if(count($entry)===14){
+            $marks=$entry[13];
+            if(!is_array($marks)||count($marks)!==4||!is_string($marks['variant']??null)
+                ||!preg_match('/^([a-z]+)-(?:[1-9]|gesture|step)$/D',$marks['variant'],$match)
+                ||!isset($directions['topic'][$match[1]])
+                ||!is_string($marks['tone']??null)||!isset($directions['tone'][$marks['tone']])
+                ||!is_string($marks['camera']??null)||!isset($directions['camera'][$marks['camera']])
+                ||!in_array($marks['opening']??'',SF_RUNWAY_OPENING_TYPES,true))
+                throw new SfRunwayError('Choose an available rehearsal take.');
+            array_unshift($rotation,$marks);
+            $marks['gesture']=sf_runway_gesture_label($marks['variant']);
+        }
+        $rows[]=$marks+[
+            'recommendation'=>$recommended?'Suggested song':'',
             'topic'=>$question,'camera'=>sf_runway_storyboard()[$chapter-1]['camera'],
             'question'=>['question'=>'Lyrics or melody','storytelling'=>'Song story','discovery'=>'Up next',
                 'continue'=>'Follow listener memory','saved'=>'Saved opening'][$question],
@@ -72,7 +87,7 @@ function sf_simulator_activity(array $body,array $catalog,array $state): array {
         $example[]=['answered'=>true,'turns'=>3,'outcome'=>'completed','afterSeconds'=>0]+$example[0];
         $example[]=['accepted'=>true,'question'=>'Next song']+$example[0];
     }
-    return [$heard,sf_runway_insights($rows),sf_runway_insights($example)];
+    return [$heard,sf_runway_insights($rows),sf_runway_insights($example),$rotation];
 }
 
 function sf_simulator_options(array $body,array $tracks,array $state,array $spec,array $samples): array {
@@ -91,12 +106,12 @@ function sf_simulator_options(array $body,array $tracks,array $state,array $spec
         ||!is_int($chapter)||$chapter<1||$chapter>4||!is_string($queue)||($queue!==''&&!isset($catalog[$queue]))
         ||!in_array($mode,['normal','reuse','blocked'],true)||!in_array($intent,['','story','song'],true))
         throw new SfRunwayError('Choose an available scene, session and song.');
-    [$heard,$insights,$warningDemo]=sf_simulator_activity($body,$catalog,$state);
+    [$heard,$insights,$warningDemo,$rotation]=sf_simulator_activity($body,$catalog,$state);
     $remember=$body['remember']??true;
     $options=['cost'=>sf_runway_listener_cost($state,$spec),'voiceCost'=>$spec['voiceCost'],
         'continuity'=>$body['continuity']??true,'allowed'=>$mode!=='blocked','reuse'=>$mode==='reuse',
         'ready'=>false,'intent'=>'opening','followup'=>''];
     $options['reuseOnly']=($state['direction']['sourcing']??'auto')==='reuse';
     if($samples)$options['knowledge']=$samples;
-    return compact('theme','themes','chapter','queue','mode','intent','options','heard','insights','warningDemo','remember','visited');
+    return compact('theme','themes','chapter','queue','mode','intent','options','heard','insights','warningDemo','remember','visited','rotation');
 }

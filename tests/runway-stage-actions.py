@@ -69,6 +69,22 @@ def render(site, client):
 
 
 def exercise(site, base):
+    pairs = json.loads(cli(site, """
+        require_once SF_ROOT.'/api/runway-hero.php';
+        $tracks=array_column(sf_streaming_catalog(false)['tracks'],null,'id');
+        foreach([['lyrics','image'],['melody','chorus'],['quiet','voice'],['opening'],['surprise'],['change']] as $signals){
+            $q=sf_runway_carry_question($signals);
+            $buttons=sf_runway_action_fallback($q,$tracks,'song-0','fixed');
+            $answers=sf_runway_dialogue_start(['line'=>$q])['choices'];
+            $rows[]=[array_column($buttons,'id'),array_slice(array_column($answers,'id'),0,2)];
+        }
+        echo json_encode($rows);
+    """))
+    expected_pairs = [['lyrics', 'melody'], ['opening', 'chorus'], ['voice', 'instruments'],
+                      ['rhythm', 'melody'], ['opening', 'ending'], ['change', 'same']]
+    assert pairs == [[pair, pair] for pair in expected_pairs], pairs
+    check(True, 'carried questions use the two spoken alternatives for both song buttons and chat')
+
     admin, owner, second = [Client(base) for _ in range(3)]
     admin.login('artist')
     owner.login('listener')
