@@ -17,7 +17,7 @@ try{
     if($action==='enqueue'||$action==='prepare'){
         sf_song_lyrics_import_schema();sf_song_lyrics_import_recover();
         $job=sf_song_lyrics_import_enqueue($adminId,$trackId);
-        if($action==='prepare')sf_song_editor_check_length($job,sf_track_map()[$trackId]??[]);
+        if($action==='prepare')$job['duration_note']=sf_song_editor_check_length($job,sf_track_map()[$trackId]??[]);
         sf_log_admin_action($adminId,'song_lyrics_import_queued','track',$job['track_id'],['job_id'=>$job['id'],'model'=>$job['model']]);
         sf_json_response(['ok'=>true,'job'=>$job]);
     }

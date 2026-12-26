@@ -200,6 +200,20 @@ try{
     verify($denied,'Overlong input is rejected without clipping content');
     $denied=false;try{sf_song_editor_check_length(['duration_ms'=>60000],['duration'=>375]);}catch(InvalidArgumentException $e){$denied=true;}
     verify($denied,'A short listening copy cannot silently become a whole-song import');
+    $lengthJob=['duration_ms'=>125000];
+    $replacement=['duration'=>125,'editorial_duration_seconds'=>375,'public_stream_kind'=>'full'];
+    $note=sf_song_editor_check_length($lengthJob,$replacement);
+    verify(str_contains($note,'2:05')&&str_contains($note,'6:15'),'A full replacement ignores the old editorial length and explains both times');
+    foreach([['duration'=>375,'public_stream_kind'=>'full'],['duration'=>125,'editorial_duration_seconds'=>375],
+        ['duration'=>125,'public_stream_kind'=>'preview','editorial_duration_seconds'=>375]] as $old){
+        $denied=false;
+        try{sf_song_editor_check_length($lengthJob,$old);}catch(InvalidArgumentException $e){
+            $denied=str_contains($e->getMessage(),'2:05')&&str_contains($e->getMessage(),'6:15');
+        }
+        verify($denied,'Independent evidence of missing audio is enforced with the measured and expected time');
+    }
+    verify(!sf_song_editor_estimated_mp3(['extension'=>'mp3','technical'=>['source'=>'mp3_frame','duration_source'=>'sample_count']]),
+        'A sample-counted MP3 is never mistaken for a legacy bitrate estimate');
     echo "$checks song import assertions passed ($driver).\n";
 }finally{
     foreach($workers as [$process,$pipes]){foreach($pipes as $pipe)if(is_resource($pipe))fclose($pipe);if(is_resource($process))proc_terminate($process);}

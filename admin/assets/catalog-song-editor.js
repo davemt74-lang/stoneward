@@ -359,9 +359,10 @@
     language.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();translate(language.value);}};
 
     const post=(action,job)=>api('song-lyrics-import.php',{action,track_id:trackId,job_id:job?.id});
+    let durationNote='';
     const show=job=>{
       progress.hidden=false;progress.max=job.total_chunks;progress.value=job.completed_chunks;
-      status.textContent=`${job.completed_chunks} of ${job.total_chunks} parts complete. `;
+      status.textContent=durationNote+`${job.completed_chunks} of ${job.total_chunks} parts complete. `;
       if(job.status==='paused'){
         status.textContent+=job.error_code==='daily_import_budget'&&!site.lyrics_budget_override
           ?'Daily limit reached. Wait for the rolling 24-hour allowance or enable Override daily lyrics budget in Admin → Settings → Public Site.'
@@ -387,6 +388,7 @@
       started=true;stop=false;busy('audio');status.textContent='Checking the full recording…';
       try{
         let {job}=await post('prepare');
+        durationNote=job.duration_note?job.duration_note+' ':'';
         if(!active())return;
         if(job.status==='paused'&&!stop)({job}=await post('resume',job));
         else if(job.status==='failed'&&!stop)({job}=await post('retry',job));
@@ -411,7 +413,7 @@
         if(!draft.lyrics||draft.total!==job.total_chunks)throw new Error('Incomplete draft. Existing words were kept.');
         if(draft.silent_blocks.length&&!confirm(`No words detected in parts ${draft.silent_blocks.join(', ')} of ${draft.total}. These may be instrumental. Load the draft for review?`))return;
         state.jobId=job.id;lyrics.value=draft.lyrics;changed(lyrics);
-        status.textContent=`All ${draft.total} parts processed. Review the words and save the track.`;
+        status.textContent=durationNote+`All ${draft.total} parts processed. Review the words and save the track.`;
         if(draft.silent_blocks.length)status.textContent+=` Check parts ${draft.silent_blocks.join(', ')} for missing vocals.`;
       }catch(e){status.textContent=e.message+' Your saved lyrics are unchanged.';}
       finally{if(active())busy('');}

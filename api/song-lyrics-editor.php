@@ -38,10 +38,49 @@ function sf_song_editor_job(string $trackId,int $id): array {
     return $job;
 }
 
-function sf_song_editor_check_length(array $job,array $track): void {
-    $seconds=max((float)($track['duration']??0),(float)($track['editorial_duration_seconds']??0));
-    if((int)$job['duration_ms']+3000<$seconds*1000)
-        throw new InvalidArgumentException('The listening copy is shorter than the song. Check its duration and publish the full recording before transcribing.');
+function sf_song_editor_clock(float $seconds): string {
+    $total=(int)round($seconds);
+    return sprintf('%d:%02d',intdiv($total,60),$total%60);
+}
+
+/** Older shared-host scans estimated MP3 length from a single frame. An
+ * estimate copied into the catalog is not independent evidence of missing audio. */
+function sf_song_editor_estimated_mp3(array $asset): bool {
+    return ($asset['extension']??'')==='mp3'&&($asset['technical']['source']??'')==='mp3_frame'
+        &&($asset['technical']['duration_source']??'')!=='sample_count';
+}
+
+/** Compare the verified whole-file plan with independent length evidence.
+ * Never open or submit the private master. Return a note for the editor only. */
+function sf_song_editor_check_length(array $job,array $track): string {
+    $measured=(int)$job['duration_ms']/1000;
+    $catalog=(float)($track['duration']??0);
+    $editorial=(float)($track['editorial_duration_seconds']??0);
+    $kind=$track['public_stream_kind']??'';
+    $expected=$catalog;
+    $reference=(string)($track['audio']??'');
+    if($catalog>$measured+3&&preg_match('/\Aapi\/media\.php\?id=(M[A-F0-9]{20})(?:&variant=original)?\z/',$reference,$m)){
+        $asset=sf_media_asset($m[1]);
+        if($asset&&sf_song_editor_estimated_mp3($asset)&&abs($catalog-(float)$asset['duration_seconds'])<=1
+            &&hash_equals((string)($job['source_fingerprint']??''),hash('sha256',json_encode([$m[1],$reference,$asset['sha256']],JSON_THROW_ON_ERROR)))){
+            $expected=0;
+        }
+    }
+    // Publishing a full stream snapshots the *old* length, even for a different cut.
+    // A preview or unclassified legacy link keeps that independent safeguard.
+    if($kind!=='full')$expected=max($expected,$editorial);
+    $masterId=(int)($track['media_private_master_asset']??0);
+    $master=$masterId>0?sf_media_asset($masterId):null;
+    $original=$master&&!sf_song_editor_estimated_mp3($master)?(float)($master['duration_seconds']??0):0;
+    $shortMaster=$original>$measured+max(3,min(6,$original*.02));
+    $clock=sf_song_editor_clock($measured);
+    if($shortMaster||$expected>$measured+3){
+        $basedOn=$shortMaster?'original recording':'catalog';
+        $length=sf_song_editor_clock($shortMaster?$original:$expected);
+        throw new InvalidArgumentException("The listening copy measures $clock. The $basedOn shows $length. Check the song length or choose Full public stream in Media Health for the complete recording.");
+    }
+    $older=max($catalog,$editorial);
+    return $older>$measured+3?'Using the measured audio length of '.$clock.' instead of the earlier '.sf_song_editor_clock($older).' length.':'';
 }
 
 /** Validate the live audio and every planned block, including first and last. Never use a selection of timeline entries. */

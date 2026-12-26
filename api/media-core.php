@@ -67,15 +67,108 @@ function sf_media_wav_fallback(string $path): array {
 }
 function sf_media_syncsafe(string $b): int {if(strlen($b)<4)return 0;return (ord($b[0])<<21)|(ord($b[1])<<14)|(ord($b[2])<<7)|ord($b[3]);}
 function sf_media_id3_text(string $payload): string {if($payload==='')return '';$enc=ord($payload[0]);$s=substr($payload,1);if($enc===0)return trim($s,"\0 \r\n\t");if($enc===3)return trim($s,"\0 \r\n\t");if(function_exists('mb_convert_encoding')){if($enc===1)return trim((string)@mb_convert_encoding($s,'UTF-8','UTF-16'));if($enc===2)return trim((string)@mb_convert_encoding($s,'UTF-8','UTF-16BE'));}return trim($s,"\0 \r\n\t");}
+/** Measure Layer III frames without decoding audio or trusting the first frame's bitrate.
+ * Use the same tag bounds and gapless sample offsets as the lyric extractor. */
+function sf_media_mp3_samples($handle): ?array {
+    require_once __DIR__.'/agent-song-audio-excerpt.php';
+    try{
+        $bounds=sf_song_audio_mp3_bounds($handle);
+        $first=sf_song_audio_mp3_frame($handle,$bounds['end'],null);
+        $format=$first['info'];
+        $timing=sf_song_audio_mp3_timing($first);
+        if($bounds['itunes_gapless']&&!$timing['lead'])return null;
+        $frames=$timing['tag']?0:1;
+        $audioStart=$timing['tag']?ftell($handle):$bounds['start'];
+        while(ftell($handle)<$bounds['end']){
+            if($frames>=250000)return null;
+            sf_song_audio_mp3_frame($handle,$bounds['end'],$format);
+            ++$frames;
+        }
+        if($timing['frames']!==null&&$timing['frames']!==$frames)return null;
+        $encoded=$frames*$format['samples'];
+        $audible=$encoded-$timing['lead']-$timing['padding'];
+        if($audible<=0)return null;
+        $version=match($format['version']){3=>'1',2=>'2',0=>'2.5'};
+        // Average the encoded stream (without ID3, APE or Xing) to the nearest kbps.
+        $kbps=round(($bounds['end']-$audioStart)*8*$format['rate']/($encoded*1000));
+        return ['duration'=>$audible/$format['rate'],'bitrate'=>(int)$kbps*1000,
+            'sample_rate'=>$format['rate'],'channels'=>$format['channels'],'codec'=>'mpeg'.$version.'_layer3'];
+    }catch(InvalidArgumentException|RuntimeException $e){
+        // The library also accepts other MPEG layers and sources not suitable for excerpts.
+        return null;
+    }
+}
+/** Best-effort metadata for sources outside the supported Layer III framing. */
+function sf_media_mpeg_estimate($handle,int $start,int $end): array {
+    $bytes=max(0,$end-$start);
+    $result=['duration'=>0.0,'bitrate'=>0,'sample_rate'=>0,'channels'=>0,'codec'=>'mp3'];
+    if($bytes<4||fseek($handle,$start)!==0)return $result;
+    $buf=fread($handle,min($bytes,1024*1024));
+    if($buf===false)return $result;
+    $bitrates=[
+        1=>[1=>[32,40,48,56,64,80,96,112,128,160,192,224,256,320],
+            2=>[32,48,56,64,80,96,112,128,160,192,224,256,320,384],
+            3=>[32,40,48,56,64,80,96,112,128,160,192,224,256,320]],
+        2=>[1=>[32,48,56,64,80,96,112,128,144,160,176,192,224,256],
+            2=>[8,16,24,32,40,48,56,64,80,96,112,128,144,160],
+            3=>[8,16,24,32,40,48,56,64,80,96,112,128,144,160]]
+    ];
+    $rates=[1=>[44100,48000,32000],2=>[22050,24000,16000],25=>[11025,12000,8000]];
+    for($i=0,$last=strlen($buf)-4;$i<=$last;$i++){
+        if(ord($buf[$i])!==255||(ord($buf[$i+1])&224)!==224)continue;
+        $b=ord($buf[$i+1]);$c=ord($buf[$i+2]);
+        $version=match(($b>>3)&3){3=>1,2=>2,0=>25,default=>0};
+        $layer=4-(($b>>1)&3);
+        $kbps=$bitrates[$version===1?1:2][$layer][($c>>4)-1]??0;
+        $rate=$rates[$version][($c>>2)&3]??0;
+        if(!$kbps||!$rate)continue;
+        return ['duration'=>$bytes*8/($kbps*1000),'bitrate'=>$kbps*1000,'sample_rate'=>$rate,
+            'channels'=>(ord($buf[$i+3])>>6)===3?1:2,'codec'=>'mpeg'.($version===25?'2.5':$version).'_layer'.$layer];
+    }
+    return $result;
+}
 function sf_media_mp3_fallback(string $path): array {
-    $size=filesize($path)?:0;$fh=@fopen($path,'rb');if(!$fh)return [];$start=0;$tags=[];$art=false;$h=fread($fh,10);
-    if(substr($h,0,3)==='ID3'){$ver=ord($h[3]);$tagSize=sf_media_syncsafe(substr($h,6,4));$start=10+$tagSize;$payload=fread($fh,min($tagSize,16*1024*1024));$p=0;while($p+10<=strlen($payload)){ $id=substr($payload,$p,4);if(!preg_match('/^[A-Z0-9]{4}$/',$id))break;$len=$ver===4?sf_media_syncsafe(substr($payload,$p+4,4)):(unpack('N',substr($payload,$p+4,4))[1]??0);if($len<=0||$p+10+$len>strlen($payload))break;$v=substr($payload,$p+10,$len);if(in_array($id,['TIT2','TPE1','TALB','TDRC','TYER','TRCK','TCON'],true))$tags[$id]=sf_media_id3_text($v);elseif($id==='COMM')$tags[$id]=sf_media_id3_text(substr($v,4));elseif($id==='APIC')$art=true;$p+=10+$len;}}
-    if($size>=128){fseek($fh,-128,SEEK_END);$v=fread($fh,128);if(substr($v,0,3)==='TAG'){$tags['TIT2']=$tags['TIT2']??trim(substr($v,3,30));$tags['TPE1']=$tags['TPE1']??trim(substr($v,33,30));$tags['TALB']=$tags['TALB']??trim(substr($v,63,30));$tags['TYER']=$tags['TYER']??trim(substr($v,93,4));$tags['COMM']=$tags['COMM']??trim(substr($v,97,30));}}
-    fseek($fh,$start);$buf=fread($fh,min(max(0,$size-$start),1024*1024));fclose($fh);$bitrate=0;$sample=0;$channels=0;$codec='mp3';
-    $bitrates=[1=>[1=>[32,40,48,56,64,80,96,112,128,160,192,224,256,320],2=>[32,48,56,64,80,96,112,128,160,192,224,256,320,384],3=>[32,40,48,56,64,80,96,112,128,160,192,224,256]],2=>[1=>[32,48,56,64,80,96,112,128,144,160,176,192,224,256],2=>[8,16,24,32,40,48,56,64,80,96,112,128,144,160],3=>[8,16,24,32,40,48,56,64,80,96,112,128,144,160]]];$samples=[1=>[44100,48000,32000],2=>[22050,24000,16000],25=>[11025,12000,8000]];
-    for($i=0,$n=strlen($buf)-4;$i<$n;$i++){if(ord($buf[$i])!==0xFF||(ord($buf[$i+1])&0xE0)!==0xE0)continue;$b2=ord($buf[$i+1]);$b3=ord($buf[$i+2]);$b4=ord($buf[$i+3]);$verBits=($b2>>3)&3;$layerBits=($b2>>1)&3;$ver=$verBits===3?1:($verBits===2?2:($verBits===0?25:0));$layer=$layerBits===3?1:($layerBits===2?2:($layerBits===1?3:0));$bi=($b3>>4)&15;$si=($b3>>2)&3;if(!$ver||!$layer||$bi===0||$bi===15||$si===3)continue;$vkey=$ver===1?1:2;$kbps=$bitrates[$vkey][$layer][$bi-1]??0;$sr=$samples[$ver][$si]??0;if($kbps&&$sr){$bitrate=$kbps*1000;$sample=$sr;$channels=(($b4>>6)&3)===3?1:2;$codec='mpeg'.($ver===25?'2.5':$ver).'_layer'.$layer;break;}}
-    $audioBytes=max(0,$size-$start-($size>=128?128:0));$duration=$bitrate>0?($audioBytes*8/$bitrate):0;
-    return ['duration'=>$duration,'bitrate'=>$bitrate,'sample_rate'=>$sample,'channels'=>$channels,'bits'=>0,'codec'=>$codec,'width'=>0,'height'=>0,'technical'=>['source'=>'mp3_frame','id3'=>$tags,'embedded_artwork'=>$art,'normalized_tags'=>['title'=>(string)($tags['TIT2']??''),'artist'=>(string)($tags['TPE1']??''),'album'=>(string)($tags['TALB']??''),'year'=>(string)($tags['TDRC']??($tags['TYER']??'')),'track'=>(string)($tags['TRCK']??''),'genre'=>(string)($tags['TCON']??''),'comment'=>(string)($tags['COMM']??'')]]];
+    $fh=@fopen($path,'rb');
+    if(!$fh)return [];
+    try{
+        $start=0;$end=(int)fstat($fh)['size'];$tags=[];$art=false;
+        $h=fread($fh,10);
+        if(is_string($h)&&strlen($h)===10&&substr($h,0,3)==='ID3'){
+            $ver=ord($h[3]);$tagSize=sf_media_syncsafe(substr($h,6,4));$start=10+$tagSize;
+            $payload=$tagSize>0?(string)fread($fh,min($tagSize,16*1024*1024)):'';
+            $p=0;
+            while($p+10<=strlen($payload)){
+                $id=substr($payload,$p,4);
+                if(!preg_match('/^[A-Z0-9]{4}$/',$id))break;
+                $len=$ver===4?sf_media_syncsafe(substr($payload,$p+4,4)):(unpack('N',substr($payload,$p+4,4))[1]??0);
+                if($len<=0||$p+10+$len>strlen($payload))break;
+                $v=substr($payload,$p+10,$len);
+                if(in_array($id,['TIT2','TPE1','TALB','TDRC','TYER','TRCK','TCON'],true))$tags[$id]=sf_media_id3_text($v);
+                elseif($id==='COMM')$tags[$id]=sf_media_id3_text(substr($v,4));
+                elseif($id==='APIC')$art=true;
+                $p+=10+$len;
+            }
+            unset($payload,$v);
+        }
+        if($end>=128&&fseek($fh,-128,SEEK_END)===0){
+            $v=(string)fread($fh,128);
+            if(substr($v,0,3)==='TAG'){
+                $end-=128;
+                foreach(['TIT2'=>[3,30],'TPE1'=>[33,30],'TALB'=>[63,30],'TYER'=>[93,4],'COMM'=>[97,30]] as $key=>[$offset,$length])
+                    $tags[$key]??=trim(substr($v,$offset,$length));
+            }
+        }
+        $measured=sf_media_mp3_samples($fh);
+        $audio=$measured??sf_media_mpeg_estimate($fh,$start,$end);
+    }finally{fclose($fh);}
+    return $audio+['bits'=>0,'width'=>0,'height'=>0,'technical'=>[
+        'source'=>'mp3_frame','duration_source'=>$measured?'sample_count':'bitrate_estimate',
+        'id3'=>$tags,'embedded_artwork'=>$art,'normalized_tags'=>[
+            'title'=>(string)($tags['TIT2']??''),'artist'=>(string)($tags['TPE1']??''),'album'=>(string)($tags['TALB']??''),
+            'year'=>(string)($tags['TDRC']??($tags['TYER']??'')),'track'=>(string)($tags['TRCK']??''),
+            'genre'=>(string)($tags['TCON']??''),'comment'=>(string)($tags['COMM']??'')
+        ]
+    ]];
 }
 function sf_media_analyze(string $path,string $category,string $ext): array {
     $a=sf_media_ffprobe($path);
