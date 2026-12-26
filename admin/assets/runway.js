@@ -7,6 +7,20 @@
     const $=q=>root.querySelector(q);
     const options=(items,value)=>Object.entries(items).map(([id,name])=>
       `<option value="${esc(id)}"${value===id?' selected':''}>${esc(name)}</option>`).join('');
+    const voiceName=v=>studio?.voiceLabels?.[v]||(v.startsWith('custom:')?'Custom voice':v);
+    const voiceOptions=data=>options(data.voiceLabels||Object.fromEntries(data.voices.map(v=>[v,v])),data.settings.voice);
+    function voicesChanged({detail}){
+      if(!studio||!detail?.voiceLabels||!root.isConnected)return;
+      const menu=$('#runwaySettings [name="voice"]');
+      const selected=menu.value,previous=studio.settings.voice;
+      studio.voiceLabels=detail.voiceLabels;
+      studio.settings.voice=detail.selected;
+      menu.innerHTML=voiceOptions(studio);
+      if(previous===detail.selected&&detail.voiceLabels[selected])menu.value=selected;
+      if(!detail.selected)menu.selectedIndex=-1;
+      refreshTest?.();
+    }
+    document.addEventListener('runway-voices-changed',voicesChanged);
     const report=text=>{if($('#runwayNote'))$('#runwayNote').textContent=text;};
     const error=e=>report(e.message||'Could not load Runway settings.');
     const ask=options=>window.SFAdminConfirm.ask(options);
@@ -35,6 +49,7 @@
     enabled?.addEventListener('change',refreshKey);
     const watcher=new MutationObserver(()=>{
       if(root.isConnected)return;
+      document.removeEventListener('runway-voices-changed',voicesChanged);
       key?.removeEventListener('input',refreshKey);
       enabled?.removeEventListener('change',refreshKey);
       clearTimeout(timer);player?.destroy();closeTest?.();cycle++;watcher.disconnect();
@@ -48,7 +63,7 @@
         <p>Gen-4 Turbo · 5 seconds · AI voiceover</p></div>
         <div class="actions">
           <button type="button" class="secondary" id="runwayCheck" ${data.enabled?'':'disabled'}>Check connection</button>
-          <button type="button" class="secondary" data-runway-debug>Video diagnostics</button>
+          <button type="button" class="secondary" data-runway-debug>Video production · DDD</button>
         </div></div>
         <p id="runwayNote" role="status">${data.enabled?'Check your Runway API balance without starting a render.':'Save and enable the Runway ML key above to create clips.'}</p>
         <p class="hint">Use a project key from the <a href="https://dev.runway.com/" target="_blank" rel="noopener noreferrer">Runway developer portal</a>. Check connection uses the saved key.</p>
@@ -56,12 +71,12 @@
         <form id="runwaySettings">
           <div class="runway-fields">
             <label class="field">Streaming hero<select name="mode">${options({off:'Admin previews only',library:'Reuse saved clips only',auto:'Personal messages after songs'},s.mode)}</select></label>
-            <label class="field">Voice<select name="voice">${options(Object.fromEntries(data.voices.map(v=>[v,v])),s.voice)}</select></label>
+            <label class="field">Voice<select name="voice" required>${voiceOptions(data)}</select></label>
             <label class="field">New shots per scene before reuse<input type="number" name="variants" required min="1" max="100" value="${s.variants}"></label>
             <label class="field">Renders per day<input type="number" name="daily" required min="1" max="100" value="${s.daily}"></label>
             <label class="field">Total credit budget<input type="number" name="budget" required min="0" max="1000000" value="${s.budget}"></label>
           </div>
-          <p class="hint">Each new shot and voice reserves about ${data.cost} credits. A fresh voice with a saved shot reserves one. ${data.visualCount} silent shots saved. <span id="runwayToday">${data.today}</span> of ${s.daily} renders used today (UTC). Stoneward has reserved <span id="runwayReserved">${data.reserved}</span> of ${s.budget} local credits. Confirmed rejections release the unused amount. Open Video diagnostics for your Runway API balance.</p>
+          <p class="hint">Each new shot and voice reserves about ${data.cost} credits. A fresh voice with a saved shot reserves one. ${data.visualCount} silent shots saved. <span id="runwayToday">${data.today}</span> of ${s.daily} renders used today (UTC). Stoneward has reserved <span id="runwayReserved">${data.reserved}</span> of ${s.budget} local credits. Confirmed rejections release the unused amount. Open Video production for your Runway API balance and saved videos.</p>
           <p class="hint">At halfway, eligible signed-in listeners get a new script based on the song, their activity, locale and local time. The message appears only after they finish. Chat provider usage is billed separately. Without a chat provider, Stoneward composes the message locally. Runway receives the published image, motion prompt and a private voice line starting with the listener’s first name.</p>
           <div class="actions"><button class="primary">Save hero settings</button></div>
         </form>
@@ -76,7 +91,7 @@
           <div class="runway-preview"></div><div class="runway-status"></div>
         </div>
         <div class="runway-library"><h3>Saved clips and tasks</h3>
-          ${data.jobs.length?data.jobs.map(j=>`<div class="runway-row"><div><strong>${esc(data.scenes[j.scene])} · ${esc(j.voice)}</strong>
+          ${data.jobs.length?data.jobs.map(j=>`<div class="runway-row"><div><strong>${esc(data.scenes[j.scene])} · ${esc(voiceName(j.voice))}</strong>
             <p>${esc(data.sources[j.source]||'Unpublished banner')} · ${esc(j.state)}</p></div>
             <div class="actions"><button type="button" class="secondary" data-review="${j.id}" ${j.active&&data.enabled?'':'disabled'}>${j.state==='ready'?'Preview':j.state==='failed'?'Details':'Resume'}</button>
             <button type="button" class="danger" data-remove="${j.id}">Remove</button></div></div>`).join(''):'<p class="hint">No clips yet. Preview a scene above to save your first one.</p>'}
@@ -93,6 +108,8 @@
         e.preventDefault();
         const form=new FormData(e.currentTarget);
         const mode=form.get('mode');
+        if(form.get('voice')?.startsWith('custom:')&&form.get('voice')!==s.voice&&
+           !await ask({title:'Use your custom voice?',description:'This changes the default for new samples and personalized renders, including automatic listener messages when enabled.',actionLabel:'Use voice'}))return;
         if(mode==='auto'&&!await ask({title:'Enable automatic renders?',description:'Halfway through eligible songs, Stoneward may use your configured chat provider and Runway credits. The first name goes to Runway for private speech. Skipped songs may still cost credits.',actionLabel:'Enable automatic renders'}))return;
         try{
           const r=await request({action:'save',confirmed:true,mode,variants:Number(form.get('variants')),voice:form.get('voice'),daily:Number(form.get('daily')),budget:Number(form.get('budget'))});
@@ -104,7 +121,7 @@
         const source=$('#runwaySource').value,scene=$('#runwayScene').value;
         const saved=studio.jobs.find(j=>j.source===source&&j.scene===scene&&j.voice===s.voice&&j.active);
         if(saved){watch(saved);return;}
-        if(!await ask({title:'Create a five-second clip?',description:`Runway will animate this public banner and generate a ${s.voice} voiceover. Estimated cost is ${studio.cost} credits. Matching saved clips are reused. The saved hero settings control public playback.`,actionLabel:'Generate clip'}))return;
+        if(!await ask({title:'Create a five-second clip?',description:`Runway will animate this public banner and generate a ${voiceName(s.voice)} voiceover. Estimated cost is ${studio.cost} credits. Matching saved clips are reused. The saved hero settings control public playback.`,actionLabel:'Generate clip'}))return;
         watch(null,{action:'start',confirmed:true,source,scene});
       };
       root.querySelectorAll('[data-review]').forEach(btn=>btn.onclick=()=>watch(studio.jobs.find(j=>j.id===btn.dataset.review)));
@@ -224,7 +241,7 @@
         draft.disabled=busy||!!reason||!track.value||!source.value||!loaded;
         if(job?.state!=='draft'||busy)return;
         if(job.takes?.length&&job.takes[job.take??0]!==job.line)unverified=true;
-        const changed=job.track!==track.value||!sameSource()||job.voice!==data.settings.voice;
+        const changed=job.track!==track.value||!sameSource()||job.voice!==studio.settings.voice;
         const limit=studio.today>=data.settings.daily||studio.reserved+data.cost>data.settings.budget;
         $('#runwayPersonalReview').hidden=changed;
         start.disabled=unverified||changed||!loaded||unsaved()||limit||!data.enabled;
@@ -246,7 +263,7 @@
         if(!job){status.replaceChildren();return;}
         const writer=providers[job.writer]||'Stoneward (local)';
         $('#runwayPersonalSong').textContent=job.title+' · '+(data.sources[job.source]||'Unpublished banner');
-        $('#runwayPersonalContext').textContent=[data.scenes[job.scene],job.voice+' voice',writer,...job.signals].join(' · ');
+        $('#runwayPersonalContext').textContent=[data.scenes[job.scene],voiceName(job.voice)+' voice',writer,...job.signals].join(' · ');
         $('#runwayPersonalPrompt').textContent=job.prompt;
         $('#runwayPersonalLine').textContent=job.line;
         connection.textContent=editable&&typeof job.connection==='string'?job.connection.trim():'';
@@ -334,7 +351,7 @@
         if(unsaved())return refreshKey();
         if(busy||start.disabled||job?.state!=='draft')return;
         const reviewed=job;
-        const confirmed=await ask({title:'Generate your private video?',description:`Runway will receive this banner and prompt for a private five-second video. This reserves about ${data.cost} credits. ${job.voice} will say “${job.line}”`,actionLabel:'Generate private video'});
+        const confirmed=await ask({title:'Generate your private video?',description:`Runway will receive this banner and prompt for a private five-second video. This reserves about ${data.cost} credits. ${voiceName(job.voice)} will say “${job.line}”`,actionLabel:'Generate private video'});
         if(confirmed&&panel.isConnected&&job===reviewed&&!busy&&!start.disabled&&!unsaved())
           submit({action:'personal_start',id:reviewed.id,take:reviewed.take??0,confirmed:true});
       };
@@ -357,7 +374,7 @@
           $('#runwayScene').value=job.scene;
           $('#runwaySource').value=job.source;
           player=window.SFRunwayVideo.player($('.runway-create .runway-preview'),status,job);
-          report(studio.scenes[job.scene]+' · '+job.voice+' · Saved. Replay uses no credits.');
+          report(studio.scenes[job.scene]+' · '+voiceName(job.voice)+' · Saved. Replay uses no credits.');
           return;
         }
         if(job?.state==='failed'){status.textContent=job.message||'Unable to finish this clip.';return;}

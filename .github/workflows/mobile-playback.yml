@@ -73,8 +73,14 @@ jobs:
           python3 tests/runway-script-ui.py
       - name: Hero banner preview, image analysis and reference integrity
         run: python3 tests/runway-reference.py
-      - name: Video diagnostics, keyboard access and safe reporting
-        run: python3 tests/runway-debug.py
+      - name: Video production, diagnostics and private catalog
+        run: |
+          python3 tests/runway-debug.py
+          python3 tests/runway-catalog-ui.py
+      - name: Runway presets and private custom voice controls
+        run: |
+          python3 tests/runway-voices.py
+          python3 tests/runway-voices-ui.py
       - name: Site logo, playlist ownership and deletion menus
         run: python3 tests/streaming-playlist-controls.py
       - name: Streaming plans, account verification and simulated monthly checkout

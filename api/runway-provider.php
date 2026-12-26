@@ -98,10 +98,14 @@ function sf_runway_balance(): float {
 
 function sf_runway_create(array $job,?string $image): string {
     $video=$image!==null;
+    if(!$video&&!in_array($job['voice'],SF_RUNWAY_VOICES,true)){
+        try{$custom=sf_runway_voice_payload($job['voice']);}
+        catch(SfRunwayError $e){throw new SfRunwayRejected($e->getMessage());}
+    }
     $payload=$video?
         ['model'=>'gen4_turbo','promptImage'=>$image,'promptText'=>$job['prompt'],'duration'=>5,'ratio'=>'1584:672']:
         ['model'=>'eleven_multilingual_v2','promptText'=>$job['line'],
-            'voice'=>['type'=>'runway-preset','presetId'=>$job['voice']]];
+            'voice'=>$custom??['type'=>'runway-preset','presetId'=>$job['voice']]];
     $r=sf_runway_request($video?'image_to_video':'text_to_speech',$payload);
     return $r['id'];
 }

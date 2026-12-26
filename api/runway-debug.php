@@ -5,7 +5,7 @@ if(!defined('SF_ROOT'))exit;
 /** Short local correlation codes only. Never persist a job ID, user ID, URL, request body or caption here. */
 function sf_runway_trace(string $scope,string $id=''): void {
     $GLOBALS['sf_runway_trace']=[
-        'scope'=>in_array($scope,['Studio','Test','Sample','Listener','Worker'],true)?$scope:'Studio',
+        'scope'=>in_array($scope,['Studio','Test','Sample','Listener','Worker','Remix'],true)?$scope:'Studio',
         'ref'=>$id!==''?substr(hash('sha256','runway-debug:'.$id),0,8):'',
     ];
     unset($GLOBALS['sf_runway_problem']);
@@ -84,11 +84,13 @@ function sf_runway_diagnostics(int $uid): array {
         foreach($sources as $source)if(isset($state['references'][$source['sha']]))$checks['analyzed']++;
         $settings=array_intersect_key($state['settings'],SF_RUNWAY_DEFAULTS)+sf_runway_counters($state)+['cost'=>SF_RUNWAY_COST];
         if($checks['configured']&&$checks['enabled'])$balance=sf_runway_balance_report($state,sf_runway_balance_scope());
-        foreach(['jobs','tests'] as $bucket)foreach($state[$bucket]??[] as $job){
+        if(!in_array($settings['voice'],SF_RUNWAY_VOICES,true))$settings['voice']='Custom voice';
+        foreach(['jobs','tests','productions'] as $bucket)foreach($state[$bucket]??[] as $job){
+            if(isset($job['catalogOwner'])&&($job['catalogOwner']!==$uid||time()-$job['created']>86400))continue;
             if(isset($job['testOwner'])&&$job['testOwner']!==$uid)continue;
             if((isset($job['play'])||isset($job['testOwner']))&&time()-$job['created']>86400)continue;
             $released=$job['reservation']['released']??0;
-            $jobs[]=['scope'=>isset($job['testOwner'])?'Test':(isset($job['play'])?'Listener':'Sample'),
+            $jobs[]=['scope'=>sf_runway_job_scope($job),
                 'reserved'=>($job['reservation']['credits']??0)-$released,'released'=>$released,
                 'ref'=>substr(hash('sha256','runway-debug:'.$job['id']),0,8),'created'=>$job['created'],
                 'stage'=>$job['state']==='draft'?'review':$job['stage'],'state'=>$job['state'],

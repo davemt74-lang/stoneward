@@ -1,0 +1,33 @@
+#runwayDebug .rv-bar,#runwayDebug .rv-row,#runwayDebug .rv-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+#runwayDebug .rv-bar{padding:14px 18px;border:1px solid var(--line2);margin:16px 0;justify-content:space-between;gap:12px}
+#runwayDebug .rv-info small{margin-top:4px}
+#runwayDebug .rv-controls{max-width:100%;gap:8px}
+#runwayDebug #rvVoice{min-width:min(175px,100%);max-width:min(290px,100%);text-overflow:ellipsis}
+#runwayDebug #rvUse:not(:disabled),#runwayDebug #rvCreate:not(:disabled){background:var(--accent);border-color:var(--accent);color:#07101a;font-weight:650}
+#rvNote,#rvMy{flex-basis:100%;min-width:0}
+#rvNote:empty,#rvMy:empty,#rvLength:empty,#rvError:empty,#runwayDebug #rvAudio[hidden]{display:none}
+#rvNote,#rvLength{font-size:.83rem;color:var(--accent)}
+#runwayDebug .rv-row{border-top:1px solid var(--line2);padding:12px 0 0;justify-content:space-between}
+#runwayDebug .rv-row+.rv-row{margin-top:12px}
+#runwayDebug .rv-row>div:first-child{flex:1 1 120px}
+#runwayDebug .rv-row audio{max-width:100%;height:38px}
+#runwayDebug #runwayCloneVoice{width:min(480px,calc(100vw - 20px))}
+#rvForm,#rvForm label{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+#rvForm label{gap:6px;font-size:.92rem}
+#rvForm label.rv-agree{grid-template-columns:20px minmax(0,1fr);gap:10px;font-size:.87rem;line-height:1.5}
+#rvForm input{box-sizing:border-box;color:var(--ink);border:1px solid var(--line2);background:var(--panel);width:100%;min-width:0;padding:10px;border-radius:6px;font-size:16px}
+#rvForm input[type=checkbox]{margin:2px 0;width:18px;height:18px;accent-color:var(--accent);appearance:auto}
+#rvForm #rvFile{font-size:.83rem}
+#rvForm .rv-controls{justify-content:flex-end}
+#rvAudio{width:100%;max-width:100%;height:42px}
+#rvForm #rvError{color:var(--accent);font-size:.86rem}
+@media(max-width:700px){
+  #runwayDebug .rv-bar{padding:12px}
+  #runwayDebug .rv-controls{width:100%}
+  #runwayDebug #rvVoice{width:100%;max-width:100%;font-size:16px;min-height:44px}
+  #runwayDebug .rv-controls button{flex:1 1 auto;min-height:44px}
+}
+@media(min-width:800px){
+  #runwayDebug .rv-bar>.rv-controls{flex:0 1 475px;justify-content:flex-end}
+  #runwayDebug #rvVoice{width:210px}
+}

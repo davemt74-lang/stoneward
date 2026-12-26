@@ -1,0 +1,410 @@
+/* The private catalog never enters the diagnostics report or persistent browser storage. */
+(() => {
+  'use strict';
+  function mount(root,hooks){
+    const byId=id=>root.querySelector('#runway'+id);
+    const $=name=>byId('Catalog'+name);
+    const recentSection=byId('DebugRecentSection'),librarySection=byId('DebugCatalogSection');
+    recentSection.innerHTML=`
+      <div class="rc-heading"><h2>Recent renders</h2>
+        <label class="rc-auto"><input type="checkbox" id="runwayCatalogAuto" disabled aria-describedby="runwayCatalogAutoHint">Auto-save</label></div>
+      <p id="runwayCatalogAutoHint" class="rc-muted">Auto-save keeps new completed videos in your private catalog.</p>
+      <div id="runwayCatalogNotice" role="status"></div>
+      <div id="runwayDebugRecent"></div>
+      <button id="runwayCatalogMore" type="button" hidden>More renders</button>`;
+    librarySection.innerHTML=`
+      <div class="rc-heading"><div><div class="rd-kicker">Only you</div><h2>Video catalog</h2></div>
+        <div class="rc-library-tools">
+          <input type="search" id="runwayCatalogSearch" aria-label="Search video titles" placeholder="Search titles" autocomplete="off" hidden>
+          <div class="rc-tabs" role="group" aria-label="Catalog view">
+            <button type="button" id="runwayCatalogActive" aria-pressed="true">Active</button>
+            <button type="button" id="runwayCatalogArchived" aria-pressed="false">Archived</button>
+          </div>
+        </div>
+      </div>
+      <div id="runwayCatalogMessage" role="status"></div>
+      <div id="runwayDebugCatalog"></div>
+      <button id="runwayCatalogNext" type="button" hidden>More videos</button>
+      <dialog class="rd-popup" id="runwayCatalogPlayer" aria-labelledby="runwayCatalogPlayerTitle">
+        <div class="rd-popup-head"><h2 id="runwayCatalogPlayerTitle"></h2>
+          <button id="runwayCatalogPlayerClose" aria-label="Close preview">Close &nbsp; ×</button></div>
+        <div id="runwayCatalogFrame"></div><div id="runwayCatalogControls"></div>
+      </dialog>
+      <dialog class="rd-popup" id="runwayCatalogEditor" aria-labelledby="runwayCatalogHeading">
+        <form id="runwayCatalogForm" autocomplete="off">
+          <div class="rd-popup-head"><div><div class="rd-kicker">Private catalog</div><h2 id="runwayCatalogHeading"></h2></div>
+          <button type="button" id="runwayCatalogCancel">Cancel</button></div>
+          <label>Video title<input id="runwayCatalogTitle" maxlength="90" required></label>
+          <div id="runwayCatalogRemixFields">
+            <div class="rc-source"><img id="runwayCatalogPoster" alt="Original reference banner"><p class="rc-muted">
+              Keep the same banner and save a new five-second version. The original stays in your catalog.</p></div>
+            <label>Video motion prompt<textarea id="runwayCatalogPrompt" rows="4" minlength="10" maxlength="900" required></textarea></label>
+            <label>Voice<select id="runwayCatalogVoice" required></select></label>
+            <label>Voice script<textarea id="runwayCatalogLine" rows="2" minlength="4" maxlength="50" required></textarea></label>
+            <div class="rc-legend"><span>Include the name if you want it spoken.</span><span id="runwayCatalogCount"></span></div>
+          </div>
+          <p id="runwayCatalogError" role="alert"></p>
+          <button type="submit" id="runwayCatalogSubmit" class="rc-primary"></button>
+        </form>
+      </dialog>`;
+    const recent=byId('DebugRecent'),library=byId('DebugCatalog');
+    const editor=$('Editor'),player=$('Player');
+    let studio,playback,edit,signature,generation=0,revision=0,busy=false,reading=false,polling=false,timer,lastRead;
+    let archived=false,showAll=false,limit=8;
+    const nextPoll=new Map();
+    const current=token=>root.open&&generation===token;
+    const el=(tag,text,css='')=>{
+      const node=document.createElement(tag);
+      node.textContent=text;
+      node.className=css;
+      return node;
+    };
+    const hiddenMessage=(box,message,error=false)=>{
+      box.textContent=message;
+      box.classList.toggle('is-error',error);
+    };
+    const title=item=>item.title||'Untitled render';
+    const voiceName=id=>studio.voiceLabels?.[id]||(id?.startsWith('custom:')?'Custom voice':id);
+    const stamp=ts=>new Date(1000*ts).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+    const active=item=>!['ready','failed','draft'].includes(item.state);
+    const model=item=>item.model||studio.model;
+    const media=url=>{
+      if(!url)return '';
+      const target=new URL(url,document.baseURI);
+      return target.origin===location.origin?target.href:'';
+    };
+    const button=(action,label,css='')=>{
+      const btn=el('button',label,css);
+      btn.type='button';btn.dataset.rc=action;
+      return btn;
+    };
+    function lock(){
+      $('Auto').disabled=!studio||busy;
+      $('Form').querySelectorAll('input,textarea,button,select').forEach(e=>e.disabled=busy);
+      if(edit?.action==='rename')for(const key of ['Line','Voice','Prompt'])$(key).disabled=true;
+      root.querySelectorAll('[data-rc]:not([data-rc="preview"])').forEach(btn=>{
+        btn.disabled=busy||btn.dataset.unavailable==='true';
+      });
+    }
+    function frame(item,canPlay){
+      const shot=canPlay?button('preview','','rc-shot'):el('div','','rc-shot');
+      const poster=media(item.poster);
+      if(poster){
+        const img=new Image();
+        img.alt='';img.loading='lazy';img.src=poster;
+        img.onerror=()=>img.remove();
+        shot.append(img);
+      }
+      if(canPlay){
+        shot.setAttribute('aria-label','Preview '+title(item));
+        shot.append(el('span','','rc-play'),el('span','0:05','rc-duration'));
+      }else{
+        shot.append(el('span',active(item)?item.progress+'%':item.state==='draft'?'Draft':'Unavailable','rc-progress'));
+      }
+      return shot;
+    }
+    function renderCard(item,stored){
+      const card=el('article','','rc-card');
+      card.dataset.id=item.id;
+      const playable=stored||item.state==='ready'&&item.available;
+      const info=el('div','','rc-info');
+      const kind=stored?(item.parent?'Remix':'Original'):({Test:'Private test',Sample:'Sample',Remix:'Remix'})[item.scope];
+      info.append(el('div',[kind,stamp(item.created)].filter(Boolean).join(' · '),'rc-kicker'),
+        el('h3',title(item)),el('p',[model(item),voiceName(item.voice)].filter(Boolean).join(' · '),'rc-muted'));
+      const actions=el('div','','rc-actions');
+      if(stored){
+        if(item.archived)actions.append(button('restore','Restore'));
+        else{
+          const remix=button('remix','Remix','rc-primary');
+          if(!item.canRemix||!studio.enabled){
+            remix.dataset.unavailable='true';
+            const why=item.canRemix?'Enable Runway to remix.':'The original banner is unavailable.';
+            info.append(el('small',why));
+          }
+          actions.append(remix,button('rename','Rename'),button('archive','Archive'));
+        }
+        actions.append(button('delete','Delete','rc-delete'));
+      }else if(playable){
+        if(item.savedId)actions.append(el('span','Saved to catalog','rc-saved'));
+        else actions.append(button('save','Save to catalog','rc-primary'));
+      }else if(active(item)){
+        window.SFRunwayVideo.progress(actions,item);
+      }else{
+        actions.append(el('span',item.state==='draft'?'Awaiting confirmation':item.message||'Media unavailable.',
+          item.state==='draft'?'rc-muted':'is-error'));
+      }
+      info.append(actions);
+      card.append(frame(item,playable&&!!media(item.video)),info);
+      return card;
+    }
+    function showLibrary(){
+      if(!studio)return;
+      const query=$('Search').value.trim().toLowerCase();
+      const matches=studio.catalog.filter(item=>!!item.archived===archived&&title(item).toLowerCase().includes(query));
+      $('Active').setAttribute('aria-pressed',String(!archived));
+      $('Archived').setAttribute('aria-pressed',String(archived));
+      const count=studio.catalog.filter(item=>item.archived).length;
+      $('Archived').textContent='Archived · '+count;
+      $('Active').textContent='Active · '+(studio.catalog.length-count);
+      $('Search').hidden=!studio.catalog.length;
+      const empty=query?'No videos match this title.':archived?'No archived videos.':'Use Save to catalog on a completed render to keep a private copy here.';
+      library.replaceChildren(...(matches.length?matches.slice(0,limit).map(item=>renderCard(item,true)):[el('p',empty,'rc-empty')]));
+      $('Next').hidden=matches.length<=limit;
+      lock();
+    }
+    function showRenders(){
+      if(!studio)return;
+      const renders=studio.renders;
+      const cards=renders.slice(0,showAll?renders.length:3).map(item=>renderCard(item,false));
+      recent.replaceChildren(...(cards.length?cards:[el('p','Create a test or sample under AI Providers → Runway ML → Hero video. New renders will appear here.','rc-empty')]));
+      $('More').hidden=renders.length<=3;
+      $('More').textContent=showAll?'Show latest three':'Show all '+renders.length+' renders';
+      lock();
+    }
+    function update(data,openLibrary=false){
+      const changed=key=>!studio||JSON.stringify(studio[key])!==JSON.stringify(data[key]);
+      const newVoices=changed('voices')||changed('voiceLabels');
+      const cards=newVoices||changed('model')||changed('enabled');
+      const newRenders=cards||changed('renders'),newLibrary=cards||changed('catalog');
+      studio=data;
+      $('Auto').checked=studio.autoSave;
+      // A progress tick must not interrupt editing or replace focused catalog controls.
+      if(newRenders)showRenders();
+      if(openLibrary){
+        archived=false;limit=8;$('Search').value='';
+      }
+      if(newLibrary||openLibrary)showLibrary();
+      if(newVoices&&editor.open&&edit?.action==='remix')voices($('Voice').value);
+      schedule();
+    }
+    async function endpoint(body){
+      const opts={credentials:'same-origin',cache:'no-store'};
+      if(body){
+        if(!hooks.csrf())throw new Error('Refresh the production dashboard and check your Admin session.');
+        opts.method='POST';opts.headers={'Content-Type':'application/json','X-CSRF-Token':hooks.csrf()};
+        opts.body=JSON.stringify(body);
+      }
+      const res=await fetch('api/runway-catalog.php',opts);
+      const data=await res.json().catch(()=>null);
+      if(!res.ok||!data?.ok||!data.studio)throw new Error(data?.message||'Could not verify the result. Refresh and check your Admin session.');
+      return data;
+    }
+    async function refresh(){
+      if(!root.open||busy)return;
+      const request=++revision,token=generation;
+      reading=true;
+      if(!studio){
+        recent.textContent='Loading recent renders…';
+        library.replaceChildren();
+      }
+      try{
+        const data=await endpoint();
+        if(!current(token)||request!==revision)return;
+        lastRead=Date.now();update(data.studio);
+      }catch{
+        if(current(token)&&request===revision){
+          if(!studio)recent.replaceChildren();
+          hiddenMessage($('Notice'),'Could not update the catalog. Refresh and check your Admin session.',true);
+        }
+      }finally{
+        if(current(token)&&request===revision)reading=false;
+      }
+    }
+    function observe(jobs,manual){
+      const stamp=jobs.map(j=>[j.ref,j.state,j.stage,j.progress,j.available].join('/')).join('|');
+      if(!busy&&!reading&&!polling&&(manual||stamp!==signature||Date.now()-lastRead>60000)){
+        signature=stamp;refresh();
+      }
+    }
+    // Only the confirmed remix pipeline is advanced here. No personal listener requests.
+    function schedule(){
+      clearTimeout(timer);
+      if(!root.open||!studio?.enabled||polling||busy)return;
+      const now=Date.now();
+      let first,soon=Infinity;
+      for(const item of studio.renders){
+        if(item.scope!=='Remix'||!active(item))continue;
+        if(!nextPoll.has(item.id))nextPoll.set(item.id,now+(item.state==='queued'?150:5050));
+        const due=nextPoll.get(item.id);
+        if(due<soon){first=item;soon=due;}
+      }
+      if(first)timer=setTimeout(()=>poll(first),Math.max(0,soon-now));
+    }
+    async function poll({id,state,stage}){
+      if(!root.open||busy||polling)return;
+      const token=generation,request=++revision;
+      reading=false;polling=true;
+      nextPoll.set(id,Date.now()+5200);
+      try{
+        const data=await endpoint({action:'poll',id});
+        if(!current(token)||request!==revision)return;
+        const item=data.job||data.studio.renders.find(r=>r.id===id);
+        // Start a newly queued voice stage promptly, without repeatedly polling a stuck queue.
+        if(item?.state==='queued'&&(item.stage!==stage||state!=='queued'))nextPoll.set(id,Date.now()+150);
+        if(!item||!active(item))nextPoll.delete(id);
+        update(data.studio);
+        hooks.refresh();
+      }catch(err){
+        if(current(token)&&request===revision){
+          nextPoll.set(id,Date.now()+15000);
+          hiddenMessage($('Notice'),err.message||'Could not retrieve this render. Checking again shortly.',true);
+        }
+      }finally{
+        if(current(token)){polling=false;schedule();}
+      }
+    }
+    function preview(item){
+      if(!media(item.video)||item.audio&&!media(item.audio))return;
+      $('PlayerTitle').textContent=title(item);
+      playback=window.SFRunwayVideo.player($('Frame'),$('Controls'),{
+        video:media(item.video),audio:media(item.audio),line:item.line||''
+      });
+      if(media(item.poster))playback.video.poster=media(item.poster);
+      player.showModal();
+    }
+    function clearPlayer(){
+      playback?.destroy();playback=null;
+      $('Controls').replaceChildren();$('PlayerTitle').textContent='';
+    }
+    player.addEventListener('close',clearPlayer);
+    $('PlayerClose').onclick=()=>player.close();
+    function voices(current){
+      const options=studio.voices.map(id=>new Option(voiceName(id),id));
+      if(!studio.voices.includes(current)){
+        const missing=new Option('Select a voice','');missing.disabled=true;
+        options.unshift(missing);
+      }
+      $('Voice').replaceChildren(...options);
+      $('Voice').value=studio.voices.includes(current)?current:'';
+    }
+    function openEditor(action,item){
+      const remix=action==='remix';
+      if(remix&&(!item.canRemix||!studio.enabled))return;
+      edit={action,id:item.id};
+      $('Heading').textContent=remix?'Remix video':'Rename video';
+      $('Title').value=remix?item.title.slice(0,82)+' · Remix':item.title;
+      $('RemixFields').hidden=!remix;
+      $('Error').textContent='';
+      if(remix){
+        $('Poster').src=media(item.poster);
+        $('Line').value=item.line;
+        $('Prompt').value=item.prompt;
+        voices(item.voice);
+        $('Count').textContent=Array.from(item.line).length+' / 50';
+      }
+      $('Submit').textContent=remix?'Generate remix · ≈ '+studio.cost+' credits':'Save title';
+      lock();editor.showModal();
+      $('Title').focus();$('Title').select();
+    }
+    function clearEditor(){
+      edit=null;
+      $('Form').reset();$('Voice').replaceChildren();$('Poster').removeAttribute('src');$('Error').textContent='';
+    }
+    $('Line').oninput=()=>$('Count').textContent=Array.from($('Line').value).length+' / 50';
+    $('Cancel').onclick=()=>editor.close();
+    editor.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+    editor.addEventListener('close',clearEditor);
+    $('Form').onsubmit=async event=>{
+      event.preventDefault();
+      if(!edit||busy)return;
+      const target=edit;
+      const body={action:edit.action,id:edit.id,title:$('Title').value.trim()};
+      const error=$('Error');
+      if(!body.title){error.textContent='Enter a video title.';return;}
+      if(body.action==='remix'){
+        if(hooks.unsaved()){error.textContent='Save your Runway changes in AI Providers first.';return;}
+        body.voice=$('Voice').value;body.prompt=$('Prompt').value.trim();body.line=$('Line').value.trim();
+        if(!body.voice||Array.from(body.prompt).length<10||Array.from(body.line).length<4){
+          error.textContent='Choose a voice and enter at least 10 characters for motion and 4 for speech.';return;
+        }
+        const confirmed=await window.SFAdminConfirm.ask({
+          title:'Create a private remix?',
+          description:'Generate a five-second video and voice for about '+studio.cost+' Runway credits. The new version will be saved separately. '+voiceName(body.voice)+' will say “'+body.line+'”',
+          actionLabel:'Generate remix'
+        });
+        if(!confirmed||edit!==target||!editor.open||busy)return;
+        // Repeat attempts with identical fields reuse the same token after an uncertain submission.
+        const request=JSON.stringify(body);
+        if(target.request!==request){
+          target.request=request;
+          target.token=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+        }
+        body.token=target.token;body.confirmed=true;
+      }
+      await change(body,error);
+    };
+    async function change(body,box){
+      if(busy||!root.open)return;
+      const token=generation,request=++revision;
+      busy=true;reading=false;lock();clearTimeout(timer);
+      hiddenMessage(box,body.action==='remix'?'Submitting the new version…':'Saving…');
+      try{
+        const data=await endpoint(body);
+        if(!current(token)||request!==revision)return;
+        update(data.studio,body.action==='save'||body.action==='remix');
+        if(editor.open)editor.close();
+        const copy={save:'Saved to your private catalog.',autosave:body.enabled?'Auto-save is on.':'Auto-save is off.',
+          rename:'Title saved.',archive:'Video archived.',restore:'Video restored.',delete:'Video deleted from your catalog.',
+          remix:'Follow your remix in Recent renders.'};
+        hiddenMessage(['rename','archive','restore','delete'].includes(body.action)?$('Message'):$('Notice'),copy[body.action]);
+        if(body.action==='remix'){
+          if(data.job?.state==='failed')hiddenMessage($('Notice'),'Remix failed. See Recent renders for details.',true);
+          recentSection.scrollIntoView({block:'start'});
+          hooks.refresh();
+        }
+      }catch(err){
+        if(current(token)){
+          $('Auto').checked=studio.autoSave;
+          hiddenMessage(box,err.message||'Could not verify the result. Refresh before retrying.',true);
+        }
+      }finally{
+        if(current(token)){busy=false;lock();schedule();}
+      }
+    }
+    async function clicked(event){
+      const btn=event.target.closest('[data-rc]');
+      if(!btn||!studio||busy||btn.disabled)return;
+      const action=btn.dataset.rc;
+      const id=btn.closest('.rc-card').dataset.id;
+      const item=(event.currentTarget===recent?studio.renders:studio.catalog).find(i=>i.id===id);
+      if(!item)return;
+      if(action==='preview'){preview(item);return;}
+      if(action==='save'){await change({action,id},$('Notice'));return;}
+      if(['rename','remix'].includes(action)){openEditor(action,item);return;}
+      const messages={
+        delete:['Delete','This permanently deletes this catalog copy and its private media. Recent renders and other versions stay available.'],
+        archive:['Archive','Move this video out of Active. You can restore it later.'],
+        restore:['Restore','Move this video back into your active catalog.']
+      };
+      const [verb,description]=messages[action]||[];
+      if(!verb)return;
+      const token=generation;
+      const confirmed=await window.SFAdminConfirm.ask({title:verb+' “'+title(item)+'”?',description,
+        actionLabel:verb+' video',danger:action==='delete'});
+      if(confirmed&&current(token))await change({action,id,confirmed:true},$('Message'));
+    }
+    library.onclick=recent.onclick=clicked;
+    $('Auto').onchange=()=>change({action:'autosave',enabled:$('Auto').checked},$('Notice'));
+    $('Active').onclick=()=>{archived=false;limit=8;showLibrary();};
+    $('Archived').onclick=()=>{archived=true;limit=8;showLibrary();};
+    $('Search').oninput=()=>{limit=8;showLibrary();};
+    $('Next').onclick=()=>{limit+=8;showLibrary();};
+    $('More').onclick=()=>{showAll=!showAll;showRenders();};
+    function close(){
+      generation++;revision++;clearTimeout(timer);nextPoll.clear();
+      reading=polling=busy=showAll=archived=false;
+      studio=signature=lastRead=null;limit=8;
+      if(player.open)player.close();
+      if(editor.open)editor.close();
+      clearPlayer();clearEditor();
+      $('Search').value='';$('Auto').checked=false;$('Auto').disabled=true;
+      $('Search').hidden=$('Next').hidden=$('More').hidden=true;
+      for(const name of ['Active','Archived']){
+        $(name).textContent=name;$(name).setAttribute('aria-pressed',String(name==='Active'));
+      }
+      for(const box of [recent,library,$('Message'),$('Notice')])box.replaceChildren();
+    }
+    return {observe,refresh,close};
+  }
+  window.SFRunwayCatalog={mount};
+})();

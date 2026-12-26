@@ -1,5 +1,24 @@
 # Runway hero video
 
+## Produce and keep videos in DDD
+
+Press **D** three times in Admin outside a text field or open **Video production** in the profile menu. The dashboard shows completed and in-progress Admin renders, a private catalog, actual Runway API credits, local reservations and a redacted activity log. **Connection** opens provider status and server checks.
+
+- Choose **Save to catalog** on a completed sample or your own private test. **Auto-save** starts off. Turning it on keeps new samples you create and your own completed tests. Each Admin has a separate catalog. Listener deliveries are excluded.
+- Saving keeps the reference image, video, narration, prompt and script, including the first name on personal tests, beyond the temporary test’s 24-hour lifetime. The private copy remains after you remove a test. It is never used as a public sample or another listener’s message.
+- **Remix** lets you edit the title, motion prompt, voice and script. Confirming starts a separate five-second render from the same published banner. It reserves an estimated 26 credits and saves a new version on completion. The banner must still be published and unchanged. You can still play a saved copy after replacing the banner.
+- Rename, archive and restore take effect without generation. Deleting a catalog entry permanently removes its private copy. Other versions and the original render cache are independent. Archiving keeps the files and does not reclaim space.
+
+## Choose a voice or clone your own
+
+1. In **Video production → Voiceover**, select one of Runway’s 49 ElevenLabs presets and choose **Use voice**. The site uses the saved Runway ML developer key. A personal ElevenLabs account library is separate.
+2. To add your own voice, choose **Clone my voice**. Name the voice and choose a recording of only yourself speaking without music or background voices. Use 10 seconds to 5 minutes of clear speech. An MP3 under 3.7 MB is recommended. A lower PHP upload limit can apply. PCM WAV also works. M4A, AAC and FLAC require server support for ffprobe.
+3. Preview the recording locally. Confirm consent and choose **Create voice** to send it to Runway. Charges for voice creation are outside Stoneward’s local render estimates. Stoneward discards the temporary recording. Runway hosts the resulting clone. Check your project before resubmitting after an interrupted request.
+4. Wait for **Ready**, then preview it and choose it under **My voices**. **Use voice** changes the default for new samples, personal tests and eligible automatic listener messages. It leaves existing recordings unchanged. A remix can use a different ready voice for just one version.
+5. To remove a clone, first select another default and wait for active renders to finish. **Remove** asks for confirmation before deletion from the Runway project. Existing video audio remains. Clones are managed by their creator and tied to the saved developer key. A key change hides prior clones. Select an available voice before rendering.
+
+The current workflow combines Gen-4 Turbo video with Eleven Multilingual v2 voiceover. It does not animate lips to the script. See [Runway custom voices](https://docs.dev.runwayml.com/characters/custom-voice/).
+
 ## Test a personal message without playing a song
 
 Open **Admin → Agent & Knowledge → AI Providers → Runway ML → Hero video**. You can leave **Streaming hero** on **Admin previews only**. Use the same Admin account you use for listening, with a first name in your display name and both listening history and personalization enabled.
@@ -7,7 +26,7 @@ Open **Admin → Agent & Knowledge → AI Providers → Runway ML → Hero video
 1. Under **Personalized video test**, choose a song and a published hero banner. The first choice is the most recent playable song from your account's last 24 listening events. If none is available, the panel offers a published song and labels that choice. The test never adds listening events, alters playback progress or unlocks a listener's pending message.
 2. Review the **Reference image** and select **Test personalized video** to see the banner description, **Video prompt** and **Voice script**. The panel shows the writer, voice, scene and available sources. When the writer finds a shared theme or a contrast, **Song connection** explains the link privately. Select a take to review its exact wording with your name. Switching takes saves your choice without another AI or Runway request. Your configured chat provider may charge for the initial analysis and writing.
 3. For a fresh five-second video, enable the Runway ML key, save the voice and limits, then choose **Generate private video** and confirm. Stoneward checks the saved key and Runway API balance before reserving an estimated 26 credits. A failed balance check leaves the draft intact. Runway receives the selected image, the reviewed camera prompt and the spoken line with your first name. Changing the saved voice or banner before confirmation requires a new draft.
-4. Follow video and voice progress, then choose **Play with voice**. Returning to the same Admin page resumes a confirmed test. Replay is free of additional generation charges. **Remove test** deletes your local copy. Submitted work can still incur charges.
+4. Follow video and voice progress, then choose **Play with voice**. Returning to the same Admin page resumes a confirmed test. Replay is free of additional generation charges. **Remove test** deletes the temporary test copy. Saved catalog versions remain available. Submitted work can still incur charges.
 
 Only the Admin account that made the test can review its script and media. Each account can keep one test at a time. Drafting again replaces a draft. Remove a started test before making another one. Tests expire after 24 hours and are cleaned up on a subsequent cache update. They stay out of public samples, reusable silent shots and the background worker.
 
@@ -23,10 +42,10 @@ At the halfway trigger or during an Admin test, the writer looks for a reason to
 
 ## Diagnose a failed generation
 
-In Admin, press **D** three times outside a text field. You can also select **Video diagnostics** in your profile menu or the Runway ML panel. Press **Esc** or **Close** to return. The full-page view shows recent jobs, the latest error, HTTP status and timing when available, local budget reservations and server checks. Live refresh reads local activity every five seconds. With a saved and enabled key, opening DDD also checks the Runway API balance if the last reading is missing or stale. This never starts a render.
+In Admin, press **D** three times outside a text field. You can also select **Video production** in your profile menu or the Runway ML panel. Press **Esc** or **Close** to return. The full-page view shows recent jobs, the latest error, HTTP status and timing when available, local budget reservations and server checks. Open **Connection** for provider and server details. Live refresh reads local activity every five seconds. With a saved and enabled key, opening DDD also checks the Runway API balance if the last reading is missing or stale. This never starts a render.
 
 1. Save and enable your [Runway developer key](https://docs.dev.runwayml.com/). A complete key starts with `key_` followed by 128 lowercase hexadecimal characters. Invalid pastes are rejected before replacing the stored key.
-2. Select **Check connection** to read the API credit balance without creating a video. For HTTP 401, verify that the developer key is active and belongs to the intended organization. For HTTP 403, check project access and request history. A non-JSON denial may come from a gateway or firewall. A successful balance check verifies access to the organization endpoint only.
+2. Select **Connection → Check connection** to read the API credit balance without creating a video. For HTTP 401, verify that the developer key is active and belongs to the intended organization. For HTTP 403, check project access and request history. A non-JSON denial may come from a gateway or firewall. A successful balance check verifies access to the organization endpoint only.
 3. Use **Errors and warnings** or **Errors only** to find the failed step. Use the short code to match a render with its events. Review Runway request history before resubmitting a timed-out render.
 4. **Copy report** copies up to 120 local events from the past 24 hours, job summaries, the balance reading and configuration checks. The report excludes account names, secret keys, images, prompts and scripts. Diagnostics cannot recover HTTP codes from before v1.3.364.
 
@@ -37,9 +56,9 @@ The preview serves the same verified image bytes used for analysis and video gen
 ## Set up a public sample
 
 1. Open **Admin → Agent & Knowledge → AI Providers → Runway ML**. Enter the Runway developer API key, enable the provider and save it. **Check connection** reads the organization's API balance. The key uses the existing encrypted provider store.
-2. Leave **Streaming hero** on **Admin previews only**. Choose a preset voice, a daily limit and an overall credit budget. Save the hero settings before previewing.
+2. Leave **Streaming hero** on **Admin previews only**. Choose a ready voice, a daily limit and an overall credit budget. Save the hero settings before previewing.
 3. Choose a published banner and scene. Select **Preview 5-second clip**. Confirm the estimate for new clips. A previously saved match opens without a new charge.
-4. Review the clip and **Play with voice**. The player uses synthetic narration. It does not clone the artist's voice. The script also appears as a caption.
+4. Review the clip and **Play with voice**. The player uses the selected synthetic voice. The script also appears as a caption.
 5. Set **Streaming hero** to **Reuse saved clips only** to make matching saved clips public. Choose **Personal messages after songs** to enable automatic private renders for eligible signed-in listeners. Set **New shots per scene before reuse** to control how many new shots to make for each image and scene. Save, then reload the streaming homepage. Review which images are published before enabling automatic generation.
 
 ## How it works

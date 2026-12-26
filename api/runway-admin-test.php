@@ -99,6 +99,7 @@ function sf_runway_test_draft(array $user,array $body): array {
     $key=$body['source']??array_key_first($sources);
     if(!is_string($key)||!isset($sources[$key]))throw new SfRunwayError('Choose a published banner.');
     $state=sf_runway_read();
+    if(!sf_runway_voice_allowed($uid,$state['settings']['voice']))throw new SfRunwayError('Choose an available voice before creating a test.');
     foreach($state['tests']??[] as $old){
         if($old['testOwner']!==$uid)continue;
         if(!sf_runway_test_valid($old,$context))sf_runway_remove($old['id'],$uid);
@@ -187,7 +188,8 @@ function sf_runway_test_render(array $user,string $id,bool $start,mixed $take=0)
             if(!sf_runway_test_valid($current,$context))throw new SfRunwayStaleTake();
             if(($current['take']??0)!==$take)throw new SfRunwayStaleTake();
             if($current['state']!=='draft')return $current;
-            if($state['settings']['voice']!==$current['voice'])throw new SfRunwayError('The voice changed. Create a new draft.');
+            if($state['settings']['voice']!==$current['voice']||!sf_runway_voice_allowed($context['user_id'],$current['voice']))
+                throw new SfRunwayError('The voice changed. Create a new draft.');
             if(!sf_runway_room($state))throw new SfRunwayError('The daily render limit or total budget has been reached.');
             $current['reservation']=sf_runway_reserve($state);
             unset($current['takes'],$current['connection']);

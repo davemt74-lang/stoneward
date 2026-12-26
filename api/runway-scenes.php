@@ -5,7 +5,16 @@ require_once __DIR__.'/streaming-banners.php';
 require_once __DIR__.'/streaming-catalog.php';
 require_once __DIR__.'/runway-provider.php';
 
-const SF_RUNWAY_VOICES=['Clint','Maya','Bernard','Maggie'];
+// Runway's ElevenLabs text-to-speech preset IDs. Keep the site's existing default independent of list order.
+const SF_RUNWAY_VOICES=[
+    'Arjun','Benjamin','Bernard','Billy','Brodie','Chad','Claudia',
+    'Clint','Eleanor','Elias','Ella','Elliot','Frank','Grungle',
+    'Jack','James','Katie','Kendrick','Kiana','Kirk','Kylie',
+    'Lara','Leslie','Lisa','Mabel','Maggie','Malachi','Mariah',
+    'Mark','Marlene','Martin','Maya','Miriam','Monster','Myrna',
+    'Niki','Noah','Paula','Pip','Rachel','Ragnar','Rina',
+    'Rusty','Sandra','Serene','Tom','Vincent','Wanda','Xylar',
+];
 
 /** Only currently published banners or the built-in background may leave this site. */
 function sf_runway_sources(): array {

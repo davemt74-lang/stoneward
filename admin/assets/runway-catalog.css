@@ -1,0 +1,91 @@
+/* The catalog follows the active Admin theme and keeps player, editor and history in one page. */
+#runwayDebugRecentSection,#runwayDebugCatalogSection{min-width:0;scroll-margin-top:135px}
+#runwayDebugCatalogSection{margin-top:26px;padding-top:22px;border-top:1px solid var(--line2)}
+#runwayDebug .rc-heading,#runwayDebug .rc-library-tools,#runwayDebug .rc-actions,#runwayDebug .rc-legend{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#runwayDebug .rc-heading,#runwayDebug .rc-legend{justify-content:space-between}
+#runwayDebug .rc-heading h2{font-size:clamp(1.36rem,2vw,1.75rem)}
+#runwayDebug .rc-auto{display:inline-flex;gap:9px;align-items:center;font-size:.83rem;cursor:pointer;min-height:38px}
+#runwayDebug #runwayCatalogAuto{display:block;appearance:none;position:relative;width:34px;height:19px;min-height:0;flex:none;background:var(--line2);border:none;border-radius:18px;cursor:pointer;padding:0;margin:0}
+#runwayCatalogAuto:before{content:"";position:absolute;left:3px;top:3px;width:13px;height:13px;border-radius:50%;background:var(--ink)}
+#runwayDebug #runwayCatalogAuto:checked{background:var(--accent)}
+#runwayCatalogAuto:checked:before{left:18px;background:var(--bg)}
+#runwayDebug .rc-muted,#runwayDebug .rc-legend{margin:0;color:var(--muted);font-size:.82rem;line-height:1.45}
+#runwayDebug #runwayCatalogAutoHint{margin:1px 0 13px}
+#runwayDebug :is(#runwayCatalogNotice,#runwayCatalogMessage,#runwayCatalogError):empty{display:none}
+#runwayDebug :is(#runwayCatalogNotice,#runwayCatalogMessage,#runwayCatalogError):not(:empty){margin:12px 0;font-size:.88rem}
+#runwayDebug :is(#runwayCatalogNotice,#runwayCatalogMessage):not(.is-error){color:var(--accent)}
+#runwayDebug #runwayCatalogError{color:var(--bad)}
+#runwayDebugRecent,#runwayDebugCatalog{display:grid;gap:14px}
+#runwayDebugRecent{grid-template-columns:repeat(2,minmax(0,1fr))}
+#runwayDebugCatalog{grid-template-columns:repeat(auto-fill,minmax(min(100%,294px),1fr));margin-top:15px}
+#runwayDebug .rc-empty{display:grid;place-items:center;grid-column:1/-1;text-align:center;padding:26px 18px;min-height:92px;margin:0;color:var(--muted);border:1px dashed var(--line2);border-radius:8px;background:var(--panel);font-size:.9rem}
+#runwayDebugRecent .rc-empty{min-height:190px}
+#runwayDebug .rc-card{display:grid;grid-template-rows:auto 1fr;min-width:0;overflow:hidden;border-radius:9px;border:1px solid var(--line2);background:var(--panel);container-type:inline-size}
+#runwayDebugRecent .rc-card:only-child{grid-template-columns:minmax(0,1.6fr) minmax(220px,1fr);grid-template-rows:auto;grid-column:1/-1}
+#runwayDebug .rc-shot{display:grid;position:relative;isolation:isolate;place-items:center;width:100%;aspect-ratio:1584/672;min-height:100px;overflow:hidden;padding:0;border-radius:0;border:none;background:linear-gradient(140deg,var(--panel2),var(--bg));color:white}
+#runwayDebug .rc-shot:focus-visible{outline-offset:-3px}
+#runwayDebug .rc-shot img{position:absolute;inset:0;z-index:-2;height:100%;width:100%;object-fit:cover}
+#runwayDebug .rc-shot:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(0deg,#01081485,transparent 45%)}
+#runwayDebug div.rc-shot:before{background:#01081480}
+#runwayDebug .rc-shot .rc-play{display:grid;place-items:center;width:43px;height:43px;border:1px solid #ffffffad;border-radius:50%;background:#03070fa8;color:white}
+#runwayDebug .rc-play:after{content:"";width:0;height:0;margin-left:3px;border:solid transparent;border-width:7px 0 7px 11px;border-left-color:currentColor}
+#runwayDebug .rc-shot:is(:hover,:focus-visible) .rc-play{color:var(--bg);background:var(--accent);border-color:var(--accent)}
+#runwayDebug .rc-shot .rc-duration{position:absolute;right:11px;bottom:10px;padding:3px 7px;background:#090c12bf;border-radius:4px;font:600 .72rem system-ui;letter-spacing:.03em}
+#runwayDebug .rc-shot .rc-progress{font:600 .87rem system-ui;background:#070d18c9;border-radius:4px;padding:7px 12px}
+#runwayDebug .rc-info{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:16px}
+#runwayDebug .rc-kicker{text-transform:uppercase;font-size:.65rem;letter-spacing:.115em;color:var(--accent);font-weight:650}
+#runwayDebug .rc-info h3{font:400 1.27rem/1.22 Georgia,serif;margin:0;letter-spacing:-.01em}
+#runwayDebug .rc-actions{width:100%;gap:6px;margin-top:auto;padding-top:10px;font-size:.8rem}
+#runwayDebug .rc-actions button{min-height:36px;font-size:.77rem;padding:7px 9px;flex:auto}
+#runwayDebug .rc-actions .rc-delete{color:var(--bad)}
+#runwayDebug .rc-actions progress{width:100%;accent-color:var(--accent)}
+#runwayDebug .rc-actions .rc-saved{color:var(--good);font-weight:600}
+#runwayDebug .rc-saved:before{content:"✓";margin-right:.45rem}
+#runwayDebug button.rc-primary{font-weight:650;background:var(--accent);color:#08101b;border-color:var(--accent)}
+#runwayDebug button.rc-primary:hover{filter:brightness(1.1)}
+#runwayDebug #runwayCatalogSearch{padding:9px 12px;border-radius:5px;max-width:100%;width:175px;min-height:40px;background:var(--panel);border:1px solid var(--line2);font:400 .83rem system-ui;color:var(--ink)}
+#runwayDebug .rc-tabs{display:flex}
+#runwayDebug .rc-tabs button{border-radius:0}
+#runwayDebug .rc-tabs button:first-child{border-radius:5px 0 0 5px}
+#runwayDebug .rc-tabs button:last-child{border-radius:0 5px 5px 0;margin-left:-1px}
+#runwayDebug .rc-tabs button[aria-pressed=true]{color:var(--accent);border-color:var(--accent);z-index:1}
+#runwayDebug :is(#runwayCatalogMore,#runwayCatalogNext){margin-top:12px}
+#runwayDebug #runwayCatalogFrame video{display:block;width:100%;max-height:55vh;object-fit:contain;background:black}
+#runwayCatalogControls{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+#runwayCatalogControls .runway-line{display:block;width:100%;font:400 1.25rem/1.4 Georgia,serif;color:var(--ink)}
+#runwayCatalogControls .runway-line:empty{display:none}
+#runwayDebug #runwayCatalogControls button:last-child{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+#runwayDebug #runwayCatalogEditor{max-width:620px}
+#runwayCatalogForm .rc-source{display:flex;align-items:center;gap:14px;margin:16px 0}
+#runwayCatalogPoster{width:35%;max-width:180px;aspect-ratio:1584 / 672;object-fit:cover}
+#runwayCatalogForm label{display:grid;gap:7px;margin-top:12px;color:var(--ink);font:600 .82rem system-ui}
+#runwayDebug #runwayCatalogForm :is(input,select,textarea){border:1px solid var(--line2);border-radius:5px;padding:9px 12px;font:400 .94rem/1.45 system-ui;color:var(--ink);background:var(--panel);width:100%;min-width:0;max-width:100%}
+#runwayCatalogForm textarea{resize:vertical}
+#runwayCatalogForm .rc-legend{margin:6px 0 0;font-size:.75rem;gap:4px}
+#runwayCatalogForm .rc-legend span:last-child{margin-left:auto}
+#runwayDebug #runwayCatalogSubmit{width:100%;margin-top:16px;min-height:44px}
+@container(max-width:290px){
+ #runwayDebugCatalog .rc-actions button{flex:1 0 42%;min-height:40px}
+}
+@media(max-width:760px){
+ #runwayDebug .rc-library-tools{width:100%;gap:8px}
+ #runwayDebug #runwayCatalogSearch{flex:1 1 150px;width:100%;font-size:1rem}
+ #runwayDebug .rc-tabs{flex:auto}
+ #runwayDebug .rc-tabs button{flex:1 1 0;white-space:nowrap}
+ #runwayDebug .rc-actions button{min-height:40px}
+ #runwayDebug #runwayCatalogForm :is(input,select,textarea){font-size:1rem}
+ #runwayDebug .rc-source{gap:10px}
+}
+@media(max-width:600px){
+ #runwayDebugRecent{grid-template-columns:minmax(0,1fr)}
+ #runwayDebugRecent .rc-card:only-child{grid-template-columns:1fr}
+ #runwayDebugRecent .rc-card:not(:first-child){grid-template-columns:minmax(0,35%) minmax(0,1fr);grid-template-rows:auto}
+ #runwayDebugRecent .rc-card:not(:first-child) .rc-shot{height:100%;aspect-ratio:auto}
+ #runwayDebugRecent .rc-card:not(:first-child) .rc-info{padding:12px}
+ #runwayDebug .rc-actions{padding-top:5px}
+ #runwayDebug .rc-actions button{font-size:.78rem}
+ #runwayDebug .rc-info h3{font-size:1.14rem}
+ #runwayDebug .rc-shot .rc-play{width:36px;height:36px}
+ #runwayDebug .rc-info{padding:13px}
+ #runwayDebugCatalogSection{margin-top:18px;padding-top:18px}
+}

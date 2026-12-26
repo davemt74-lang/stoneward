@@ -58,6 +58,7 @@ def verify(site, base):
 
     cli(site, """require_once SF_ROOT.'/api/runway-hero.php';
         sf_runway_log('studio','warning','https://private.example.invalid/session?token=example');
+        sf_runway_log('voice','warning','Fixture audio is delayed.');
         sf_runway_log('storage','ok','Fixture cache available.');
         sf_db()->exec("UPDATE users SET role='admin' WHERE id=2");""")
     assert not listener.json(endpoint)['report']['jobs']
@@ -116,6 +117,9 @@ def browser_test(site, base, browser, forbidden):
     balance = page.locator('#runwayDebugHealth .rd-metric').first
     budget = page.locator('#runwayDebugHealth .rd-metric').nth(1)
     review = page.locator('#runwayDebugReview')
+    connection = page.locator('#runwayDebugConnection')
+    popup = page.locator('#runwayDebugConnectionDialog')
+    popup_close = page.locator('#runwayDebugConnectionClose')
     force = page.locator('#runwayDebugCheck')
     field.focus()
     page.keyboard.type('DdD')
@@ -127,21 +131,27 @@ def browser_test(site, base, browser, forbidden):
         page.keyboard.type('DdD')
     assert automatic.value.request.post_data_json == {'action': 'balance'}
     expect(modal).to_be_visible()
+    expect(page.locator('#runwayDebugTitle')).to_contain_text('Video production')
+    expect(popup).not_to_be_visible()
+    expect(force).not_to_be_visible()
     expect(balance).to_contain_text('Unavailable')
     expect(budget).to_contain_text('948 credits left')
     expect(budget).to_contain_text('26 credits released')
     expect(review).to_be_visible()
-    expect(modal).to_contain_text('401')
+    events = page.locator('#runwayDebugEvents')
+    expect(events).not_to_contain_text('HTTP 401')
     expect(modal).to_contain_text('Fixture cache available.')
     expect(page.locator('#runwayDebugJobs')).to_contain_text('draft')
     assert all(text not in modal.inner_text() for text in forbidden)
-    check(True, 'DDD opens outside inputs and shows the provider failure without revealing private context')
+    check(True, 'DDD opens Video production outside inputs and separates connection history from video activity')
 
+    page.locator('#runwayDebugFilter').select_option('issues')
+    expect(events).not_to_contain_text('Fixture cache available.')
+    expect(events).to_contain_text('Fixture audio is delayed.')
     page.locator('#runwayDebugFilter').select_option('error')
-    expect(modal).not_to_contain_text('Fixture cache available.')
-    expect(modal).to_contain_text('401')
+    expect(events).not_to_contain_text('Fixture audio is delayed.')
     page.locator('#runwayDebugFilter').select_option('all')
-    expect(modal).to_contain_text('Fixture cache available.')
+    expect(events).to_contain_text('Fixture cache available.')
     live = page.locator('#runwayDebugLive')
     first = live.get_attribute('aria-pressed')
     assert first in ('true', 'false')
@@ -155,17 +165,31 @@ def browser_test(site, base, browser, forbidden):
     copied = page.evaluate('window.copiedReport')
     payload = json.loads(copied)
     assert 'events' in payload and 'jobs' in payload and 'csrf' not in copied
+    assert any(event['http'] == 401 for event in payload['events'])
     assert all(text not in copied for text in forbidden)
     assert payload['balance']['credits'] is None and payload['settings']['legacyUnlinked'] == 26
     assert calls(site) == ['organization'] * 2
     check(True, 'opening DDD requests a stale balance once, then local refreshes do not retry a rejected key')
 
+    connection.click()
+    expect(popup).to_be_visible()
+    expect(popup.locator('#runwayDebugCheck')).to_be_visible()
+    expect(popup.locator('#runwayDebugLast')).to_contain_text('401')
+    expect(popup).to_contain_text('PHP cURL')
+    assert all(text not in popup.inner_text() for text in forbidden)
     responses(site, balance=974.25)
     force.click()
     expect(balance).to_contain_text('974.25 credits')
     expect(balance).to_contain_text('Checked')
     expect(budget).to_contain_text('948 credits left')
     expect(page.locator('#runwayDebugLast')).not_to_contain_text('HTTP 401')
+    if os.getenv('SF_RUNWAY_CAPTURE'):
+        page.screenshot(path=os.environ['SF_RUNWAY_CAPTURE']+'-connection.png')
+    page.keyboard.press('Escape')
+    expect(popup).not_to_be_visible()
+    expect(modal).to_be_visible()
+    expect(connection).to_be_focused()
+    check(True, 'connection details use a separate popup and Escape returns focus to the production dashboard')
     if os.getenv('SF_RUNWAY_CAPTURE'):
         page.screenshot(path=os.environ['SF_RUNWAY_CAPTURE']+'-desktop.png')
     assert calls(site) == ['organization'] * 3
@@ -179,7 +203,7 @@ def browser_test(site, base, browser, forbidden):
     opener.click()
     expect(modal).to_be_visible()
     expect(balance).to_contain_text('974.25 credits')
-    expect(modal).to_contain_text('401')
+    expect(events).not_to_contain_text('HTTP 401')
     assert modal.evaluate("""el=>el.getBoundingClientRect().left>=-1 &&
         el.getBoundingClientRect().right<=innerWidth+1 && el.scrollWidth<=el.clientWidth+1""")
     if os.getenv('SF_RUNWAY_CAPTURE'):
@@ -203,6 +227,13 @@ def browser_test(site, base, browser, forbidden):
     expect(page.locator('#runwayToday')).to_have_text('1')
     assert calls(site) == ['organization'] * 3
     check(True, 'one verified legacy correction updates DDD and Studio without contacting Runway or losing a draft')
+    connection.click()
+    expect(popup).to_be_visible()
+    expect(popup).to_contain_text('HTTP 401')
+    assert popup.evaluate("""el=>el.getBoundingClientRect().left>=-1 &&
+        el.getBoundingClientRect().right<=innerWidth+1 && el.scrollWidth<=el.clientWidth+1""")
+    if os.getenv('SF_RUNWAY_CAPTURE'):
+        page.screenshot(path=os.environ['SF_RUNWAY_CAPTURE']+'-connection-phone.png')
     responses(site, failure='organization', code=503)
     force.click()
     expect(balance).to_contain_text('Last known')
@@ -216,6 +247,10 @@ def browser_test(site, base, browser, forbidden):
     expect(balance).to_contain_text('Checked')
     expect(budget).to_contain_text('974 credits left')
     assert calls(site) == ['organization'] * 5
+    popup_close.click()
+    expect(popup).not_to_be_visible()
+    expect(modal).to_be_visible()
+    expect(connection).to_be_focused()
     page.evaluate('window.copiedReport=null')
     page.locator('#runwayDebugCopy').click()
     page.wait_for_function('!!window.copiedReport')

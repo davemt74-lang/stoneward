@@ -1,8 +1,8 @@
-/* DDD reads local activity, checks the Runway balance and never submits a render. */
+/* Safe diagnostics and budget checks stay separate from private video production data. */
 (() => {
   'use strict';
   const version=document.currentScript?.dataset.build;
-  let modal,opener,report,csrf,timer,live=true,generation=0,sequence=0,lastKey=0;
+  let modal,opener,catalog,report,csrf,timer,live=true,generation=0,sequence=0,lastKey=0;
   let reading=false,operation='',lastProbe=0,probeFailed=false,keyStamp=null,renderStamp='';
   const $=part=>modal.querySelector('#runwayDebug'+part);
   const titles={connection:'Connection',reference:'Reference image',analysis:'Image analysis',script:'Script',
@@ -22,23 +22,60 @@
     modal=document.createElement('dialog');
     modal.id='runwayDebug';
     modal.setAttribute('aria-labelledby','runwayDebugTitle');
-    modal.innerHTML='<div class="rd-shell">'+
-      '<header class="rd-head"><div><div class="rd-kicker">Stonefellow Admin &nbsp; / &nbsp; DDD</div><h1 id="runwayDebugTitle">Video diagnostics</h1></div>'+
-      '<div class="rd-tools"><button id="runwayDebugLive" aria-pressed="true">Live</button><button id="runwayDebugRefresh">Refresh</button>'+
-      '<button id="runwayDebugCopy">Copy report</button></div><button id="runwayDebugClose" aria-label="Close video diagnostics" title="Close (Esc)">Close &nbsp; ×</button></header>'+
-      '<main class="rd-body"><div class="rd-stamp"><span id="runwayDebugTime"></span><span id="runwayDebugNote" role="status"></span></div>'+
-      '<section class="rd-last"><div id="runwayDebugLast"></div><div><button id="runwayDebugCheck">Check connection</button><small>Refresh API balance · No render</small></div></section>'+
-      '<div id="runwayDebugHealth" class="rd-metrics"></div>'+
-      '<section class="rd-legacy" id="runwayDebugLegacy" hidden><div><strong id="runwayDebugLegacyAmount"></strong>'+
-      '<span>Review <a href="https://dev.runway.com/" target="_blank" rel="noopener noreferrer">Runway request history</a> first. Only release a deleted request you verified was rejected.</span></div>'+
-      '<button id="runwayDebugReview">Review reservation</button></section>'+
-      '<section><div class="rd-title"><h2>Recent renders</h2><span id="runwayDebugMode"></span></div><div id="runwayDebugJobs"></div></section>'+
-      '<section><div class="rd-title"><h2>Activity</h2><select aria-label="Filter activity" id="runwayDebugFilter"><option value="all">All events</option><option value="issues">Errors and warnings</option><option value="error">Errors only</option></select></div>'+
-      '<div id="runwayDebugEvents"></div></section><p class="rd-foot">Up to 120 events from the past 24 hours. Times use your device clock. Reports omit keys, images, account names, prompts and voice scripts.</p>'+
-      '<textarea id="runwayDebugText" aria-label="Report for manual copying" readonly hidden></textarea></main></div>';
+    modal.innerHTML=`<div class="rd-shell">
+      <header class="rd-head">
+        <div><div class="rd-kicker">Stonefellow Admin &nbsp; / &nbsp; DDD</div><h1 id="runwayDebugTitle">Video production</h1></div>
+        <div class="rd-tools">
+          <button id="runwayDebugConnection" aria-haspopup="dialog">Connection</button>
+          <button id="runwayDebugLive" aria-pressed="true">Live</button>
+          <button id="runwayDebugRefresh">Refresh</button><button id="runwayDebugCopy">Copy report</button>
+        </div>
+        <button id="runwayDebugClose" aria-label="Close video production" title="Close (Esc)">Close &nbsp; ×</button>
+      </header>
+      <main class="rd-body">
+        <div class="rd-stamp"><span id="runwayDebugTime"></span><span id="runwayDebugNote" role="status"></span></div>
+        <div id="runwayVoiceStudio"></div>
+        <div class="rd-production">
+          <section id="runwayDebugRecentSection" aria-label="Recent renders"></section>
+          <aside aria-label="Render budget"><div id="runwayDebugHealth" class="rd-metrics"></div></aside>
+        </div>
+        <section class="rd-legacy" id="runwayDebugLegacy" hidden><div>
+          <strong id="runwayDebugLegacyAmount"></strong>
+          <span>Review <a href="https://dev.runway.com/" target="_blank" rel="noopener noreferrer">Runway request history</a> first. Only release a deleted request you verified was rejected.</span>
+        </div><button id="runwayDebugReview">Review reservation</button></section>
+        <section id="runwayDebugCatalogSection" aria-label="Private video catalog"></section>
+        <section><div class="rd-title"><h2>Render history</h2><span id="runwayDebugMode"></span></div>
+          <div id="runwayDebugJobs"></div></section>
+        <section><div class="rd-title"><h2>Activity</h2><select aria-label="Filter activity" id="runwayDebugFilter">
+          <option value="all">All events</option><option value="issues">Errors and warnings</option><option value="error">Errors only</option>
+        </select></div><div id="runwayDebugEvents"></div></section>
+        <p class="rd-foot">Up to 120 events from the past 24 hours. Connection checks appear in Connection. Reports omit keys, videos, titles, names, prompts and voice scripts.</p>
+        <textarea id="runwayDebugText" aria-label="Report for manual copying" readonly hidden></textarea>
+      </main>
+      <dialog id="runwayDebugConnectionDialog" class="rd-popup" aria-labelledby="runwayConnectionTitle">
+        <div class="rd-popup-head"><div><div class="rd-kicker">Runway ML</div><h2 id="runwayConnectionTitle">Connection</h2></div>
+          <button id="runwayDebugConnectionClose" aria-label="Close connection">Close &nbsp; ×</button></div>
+        <section class="rd-last"><div id="runwayDebugLast"></div><div>
+          <button id="runwayDebugCheck">Check connection</button><small>Refresh API balance · No render</small>
+        </div></section>
+        <div id="runwayDebugConnectionNote" role="status"></div>
+        <div id="runwayDebugChecks" class="rd-metrics"></div>
+        <div class="rd-title"><h2>Connection activity</h2></div><div id="runwayDebugProbes"></div>
+      </dialog>
+    </div>`;
     document.body.append(modal);
+    catalog=window.SFRunwayCatalog?.mount(modal,{csrf:()=>csrf,unsaved,refresh});
     $('Close').onclick=close;
-    modal.addEventListener('cancel',event=>{event.preventDefault();close();});
+    modal.addEventListener('cancel',event=>{
+      if(event.target===modal){event.preventDefault();close();}
+    });
+    $('Connection').onclick=()=>$('ConnectionDialog').showModal();
+    $('ConnectionClose').onclick=()=>$('ConnectionDialog').close();
+    document.addEventListener('runway-voices-changed',()=>{
+      if(!modal.open)return;
+      catalog?.refresh();
+      refresh();
+    });
     $('Live').onclick=()=>{
       live=!live;
       $('Live').setAttribute('aria-pressed',String(live));
@@ -71,7 +108,9 @@
   function renderEvents(){
     if(!report)return;
     const filter=$('Filter').value;
-    const rows=report.events.filter(e=>filter==='all'||e.level==='error'||(filter==='issues'&&e.level==='warning')).map(e=>{
+    const connection=e=>e.stage==='connection'||e.stage==='settings';
+    const matches=e=>filter==='all'||e.level==='error'||(filter==='issues'&&e.level==='warning');
+    const eventRow=e=>{
       const row=element('div','','rd-event');
       const source=element('div',titles[e.stage]||e.stage,'rd-source');
       source.append(element('small',[e.scope,e.ref].filter(Boolean).join(' · ')));
@@ -79,7 +118,10 @@
       if(e.ms!=null)code.append(element('small',e.ms.toLocaleString()+' ms'));
       row.append(element('time',time(e.time)),element('span',e.level,'rd-label is-'+e.level),source,code,element('span',e.message,'rd-msg'));
       return row;
-    });
+    };
+    const probes=report.events.filter(connection).slice(0,10).map(eventRow);
+    replace('Probes',probes.length?probes:[element('p','No connection activity recorded yet.','rd-empty')]);
+    const rows=report.events.filter(e=>!connection(e)&&matches(e)).map(eventRow);
     replace('Events',rows.length?rows:[element('p',filter==='all'?'No video activity recorded yet.':'No matching issues.','rd-empty')]);
   }
   function render(){
@@ -90,14 +132,14 @@
     const latest=probe?.stage==='connection'?probe:null;
     // A successful balance check resolves an earlier key error. Keep history in Activity.
     const settingsEvent=events.find(e=>e.stage==='settings'||e.stage==='connection'&&e.level==='ok');
-    const lastError=events.find(e=>e.level==='error'&&
-      (e.stage!=='connection'||e===latest)&&(e.stage!=='settings'||e===settingsEvent));
-    const failed=jobs[0]?.state==='failed'?jobs[0]:null;
+    const lastError=events.find(e=>e.level==='error'&&(e===latest||e===settingsEvent));
     const remaining=s?s.budget-s.reserved:0;
     const missing=!c.enabled||!c.configured;
     const known=!missing&&Number.isFinite(b?.credits)&&b.checkedAt;
     const stale=b?.stale||probeFailed;
     const checking=operation==='balance'||operation==='check';
+    if(!checking&&!probeFailed&&!unsaved())$('ConnectionNote').textContent=known?
+      (stale?'Last known balance · ':'Available on Runway · ')+credits(b.credits)+' · '+time(b.checkedAt):'';
     const low=known&&!stale&&s&&b.credits<s.cost;
     const fault=!c.index?'The job index could not be read. Check the Runway cache and restore it from backup if necessary.':
       !c.storage?'The Runway cache is not writable. Check the storage folder permissions.':
@@ -108,8 +150,9 @@
       s&&remaining<s.cost?'The remaining local credit budget is too low for a fresh video and voice.':
       low?'Your Runway API balance is below the estimate for a new video and voice.':'';
     const errorLabel=lastError?[titles[lastError.stage]||lastError.stage,lastError.http?'HTTP '+lastError.http:'',time(lastError.time)].filter(Boolean).join(' · '):'';
-    const problem=fault||lastError?.message||failed?.message;
-    const label=fault?'Configuration':lastError?'Last error · '+errorLabel:failed?'Last failed render':'Runway ML';
+    const problem=fault||lastError?.message;
+    const label=fault?'Configuration':lastError?'Last error · '+errorLabel:'Runway ML';
+    $('Connection').dataset.health=problem?'error':latest?'ok':'unknown';
     $('Last').className=problem?'is-error':'';
     replace('Last',[element('small',label),element('strong',problem||(latest?.level==='ok'?'Saved key connected.':'No current issues detected.')),
       element('span',latest?'Last connection check at '+time(latest.time)+' · '+(latest.level==='ok'?'Succeeded':'Failed'):'Check the saved key to verify API access and see your credit balance.')]);
@@ -120,7 +163,9 @@
         missing?'Save and enable a developer key':checking?'Reading from Runway':'Check connection for a balance',!known||stale||low),
       metric('Stoneward budget',s?credits(Math.max(0,remaining))+' left':'Unavailable',
         s?s.reserved.toLocaleString()+' of '+s.budget.toLocaleString()+' reserved locally':'Local budget unavailable',!s||remaining<s.cost),
-      metric('Daily renders',s?s.today+' / '+s.daily:'Unavailable','Resets at midnight UTC',!s||s.today>=s.daily),
+      metric('Daily renders',s?s.today+' / '+s.daily:'Unavailable','Resets at midnight UTC',!s||s.today>=s.daily)
+    ]);
+    replace('Checks',[
       metric('Runway API',missing?(c.configured?'Disabled':'No key'):latest?(latest.level==='ok'?'Connected':'Check failed'):'Unchecked',
         c.updated?'Settings saved '+new Date(c.updated).toLocaleString():'Developer project key',missing||latest?.level==='error'),
       metric('Banner analysis',c.banners==null?'Unavailable':c.analyzed+' / '+c.banners+' cached',c.chat.join(' · ')||'Local writing only',!c.chat.length),
@@ -188,6 +233,7 @@
       else if(manual)$('Note').textContent='Report refreshed.';
       auto=needsBalance();
       render();
+      catalog?.observe(report.jobs,manual);
     }catch{
       if(generation===token){
         $('Time').textContent='Update failed. Check your Admin session and reload.';
@@ -204,7 +250,7 @@
     if(!modal.open||!csrf||operation||reading)return;
     const release=action==='release_legacy';
     if(!release&&unsaved()){
-      $('Note').textContent='Save your Runway changes in AI Providers first.';return;
+      $('ConnectionNote').textContent='Save your Runway changes in AI Providers first.';return;
     }
     const token=generation;
     const body={action};
@@ -224,7 +270,7 @@
         $('Note').textContent='Updating the local budget…';
       }else{
         lastProbe=Date.now();
-        $('Note').textContent='Checking the Runway API balance…';
+        $('ConnectionNote').textContent='Checking the Runway API balance…';
         render();
       }
       const res=await fetch('api/runway.php',{method:'POST',credentials:'same-origin',cache:'no-store',
@@ -233,13 +279,12 @@
       if(generation!==token)return;
       const ok=res.ok&&data.ok;
       if(!release)probeFailed=!ok;
-      $('Note').textContent=!ok?(data.message||'Request failed. See Activity.'):
-        release?credits(report.settings.cost)+' released from the local budget.':
-        'Runway API balance updated.';
+      if(release)$('Note').textContent=ok?credits(report.settings.cost)+' released from the local budget.':data.message||'Request failed.';
+      else $('ConnectionNote').textContent=ok?credits(data.balance)+' available on Runway.':data.message||'Check connection activity.';
     }catch{
       if(generation===token){
         if(!release)probeFailed=true;
-        $('Note').textContent='Could not verify the result. Check your connection and refresh.';
+        $(release?'Note':'ConnectionNote').textContent='Could not verify the result. Check your connection and refresh.';
       }
     }finally{
       if(generation===token){operation='';refresh();}
@@ -260,15 +305,20 @@
     document.documentElement.classList.add('rd-open');
     $('Close').focus({preventScroll:true});
     modal.scrollTop=0;
+    window.SFRunwayVoices?.open();
     refresh();
   }
   function close(){
     generation++;clearTimeout(timer);
+    window.SFRunwayVoices?.close();
+    catalog?.close();
+    $('ConnectionDialog').close();
     report=csrf=null;
     $('Legacy').hidden=true;
     document.documentElement.classList.remove('rd-open');
     modal.close();
-    for(const id of ['Last','Health','Jobs','Events','Note','Time'])$(id).replaceChildren();
+    delete $('Connection').dataset.health;
+    for(const id of ['Last','Health','Checks','Jobs','Events','Probes','Note','ConnectionNote','Time','Mode','LegacyAmount'])$(id).replaceChildren();
     $('Text').value='';$('Text').hidden=true;
     if(opener?.isConnected)opener.focus({preventScroll:true});
   }
@@ -278,7 +328,7 @@
   });
   document.addEventListener('keydown',event=>{
     if(modal?.open){
-      if(event.key==='Escape'&&modal.contains(event.target)){event.preventDefault();event.stopPropagation();close();}
+      if(event.key==='Escape'&&event.target.closest?.('dialog')===modal){event.preventDefault();event.stopPropagation();close();}
       return;
     }
     const target=event.target;
