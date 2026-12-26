@@ -41,6 +41,7 @@ function sf_runway_library_records(array $state,?array $user,?string $only=null)
         if(!$play||$job['id']!==$id||isset($job['testOwner'])||isset($job['catalogOwner'])||
             !sf_runway_finished($play,$job['duration'])||!sf_runway_complete($job))continue;
         if(isset($job['recipient'])&&!hash_equals($job['recipient'],hash('sha256',$job['play'].'|'.$play['first'])))continue;
+        if(!empty($job['experience'])&&!sf_runway_experience_current($job['experience'],$uid,$play['track_id'],$id))continue;
         $rows[$id]=['bucket'=>'jobs','record'=>$job,'track'=>$play['track_id'],
             'line'=>sf_runway_narration($play['first'],$job['line'])];
     }
@@ -107,7 +108,7 @@ function sf_runway_library(?array $user): array {
         $url='api/runway-media.php?library=1&id='.$id;
         $track=$row['track']??$record['actionTrack']??$record['track']??'';
         $actions=$tracks?sf_runway_stage_actions($record,$track,$tracks):[];
-        $items[]=['id'=>$id,'personal'=>true,'created'=>$record['created'],'line'=>$row['line'],
+        $items[]=(isset($record['experience']['offer'])?['gift'=>true]:[])+['id'=>$id,'personal'=>true,'created'=>$record['created'],'line'=>$row['line'],
             'actions'=>$actions,
             'title'=>sf_runway_library_title($row),'video'=>$url,'audio'=>$record['audio']!==''?$url.'&part=audio':'',
             'poster'=>$row['bucket']==='catalog'?$url.'&part=poster':sf_runway_library_poster($record,$banners)
@@ -131,6 +132,11 @@ function sf_runway_library_archive(array $user,string $id): bool {
         if($bucket==='catalog'){
             $state['catalog'][$id]['archived']=true;
             $state['catalog'][$id]['shared']=false;
+            return true;
+        }
+        if(isset($record['experience']['revision'])){
+            sf_runway_delete_files($record);
+            unset($state[$bucket][$id]);
             return true;
         }
         // A concurrent automatic catalog save may have committed since the initial lookup.

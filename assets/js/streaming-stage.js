@@ -2,10 +2,17 @@
 (() => {
   'use strict';
   function create(banners,send,view){
-    let lastView=null;
+    let lastView=null,libraryHost=null,gifts=new Set();
     const library=window.SFStageLibrary?.create(send,view,replay,removed);
     function mount(hero){
+      libraryHost=hero;
       library?.mount(turn?.node&&!turn.replay?null:hero);
+    }
+    function refreshLibrary(){
+      // Consent and photo revisions invalidate cached frames as well as the server list.
+      clearOffer();
+      library?.reset();
+      if(libraryHost?.isConnected&&!document.hidden)mount(libraryHost);
     }
     function visit(page,id){
       if(page==='album'||page==='track')lastView={page,id};
@@ -360,6 +367,34 @@
       }
       if(group.childElementCount>1)panel.querySelector('.runway-line').after(group);
     }
+    function watchGift(session,node,video,job,owner,seen){
+      // Only listener messages and their private replays qualify. A rehearsal uses
+      // playSaved without a listening request, even when a real clip is selected.
+      if(!owner||!job.id||job.gift!==true||gifts.has(job.id)||
+        !(session.replay?job.personal===true:session.request?.owner===owner))return;
+      const receipts=gifts;
+      video.addEventListener('timeupdate',function offerVoucher(){
+        if(session!==turn||session.node!==node||!session.player||!node.isConnected||
+          session.signal.aborted||owner!==view.owner()||receipts!==gifts||document.hidden||
+          !seen.has(undefined)||video.seeking||video.paused||!Number.isFinite(video.duration)||video.duration<=0)return;
+        // Count the picture actually played. A seek, elapsed wall time or voice-only
+        // playback during a blocked start must never hand out a voucher.
+        const ranges=video.played;
+        let elapsed=0;
+        for(let i=0;i<ranges.length;i++)elapsed+=ranges.end(i)-ranges.start(i);
+        if(elapsed<video.duration*.4)return;
+        video.removeEventListener('timeupdate',offerVoucher);
+        if(receipts.has(job.id))return;
+        receipts.add(job.id);
+        // Issuance is idempotent on the server. Do not hold the song queue while
+        // the receipt arrives. A failed request can be retried on a later replay.
+        void send({action:'gift',id:job.id,owner}).then(({voucher})=>{
+          if(!voucher?.id){receipts.delete(job.id);return;}
+          if(owner===view.owner()&&receipts===gifts)
+            window.dispatchEvent(new CustomEvent('sf-voucher-delivered',{detail:{owner,voucher}}));
+        }).catch(()=>receipts.delete(job.id));
+      });
+    }
     function deliver(session,job){
       if(session!==turn)return;
       if(session.replay){
@@ -411,6 +446,7 @@
       conversation(session,job,panel,owner);
       const video=node.querySelector('video');
       watchPlayback(session,node);
+      watchGift(session,node,video,job,owner,seen);
       library?.watch(video,job);
       if(session.replay)video.addEventListener('error',()=>{
         // A retryable startup failure is handled in place by the player.
@@ -534,14 +570,14 @@
       if(!turn?.replay)finish(turn);
     }
     function reset(){
-      lastView=null;
+      lastView=null;libraryHost=null;gifts=new Set();
       cancelAutomatic();finish(turn);library?.reset();
     }
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden){clearReply();finish(turn,!turn?.node);library?.reset();}
     });
     window.addEventListener('pagehide',reset);
-    return {visit,listen,present,mount,reset,cancelAutomatic,afterSong,playSaved,
+    return {visit,listen,present,mount,reset,refreshLibrary,cancelAutomatic,afterSong,playSaved,
       chatting:()=>!!turn?.chat,resumeChat:()=>turn?.chat?.cue(),
       showing:()=>!!turn?.node,replaying:()=>!!turn?.replay,skip:()=>finish(turn)};
   }

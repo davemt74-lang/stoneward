@@ -13,6 +13,7 @@ require_once __DIR__.'/runway-voices.php';
 require_once __DIR__.'/runway-quality.php';
 require_once __DIR__.'/runway-conversation.php';
 require_once __DIR__.'/runway-journey.php';
+require_once __DIR__.'/runway-gifts.php';
 
 const SF_RUNWAY_DIR=SF_ROOT.'/storage/runway';
 const SF_RUNWAY_COST=26; // Five-second studio samples and pre-upgrade accounting.
@@ -97,6 +98,10 @@ function sf_runway_update(callable $edit): mixed {
         foreach($state['jobs'] as $id=>$job){
             if(empty($job['play'])||time()-$job['created']<=86400)continue;
             if($job['state']==='ready')continue;
+            if(!empty($job['experience'])&&isset($job['artKey'])){
+                unset($state['artwork'][$job['artKey']]);
+                @unlink(sf_runway_art_file($job['artKey'],'scene'));
+            }
             foreach(['mp3','wav','lock'] as $ext)@unlink(sf_runway_base($job).'.'.$ext);
             if(!isset($state['visuals'][$id]))@unlink(sf_runway_base($job).'.mp4');
             unset($state['jobs'][$id]);
@@ -318,12 +323,23 @@ function sf_runway_save_job(array &$job,bool $rejected=false): void {
             $avoided=!empty($job['reuse'])?$equivalent:(isset($job['avatarCost'])?max(0,$equivalent-$job['avatarCost']-($job['spentImages']??0)):0);
             $state['qualitySavings']=($state['qualitySavings']??0)+$avoided;
         }
-        if(isset($job['play'])&&!isset($job['avatarId'])&&empty($job['reuse'])&&$job['state']==='ready'){
+        if(empty($job['experience'])&&isset($job['play'])&&!isset($job['avatarId'])&&empty($job['reuse'])&&$job['state']==='ready'){
             $state['visuals'][$job['id']]=['sha'=>$job['sha'],'scene'=>$job['scene'],'seconds'=>$job['seconds']??5,
                 'motionVersion'=>$job['motionVersion']??1]+array_intersect_key($job,array_flip(['performance','prompt','model','cinema','filmKey','artKey']));
         }
+        if(!empty($job['experience'])){
+            sf_partner_budget_sync($job);
+            if(isset($job['artKey'])&&($job['state']==='failed'||isset($job['task']))){
+                unset($state['artwork'][$job['artKey']]);
+                @unlink(sf_runway_art_file($job['artKey'],'scene'));
+            }
+        }
         return $amount;
     });
+    if(!empty($job['experience']['offer'])){
+        if($job['stage']==='video'&&$job['state']==='pending'&&isset($job['task']))sf_runway_gift_record($job,'video');
+        if(in_array($job['state'],['ready','failed'],true))sf_runway_gift_record($job,$job['state']);
+    }
     if($amount)sf_runway_log('budget','ok','Released '.$amount.' local '.($amount===1?'credit':'credits').' for the unaccepted submission.');
 }
 
@@ -355,9 +371,14 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
                 throw new SfRunwayRejected('The listener ended this session before submission.');
         }
         if(!$listener)throw new SfRunwayError('Playback no longer eligible.');
+        if(!empty($job['experience'])&&!sf_runway_experience_current($job['experience'],(int)$listener['user_id'],$listener['track_id'],$job['id'],$offer))
+            throw new SfRunwayRejected('The private scene or offer is no longer available.');
+        if(isset($offer)&&in_array($job['state'],['queued','preparing'],true)&&!sf_partner_budget_approved($offer,$job['id']))
+            throw new SfRunwayRejected('The campaign no longer covers this production.');
         if($job['stage']==='writing'){
             $job['state']='sending';
             sf_runway_save_job($job);
+            sf_runway_gift_record($job,'brief');
             $job=array_replace($job,sf_runway_script($job['brief'],$source,$listener,$listener['track_id']));
             if(isset($job['canRender'])&&!$job['canRender'])throw new SfRunwayError($job['reason']);
             $job['speechCredits']=sf_runway_speech_cost(sf_runway_narration($listener['first'],$job['line']));

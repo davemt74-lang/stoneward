@@ -26,7 +26,7 @@ function sf_runway_film(array $state,array $play,array $source,?string $parent):
     if(($previous['sha']??null)===$source['sha']&&($parent||($previous['chapter']??0)===$chapter-1)){
         $scene['priorCamera']=$previous['performance']['camera']??$previous['camera']??'';
         $scene['priorLight']=$previous['film']['light']??$previous['light']??'';
-        $prior=$previous['artKey']??null;
+        $prior=empty($previous['experience'])?($previous['artKey']??null):null;
         if($prior&&sf_runway_art_exists($state,$prior,'scene')&&
             ($state['artwork'][$prior]['scope']??null)===sf_runway_balance_scope())$scene['priorArt']=$prior;
     }

@@ -158,3 +158,15 @@
 #rsTrace{margin:12px 0 0;padding:0;list-style:none}
 #rsTrace li{display:grid;grid-template-columns:4.5em 1fr;padding:6px 0;border-top:1px solid var(--line2)}
 #rsTrace span{color:var(--accent);font-variant-numeric:tabular-nums}
+
+#rsDialog #rsOffer{display:grid;grid-template-columns:minmax(0,1fr);align-items:center;gap:6px 10px;overflow-wrap:anywhere;margin-top:8px}
+#rsDialog #rsOffer:has(img){grid-template-columns:54px minmax(0,1fr)}
+#rsOffer img{width:54px;height:54px;border-radius:6px;object-fit:contain;background:var(--bg)}
+#rsOffer>:only-child,#rsOffer>small{grid-column:1/-1}
+#rsOffer p{color:var(--accent)}
+#rsDialog #rsOffer>small{margin-top:0;white-space:pre-wrap}
+
+#rsOffer details{grid-column:1/-1;min-width:0}
+#rsOffer details select{width:100%;margin-top:10px}
+#rsOffer details b{display:block;margin-top:12px;font-size:12px}
+#rsOffer details p{color:inherit;margin:5px 0;line-height:1.5}

@@ -65,6 +65,15 @@
               </select></label>
               <small id="rsScene"></small>
             </section>
+            <section id="rsPartner" aria-label="Partnership rehearsal">
+              <div class="rd-kicker">Partnership rehearsal</div>
+              <label class="rs-setting">Listening time<select id="rsDaypart">
+                <option value="">Now · UTC</option><option value="morning">Morning</option>
+                <option value="afternoon">Afternoon</option><option value="evening">Evening</option><option value="night">Night</option>
+              </select></label>
+              <div id="rsOffer" aria-live="polite"></div>
+              <small>Preview only · 0 credits · No voucher issued</small>
+            </section>
             <section><div class="rd-kicker">Listener memory</div><div id="rsMemory"></div><small id="rsHint"></small></section>
             <section><div class="rd-kicker">Video reply</div><p id="rsDraft"></p>
               <details id="rsDetails" hidden>
@@ -178,7 +187,7 @@
     function clear(){
       controller?.abort();controller=csrf=step=session=null;playing=false;resize.disconnect();
       preferences=[];changePane('Director');$('Warnings').setAttribute('aria-pressed','false');
-      $('Body').hidden=true;$('Text').value='';$('Details').open=false;
+      $('Body').hidden=true;$('Daypart').value='';$('Offer').replaceChildren();$('Text').value='';$('Details').open=false;
       for(const name of ['Song','Source','Transcript','SongButtons','Choices','Actions','Feedback','Track','Memory',
         'Draft','Prompt','Motion','Question','Cost','Mode','Cadence','Forecast','Status','Board','Frame','Theme',
         'Report','Story','Moment','Signals','Description','Queue','Pick','Reason','Preference','Sample',
@@ -321,6 +330,45 @@
         const item=element('li',e.label);item.prepend(element('span',(e.ms/1000).toFixed(2)+'s'));return item;
       }));
     }
+    let withListener=true,showGift=false;
+    function partnership(){
+      const offer=$('Offer'),p=step.partner;
+      $('Partner').hidden=step.plan.demo;
+      $('Daypart').value=step.daypart||'';
+      offer.replaceChildren();
+      if(!p){offer.textContent='No active match for this song and time.';return;}
+      if(/^api\/partner-image\.php\?id=[a-f0-9]{32}$/.test(p.photo)){
+        const image=new Image();
+        image.alt=p.product;image.src='../'+p.photo;offer.append(image);
+      }
+      const info=document.createElement('div');
+      info.append(element('strong',p.brand+' · '+p.product),element('p',p.reward));
+      offer.append(info);
+      if(p.mission)offer.append(element('small',p.mission));
+      const preview=step.giftPreview;
+      if(!preview)return;
+      const details=document.createElement('details'),cast=document.createElement('select');
+      details.open=showGift;
+      details.ontoggle=()=>{if(details.isConnected)showGift=details.open;};
+      cast.setAttribute('aria-label','Handoff scene');
+      cast.add(new Option('With listener','listener'));
+      cast.add(new Option('Toward camera','camera'));
+      cast.value=withListener?'listener':'camera';
+      const refs=element('small',''),image=element('p',''),motion=element('p','');
+      const draw=()=>{
+        withListener=cast.value==='listener';
+        const shot=preview[cast.value];
+        refs.textContent=['Artist banner',withListener?'Simulated listener':'',
+          preview.photos+' product photo'+(preview.photos===1?'':'s'),preview.logo?'Logo':''].filter(Boolean).join(' · ');
+        image.textContent=shot.image;motion.textContent=shot.motion;
+      };
+      cast.onchange=draw;draw();
+      details.append(element('summary','Preview handoff prompts'),cast,refs,
+        element('b','1. Opening image'),image,element('b','2. Motion · '+preview.model),motion,
+        element('b','Sample voice'),element('p',preview.voice),
+        element('small','Local example using no private photos. Live wording and lighting can vary. Production reserves up to '+preview.production+' credits plus writing.'));
+      offer.append(details);
+    }
     function notes(){
       const p=active(),{decision,scene}=p;
       $('Theme').value=p.themeId;
@@ -334,7 +382,7 @@
       $('Why').textContent=decision.reason;
       $('Scene').textContent=p.continuity?scene.action:'Keep the original setting and reference.';
       window.SFRunwayStory.board($('Board'),$('Frame'),p);
-      songTools();profile();report();rehearsal();
+      songTools();profile();report();rehearsal();partnership();
     }
     function editMemory(memory){
       request({...session,source:'continue',turns:[],intent:'',queue:'',memory,remember:available('Remember')},
@@ -354,6 +402,7 @@
     $('Warnings').onclick=()=>{
       $('Warnings').setAttribute('aria-pressed',String($('Warnings').getAttribute('aria-pressed')!=='true'));report();
     };
+    $('Daypart').onchange=()=>request({...session},{retain:true,playingSong:playing});
     $('ModePick').onchange=()=>request({...session,mode:$('ModePick').value},{retain:true,playingSong:playing});
     $('Continuity').onchange=()=>request({...session,continuity:available('Continuity')},{retain:true,playingSong:playing});
     $('Accept').onclick=()=>request({...session,queue:active().selected?'':active().recommendation.id,intent:''},{retain:true});
@@ -443,7 +492,7 @@
       status(step?'Updating preview…':'Loading simulator…');lock();
       try{
         const options={credentials:'same-origin',cache:'no-store',signal:current.signal};
-        if(body)Object.assign(options,{method:'POST',body:JSON.stringify(body),
+        if(body)Object.assign(options,{method:'POST',body:JSON.stringify({...body,daypart:$('Daypart').value}),
           headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}});
         const response=await fetch('api/runway-simulator.php',options);
         const data=await response.json();

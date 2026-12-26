@@ -5,6 +5,7 @@ require_once SF_ROOT.'/api/runway-hero.php';
 require_once __DIR__.'/runway-simulator-session.php';
 require_once __DIR__.'/runway-simulator-lab.php';
 require_once SF_ROOT.'/api/runway-knowledge.php';
+require_once SF_ROOT.'/api/partnerships.php';
 header('Cache-Control: private, no-store');
 
 $method=$_SERVER['REQUEST_METHOD']??'GET';
@@ -50,7 +51,7 @@ function sf_simulator_step(array $body,array $state,array $user): array {
     $memory=$body['memory']??[];
     $turns=$body['turns']??[];
     if(array_diff(array_keys($body),['song','source','turns','events','memory','theme','chapter','mode','intent','demo',
-        'history','remember','visited','continuity','queue','jumped','storySeen','lab'])
+        'history','remember','visited','continuity','queue','jumped','storySeen','lab','daypart'])
         ||!is_array($events)||!array_is_list($events)||count($events)>24
         ||!is_array($memory)||!array_is_list($memory)||count($memory)>8
         ||!is_array($turns)||!array_is_list($turns)||count($turns)>SF_RUNWAY_TURNS)
@@ -59,6 +60,35 @@ function sf_simulator_step(array $body,array $state,array $user): array {
         throw new SfRunwayError('Choose a valid listening outcome.');
     if(sf_runway_dialogue_memory($memory)!==$memory)
         throw new SfRunwayError('Reset the simulated listener’s memory.');
+
+    // Match the simulated song and time only. Never resolve a listener or issue a voucher.
+    $daypart=$body['daypart']??'';
+    if($daypart!==''&&!in_array($daypart,SF_PARTNER_DAYPARTS,true))
+        throw new SfRunwayError('Choose a listening time.');
+    $partner=null;
+    $estimate=$state;
+    $format=sf_runway_format($state['settings']['format']??'short');
+    [$model,$minimum]=sf_runway_pick_model($estimate,$format,true);
+    $giftPreview=null;
+    if(!$example&&($match=sf_partner_preview_track($track,$daypart,$minimum))){
+        $partner=array_intersect_key($match,array_flip(['brand','product','mission','reward','matchedDaypart']));
+        $partner['photo']=$match['photos'][0]??'';
+        // Rehearse the same local composition rules, without retrieving a real
+        // listener's photos, invoking the writer, reserving money or issuing a code.
+        $mock=sf_runway_gift_brief([],$match)+['daypart'=>$match['matchedDaypart'],
+            'min_words'=>$format['minWords']-1,'max_words'=>$format['maxWords']-1,
+            'max_characters'=>$format['maxCharacters']-2-sf_runway_length($first),'conversation_signals'=>$memory];
+        $writer='local';
+        $sample=sf_runway_gift_lines([],$mock,$first,$writer)[0];
+        $giftPreview=['voice'=>sf_runway_narration($first,$sample),'photos'=>count($match['photos']),
+            'logo'=>!empty($match['logo']),'model'=>SF_RUNWAY_PICTURES[$model][0],'production'=>$minimum];
+        foreach(['camera'=>false,'listener'=>true] as $key=>$duo){
+            $mock['listener_in_scene']=$duo;
+            $shot=sf_runway_experience_plan(['performance'=>['camera'=>'push']],$mock);
+            $giftPreview[$key]=['image'=>$shot['cinema']['scenePrompt'].($giftPreview['logo']?SF_GIFT_LOGO_CUE:''),
+                'motion'=>$shot['prompt']];
+        }
+    }
 
     $quality=($state['quality']??[])+SF_RUNWAY_QUALITY;
     $spec=sf_runway_format('short');
@@ -167,6 +197,7 @@ function sf_simulator_step(array $body,array $state,array $user): array {
         $options+=['preferences'=>$preferences,'sources'=>$sources,'songs'=>array_map(static fn($t)=>['id'=>$t['id'],'title'=>$t['title']],$tracks)];
     }
     return $options+[
+        'partner'=>$partner,'daypart'=>$daypart,'giftPreview'=>$giftPreview,
         'song'=>$track['id'],'next'=>$next['id'],'first'=>$first,'source'=>$source,
         'opening'=>$opening,'stageActions'=>$stageActions,'plan'=>$plan,'memory'=>$rehearsal['remember']?$signals:[],'actions'=>$actions,'draft'=>$draft,
         'dialogue'=>array_intersect_key($dialogue,array_flip(['choices','message','signals','turn','ready']))+['limit'=>$dialogue['turn']>=SF_RUNWAY_TURNS],

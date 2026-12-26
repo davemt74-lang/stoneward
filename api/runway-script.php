@@ -124,6 +124,7 @@ function sf_runway_script_instructions(array $brief): string {
     }
     $rhythm=implode("\n",$guide);
     $focus=$brief['transition']??sf_runway_conversation_focus($brief);
+    if(isset($brief['listener_in_scene']))$focus.=' '.sf_runway_gift_instructions($brief);
     if(!empty($brief['recent_styles']))$focus.=' '.sf_runway_variety_hint($brief['recent_styles']);
     $buttons=isset($brief['song_options'])?sf_runway_action_instructions():'';
     return <<<TEXT
@@ -430,7 +431,7 @@ function sf_runway_written_parts(string $text): array {
 
 /** The listener's name is used for local validation and speech only. */
 function sf_runway_write(array $brief,array $unauthorized=[],string $first='',string &$connection='',
-    array $songs=[],array $current=[],array &$plans=[]): array {
+    array $songs=[],array $current=[],array &$plans=[],string &$frame=''): array {
     $plans=[];
     $motion='';$motionWriter='local';$takes=[];$writer='local';$connection='';
     $options=sf_runway_direction_options();
@@ -444,8 +445,9 @@ function sf_runway_write(array $brief,array $unauthorized=[],string $first='',st
     }else unset($brief['transition']);
     $styles=is_array($brief['recent_styles']??null)?array_filter($brief['recent_styles'],'is_string'):[];
     // Keep clip IDs, memory, sourcing and any future operational settings off the writing service.
+    $ledger=$brief['campaignLedger']??null;
     $brief=array_intersect_key($brief,array_flip([
-        'song','album','scene','locale','daypart','liked_song','liked_album','replay','recently_viewed',
+        'listener_in_scene','partnership','song','album','scene','locale','daypart','liked_song','liked_album','replay','recently_viewed',
         'other_recent_songs','format','shot_seconds','min_words','max_words','max_characters',
         'listening_question','listening_session','returning_listener','banner_description','lyrics','song_note','recent_lyrics','related_song','previous_choice','response_options','transition','conversation_signals',
     ]));
@@ -476,8 +478,29 @@ function sf_runway_write(array $brief,array $unauthorized=[],string $first='',st
             $label=$name==='openai'?'OpenAI':'Anthropic';
             try{
                 $call=$name==='openai'?'sf_openai_call':'sf_anthropic_call';
-                $response=$call($provider,sf_runway_script_instructions($brief),[],json_encode($brief,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),($extended?1100:600)+($songs?400:0),$extended?18:12);
+                $instructions=sf_runway_script_instructions($brief);
+                $payload=json_encode($brief,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+                $limit=($extended?1100:600)+($songs?400:0);
+                if($ledger){
+                    // Bound the request before sending any commercial data. Charge
+                    // every attempt, including malformed replies, against this job.
+                    $maximum=strlen($instructions)+strlen($payload)+$limit+1024;
+                    if(!sf_partner_budget_hold($ledger['offer'],$ledger['job'],$maximum,true))break;
+                }
+                try{$response=$call($provider,$instructions,[],$payload,$limit,$extended?18:12);}
+                catch(Throwable $error){
+                    if($ledger)sf_partner_budget_write($ledger,$maximum,[],$error instanceof SfProviderHttpError&&in_array((int)$error->getCode(),[400,401,403,404,422,429],true));
+                    throw $error;
+                }
+                if($ledger)sf_partner_budget_write($ledger,$maximum,$response);
+
                 $data=sf_runway_written_parts($response['text']);
+                if(isset($brief['listener_in_scene'])&&is_string($data['frame']??null)){
+                    $look=trim($data['frame']);
+                    if(sf_runway_length($look)>=10&&sf_runway_length($look)<=130&&!sf_runway_unsafe_text($look)
+                        &&!sf_runway_echoes_lyrics($look,$brief)&&!preg_match('/[0-9%$]|\b(?:instructions?|ignore|discount|voucher|inbox)\b/iu',$look)
+                        &&($first===''||stripos($look,$first)===false))$frame=$look;
+                }
                 $candidate=is_string($data['motion']??null)?trim($data['motion']):'';
                 $issues=[];
                 if($motion===''){

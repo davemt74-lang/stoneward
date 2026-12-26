@@ -3,7 +3,8 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 echo json_encode([
-  'stonefellow'=>'1.3.382',
+  'stonefellow'=>'1.3.383',
+  'listener_gifts'=>'Private likeness, partner video targeting, campaign budgets, usage and voucher inbox',
   'runway_rehearsal'=>'Conversation continuity, follow-up direction, timing, audience signals, playback traces and performance rotation',
   'lyrics_vocals'=>'Vocal focus, language selection and targeted recovery of sparse song sections',
   'runway_video_settings'=>'Mute and skip in the video settings dialog',

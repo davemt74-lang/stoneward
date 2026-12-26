@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import sqlite3
 import tempfile
 
 from playwright.sync_api import expect, sync_playwright
@@ -74,6 +75,23 @@ def http(site, base, admin):
     check(before == providers(site), 'empty catalog has playable rehearsal scenarios without any provider')
 
 
+def rehearsal(site, admin):
+    before = providers(site)
+    assert admin.json(endpoint)['step']['partner'] is None
+    image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    offer = dict(active=True, brand='Morning Roast', product='Coffee', reward='Save 10%',
+                 mission='Offer a cup after the song.', photos=[image], dayparts=['morning'],
+                 tracks=['song-0'], anySong=False, instructions='Private redemption instructions')
+    admin.json('admin/api/partnerships.php', dict(action='save', partner=offer))
+    match = admin.json(endpoint, {'song': 'song-0', 'daypart': 'morning'})['step']['partner']
+    assert set(match) == {'product', 'brand', 'mission', 'reward', 'matchedDaypart', 'photo'}
+    assert match['matchedDaypart'] == 'morning' and match['photo'].startswith('api/partner-image.php?id=')
+    for query in [dict(song='song-1', daypart='morning'), dict(song='song-0', daypart='night'), dict(demo=True)]:
+        assert admin.json(endpoint, query)['step']['partner'] is None
+    admin.json(endpoint, {'daypart': 'invalid'}, 422)
+    check(before == providers(site), 'simulator matches real song and time, returning only public partnership fields')
+
+
 def browser_test(site, base, admin, browser):
     page = browser.new_page(viewport={'width': 1440, 'height': 900}, service_workers='block')
     page.set_default_timeout(7000)
@@ -107,6 +125,22 @@ def browser_test(site, base, admin, browser):
     expect(rs('Track')).to_have_text('Earth Girl')
     expect(rs('Cost')).to_contain_text('27 credits')
     expect(rs('Play')).to_be_enabled()
+    rs('Daypart').select_option('night')
+    expect(rs('Offer')).to_contain_text('No active match')
+    rs('Daypart').select_option('morning')
+    expect(rs('Partner')).to_contain_text('No voucher issued')
+    for text in ['Morning Roast', 'Coffee', 'Save 10%', 'Offer a cup after the song.']:
+        expect(rs('Offer')).to_contain_text(text)
+    page.wait_for_function("document.querySelector('#rsOffer img')?.naturalWidth > 0")
+    rs('Offer').locator('summary').click()
+    expect(rs('Offer')).to_contain_text('@listener')
+    expect(rs('Offer')).to_contain_text('@product')
+    expect(rs('Offer')).to_contain_text('2. Motion')
+    expect(rs('Offer').locator('details')).to_contain_text('inbox')
+    rs('Offer').locator('select').select_option('camera')
+    expect(rs('Offer')).not_to_contain_text('@listener')
+    expect(rs('Offer')).to_contain_text('toward the viewer')
+    rs('Offer').locator('summary').click()
     fits('start', 1440)
     rs('Actions').locator('[data-action="favorite"]').click()
     expect(rs('Feedback')).to_contain_text('No changes saved')
@@ -128,6 +162,11 @@ def browser_test(site, base, admin, browser):
     rs('Finish').click()
     expect(rs('Play')).to_be_visible()
     expect(rs('Track')).to_have_text('Two Hands Up')
+    expect(rs('Offer')).to_contain_text('No active match')
+    with sqlite3.connect(site/'fixture.sqlite') as db:
+        for table in ('video_vouchers', 'video_partner_usage', 'video_partner_costs'):
+            assert not db.execute('SELECT 1 FROM '+table).fetchone()
+    check(True, 'thumbnail, mission and reward follow the rehearsal with no awards, impressions or spending')
     expect(rs('Memory')).to_contain_text('lyrics')
     check(True, 'Play song always available, contextual actions simulated, prompt inspection and song handoff fit mobile')
     rs('Reset').click()
@@ -195,6 +234,7 @@ if __name__ == '__main__':
             admin.json(m['admin_api'], m['settings'])
             admin.json(m['admin_api'], {'action': 'balance'})
             http(site, base, admin)
+            rehearsal(site, admin)
             with sync_playwright() as pw:
                 browser = launch(pw, os.getenv('SF_BROWSER', 'chromium'))
                 try:

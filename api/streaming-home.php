@@ -77,6 +77,7 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
   </script>
   <link rel="stylesheet" href="assets/css/pwa-shell.css?v=<?=SF_BUILD?>">
   <link rel="stylesheet" href="assets/css/streaming.css?v=<?=SF_BUILD?>">
+  <?php if(!isset($stageTest)): ?><link rel="stylesheet" href="assets/css/streaming-listener.css?v=<?=SF_BUILD?>"><?php endif; ?>
   <?php if(isset($stageTest)): ?><link rel="stylesheet" href="admin/assets/runway-stage-test.css?v=<?=SF_BUILD?>"><?php endif; ?>
   <?php if(!$music['banners']): ?><link rel="preload" as="image" href="assets/images/streaming-sunset.webp"><?php endif; ?>
 </head>
@@ -137,7 +138,7 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
   <?php
   $scripts=isset($stageTest)
       ?['player-playback-lifecycle','vp3-music-player','streaming-player','streaming-banners','runway-speech','runway-video','streaming-stage','streaming']
-      :['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-radio','streaming-banners','runway-speech','runway-video','streaming-video-library','streaming-journey','streaming-conversation','streaming-stage','streaming-plans','streaming'];
+      :['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-radio','streaming-banners','runway-speech','runway-video','streaming-video-library','streaming-journey','streaming-conversation','streaming-stage','streaming-plans','streaming-listener','streaming'];
   if(isset($stageTest)): ?><script defer src="admin/assets/runway-stage-test.js?v=<?=SF_BUILD?>"></script><?php endif; ?>
   <?php foreach($scripts as $script): ?>
   <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>"></script>

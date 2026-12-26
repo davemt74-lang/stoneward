@@ -119,7 +119,18 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     $recent=array_slice(sf_runway_memory($state,$play),0,match($brief['direction']['variety']??'medium'){'low'=>1,'high'=>12,default=>5});
     $scores=$interactive?sf_runway_opening_scores(sf_runway_insights($state['insights']??[])):[];
     if(!isset($brief['transition']))$context['recent_styles']=array_slice(array_column($recent,'opening'),0,2);
-    $written=sf_runway_write($brief+$context,$unauthorized,$play['first'],$connection,$songs,$catalog[$trackId]??[],$plans);
+    if(!empty($brief['experience'])){
+        if(!sf_runway_experience_current($brief['experience'],(int)$play['user_id'],$trackId,'',$offer))
+            throw new SfRunwayRejected('The private scene or offer changed while writing.');
+        $context+=sf_runway_gift_brief($brief['experience'],$offer);
+        if($offer){
+            $carry='';
+            unset($context['listening_question'],$context['response_options']);
+        }
+    }
+    $frame='';
+    $written=sf_runway_write($brief+$context,$unauthorized,$play['first'],$connection,$songs,$catalog[$trackId]??[],$plans,$frame);
+    if($frame!=='')$context['frame']=$frame;
     [$motion,,$writer,$original,$motionWriter]=$written;
     if(isset($brief['transition'])){
         // Discard generic takes which never lead to the chosen song.
@@ -132,7 +143,11 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
         }
         if($motionWriter==='local')$motion=$brief['transition']['motion'];
     }
-    $answers=$writer==='local'&&!isset($brief['transition'])?sf_runway_answer_takes($brief+$context,$play['first']):[];
+    if(isset($context['partnership'])){
+        $original=sf_runway_gift_lines($original,$brief+$context,$play['first'],$writer);
+        if($writer==='local')$plans=[];
+    }
+    $answers=!isset($context['partnership'])&&$writer==='local'&&!isset($brief['transition'])?sf_runway_answer_takes($brief+$context,$play['first']):[];
     if($answers)$original=array_slice(array_unique(array_merge($answers,$original)),0,3);
     $localCarry=false;
     if($carry!==''&&($brief['format']??'short')==='short'&&preg_match('/^en(?:$|[-_])/i',($brief['locale']??'')?:'en')){
@@ -234,6 +249,10 @@ function sf_runway_prepare(array $body,int $uid,string $token): array {
     $format=sf_runway_listening_format($state,$play);
     $brief=sf_runway_brief($play,$track,$view,$scene,$format);
     $brief['direction']=sf_runway_preferences($state['direction']??[]);
+    try{
+        $experience=sf_runway_experience($play,$state,$format);
+        if($experience)$brief['experience']=$experience;
+    }catch(Throwable){sf_runway_log('trigger','warning','Optional listener references unavailable. Continuing with the standard scene.');}
     // Test readability before committing a reservation. Never store the image in the job index.
     sf_runway_image($source);
     $hold='';
@@ -262,12 +281,38 @@ function sf_runway_queue_listener(array &$state,array $play,array $brief,string 
     // The initial hold caps spending. No performance is selected before the script exists.
     $policy=$brief['direction']['sourcing'];
     $routing=sf_runway_routing($state);
-    [$brief['pictureModel'],$cost]=sf_runway_pick_model($state,$format);
+    $id=bin2hex(random_bytes(16));
+    $x=$brief['experience']??[];
+    unset($brief['experience']);
+    if($x&&$policy!=='reuse'&&in_array($routing['mode'],['auto','cinematic'],true)){
+        $prior=$state['modelCursor']??0;
+        [$model,$cost]=sf_runway_pick_model($state,$format,true);
+        if(!sf_runway_room($state,$cost))$x=[];
+        if(isset($x['offer'])){
+            $ok=false;$pending=false;
+            foreach($state['jobs'] as $other){
+                if(($other['experience']['audience']??null)===$x['audience']&&($other['experience']['offer']['id']??'')===$x['offer']['id']
+                    &&$other['state']!=='failed'&&time()-$other['created']<86400){$pending=true;break;}
+            }
+            try{$ok=!$pending&&sf_partner_budget_hold($x['offer'],$id,$cost*1000);}
+            catch(Throwable){sf_runway_log('budget','warning','Partnership hold unavailable. Continuing without a sponsor.');}
+            if(!$ok){
+                unset($x['offer'],$x['audience']);
+                if(empty($x['photos']))$x=[];
+            }
+        }
+        if($x){
+            $brief['experience']=$x;
+            $brief['pictureModel']=$model;
+            if(isset($x['offer']))$brief['campaignLedger']=['job'=>$id,'offer'=>$x['offer']];
+        }else $state['modelCursor']=$prior;
+    }else $x=[];
+    if(!$x)[$brief['pictureModel'],$cost]=sf_runway_pick_model($state,$format);
     $voiceOnly=$policy==='reuse'||($policy==='auto'&&in_array($routing['mode'],['auto','cinematic'],true)&&!sf_runway_room($state,$cost));
     if($voiceOnly){
         if(empty($state['visuals'])&&!array_filter(array_column($state['catalog']??[],'shared')))return null;
         $cost=$format['voiceCost'];
-    }elseif($routing['mode']!=='cinematic'){
+    }elseif(!$x&&$routing['mode']!=='cinematic'){
         $brief['requiresPortrait']=$routing['avatarId']==='';
         if($routing['mode']==='auto')$brief['autoRoute']=true;
         else $brief['avatarMode']=$routing['mode'];
@@ -282,8 +327,7 @@ function sf_runway_queue_listener(array &$state,array $play,array $brief,string 
         $brief['sessionTheme']=$film['sessionTheme'];
     }
     $brief['voiceOnlyBudget']=$voiceOnly;
-    $id=bin2hex(random_bytes(16));
-    return $state['jobs'][$id]=$film+($parent?['bridgeOf'=>$parent]:[])+[
+    return $state['jobs'][$id]=($x?['experience'=>$x]:[])+$film+($parent?['bridgeOf'=>$parent]:[])+[
         'reservation'=>sf_runway_reserve($state,$cost),'routing'=>$routing,'pictureModel'=>$brief['pictureModel'],
         'id'=>$id,'play'=>$play['play_id'],'duration'=>$duration,'source'=>$key,'sha'=>$source['sha'],
         'scene'=>$scene,'brief'=>$brief,'voice'=>$state['settings']['voice'],'reuse'=>null,
@@ -295,6 +339,7 @@ function sf_runway_owner(array $job,int $uid=0,string $token=''): ?array {
     $p=sf_runway_play($job['play'],$uid,$token);
     if(!$p||($p['state']==='ended'&&!sf_runway_finished($p,$job['duration'])))return null;
     if(isset($job['recipient'])&&!hash_equals($job['recipient'],hash('sha256',$p['play_id'].'|'.$p['first'])))return null;
+    if(!empty($job['experience'])&&$job['state']==='ready'&&!sf_runway_experience_current($job['experience'],(int)$p['user_id'],$p['track_id'],$job['id']))return null;
     return $p;
 }
 
@@ -313,6 +358,7 @@ function sf_runway_message(string $id,int $uid,string $token): array {
     if(!sf_runway_finished($p,$job['duration']))return ['id'=>$id,'state'=>'waiting','progress'=>100,'stage'=>'voice'];
     $status['line']=sf_runway_narration($p['first'],$job['line']);
     $status['engagement']=true;
+    if(isset($job['experience']['offer']))$status['gift']=true;
     if(isset($job['bridgeOf']))return $status+['bridge'=>true];
     $status['actions']=sf_runway_stage_actions($job,$p['track_id']);
     if(!empty($job['interactive'])&&($state['quality']['interactions']??true)){

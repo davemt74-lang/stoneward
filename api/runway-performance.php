@@ -32,6 +32,7 @@ function sf_runway_remember(?array $user,mixed $id,mixed $extra=null): void {
     $key=sf_runway_memory_key(['user_id'=>$uid,'epoch'=>sf_listening_playback_epoch($uid)]);
     $row=sf_runway_library_records(sf_runway_read(),$user,$id)[$id]??null;
     if(empty($row['record']['performance']['variant']))return;
+    if($extra===null)sf_runway_gift_record($row['record'],'shown');
     sf_runway_update(static function(&$state)use($key,$row,$id,$extra){
         $job=$state[$row['bucket']][$id]??null;
         if($job!==$row['record'])return;
@@ -123,6 +124,7 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
         'estimatedSeconds'=>$estimate,'reuse'=>null,'catalogShot'=>null,'shotIds'=>[],'canRender'=>true,'reason'=>''];
     $plan['cinema']=$film?sf_runway_film_still($plan,$film,$script['analysis']['description']??''):sf_runway_atmosphere($plan+$script,$brief);
     if(!$test||isset($brief['pictureModel']))$plan['model']=$brief['pictureModel']??'gen4_turbo';
+    if(!empty($brief['experience']))return sf_runway_experience_plan($plan,$brief);
     if(!empty($brief['autoRoute'])){
         $face=empty($brief['requiresPortrait'])||sf_runway_visible_subject($script['analysis']['description']??'')[4];
         if($face&&in_array($plan['performance']['topic'],['question','appreciation','returning'],true))$brief['avatarMode']='hybrid';

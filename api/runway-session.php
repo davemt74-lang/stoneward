@@ -236,6 +236,7 @@ function sf_runway_journey_step(array &$state,array $job,string $key,string $eve
             if($s&&($job['sessionKey']??'')===$s['id']&&($job['chapter']??0)===$s['chapter']){
                 $row['active']['chapter']=$s['chapter']%4+1;
                 $row['active']['previous']=array_intersect_key($job,array_flip(['source','sha','artKey','chapter','voice']));
+                if(!empty($job['experience']))unset($row['active']['previous']['artKey']);
                 $row['active']['previous']['camera']=$job['performance']['camera']??'';
                 $row['active']['previous']['light']=$job['film']['light']??'';
             }

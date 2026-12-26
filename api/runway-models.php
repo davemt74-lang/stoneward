@@ -57,14 +57,15 @@ function sf_runway_listener_cost(array $state,array $format,?string $model=null)
 
 /** Select just one active picture model per reservation under the same lock
  * as the budget. Skip unaffordable options and never silently enable another. */
-function sf_runway_pick_model(array &$state,array $format): array {
+function sf_runway_pick_model(array &$state,array $format,bool $private=false): array {
     $options=sf_runway_routing($state)['activeModels'];
     $cursor=$state['modelCursor']??0;
     $cheapest=null;
     for($i=0;$i<count($options);$i++){
         $index=($cursor+$i)%count($options);
         $model=$options[$index];
-        $cost=sf_runway_listener_cost($state,$format,$model);
+        $cost=$private?sf_runway_picture_cost($model,$format['seconds'])+SF_RUNWAY_STILL+$format['voiceCost']:
+            sf_runway_listener_cost($state,$format,$model);
         if(sf_runway_room($state,$cost)){
             $state['modelCursor']=($index+1)%count($options);
             return [$model,$cost];
@@ -88,7 +89,7 @@ function sf_runway_route_listener(array &$job): int {
     }
     $job['spent']=0;
     $picture=$job['avatarCost']??(empty($job['reuse'])?sf_runway_picture_cost($job['model'],$job['seconds']):0);
-    if($routing['autoScene']&&empty($job['reuse'])&&(!$avatar||!$job['avatarId'])){
+    if(($routing['autoScene']||!empty($job['experience']))&&empty($job['reuse'])&&(!$avatar||!$job['avatarId'])){
         sf_runway_apply_design($job,sf_runway_read(),$avatar);
     }
     return $job['target']=$job['speechCredits']+$picture+array_sum($job['artCosts']??[]);

@@ -49,6 +49,15 @@ try{
         $draft=sf_streaming_agent_allowed($user)?sf_runway_agent_draft($body['ticket']??null,$uid,$token):null;
         sf_json_response(['ok'=>true,'draft'=>$draft]);
     }
+    if(($body['action']??null)==='gift'){
+        $id=$body['id']??'';
+        $row=$uid&&is_string($id)?(sf_runway_library_records(sf_runway_read(),$user,$id)[$id]??null):null;
+        $offer=$row['record']['experience']['offer']??null;
+        if(!$offer||$row['bucket']!=='jobs'||empty($row['record']['auto']))sf_json_response(['ok'=>false],404);
+        $voucher=sf_partner_issue($uid,$row['track'],$offer['id'],$offer['revision'],$id,$offer['matchedDaypart']??'');
+        if(!$voucher)sf_json_response(['ok'=>false],409);
+        sf_json_response(['ok'=>true,'voucher'=>$voucher]);
+    }
     if($library){
         if($body['action']==='played')sf_runway_remember($user,$body['id']??null,$body['shot']??null);
         if($body['action']==='delete'){

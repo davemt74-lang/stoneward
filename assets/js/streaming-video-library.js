@@ -112,7 +112,7 @@
     async function remove(job){
       const owner=view.owner(),index=items.indexOf(job);
       if(!host?.isConnected||!owner||removing||index<0)return;
-      if(!confirm('Delete “'+job.title+'” from My videos? It will stay in the admin archive.'))return;
+      if(!confirm('Delete “'+job.title+'” from My videos? Videos made with your likeness are permanently deleted. Other videos stay in the admin archive.'))return;
       const request=removing={id:job.id};
       let stale=false;
       revision++;

@@ -6,6 +6,9 @@
   const rehearsal=data.stageTest?window.SFStageTest.create(data.stageTest,audio):null;
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const icons={
+    portrait:'M3 8V4a1 1 0 0 1 1-1h4m8 0h4a1 1 0 0 1 1 1v4m0 8v4a1 1 0 0 1-1 1h-4M8 21H4a1 1 0 0 1-1-1v-4M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0M6.5 18c1.5-5 9.5-5 11 0',
+    inbox:'M2 13 6 4h12l4 9v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-6h6l1.5 3h5l1.5-3h6',
+    ticket:'M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4V5ZM15 5v2m0 4v2m0 4v2',
     sessions:'M3 7h18v14H3zM3 7V3h18v4M8 3l-2 4M14 3l-2 4M20 3l-2 4M10 11l5 3-5 3z',
     radio:'M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M7.4 7.4a6.5 6.5 0 0 0 0 9.2M16.6 7.4a6.5 6.5 0 0 1 0 9.2M4.5 4.5a10.6 10.6 0 0 0 0 15M19.5 4.5a10.6 10.6 0 0 1 0 15',
     lyrics:'M9 5a3 3 0 1 1 6 0v6a3 3 0 1 1-6 0V5ZM5 10v1a7 7 0 1 0 14 0v-1M12 18v4m-4 0h8',
@@ -561,6 +564,10 @@
       if(closing)return Promise.race([closing.finished.catch(()=>{}),new Promise(resolve=>setTimeout(resolve,750))]);
     }
   });
+  const listener=window.SFStreamingListener?.create({
+    owner,csrf:()=>data.csrf,byId,icon,esc,json,notify,openSheet,sheet,content,
+    changed:()=>films?.refreshLibrary()
+  });
   function updateFilm(){
     if(!films)return;
     const hero=$('#hero');
@@ -588,7 +595,7 @@
     setStage(false);
   }
   function autoStage(){
-    return !rehearsal&&page==='home'&&!films?.showing()&&!stageManual&&desktop.matches&&!touchPointer.matches&&!reduceMotion.matches&&!sheet.open;
+    return !rehearsal&&!listener?.inboxOpen()&&page==='home'&&!films?.showing()&&!stageManual&&desktop.matches&&!touchPointer.matches&&!reduceMotion.matches&&!sheet.open;
   }
   function stageWheel(e){
     if(!autoStage()||scrollY>1||e.defaultPrevented||!e.cancelable||e.ctrlKey||e.metaKey||e.shiftKey||
@@ -779,7 +786,10 @@
     const markup=page==='home'?home():`<div class="pad subpage">${listing()}</div>`;
     const playlistView=page==='list'||page==='playlists';
     if(playlistView&&markup===playlistMarkup)paintLikes();
-    else content.innerHTML=markup;
+    else{
+      content.innerHTML=markup;
+      listener?.mount();
+    }
     playlistMarkup=playlistView?markup:null;
     if(page==='sessions'&&owner())void journey?.load();
     if(page==='plans')void pricing?.show($('#pricing'),detail);
@@ -790,7 +800,7 @@
     films?.skip();
     resetStage();
     if(owner()&&book?.historyEnabled&&book.personalizationEnabled)films?.visit(key,id);
-    sheet.close();page=key;detail=id;
+    sheet.close();listener?.library();page=key;detail=id;
     loadingList=false;shared=null;
     if(key==='list'&&/^user-\d+$/.test(id)&&!local.some(p=>p.id===id))void fetchShared(id);
     if(push&&owner()&&['history','home','liked','playlists','list','radio'].includes(key))void syncLibrary();
@@ -1002,6 +1012,7 @@
     if(owner()&&player.state().station)player.leaveRadio();
     lineup=[];
     if(owner())stationKey='mix';
+    listener?.reset();playlistMarkup=null;
     data.viewer=user;
     window.SFListeningTelemetry?.setOwner();
     sheet.close(); readLibrary();
@@ -1089,8 +1100,9 @@
     if(!data.viewer){auth('login','',pricing?.selection());return;}
     const draft=data.viewer.agentAccess?' Ask Agent opens a draft for you to review before sending.':'';
     const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Your replies can guide messages for 30 days. You can choose to remember your taste for 180 days in Listening preferences.'+draft+' Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
+    const photos=listener?`<button data-action="likeness">${icon('portrait')}Likeness photos</button>`:'';
     const memory=journey?`<button data-action="preferences">${icon('sessions')}Listening preferences</button>`:'';
-    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options">${memory}<button data-action="pronunciation">${icon('lyrics')}Name pronunciation</button>${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
+    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options">${photos}${memory}<button data-action="pronunciation">${icon('lyrics')}Name pronunciation</button>${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
   }
   function tick(s){
     const seek=$('#seek'),max=s.duration||1;
@@ -1301,6 +1313,7 @@
         strip.scrollBy({left:strip.clientWidth*(action==='back'?-1:1),behavior:'smooth'});break;
       }
       case 'account':account();break;
+      case 'likeness':listener?.photos();break;
       case 'preferences':void journey?.preferences();break;
       case 'pronunciation':await pronunciation();break;
       case 'login':auth('login');break;
@@ -1318,7 +1331,7 @@
   });
   search.addEventListener('input',()=>{
     if(page!=='search')go('search');
-    else render();
+    else{listener?.library();render();}
     history.replaceState({page,detail,query:search.value},'');
   });
   search.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();go('home');}});
@@ -1353,7 +1366,7 @@
       if(result.user?.id!=data.viewer?.id)setViewer(result.user);
       else{
         if(page==='plans'&&!sheet.open)pricing?.refresh();
-        if(owner())void syncLibrary();
+        if(owner()){void syncLibrary();listener?.refresh();}
       }
       if(page==='list'&&shared)void fetchShared(detail);
       if(stageOpen)updateFilm();

@@ -3,11 +3,11 @@ declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 
 /** A production design is scoped to a provider project and public visual
- * directions. Neither the key nor generated stills contain listener context. */
+ * directions. Private compositions are isolated by job and are never pooled. */
 function sf_runway_design(array $state,array $job,?string $scope=null): array {
     $job['analysis']??=$state['references'][$job['sha']]??[];
     $cinema=$job['cinema']??sf_runway_atmosphere($job);
-    $key=hash('sha256','scene-v1|'.($scope??sf_runway_balance_scope()).'|'.$cinema['key']);
+    $key=hash('sha256','scene-v1|'.($scope??sf_runway_balance_scope()).'|'.$cinema['key'].(!empty($job['experience'])?'|'.$job['id']:''));
     return [$key,$cinema];
 }
 
@@ -131,7 +131,8 @@ function sf_runway_art_step(array &$job,array $source): bool {
                 sf_runway_art_wait($job);
                 return true;
             }
-            [$path,$body]=sf_runway_art_request($job,$source,$part);
+            $images=[];
+            [$path,$body]=!empty($job['experience'])?sf_runway_gift_art_request($job,$source,$images):sf_runway_art_request($job,$source,$part);
             if(!sf_runway_art_claim($job,$part)){
                 sf_runway_art_wait($job);
                 return true;
@@ -140,6 +141,7 @@ function sf_runway_art_step(array &$job,array $source): bool {
             $job['exposure']=$job['artCosts'][$part]??0;
             sf_runway_save_job($job);
             $result=sf_runway_request($path,$body);
+            if($images)sf_runway_gift_record($job,'image',$images);
             $job['spent']+=$job['exposure'];
             $job['spentImages']=($job['spentImages']??0)+$job['exposure'];
             unset($job['exposure'],$job['artCosts'][$part]);
