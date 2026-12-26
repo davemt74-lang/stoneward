@@ -90,7 +90,7 @@ function sf_runway_listener_status(int $uid,array $checks,?array $s,array $balan
     $left=$s?$s['budget']-$s['reserved']:0;
     [$status,$reason]=match(true){
         !$checks['index']||!$s=>['blocked','Check the Runway cache index.'],
-        $s['mode']!=='auto'=>['off',($s['mode']==='library'?'Reuse saved clips only. ':'Admin previews only. ').
+        $s['mode']!=='auto'=>['off',($s['mode']==='library'?'Saved personal videos only. ':'Admin previews only. ').
             'Enable personal messages here and save to start listener renders.'],
         !$checks['configured']=>['blocked','Save your Runway developer key in AI Providers.'],
         !$checks['enabled']=>['blocked','Enable Runway ML in AI Providers.'],

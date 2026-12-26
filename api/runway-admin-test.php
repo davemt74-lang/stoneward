@@ -26,7 +26,7 @@ function sf_runway_test_stamp(array $context,string $id): string {
 }
 
 function sf_runway_test_valid(?array $job,array $context): bool {
-    return $job&&$job['testOwner']===$context['user_id']&&time()-$job['created']<=86400
+    return $job&&$job['testOwner']===$context['user_id']&&($job['state']==='ready'||time()-$job['created']<=86400)
         &&hash_equals($job['stamp'],sf_runway_test_stamp($context,$job['id']));
 }
 

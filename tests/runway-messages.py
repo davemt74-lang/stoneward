@@ -132,7 +132,10 @@ def verify(site,base):
     state=admin.json(admin_api)['studio']
     assert state['reserved']==53 and state['visualCount']==2 and not state['jobs'],state
     check(True,'two fresh prompts from listening context, then silent reuse with newly named private speech')
-    check(True,'no name in model briefs, no cross-account media or caption, no private entries in the public library')
+    for client,uid,expected in [(user,2,delivered[:2]),(admin,1,delivered[2:]),(guest,0,[])]:
+        items=client.json(api,dict(action='library',owner=uid))['items']
+        assert {item['id'] for item in items}=={job['id'] for job in expected}
+    check(True,'no name in model briefs and each account sees only its own videos and captions')
     start,event=record(site,user);event('progress',7.2,7.2)
     job=user.json(api,start)['job']
     event('skip',8,8)

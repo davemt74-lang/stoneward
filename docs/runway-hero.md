@@ -2,18 +2,18 @@
 
 ## Replay videos on the listening page
 
-Choose **Open stage** on Home. Once a video starts playing, its thumbnail joins **Video library** along the bottom left of the expanded hero. The strip shows the 24 most recently added eligible clips, with arrows for additional videos and touch scrolling on phones. Select a thumbnail to play the clip with narration. Switching clips keeps the song paused. Finishing the clip or choosing **Skip video** resumes a song that was playing and leaves the stage open. **Close stage** also returns to the compact banner.
+Sign in and choose **Home → Open stage → My videos**. The strip at the bottom left shows this account’s eligible videos, newest first. Guests see no videos. Choose a thumbnail to play the video with narration. Switching clips keeps the song paused. Finishing the clip or choosing **Skip video** resumes a song that was playing and leaves the stage open. **Close stage** returns to the compact banner.
 
-Public clips appear for all visitors after their first playback on the listening page. A personalized message appears with **Only you** when its listener reopens the stage after the song. It requires the original signed-in session and expires within 24 hours of creation. Removing a clip, changing the published reference or disabling the corresponding playback mode removes it from subsequent library requests. Private Admin previews, catalog copies and rehearsals stay out of this strip.
+A ready message appears after a qualifying song completion, even if you missed the first playback. You can sign in again on another device. Older messages appear automatically when their media files and account-linked playback records still exist and the account’s privacy settings and recipient checks still match. Previously purged files cannot be recovered. Admins also see their own active catalog copies and eligible personal tests or remixes. Studio samples appear only if saved to that Admin’s catalog. Other listeners never see these clips.
 
-Replaying uses the existing video and voice files and costs no Runway credits. Thumbnails use published banner images or a still from the current playback. Opening the library does not download every video.
+Select the trash icon and confirm **Delete** to remove a video from **My videos**. The site keeps its video and narration in **Admin → DDD → Video catalog → Archived**. Archived listener messages are available for Admin playback only. Removing a saved Admin copy from the stage uses the existing catalog archive action. Replaying and archiving use no Runway credits. Opening the library does not download every video.
 
 ## Produce and keep videos in DDD
 
 Press **D** three times in Admin outside a text field or open **Video production** in the profile menu. The dashboard shows completed and in-progress Admin renders, a private catalog, actual Runway API credits, local reservations and a redacted activity log. **Connection** opens provider status and server checks.
 
-- Choose **Save to catalog** on a completed sample or your own private test. **Auto-save** starts off. Turning it on keeps new samples you create and your own completed tests. Each Admin has a separate catalog. Listener deliveries are excluded.
-- Saving keeps the reference image, video, narration, prompt and script, including the first name on personal tests, beyond the temporary test’s 24-hour lifetime. The private copy remains after you remove a test. It is never used as a public sample or another listener’s message.
+- Choose **Save to catalog** on a completed sample or your own private test. **Auto-save** starts off. Turning it on keeps new samples you create and your own completed tests. Each Admin has a separate catalog. Active listener deliveries stay private.
+- Saving keeps the reference image, video, narration, prompt and script, including the first name on personal tests. The private copy remains after you remove a test. Other listeners cannot play it.
 - **Remix** lets you edit the title, motion prompt, voice and script. Confirming starts a separate render from the same published banner with the original shot length and loop setting. The estimate updates as you edit the script. A new version is saved on completion. The banner must still be published and unchanged. You can still play a saved copy after replacing the banner.
 - Rename, archive and restore take effect without generation. Deleting a catalog entry permanently removes its private copy. Other versions and the original render cache are independent. Archiving keeps the files and does not reclaim space.
 
@@ -36,7 +36,7 @@ Open **Admin → Video production** by typing **DDD**. Under **Listener messages
 | 5-second loop | 18–22 | 150 | 28 credits | 3 credits |
 
 - **Test privately** uses the selected format even when automatic messages are off. You can compare options without saving a change for listeners. Pick a recent song and published banner, then create or replace a draft. Review the exact words, the shot direction and the estimate. Writing and image analysis can incur chat provider charges. A Runway render requires confirmation.
-- **Personal messages after songs** controls automatic listener generation. Choose **Save settings** to apply it and the selected format. This uses the same setting as **Streaming hero** under AI Providers. Turning off personal messages keeps Admin tests available. It cannot cancel work already submitted. Leaving an existing library-only setting off preserves public sample reuse.
+- **Personal messages after songs** controls automatic listener generation. Choose **Save settings** to apply it and the selected format. This uses the same setting as **Streaming hero** under AI Providers. Turning off personal messages keeps Admin tests available. It cannot cancel work already submitted. Your existing videos remain available in all three modes.
 - The upgrade keeps the site's current on/off state. Existing shots, drafts and catalog entries retain their original timing. Start a new draft to try the updated writing and movement. Remove a previous confirmed test before starting another one. Save its render to the catalog first if you want to keep it.
 - A single shot holds its final frame while longer narration finishes. With looping selected, the player repeats the five-second shot until speech ends. A muted loop plays once. The shot and voice can have different lengths.
 - **Copy report** includes the saved switch, selected format, available formats, and render word counts. Names, voice scripts and prompts stay out of the report.
@@ -60,7 +60,7 @@ Open **Admin → Agent & Knowledge → AI Providers → Runway ML → Hero video
 3. For a fresh video, enable the Runway ML key, save the voice and limits, then choose **Generate private video** and confirm. Stoneward checks the saved key and Runway API balance before reserving the estimate shown for that take. A failed balance check leaves the draft intact. Runway receives the selected image, the reviewed camera prompt and the spoken line with your first name. Changing the saved voice or banner before confirmation requires a new draft.
 4. Follow video and voice progress, then choose **Play with voice**. Returning to the same Admin page resumes a confirmed test. Replay is free of additional generation charges. **Remove test** deletes the temporary test copy. Saved catalog versions remain available. Submitted work can still incur charges.
 
-Only the Admin account that made the test can review its script and media. Each account can keep one test at a time. Drafting again replaces a draft. Remove a started test before making another one. Tests expire after 24 hours and are cleaned up on a subsequent cache update. They stay out of public samples, reusable silent shots and the background worker.
+Only the Admin account that made the test can review its script and media. Each account can keep one test at a time. Drafting again replaces a draft. Remove a started test before making another one. Unfinished tests expire after 24 hours and are cleaned up on a subsequent cache update. Ready tests stay available. Tests stay out of reusable silent shots and the background worker.
 
 ## How the artist’s message is written
 
@@ -85,17 +85,17 @@ In Admin, press **D** three times outside a text field. You can also select **Vi
 
 The preview serves the same verified image bytes used for analysis and video generation, including resizing when needed. Opening the panel or changing a selection makes no paid request. On a new personalized draft, an enabled OpenAI or Anthropic vision model can describe the banner before the writer chooses a camera movement. The image request carries no listener details. Stoneward saves the description by image content for reuse across accounts. A changed image needs its own description. If vision is unavailable, writing continues from the listening context. If the writer is also unavailable, Stoneward writes locally.
 
-## Set up a public sample
+## Set up a studio sample
 
 1. Open **Admin → Agent & Knowledge → AI Providers → Runway ML**. Enter the Runway developer API key, enable the provider and save it. **Check connection** reads the organization's API balance. The key uses the existing encrypted provider store.
 2. Leave **Streaming hero** on **Admin previews only**. Choose a ready voice, a daily limit and an overall credit budget. Save the hero settings before previewing.
 3. Choose a published banner and scene. Select **Preview 5-second clip**. Confirm the estimate for new clips. A previously saved match opens without a new charge.
 4. Review the clip and **Play with voice**. The player uses the selected synthetic voice. The script also appears as a caption.
-5. Set **Streaming hero** to **Reuse saved clips only** to make matching saved clips public. Choose **Personal messages after songs** to enable automatic private renders for eligible signed-in listeners. Set **New shots per scene before reuse** to control how many new shots to make for each image and scene. Choose **Save hero settings** and confirm the prompt. Review which images are published before enabling automatic generation.
+5. Set **Streaming hero** to **Saved personal videos only** for private replay without new listener generation. Choose **Personal messages after songs** to enable automatic private renders for eligible signed-in listeners. Set **New shots per scene before reuse** to control how many new shots to make for each image and scene. Choose **Save hero settings** and confirm the prompt. Review which images are published before enabling automatic generation.
 
 ## How it works
 
-Use **Open stage** and **Close stage** on desktop or mobile. On desktop the first downward wheel or trackpad gesture from the top of Home also opens the stage. On mobile, scrolling never opens or closes it. With reduced motion, public preview expansion and playback are manual. A new public clip plays muted once. Opening the stage looks up saved public samples and never starts a paid render. The song keeps playing independently. No paid requests are made just by loading the homepage.
+Use **Open stage** and **Close stage** on desktop or mobile. On desktop the first downward wheel or trackpad gesture from the top of Home also opens the stage. On mobile, scrolling never opens or closes it. Opening the stage checks for the signed-in account’s existing videos. It never starts a paid render or plays a shared sample. A song continues until you select a video for replay.
 
 ## Personal messages after songs
 
@@ -112,15 +112,15 @@ This mode uses a full signed-in listen with both listening history and personali
 5. Stoneward adds the first part of the account display name to the spoken line. Runway receives that line for speech synthesis. Accounts without a usable name, including email-only names, are skipped. The private voice file stays separate from the reusable video.
 6. The server releases the caption and media only to the original signed-in playback session after natural completion, with at least 90% measured listening time and a position within two seconds of the end. On desktop and mobile, the hero automatically expands and plays the personal video with narration. The hero collapses before the queue continues. Other pages show a temporary expanded banner without navigating away. The music player continues to honor shuffle, repeat and the end of the queue.
 7. **Skip video** or **Close stage** ends the message early. The voice follows the music player’s mute and volume. If the browser blocks sound, **Play with voice** retries from the beginning. The caption stays visible.
-8. Playback waits up to three seconds for a pending render after the song ends. If the clip arrives late, or the tab is hidden or a dialog is open, the queue continues. Choose **Play personal video** to pause the next song for the message and resume from the same position. A failed render never holds up the queue indefinitely. Private listener clips stay out of the Admin video catalog.
+8. Playback waits up to three seconds for a pending render after the song ends. If the clip arrives late, or the tab is hidden or a dialog is open, the queue continues. Choose **Play personal video** to pause the next song for the message and resume from the same position. A failed render never holds up the queue indefinitely. Only listener messages removed by their recipient enter the Admin archive.
 
-The public Admin preview library contains only shared clips. Private deliveries expire after 24 hours. Expired voice files and job entries are removed on a subsequent cache update. Account or session changes and disabling personalization or history prevent private playback.
+Ready personal videos have no 24-hour replay cutoff. Each request for a listener message requires an active account with the original completed playback, listening history and personalization enabled, and matching privacy and recipient information. Signing out ends access. Changing the generation voice or turning off generation does not remove previous messages.
 
 ## Reading the balances in DDD
 
 **Runway API balance** shows the organization's credit balance and the time Runway reported it. The app reuses a reading for up to one minute and marks it stale when a paid submission is accepted or a render ends. While DDD is live, it can check again as rendering progresses. **Last known** means the reading may be out of date. **Unavailable** means there is no usable reading for this key. **Check connection** always requests a fresh reading. Replacing the key hides the previous reading.
 
-**Stoneward budget** shows the remaining local allowance. The default limits are two renders per UTC day and 1,000 credits in total, including Admin previews. Public five-second samples reserve 26 credits. Personal messages reserve the format maximum before writing. After writing, the estimate uses 5 credits per generated second of video and one credit per started 50 characters of speech. Reused shots reserve only speech. See [Runway API pricing](https://docs.dev.runwayml.com/guides/pricing/). The configured writing provider bills separately. These limits persist across key changes. Actual charges can differ from local estimates.
+**Stoneward budget** shows the remaining local allowance. The default limits are two renders per UTC day and 1,000 credits in total, including Admin previews. Five-second studio samples reserve 26 credits. Personal messages reserve the format maximum before writing. After writing, the estimate uses 5 credits per generated second of video and one credit per started 50 characters of speech. Reused shots reserve only speech. See [Runway API pricing](https://docs.dev.runwayml.com/guides/pricing/). The configured writing provider bills separately. These limits persist across key changes. Actual charges can differ from local estimates.
 
 | Outcome | Local accounting |
 | --- | --- |

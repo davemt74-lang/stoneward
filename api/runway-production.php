@@ -2,7 +2,7 @@
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 
-/** Keep all private production IDs out of the streaming job pool and public clip matching. */
+/** Keep all private production IDs out of the streaming job pool. */
 function sf_runway_job_bucket(array $job): string {
     return isset($job['catalogOwner'])?'productions':(isset($job['testOwner'])?'tests':'jobs');
 }
@@ -87,6 +87,10 @@ function sf_runway_auto_catalog(array $job,?string $testFirst): void {
 function sf_runway_production_studio(array $user): array {
     $uid=(int)$user['id'];$state=sf_runway_read();$sources=sf_runway_sources();
     $renders=[];$catalog=[];$saved=[];
+    foreach(array_reverse($state['listenerArchive']??[]) as $archive){
+        if(isset($archive['adminOwner'])&&$archive['adminOwner']!==$uid)continue;
+        $catalog[]=sf_runway_archive_view($archive);
+    }
     $labels=sf_runway_voice_labels($uid);
     try{$context=empty($state['tests'])?null:sf_runway_test_context($user);}
     catch(Throwable){$context=null;}

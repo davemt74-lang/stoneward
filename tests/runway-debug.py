@@ -25,7 +25,7 @@ def listener_checks(site, admin):
     assert status()['status'] == 'off' and status()['last'] is None
     assert status()['admin'] == {'history': True, 'personalization': True, 'firstName': True}
     admin.json(studio, {**fixtures['settings'], 'mode': 'library'})
-    assert 'Reuse saved clips only' in status()['reason']
+    assert 'Saved personal videos only' in status()['reason']
     admin.json(studio, fixtures['settings'])
     assert status()['status'] == 'on'
     cli(site, """sf_db()->exec("UPDATE ai_provider_settings SET enabled=0 WHERE provider='runway'");""")

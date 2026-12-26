@@ -75,7 +75,7 @@ function sf_runway_image(array $source): string {
     return 'data:'.$mime.';base64,'.base64_encode($raw);
 }
 
-/** Shared scene tags, lighting cues and public sample narration. */
+/** Shared scene tags, lighting cues and studio sample narration. */
 function sf_runway_scenes(): array {
     return [
         'acoustic'=>['Acoustic','Warm side light sweeps across the foreground.','Stay a while. Let the next song unfold.',

@@ -686,7 +686,7 @@ body:has(#sheet[open]){overflow:hidden}
 @media(prefers-reduced-motion:reduce){.song-message.message-stage:not(.in-stage){animation:none}}
 
 /* Let captions, actions and the video library take their own rows above the stage edge. */
-#hero.stage-open:has(> .stage-library){
+#hero.stage-open:has(> .stage-library,> .stage-library-empty){
   display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:1fr;
   row-gap:12px;padding-bottom:16px
 }
@@ -702,35 +702,38 @@ body:has(#sheet[open]){overflow:hidden}
 #hero.with-message:has(> .stage-library) .hero-text{align-self:start;width:auto}
 #hero.with-message:has(> .stage-library) .hero-text>:not(.hero-actions),
 #hero.with-message:has(> .stage-library) .hero-actions>:not(.stage-toggle){display:none}
-.stage-library{
+.stage-library,.stage-library-empty{
   order:3;position:relative;min-width:0;width:min(100%,800px);
   color:white;text-shadow:0 1px 4px #000
 }
-#hero.banner-controls .stage-library{max-width:calc(100% - 145px)}
-.stage-library-title{
-  font:600 10px/18px var(--serif);text-transform:uppercase;letter-spacing:.22em;margin-bottom:5px
-}
+#hero.banner-controls :is(.stage-library,.stage-library-empty){max-width:calc(100% - 145px)}
+.stage-library-empty{font-size:13px;line-height:36px}
+.stage-library-heading{display:flex;gap:10px;align-items:center;margin-bottom:6px}
+.stage-library-title{font:600 10px/18px var(--serif);text-transform:uppercase;letter-spacing:.22em}
+.stage-library-private{font-size:11px;color:#eee;border-left:1px solid #fff8;padding-left:10px;line-height:1}
 .stage-thumbnails{
   display:flex;gap:9px;align-items:flex-start;overflow-x:auto;overscroll-behavior-inline:contain;
   overflow-anchor:none;scrollbar-width:none
 }
 .stage-thumbnails::-webkit-scrollbar{display:none}
-.stage-thumbnails button{
-  flex:none;position:relative;isolation:isolate;width:clamp(118px,9.6vw,148px);aspect-ratio:2/1;
-  border-radius:7px;overflow:hidden;display:flex;flex-direction:column;
-  justify-content:space-between;align-items:flex-start;background:#222;padding:8px 9px;gap:4px;
-  text-shadow:0 1px 4px #000;font:550 12px/1.2 system-ui,sans-serif
+.stage-tile{flex:none;position:relative;width:clamp(118px,9.6vw,148px);aspect-ratio:2/1}
+.stage-tile [data-clip-id]{
+  position:relative;isolation:isolate;width:100%;height:100%;border-radius:7px;overflow:hidden;
+  display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;
+  background:#222;padding:8px 9px;gap:4px;text-shadow:0 1px 4px #000;font:550 12px/1.2 system-ui,sans-serif
 }
-.stage-thumbnails button:before,.stage-thumbnails button:after,.stage-thumbnails img{position:absolute;inset:0;width:100%;height:100%}
-.stage-thumbnails img{object-fit:cover;object-position:80% 50%;z-index:-2}
-.stage-thumbnails button:before{content:'';z-index:-1;background:linear-gradient(0deg,#000e,transparent 72%),linear-gradient(120deg,#0006,transparent 65%)}
-.stage-thumbnails button:after{content:'';border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff5e}
-.stage-thumbnails button:is(:hover,[aria-pressed=true]):after{box-shadow:inset 0 0 0 2px #fff}
-.stage-thumbnails button:focus-visible{outline-offset:-4px}
-.stage-thumbnails .i{width:21px;height:21px;background:#0b0b0b99;border:1px solid #fff9;border-radius:50%;padding:4px}
-.stage-thumbnails [aria-pressed=true] .i{background:#fff;color:#111}
-.stage-thumbnails span:last-child{max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.stage-private{position:absolute;right:8px;top:8px;background:#111c;border-radius:10px;font-size:10px;padding:3px 6px}
+.stage-tile [data-clip-id]:before,.stage-tile [data-clip-id]:after,.stage-tile img{position:absolute;inset:0;width:100%;height:100%}
+.stage-tile img{object-fit:cover;object-position:80% 50%;z-index:-2}
+.stage-tile [data-clip-id]:before{content:'';z-index:-1;background:linear-gradient(0deg,#000e,transparent 72%),linear-gradient(120deg,#0006,transparent 65%)}
+.stage-tile [data-clip-id]:after{content:'';border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff5e}
+.stage-tile [data-clip-id]:is(:hover,[aria-pressed=true]):after{box-shadow:inset 0 0 0 2px #fff}
+.stage-tile button:focus-visible{outline-offset:-4px}
+.stage-tile [data-clip-id] .i{width:21px;height:21px;background:#0b0b0b99;border:1px solid #fff9;border-radius:50%;padding:4px}
+.stage-tile [aria-pressed=true] .i{background:#fff;color:#111}
+.stage-tile span{max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.stage-tile button[data-delete-clip]{position:absolute;top:0;right:0;min-width:36px;min-height:36px;border-radius:50%}
+.stage-tile [data-delete-clip] .i{background:#080808bf;width:24px;height:24px;border-radius:50%;padding:5px}
+.stage-tile [data-delete-clip]:is(:hover,:focus-visible) .i{background:#872723}
 .stage-library>button:has(.i){
   position:absolute;top:-7px;right:0;min-width:32px;min-height:28px;border:1px solid #fff7;background:#111b;border-radius:20px
 }
@@ -738,11 +741,13 @@ body:has(#sheet[open]){overflow:hidden}
 .stage-library>button .i{width:15px;height:15px}
 .stage-library>button:enabled:hover{background:#fff;color:#111}
 @media(max-width:970px){
-  #hero.stage-open:has(> .stage-library){row-gap:9px;padding-bottom:12px}
-  #hero.stage-open:has(> .stage-library) .stage-film-controls:not([hidden]),#hero.banner-controls .stage-library{max-width:100%}
+  #hero.stage-open:has(> .stage-library,> .stage-library-empty){row-gap:9px;padding-bottom:12px}
+  #hero.stage-open:has(> .stage-library) .stage-film-controls:not([hidden]),#hero.banner-controls :is(.stage-library,.stage-library-empty){max-width:100%}
   .stage-thumbnails{gap:7px}
-  .stage-thumbnails button{width:108px;padding:6px 8px;font-size:11px}
-  .stage-private{top:7px;right:7px}
+  .stage-tile{width:108px;aspect-ratio:1.8}
+  .stage-tile [data-clip-id]{padding:7px 8px;font-size:11px}
+  .stage-tile button[data-delete-clip]{min-width:40px;min-height:40px}
+  .stage-tile [data-delete-clip] .i{width:26px;height:26px}
 }
 @media(max-width:655px){
   #hero.stage-open:has(> .stage-library) .stage-film-controls:not([hidden]){width:100%}

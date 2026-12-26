@@ -91,21 +91,21 @@
         <p id="runwayKeyNotice" role="status" hidden>Choose Save Runway ML above to apply your changes before checking the connection or generating a video.</p>
         <form id="runwaySettings">
           <div class="runway-fields">
-            <label class="field">Streaming hero<select name="mode">${options({off:'Admin previews only',library:'Reuse saved clips only',auto:'Personal messages after songs'},s.mode)}</select></label>
+            <label class="field">Streaming hero<select name="mode">${options({off:'Admin previews only',library:'Saved personal videos only',auto:'Personal messages after songs'},s.mode)}</select></label>
             <label class="field">Voice<select name="voice" required>${voiceOptions(data)}</select></label>
             <label class="field">New shots per scene before reuse<input type="number" name="variants" required min="1" max="100" value="${s.variants}"></label>
             <label class="field">Renders per day<input type="number" name="daily" required min="1" max="100" value="${s.daily}"></label>
             <label class="field">Total credit budget<input type="number" name="budget" required min="0" max="1000000" value="${s.budget}"></label>
           </div>
           <p class="hint"><span id="runwayCostSummary">${esc(costSummary(data))}</span> Choose a format in Video production. <span id="runwayToday">${data.today}</span> of ${s.daily} renders used today (UTC). Stoneward has reserved <span id="runwayReserved">${data.reserved}</span> of ${s.budget} local credits. Confirmed rejections release the unused amount. Open Video production for your Runway API balance and saved videos.</p>
-          <p class="hint">At halfway, eligible signed-in listeners get a new script based on the song, their activity, locale and local time. The message appears only after they finish. Chat provider usage is billed separately. Without a chat provider, Stoneward composes the message locally. Runway receives the published image, motion prompt and a private voice line starting with the listener’s first name.</p>
+          <p class="hint">Opening the stage only shows videos saved for the signed-in account. Existing videos remain available even when generation is off. At halfway, eligible signed-in listeners get a new script based on the song, their activity, locale and local time. The message appears only after they finish. Chat provider usage is billed separately. Without a chat provider, Stoneward composes the message locally. Runway receives the published image, motion prompt and a private voice line starting with the listener’s first name.</p>
           <div class="actions"><button class="primary">Save hero settings</button></div>
         </form>
         <section id="runwayPersonal" aria-labelledby="runwayPersonalTitle"></section>
         <div class="runway-create">
-          <h3>Public sample</h3>
+          <h3>Studio sample</h3>
           <div class="runway-fields">
-            <label class="field">Public sample banner<select id="runwaySource">${options(data.sources)}</select></label>
+            <label class="field">Studio sample banner<select id="runwaySource">${options(data.sources)}</select></label>
             <label class="field">Scene<select id="runwayScene">${options(data.scenes,'welcome')}</select></label>
           </div>
           <div class="actions"><button type="button" class="secondary" id="runwayCreate" ${data.enabled?'':'disabled'}>Preview 5-second clip</button></div>
@@ -152,7 +152,7 @@
         catch(err){error(err);}
       });
     }
-    // Private tests and public samples have independent players and polling lifetimes.
+    // Private tests and studio samples have independent players and polling lifetimes.
     function mountPersonal(data){
       const panel=$('#runwayPersonal'),personal=data.personal;
       if(!personal)return;

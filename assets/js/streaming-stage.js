@@ -1,22 +1,11 @@
-/* The still banner remains the fallback during matching, rendering and playback failures. */
+/* Automatic messages and private replays share one hold on the song queue. */
 (() => {
   'use strict';
   function create(banners,send,view){
-    let active=null,timer,lastView=null;
-    const library=window.SFStageLibrary?.create(send,view,replay);
-    let trackId='',browsing=false;
+    let lastView=null;
+    const library=window.SFStageLibrary?.create(send,view,replay,removed);
     function mount(hero){
-      if(!hero)browsing=false;
       library?.mount(turn?.node&&!turn.replay?null:hero);
-    }
-    const motion=matchMedia('(prefers-reduced-motion: reduce)');
-    function close(){
-      clearTimeout(timer);
-      if(!active)return;
-      library?.highlight('');
-      active.player?.destroy();active.panel.remove();
-      active.hero.classList.remove('with-clip');
-      active=null;banners?.hold(false);
     }
     function visit(page,id){
       if(page==='album'||page==='track')lastView={page,id};
@@ -36,6 +25,7 @@
       clearOffer();
       const node=document.createElement('aside');
       node.className='song-message song-offer';
+      node.dataset.offerId=job.id;
       node.setAttribute('aria-label','Your personal video is ready');
       const play=document.createElement('button'),dismiss=document.createElement('button');
       play.type=dismiss.type='button';
@@ -49,6 +39,7 @@
       dismiss.onclick=clearOffer;
       node.append(play,dismiss);offer=node;
       document.body.append(node);
+      library?.refresh();
     }
     function present(hero){
       const node=turn?.node;
@@ -98,7 +89,7 @@
       clearTimeout(session.timer);
       // Network stalls, missing media and browser playback policies must never strand the queue.
       session.timer=setTimeout(()=>finish(session),18000);
-      close();
+      session.id=job.id;
       const node=session.node=document.createElement('aside');
       node.className='song-message';
       node.setAttribute('aria-label',session.replay?job.title:'A personal video from Stonefellow');
@@ -147,13 +138,17 @@
     // Keep one music pause across thumbnail switches, even when the first clip is still loading.
     function replay(job){
       if(!view.canReplay(job)||turn&&!turn.replay)return;
+      if(offer?.dataset.offerId===job.id)clearOffer();
       if(turn){
         try{deliver(turn,job);}catch{finish(turn);}
         return;
       }
-      browsing=true;
-      close();
       view.playMessage(signal=>begin(null,signal,job,true));
+    }
+    function removed(id){
+      if(turn?.id===id)finish(turn);
+      if(offer?.dataset.offerId===id)clearOffer();
+      for(const request of pending.values())if(request.id===id)abandon(request);
     }
     function schedule(request,delay){
       clearTimeout(request.timer);
@@ -220,80 +215,21 @@
       document.body.append(badge);
       void advance(next);
     }
-    function reset(){
-      lastView=null;requested='';
+    function cancelAutomatic(){
+      requested='';
       for(const request of pending.values())discard(request);
-      finish(turn);clearOffer();close();library?.reset();browsing=false;
+      clearOffer();
+      if(!turn?.replay)finish(turn);
     }
-    function update(hero,track,playing,owner,personalized){
-      if(!hero?.classList.contains('stage-open')||!track||track.teaser){close();return;}
-      if(trackId!==track.id){trackId=track.id;browsing=false;}
-      if(browsing)return;
-      const source=banners?banners.source():'default';
-      if(!source){close();return;}
-      const key=JSON.stringify([owner,source,track.id,playing,personalized]);
-      if(active?.key===key){
-        if(!active.panel.isConnected){
-          active.hero=hero;
-          if(active.player)hero.append(active.player.video);
-          hero.append(active.panel);hero.classList.toggle('with-clip',!active.panel.hidden);
-        }
-        return;
-      }
-      close();
-      const panel=document.createElement('div');
-      panel.className='stage-film-controls';
-      const session={key,hero,panel};
-      active=session;
-      banners?.hold(true);
-      hero.classList.add('with-clip');
-      hero.append(panel);
-      window.SFRunwayVideo.progress(panel);
-      const query={action:'match',owner,source,track:track.id,playing,view:personalized?lastView:null};
-      function fallback(){
-        if(active!==session)return;
-        panel.hidden=true;
-        session.hero.classList.remove('with-clip');
-        banners?.hold(false);
-      }
-      async function step(body){
-        if(active!==session)return;
-        try{
-          const {job}=await send(body);
-          if(active!==session)return;
-          if(job.state==='still'||job.state==='failed'){fallback();return;}
-          if(job.state==='ready'){
-            const player=window.SFRunwayVideo.player(session.hero,panel,job);
-            session.player=player;
-            library?.watch(player.video,job);
-            player.video.addEventListener('playing',()=>{
-              if(active!==session)return;
-              library?.highlight(job.id);
-              banners?.hold(true);
-            });
-            player.video.addEventListener('pause',()=>{
-              if(active!==session||!player.video.paused)return;
-              library?.highlight('');
-              banners?.hold(false);
-            });
-            const bounds=session.hero.getBoundingClientRect();
-            if(!motion.matches&&!document.hidden&&bounds.bottom>100&&bounds.top<innerHeight)void player.play();
-            else banners?.hold(false);
-            return;
-          }
-          window.SFRunwayVideo.progress(panel,job);
-          timer=setTimeout(()=>step({action:'poll',owner,id:job.id}),job.state==='queued'?150:5200);
-        }catch{fallback();}
-      }
-      // Ignore fast scroll-throughs and transient song or account changes.
-      timer=setTimeout(()=>{
-        if(session.hero.getBoundingClientRect().bottom<80){fallback();return;}
-        void step(query);
-      },650);
+    function reset(){
+      lastView=null;
+      cancelAutomatic();finish(turn);library?.reset();
     }
-    document.addEventListener('visibilitychange',()=>{if(document.hidden){active?.player?.stop();finish(turn,!turn?.node);library?.reset();}});
+    document.addEventListener('visibilitychange',()=>{
+      if(document.hidden){finish(turn,!turn?.node);library?.reset();}
+    });
     window.addEventListener('pagehide',reset);
-    return {update,visit,listen,present,mount,reset,close,afterSong,playSaved,
+    return {visit,listen,present,mount,reset,cancelAutomatic,afterSong,playSaved,
       showing:()=>!!turn?.node,replaying:()=>!!turn?.replay,skip:()=>finish(turn)};
   }
   window.SFRunwayStage={create};

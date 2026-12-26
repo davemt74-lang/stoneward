@@ -17,7 +17,8 @@ replay = '#hero.stage-open .song-message.in-stage'
 
 def costs(site):
     state = json.loads((site/'storage/runway/index.json').read_text())
-    return state['reserved'], state['today'], set(state['jobs']), len(calls(site)), len(messages['briefs'](site))
+    renders = set(state['jobs']) | set(state.get('listenerArchive', {}))
+    return state['reserved'], state['today'], renders, len(calls(site)), len(messages['briefs'](site))
 
 
 def session(browser, base, *, mobile=False, account=None, reduced=False):
@@ -89,9 +90,9 @@ def select(page, job, mobile=False):
     page.wait_for_function("""job=>{
         const video=document.querySelector('#hero .song-message.in-stage video');
         const voice=job.audio?window.speech:video;
-        return video?.src.endsWith('/api/runway-media.php?id='+job.id) && video.playsInline &&
+        return video?.src===new URL(job.video,document.baseURI).href && video.playsInline &&
             !video.paused && video.currentTime>0 && !voice?.muted && !voice?.paused && voice?.currentTime>0 &&
-            (!job.audio || voice.src.endsWith('/api/runway-media.php?id='+job.id+'&voice=1'));
+            (!job.audio || voice.src===new URL(job.audio,document.baseURI).href);
     }""", arg=job, timeout=4500)
     expect(page.locator('#hero video.runway-film')).to_have_count(1)
     assert page.locator('#persistentAudio').evaluate('el=>el.paused')
@@ -119,8 +120,7 @@ def resumed(page, point):
     assert page.locator('#persistentAudio').evaluate('el=>el.currentTime') < point[1]+3
 
 
-def rehearsal(browser, base, admin, first):
-    saved, = admin.json('admin/api/runway-catalog.php', {'action': 'save', 'id': first['id']})['studio']['catalog']
+def rehearsal(browser, base, saved):
     page, actions, errors = session(browser, base, account='artist')
     page.goto(base+'/admin/runway-stage-test.php?id='+saved['id'])
     page.wait_for_function("""()=>!document.querySelector('#persistentAudio').paused ||
@@ -135,86 +135,68 @@ def rehearsal(browser, base, admin, first):
     check(True, 'a private DDD rehearsal never reads or populates the listener library')
 
 
-def desktop(browser, base, first):
+def open_library(page, mobile=False):
+    toggle = page.locator('#hero [data-action=stage]')
+    with page.expect_response(lambda r: r.url.endswith('/'+stage) and r.request.method == 'POST' and
+                              r.request.post_data_json.get('action') == 'library') as response:
+        toggle.tap() if mobile else toggle.click()
+    result = response.value.json()
+    assert response.value.ok and result['ok'], result
+    items = result['items']
+    assert all(item['personal'] for item in items)
+    expect(page.locator(tiles)).to_have_count(len(items))
+    if items:
+        expect(page.get_by_role('region', name='My videos')).to_be_visible()
+    else:
+        expect(page.locator('.stage-library-empty')).to_be_visible()
+    return {item['id']: item for item in items}
+
+
+def guest(browser, base):
     page, actions, errors = session(browser, base)
+    page.goto(base)
+    toggle = page.locator('#hero [data-action=stage]')
+    toggle.click()
+    expect(toggle).to_have_attribute('aria-expanded', 'true')
+    page.wait_for_function("!document.querySelector('#hero').getAnimations({subtree:true}).some(a=>a.playState==='running')")
+    expect(page.locator('.stage-library,.stage-library-empty,#hero video')).to_have_count(0)
+    page.close()
+    assert not actions and not errors, (actions, errors)
+    check(True, 'guests can expand the stage without a library, a sample or a private request')
+
+
+def desktop(browser, base, saved, private, test):
+    page, actions, errors = session(browser, base, account='artist')
     page.goto(base)
     start_song(page)
     toggle = page.locator('#hero [data-action=stage]')
-    toggle.click()
-    expect(tile(page, first)).to_be_visible()
-    assert page.locator('#hero video.runway-film').evaluate('v=>v.muted&&!v.paused')
-    expect(page.locator(tiles)).to_have_count(1)
+    items = open_library(page)
+    assert set(items) == {saved['id'], private['id'], test['id']}
+    assert items[private['id']]['line'].startswith('Artist, ')
+    assert not items[saved['id']]['audio']
+    expect(page.locator('#hero video')).to_have_count(0)
     layout(page, 'desktop')
     point = hold_point(page)
-    select(page, first)
+    select(page, items[saved['id']])
     layout(page, 'desktop-replay')
     resumed(page, point)
     expect(toggle).to_have_attribute('aria-expanded', 'true')
-    expect(page.locator(tiles)).to_have_count(1)
+    expect(page.locator(tiles)).to_have_count(3)
     toggle.click()
     expect(page.locator('.stage-library')).not_to_be_visible()
     page.close()
-    assert 'played' in actions and not errors, (actions, errors)
-    check(True, 'public autoplay adds a lower-left thumbnail and keyboard replay resumes the same song once')
+    assert set(actions) == {'library'} and not errors, (actions, errors)
+    check(True, 'own catalog copies and a personal test appear without a first play, keyboard replay resumes once')
 
 
-def mobile(browser, base, first, second):
-    page, actions, errors = session(browser, base, mobile=True, reduced=True)
+def mobile(browser, base, saved, private, test):
+    page, actions, errors = session(browser, base, account='artist', mobile=True, reduced=True)
     page.goto(base)
-    page.locator('.stream-backdrop img').first.wait_for()
-    current = page.locator('.stream-backdrop img').first.get_attribute('src')
-    page.locator('[aria-label="Next banner"]').tap()
-    page.wait_for_function("src=>document.querySelector('.stream-backdrop img').getAttribute('src')!==src", arg=current)
     start_song(page)
-    page.locator('#hero [data-action=stage]').tap()
-    expect(tile(page, first)).to_be_visible()
-    controls = page.locator('#hero .stage-film-controls')
-    expect(controls.get_by_text('Play clip')).to_be_visible()
-    assert page.locator('#hero video.runway-film').evaluate('v=>v.paused')
-    expect(page.locator(tiles)).to_have_count(1)
-    assert 'played' not in actions
-    controls.get_by_text('Play clip').tap()
-    expect(tile(page, second)).to_be_visible()
-    expect(page.locator(tiles)).to_have_count(2)
+    items = open_library(page, True)
+    assert set(items) == {saved['id'], private['id'], test['id']}
+    expect(page.locator('#hero video')).to_have_count(0)
     layout(page, 'mobile')
-    page.set_viewport_size({'width': 320, 'height': 568})
-    layout(page, 'narrow')
-    page.set_viewport_size({'width': 390, 'height': 844})
-    point = hold_point(page)
-    select(page, first, True)
-    select(page, second, True)
-    layout(page, 'mobile-replay')
-    page.locator(replay).get_by_text('Skip video').tap()
-    resumed(page, point)
-    assert page.evaluate('speech.paused')
-    expect(page.locator(tiles)).to_have_count(2)
-    page.close()
-    assert not errors, errors
-    check(True, 'a new guest sees only played clips, switches videos and skips without duplicate music starts')
-
-
-def private(site, browser, base):
-    page, actions, errors = session(browser, base, account='listener', mobile=True)
-    page.goto(base)
-    with page.expect_response(lambda r: r.url.endswith('/'+stage) and r.request.method == 'POST' and
-                              r.request.post_data_json['action'] == 'message', timeout=16000) as submitted:
-        start_song(page)
-    job = submitted.value.json()['job']
-    messages['finish_render'](site, job)
-    before = costs(site)
-    expect(page.locator(replay+' .runway-line')).to_contain_text('Dave,', timeout=10500)
-    expect(page.locator('.stage-library')).not_to_be_visible()
-    page.wait_for_function("""()=>{
-        const song=document.querySelector('#persistentAudio');
-        return !document.querySelector('#hero.stage-open') && !song.paused && song.currentTime>.4 &&
-            !document.querySelector('#playing').textContent.includes('Daily Delusions');
-    }""", timeout=9000)
-    toggle = page.locator('#hero [data-action=stage]')
-    toggle.tap()
-    expect(tile(page, job)).to_be_visible()
-    expect(tile(page, job)).to_have_accessible_name('Play video · Daily Delusions · Only you')
-    expect(page.locator(tiles)).to_have_count(3)
-    layout(page, 'personal')
     page.set_viewport_size({'width': 320, 'height': 568})
     more = page.get_by_role('button', name='More videos')
     previous = page.get_by_role('button', name='Previous videos')
@@ -226,50 +208,156 @@ def private(site, browser, base):
     previous.tap()
     expect(previous).to_be_disabled()
     page.set_viewport_size({'width': 390, 'height': 844})
-    check(True, 'narrow screens scroll the thumbnail row independently in both directions')
+    check(True, 'narrow screens scroll the private thumbnail row independently in both directions')
     point = hold_point(page)
-    select(page, {**job, 'audio': True}, True)
+    select(page, items[saved['id']], True)
+    select(page, items[private['id']], True)
+    layout(page, 'mobile-replay')
+    page.locator(replay).get_by_text('Skip video').tap()
+    resumed(page, point)
+    assert page.evaluate('speech.paused')
+    expect(page.locator(tiles)).to_have_count(3)
+    page.close()
+    assert set(actions) == {'library'} and not errors, (actions, errors)
+    check(True, 'switching from embedded audio to separate speech and skipping avoids duplicate music starts')
+
+
+def archive(page, job, actions):
+    remove = page.locator('[data-delete-clip="'+job['id']+'"]')
+    expect(remove).to_have_accessible_name('Delete video · '+job['title'])
+    dialogs = []
+
+    def respond(dialog):
+        dialogs.append(dialog.message)
+        if len(dialogs) == 1:
+            dialog.dismiss()
+        else:
+            dialog.accept()
+
+    page.on('dialog', respond)
+    remove.tap()
+    expect(tile(page, job)).to_be_visible()
+    assert len(dialogs) == 1 and 'archiv' in dialogs[0].lower() and 'delete' not in actions, (dialogs, actions)
+    with page.expect_response(lambda r: r.url.endswith('/'+stage) and r.request.method == 'POST' and
+                              r.request.post_data_json.get('action') == 'delete') as response:
+        remove.tap()
+    request = response.value.request.post_data_json
+    assert len(dialogs) == 2 and request['confirmed'] is True and request['id'] == job['id']
+    assert response.value.ok and response.value.json()['items'] == []
+    expect(page.locator('.stage-library-empty')).to_be_visible()
+    expect(page.locator(tiles)).to_have_count(0)
+    page.reload()
+    assert not open_library(page, True)
+    assert actions.count('delete') == 1
+    check(True, 'cancel preserves the clip and confirmed deletion removes it after reload')
+
+
+def listener(site, browser, base):
+    page, actions, errors = session(browser, base, account='listener', mobile=True)
+    page.goto(base)
+    assert not open_library(page, True)
+    toggle = page.locator('#hero [data-action=stage]')
+    toggle.tap()
+    with page.expect_response(lambda r: r.url.endswith('/'+stage) and r.request.method == 'POST' and
+                              r.request.post_data_json['action'] == 'message', timeout=16000) as submitted:
+        start_song(page)
+    render = submitted.value.json()['job']
+    messages['finish_render'](site, render)
+    before = costs(site)
+    expect(page.locator(replay+' .runway-line')).to_contain_text('Dave,', timeout=10500)
+    expect(page.locator('.stage-library')).not_to_be_visible()
+    page.wait_for_function("""()=>{
+        const song=document.querySelector('#persistentAudio');
+        return !document.querySelector('#hero.stage-open') && !song.paused && song.currentTime>.4 &&
+            !document.querySelector('#playing').textContent.includes('Daily Delusions');
+    }""", timeout=9000)
+    items = open_library(page, True)
+    assert list(items) == [render['id']]
+    job = items[render['id']]
+    expect(tile(page, job)).to_have_accessible_name('Play video · Daily Delusions · Only you')
+    layout(page, 'personal')
+    point = hold_point(page)
+    select(page, job, True)
     expect(page.locator(replay+' .runway-line')).to_contain_text('Dave,')
     toggle.tap()
     resumed(page, point)
     expect(toggle).to_have_attribute('aria-expanded', 'false')
     assert actions.count('prepare') == 1 and costs(site) == before and not errors, (actions, errors)
     page.close()
-    page, _, errors = session(browser, base, reduced=True)
+    check(True, 'personal song-ending message appears on reopen and plays in the same hero without regenerating')
+
+    other, _, other_errors = session(browser, base, account='artist')
+    other.goto(base)
+    assert job['id'] not in open_library(other)
+    assert 'Dave,' not in other.content() and not other_errors, other_errors
+    other.close()
+    page, actions, errors = session(browser, base, account='listener', mobile=True)
     page.goto(base)
-    page.locator('#hero [data-action=stage]').click()
-    expect(page.locator(tiles)).to_have_count(2)
-    expect(tile(page, job)).to_have_count(0)
-    assert 'Dave,' not in page.content() and not errors, errors
+    assert list(open_library(page, True)) == [job['id']]
+    select(page, job, True)
+    archive(page, job, actions)
+    assert costs(site) == before and not errors, errors
     page.close()
-    check(True, 'private end-of-song replay appears on reopen only for the original listener and never rerenders')
+    check(True, 'account replay works in a new session and stays out of another account’s stage')
+    return job
+
+
+def admin_archive(browser, base, job):
+    page, actions, errors = session(browser, base, account='artist')
+    page.route('**/admin/api/ai-providers.php?coding_catalog=*',
+               lambda route: route.fulfill(json={'ok': True, 'models': []}))
+    page.goto(base+'/admin/?view=dashboard')
+    page.locator('#adminProfileToggle').focus()
+    page.keyboard.type('ddd')
+    expect(page.locator('#runwayDebug')).to_be_visible()
+    archived = page.locator('#runwayCatalogArchived')
+    expect(archived).to_contain_text('Archived · 1')
+    archived.click()
+    card = page.locator('#runwayDebugCatalog .rc-card')
+    expect(card).to_have_count(1)
+    expect(card).to_contain_text(job['title'])
+    expect(card.locator('[data-rc]:not([data-rc=preview])')).to_have_count(0)
+    card.locator('[data-rc=preview]').click()
+    player = page.locator('#runwayCatalogPlayer')
+    expect(player).to_be_visible()
+    player.get_by_role('button', name='Play with voice').click()
+    page.wait_for_function("""()=>{
+        const video=document.querySelector('#runwayCatalogPlayer video');
+        return video && !video.paused && video.currentTime>0 && window.speech && !speech.paused && speech.currentTime>0;
+    }""")
+    capture(page, 'archive')
+    page.close()
+    assert not actions and not errors, (actions, errors)
+    check(True, 'DDD Archived retains a read-only, playable video and voice after listener deletion')
 
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as temp:
         site = Path(temp)
         messages['seed'](site)
-        hero['stage']['publish'](site)
         with server(site) as base, sync_playwright() as pw:
             admin = Client(base)
             admin.login('artist')
-            sources = admin.json(studio, {**messages['settings'], 'mode': 'library'})['studio']['sources']
-            clips = []
-            for key in sources:
-                scene = 'acoustic' if clips else 'welcome'
-                job = admin.json(studio, {**hero['sample'], 'scene': scene, 'source': key})['job']
-                clips.append(hero['finish'](site, admin, job))
-                (site/'no-ffmpeg').touch()
-            first, second = clips
-            assert not first['audio'] and second['audio']
+            admin.json(studio, {**messages['settings'], 'mode': 'off'})
+            sample = hero['finish'](site, admin, admin.json(studio, hero['sample'])['job'])
+            fixtures = runpy.run_path(str(Path(__file__).with_name('runway-catalog-ui.py')))
+            catalog = fixtures['catalog']
+            saved, = admin.json(catalog, {'action': 'save', 'id': sample['id']})['studio']['catalog']
+            old = fixtures['private_render'](site, admin)
+            entries = admin.json(catalog, {'action': 'save', 'id': old['id']})['studio']['catalog']
+            private, = [entry for entry in entries if entry['id'] != saved['id']]
+            admin.json(studio, {'action': 'personal_remove', 'id': old['id']})
+            test = fixtures['private_render'](site, admin)
             browser = launch(pw, os.getenv('SF_BROWSER', 'chromium'))
             try:
                 before = costs(site)
-                rehearsal(browser, base, admin, first)
-                desktop(browser, base, first)
-                mobile(browser, base, first, second)
+                rehearsal(browser, base, saved)
+                desktop(browser, base, saved, private, test)
+                mobile(browser, base, saved, private, test)
                 check(costs(site) == before, 'browsing and replaying never spend provider credits or generate media')
                 admin.json(studio, messages['settings'])
-                private(site, browser, base)
+                guest(browser, base)
+                job = listener(site, browser, base)
+                admin_archive(browser, base, job)
             finally:
                 browser.close()

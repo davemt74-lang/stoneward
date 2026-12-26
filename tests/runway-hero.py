@@ -121,14 +121,15 @@ def verify(site,base):
     check(True,'balance, original hero bytes, provider progress, polling interval, 5s MP4 with audio, private preview')
     admin.json(admin_api,{**settings,'mode':'library'})
     prev=len(calls(site))
-    assert guest.json(stage_api,{**query,'owner':0})['job']['id']==welcome['id']
-    assert user.json(stage_api,query)['job']['id']==welcome['id'] and len(calls(site))==prev
-    status,h,b=guest.get(media,{'Range':'bytes=8-19'})
+    assert guest.json(stage_api,{**query,'owner':0})['job']=={'state':'still'}
+    assert user.json(stage_api,query)['job']=={'state':'still'} and len(calls(site))==prev
+    assert guest.get(media)[0]==404 and user.get(media)[0]==404
+    status,h,b=admin.get(media,{'Range':'bytes=8-19'})
     assert status==206 and h['Content-Type']=='video/mp4' and b==local.read_bytes()[8:20]
-    assert guest.get(media,{'Range':'bytes=999999999-'})[0]==416 and guest.get(media,method='HEAD')[2]==b''
-    check(True,'multi-account reuse, guest playback and bounded media byte ranges')
+    assert admin.get(media,{'Range':'bytes=999999999-'})[0]==416 and admin.get(media,method='HEAD')[2]==b''
+    check(True,'studio samples are admin only and support bounded media byte ranges')
     admin.json(admin_api,settings)
-    assert user.json(stage_api,query)['job']['id']==welcome['id'] and len(calls(site))==prev
+    assert user.json(stage_api,query)['job']=={'state':'still'} and len(calls(site))==prev
     cli(site,"sf_listen_record(2,'sensitive-session','song-1','complete',76,76);")
     def match(extra=''):
         return cli(site,"require_once SF_ROOT.'/api/runway-hero.php';echo json_encode(sf_runway_match(2,['track'=>'song-0',"+extra+"]));")
@@ -139,42 +140,45 @@ def verify(site,base):
     assert json.loads(match())[0][0]=='acoustic'
     cli(site,"sf_personalization_set_favorite(2,'track','song-0',false);sf_privacy_save_profile(2,['listening_history_enabled'=>true,'personalization_enabled'=>false]);")
     assert json.loads(match())==[['acoustic','welcome'],False]
-    assert user.json(stage_api,query)['job']['id']==welcome['id'] and len(calls(site))==prev
+    assert user.json(stage_api,query)['job']=={'state':'still'} and len(calls(site))==prev
     cli(site,"sf_privacy_save_profile(2,['listening_history_enabled'=>true,'personalization_enabled'=>true]);")
     check(True,'history, favorites, album views and active song affect scene selection only with privacy controls')
     (site/'no-ffmpeg').touch()
-    # Two concurrent PHP workers must reserve and submit one shared task.
+    # Two concurrent PHP workers must reserve and submit one studio task.
     def race(_):
-        return json.loads(cli(site,"require_once SF_ROOT.'/api/runway-hero.php';echo json_encode(sf_runway_start(['source'=>'default','scene'=>'electric','confirmed'=>true],true,0));"))
+        return json.loads(cli(site,"require_once SF_ROOT.'/api/runway-hero.php';echo json_encode(sf_runway_start(['source'=>'default','scene'=>'electric','confirmed'=>true],true,1));"))
     with ThreadPoolExecutor(max_workers=2) as pool:pair=list(pool.map(race,[1,2]))
     assert pair[0]['id']==pair[1]['id'] and len(calls(site))==prev+1
-    assert guest.json(stage_api,{**query,'owner':0,'track':'song-1'})['job']['id']==welcome['id']
+    assert guest.json(stage_api,{**query,'owner':0,'track':'song-1'})['job']=={'state':'still'}
     job=user.json(stage_api,{**query,'prompt':'malicious-override','voice':'override','url':'http://localhost/'})['job']
-    assert job['id']==welcome['id'] and 'prompt' not in job
+    assert job=={'state':'still'}
     job=pair[0]
     assert 'stage light' in calls(site)[-1][1]['promptText']
     assert guest.get('api/runway-worker.php')[0]==404
     for _ in range(2):
         cli(site,"require_once SF_ROOT.'/api/runway-hero.php';sf_runway_update(static function(&$s){foreach($s['jobs'] as &$j)$j['next']=0;});")
         subprocess.run([fixture['PHP'],str(site/'api/runway-worker.php')],cwd=site,check=True,capture_output=True)
-    done=user.json(stage_api,query)['job']
+    done=admin.json(admin_api,{'action':'poll','id':job['id']})['job']
     assert done['state']=='ready' and done['id']==job['id']
     check(True,'CLI recovery completes an already-reserved render after the browser closes')
-    assert done['audio'] and guest.get(done['audio'])[1]['Content-Type']=='audio/mpeg'
+    audio=done['audio'].removeprefix('../')
+    assert audio and admin.get(audio)[1]['Content-Type']=='audio/mpeg'
+    assert guest.get(audio)[0]==404 and user.get(audio)[0]==404
+    assert user.json(stage_api,{'owner':2,'action':'poll','id':job['id']})['job']=={'state':'still'}
     assert 'never-return' not in json.dumps(done) and 'task' not in done
     raw=(site/'storage/runway/index.json').read_text()+(site/'requests').read_text()
     for word in ['malicious-override','song-1','sensitive-session','listener@example','arbitrary private content','never-return',secret]:
         assert word not in raw,word
     prev=len(calls(site))
-    assert guest.json(stage_api,{**query,'owner':0,'track':'song-1'})['job']['id']==done['id']
-    assert user.json(stage_api,{**query,'track':'song-2','playing':True})['job']['id']==done['id']
+    assert guest.json(stage_api,{**query,'owner':0,'track':'song-1'})['job']=={'state':'still'}
+    assert user.json(stage_api,{**query,'track':'song-2','playing':True})['job']=={'state':'still'}
     admin.json(admin_api,{**sample,'scene':'acoustic'},422)
     admin.json(admin_api,{**settings,'daily':10,'budget':52})
     admin.json(admin_api,{**sample,'scene':'acoustic'},422)
     assert len(calls(site))==prev
     check(True,'concurrent deduplication, aggregate credit cap, daily limit, data minimization and separate voice fallback')
     stage['publish'](site)
-    assert guest.get(media)[0]==404 and user.json(stage_api,query)['job']['state']=='still'
+    assert admin.get(media)[0]==404 and guest.get(media)[0]==404 and user.json(stage_api,query)['job']['state']=='still'
     state=admin.json(admin_api,{**settings,'daily':10})['studio']
     assert len(state['sources'])==2
     key=next(iter(state['sources']))
@@ -236,7 +240,9 @@ def browser_test(site,base,admin,browser):
     login(page,'listener')
     page.goto(base)
     page.locator('.stream-backdrop img').first.wait_for()
-    assert page.evaluate('JSON.parse(document.querySelector("#library").textContent).heroVideo')
+    requests=[]
+    page.on('request',lambda req:requests.append(req.post_data_json['action'])
+            if req.method=='POST' and req.url.endswith('/'+stage_api) else None)
     page.click('[aria-label="Pause banners"]')
     page.click('#hero [data-action=toggle]')
     page.wait_for_function("document.querySelector('#persistentAudio').currentTime>.2")
@@ -248,82 +254,77 @@ def browser_test(site,base,admin,browser):
     count=len(calls(site))
     page.mouse.move(740,220)
     page.mouse.wheel(0,90)
-    expect(page.locator('.stage-film-controls progress')).to_be_visible()
-    page.wait_for_function("document.querySelector('#hero video')?.currentTime>.12")
-    assert page.locator('#hero video').evaluate('v=>v.muted&&!v.paused')
-    page.locator('.stage-film-controls').get_by_text('Play with voice').click()
-    page.wait_for_function("!document.querySelector('#hero video').muted && document.querySelector('#hero video').currentTime>.1")
+    toggle=page.locator('#hero [data-action=stage]')
+    expect(toggle).to_have_attribute('aria-expanded','true')
+    expect(page.locator('.stage-library-empty')).to_be_visible()
+    expect(page.locator('#hero video,.stage-library')).to_have_count(0)
     if os.getenv('SF_RUNWAY_CAPTURE'):page.screenshot(path=os.environ['SF_RUNWAY_CAPTURE']+'-hero.png')
     assert page.evaluate('original===document.querySelector("audio")&&!interrupted&&original.currentTime>before')
-    assert len(calls(site))==count
+    assert requests==['library'] and len(calls(site))==count
     for width in [971,1024,1280,1440]:
         page.set_viewport_size({'width':width,'height':840})
         assert page.evaluate("""() => {
             const rect=q=>document.querySelector(q).getBoundingClientRect();
-            const controls=rect('.stage-film-controls'), action=rect('#hero .hero-actions'), transport=rect('.banner-transport');
-            return action.bottom<controls.top && controls.right<transport.left && controls.bottom<rect('#hero').bottom;
+            const controls=rect('.stage-library-empty'), action=rect('#hero .hero-actions'), transport=rect('.banner-transport');
+            return action.bottom<=controls.top && (controls.right<=transport.left||controls.bottom<=transport.top)
+                && controls.bottom<=rect('#hero').bottom;
         }"""),width
     # WebKit's locator auto-scroll can return to y=0 and collapse the scroll-open
     # stage before the click. Click the visible control at its on-screen position.
     page.wait_for_function("!document.querySelector('#hero').getAnimations({subtree:true}).some(a=>a.playState==='running')")
-    toggle=page.locator('#hero [data-action=stage]')
     expect(toggle).to_have_attribute('aria-expanded','true')
     bounds=toggle.bounding_box()
     page.mouse.click(bounds['x']+bounds['width']/2,bounds['y']+bounds['height']/2)
     expect(toggle).to_have_attribute('aria-expanded','false')
     page.wait_for_function("!document.querySelector('#hero').getAnimations({subtree:true}).some(a=>a.playState==='running')")
     expect(page.locator('#hero video')).to_have_count(0)
-    check(True,'scroll reveal, muted autoplay, optional voice, unchanged music and non-overlapping controls')
-    # Opening a banner with no public clip must not spend credits. Only a verified half-listen can trigger a private message.
+    check(True,'scroll expansion with an empty account never plays the studio sample or interrupts music')
     admin.json(admin_api,{**settings,'daily':10})
     (site/'no-ffmpeg').touch()
     page.click('[aria-label="Next banner"]')
     page.wait_for_function("!document.querySelector('#hero').getAnimations({subtree:true}).some(a=>a.playState==='running') && document.querySelectorAll('.stream-backdrop img').length===1")
-    page.click('#hero [data-action=stage]')
-    expect(page.locator('#hero [data-action=stage]')).to_have_attribute('aria-expanded','true')
-    expect(page.locator('.stage-film-controls progress')).to_be_visible()
-    expect(page.locator('.stage-film-controls progress')).not_to_be_visible()
+    toggle.click()
+    expect(toggle).to_have_attribute('aria-expanded','true')
+    expect(page.locator('.stage-library-empty')).to_be_visible()
     assert len(calls(site))==count
     assert not page.locator('#hero video').count()
     key=list(admin.json(admin_api)['studio']['sources'])[1]
-    finish(site,admin,admin.json(admin_api,{**sample,'source':key})['job'])
+    clip=finish(site,admin,admin.json(admin_api,{**sample,'source':key})['job'])
+    assert clip['audio']
     toggle.click()
     toggle.click()
-    page.wait_for_function("document.querySelector('#hero video')?.currentTime>.1",timeout=24000)
+    expect(page.locator('.stage-library-empty')).to_be_visible()
     body=next(b for path,b in calls(site)[count:] if path=='image_to_video')
     assert base64.b64decode(body['promptImage'].split(',')[1])==(site/'storage/media/lunar.webp').read_bytes()
-    page.locator('.stage-film-controls').get_by_text('Play with voice').click()
-    expect(page.locator('.stage-film-controls')).to_contain_text('Mute voice')
-    assert page.evaluate("document.querySelector('#hero video').muted && original.currentTime>before && !interrupted")
+    assert not page.locator('#hero video,.stage-library').count()
+    assert page.evaluate('original.currentTime>before && !interrupted')
     assert len([1 for path,b in calls(site)[count:] if b])==2
-    page.click('#hero [data-action=stage]')
+    toggle.click()
     page.emulate_media(reduced_motion='reduce')
     page.wait_for_function("matchMedia('(prefers-reduced-motion: reduce)').matches && document.querySelector('#hero [data-action=stage]').getAttribute('aria-expanded')==='false'")
-    page.click('#hero [data-action=stage]')
-    expect(page.locator('#hero video')).to_be_attached()
-    assert page.locator('#hero video').evaluate('v=>v.paused')
+    toggle.click()
+    expect(page.locator('.stage-library-empty')).to_be_visible()
     page.set_viewport_size({'width':390,'height':844})
-    expect(page.locator('#hero video')).to_have_count(0)
+    expect(toggle).to_have_attribute('aria-expanded','false')
     count=len(calls(site))
     toggle.click()
-    expect(page.locator('#hero video')).to_be_attached()
-    assert page.locator('#hero video').evaluate('v=>v.paused && v.muted && v.playsInline')
+    expect(page.locator('.stage-library-empty')).to_be_visible()
     for width,height in [(320,568),(390,844),(414,896),(768,1024)]:
         page.set_viewport_size({'width':width,'height':height})
         assert page.evaluate("""() => {
             const box=q=>document.querySelector(q).getBoundingClientRect();
-            const panel=box('.stage-film-controls');
-            return box('#hero .hero-actions').bottom<panel.top && panel.bottom<box('#player').top &&
+            const panel=box('.stage-library-empty');
+            return box('#hero .hero-actions').bottom<=panel.top && panel.bottom<box('#player').top &&
                 panel.left>=0 && panel.right<=innerWidth;
         }"""),width
-    page.locator('.stage-film-controls').get_by_text('Play with voice').click()
-    expect(page.locator('.stage-film-controls')).to_contain_text('Mute voice')
+    assert not page.locator('#hero video,.stage-library').count()
     toggle.click()
-    expect(page.locator('#hero video')).to_have_count(0)
+    expect(page.locator('.stage-library-empty')).not_to_be_visible()
     assert len(calls(site))==count and page.evaluate('!interrupted && original.currentTime>before')
-    check(True,'manual mobile stage reuses the clip, leaves voice opt-in and keeps the song playing')
+    assert set(requests)=={'library'},requests
+    check(True,'different banners and reduced motion keep studio video and narration out of the private stage')
     assert not errors and not other,(errors,other)
-    check(True,'stage opening spends no credits, paired audio, reduced motion, mobile, no external browser API calls')
+    check(True,'manual mobile stage opening spends no credits and contacts no external services')
     page.close()
 
 if __name__=='__main__':

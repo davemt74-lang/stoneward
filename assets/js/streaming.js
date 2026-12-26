@@ -155,9 +155,11 @@
       if(older&&r.historyEnabled)r.history=[...book.history,...r.history];
       const priorTaste=radioTaste();
       if(!older){local=r.lists;liked=r.likes;likedAlbums=r.albums;}
-      const wasEligible=eligibleListener();
+      // The stage can open while the first privacy snapshot is still on the wire.
+      // Invalidate earlier video reads if that snapshot denies personalization.
+      const revalidateVideos=!book||eligibleListener();
       data.csrf=r.csrf;book=r;
-      if(wasEligible&&!eligibleListener())films?.reset();
+      if(revalidateVideos&&!eligibleListener())films?.reset();
       if(lineup.length&&JSON.stringify(priorTaste)!==JSON.stringify(radioTaste()))lineup=[];
       if(priorTaste&&!radioTaste()&&player.state().station)player.clearRadioHistory();
       updateAgent(r.agentAccess);
@@ -222,8 +224,7 @@
         checkedPlay=payload.play_id;
         const wasAutomatic=data.songMessages;
         data.songMessages=result.video.songMessages;
-        data.heroVideo=result.video.heroVideo;
-        if(!data.heroVideo||(wasAutomatic&&!data.songMessages))films?.reset();
+        if(wasAutomatic&&!data.songMessages)films?.cancelAutomatic();
       }
       // Never delay the playback observer or its queue on a video request.
       if(listener===owner()&&songMessages()&&!signal.aborted)films?.listen(payload,result,listener);
@@ -475,11 +476,11 @@
   let priorScroll=0;
   const films=window.SFRunwayStage?.create(banners,async body=>{
     if(!data.csrf)await request();
-    if(owner()!==body.owner)throw new Error('Account changed');
+    if(!owner()||owner()!==body.owner)throw new Error('Account changed');
     return json('api/streaming-stage.php',body);
   },{
     audio,playMessage:player.playMessage,owner,icon,notify,
-    canReplay:job=>data.heroVideo&&(!job.personal||songMessages())&&!document.hidden&&!sheet.open,
+    canReplay:job=>job.personal===true&&owner()&&stageOpen&&!document.hidden&&!sheet.open,
     available:()=>(!!rehearsal||songMessages())&&!document.hidden&&!sheet.open,
     expand(){
       if(!$('#hero'))return;
@@ -502,19 +503,17 @@
   });
   function updateFilm(){
     if(!films)return;
-    films.mount(stageOpen&&data.heroVideo&&!document.hidden?$('#hero'):null);
-    if(films.present($('#hero')))return;
-    if(!stageOpen||!data.heroVideo){films.close();return;}
-    const personalized=!!(book?.historyEnabled&&book.personalizationEnabled&&book.owner===owner());
-    films.update($('#hero'),current(),!!audio.getAttribute('src'),owner(),personalized);
+    const hero=$('#hero');
+    // Existing private videos stay playable independently of the new-render switch.
+    films.mount(stageOpen&&owner()&&!document.hidden?hero:null);
+    films.present(hero);
   }
-  document.addEventListener('bannerready',updateFilm);
   const stageLabel=()=>stageOpen?icon('closeStage')+'Close stage':icon('openStage')+'Open stage';
   function setStage(open){
     if(stageOpen===open)return;
     stageOpen=open;
     const hero=$('#hero');
-    if(!hero){films?.close();return;}
+    if(!hero){films?.mount(null);return;}
     hero.classList.toggle('stage-open',open);
     updateFilm();
     const toggle=hero.querySelector('[data-action=stage]');

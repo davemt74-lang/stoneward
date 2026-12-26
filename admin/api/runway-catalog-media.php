@@ -11,15 +11,14 @@ if(!in_array($method,['GET','HEAD'],true)){header('Allow: GET, HEAD');http_respo
 $user=sf_admin_require_auth();
 session_write_close();
 try{
-    $record=sf_runway_catalog_owned(sf_runway_read(),(int)$user['id'],$_GET['id']??'');
-    $part=$_GET['part']??'video';
-    $mime=match($part){
-        'video'=>'video/mp4',
-        'audio'=>match($record['audio']){'mp3'=>'audio/mpeg','wav'=>'audio/wav'},
-        'poster'=>match($record['posterMime']){'image/png','image/jpeg','image/webp'=>$record['posterMime']},
-    };
-    $path=sf_runway_catalog_dir($record).'/'.$part;
-    if(is_link($path)||!is_file($path)||!($file=@fopen($path,'rb')))throw new RuntimeException();
+    $state=sf_runway_read();
+    $id=$_GET['id']??'';
+    if(!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id))throw new RuntimeException();
+    $archive=$state['listenerArchive'][$id]??null;
+    if(isset($archive['adminOwner'])&&$archive['adminOwner']!==(int)$user['id'])throw new RuntimeException();
+    $record=$archive??sf_runway_catalog_owned($state,(int)$user['id'],$id);
+    [$path,$mime]=sf_runway_library_file($record,!$archive,$_GET['part']??'video');
+    if(!($file=@fopen($path,'rb')))throw new RuntimeException();
     $size=fstat($file)['size'];
 }catch(Throwable){http_response_code(404);exit;}
 try{$range=sf_media_stream_range($_SERVER['HTTP_RANGE']??'',$size);}

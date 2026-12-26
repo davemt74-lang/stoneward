@@ -212,7 +212,7 @@
     $('Legacy').hidden=!s||!(s.legacyUnlinked>=s.cost);
     if(!$('Legacy').hidden)$('LegacyAmount').textContent=credits(s.legacyUnlinked)+' in older reservations without matching jobs';
     if(s)document.getElementById('runwayStudio')?.dispatchEvent(new CustomEvent('runway-budget',{detail:s}));
-    $('Mode').textContent=s?({off:'Admin previews only',auto:'Personal messages',library:'Reuse saved clips'})[s.mode]+' · '+s.voice:'';
+    $('Mode').textContent=s?({off:'Admin previews only',auto:'Personal messages',library:'Saved personal videos only'})[s.mode]+' · '+s.voice:'';
     const records=jobs.map(j=>{
       const row=element('div','','rd-job');
       const meter=element('progress','');meter.max=100;meter.value=j.progress;meter.setAttribute('aria-label','Render progress');

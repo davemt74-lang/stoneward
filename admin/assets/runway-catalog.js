@@ -13,7 +13,7 @@
       <div id="runwayDebugRecent"></div>
       <button id="runwayCatalogMore" type="button" hidden>More renders</button>`;
     librarySection.innerHTML=`
-      <div class="rc-heading"><div><div class="rd-kicker">Only you</div><h2>Video catalog</h2></div>
+      <div class="rc-heading"><div><div class="rd-kicker" id="runwayCatalogScope">Only you</div><h2>Video catalog</h2></div>
         <div class="rc-library-tools">
           <input type="search" id="runwayCatalogSearch" aria-label="Search video titles" placeholder="Search titles" autocomplete="off" hidden>
           <div class="rc-tabs" role="group" aria-label="Catalog view">
@@ -116,11 +116,13 @@
       card.dataset.id=item.id;
       const playable=stored||item.state==='ready'&&item.available;
       const info=el('div','','rc-info');
-      const kind=stored?(item.parent?'Remix':'Original'):({Test:'Private test',Sample:'Sample',Remix:'Remix'})[item.scope];
+      const kind=item.listenerArchive?'Listener archive':stored?(item.parent?'Remix':'Original'):({Test:'Private test',Sample:'Sample',Remix:'Remix'})[item.scope];
       info.append(el('div',[kind,stamp(item.created)].filter(Boolean).join(' · '),'rc-kicker'),
         el('h3',title(item)),el('p',[model(item),voiceName(item.voice)].filter(Boolean).join(' · '),'rc-muted'));
       const actions=el('div','','rc-actions');
-      if(stored){
+      if(item.listenerArchive){
+        actions.append(el('span','Removed from My videos · Read only','rc-muted'));
+      }else if(stored){
         if(item.archived)actions.append(button('restore','Restore'));
         else{
           const test=button('stage-test','Test song ending','rc-primary');
@@ -153,6 +155,7 @@
       const query=$('Search').value.trim().toLowerCase();
       const matches=studio.catalog.filter(item=>!!item.archived===archived&&title(item).toLowerCase().includes(query));
       $('Active').setAttribute('aria-pressed',String(!archived));
+      $('Scope').textContent=archived?'Admin archive':'Only you';
       $('Archived').setAttribute('aria-pressed',String(archived));
       const count=studio.catalog.filter(item=>item.archived).length;
       $('Archived').textContent='Archived · '+count;
@@ -440,8 +443,8 @@
       if(['rename','remix'].includes(action)){openEditor(action,item);return;}
       const messages={
         delete:['Delete','This permanently deletes this catalog copy and its private media. Recent renders and other versions stay available.'],
-        archive:['Archive','Move this video out of Active. You can restore it later.'],
-        restore:['Restore','Move this video back into your active catalog.']
+        archive:['Archive','Remove this video from Active and My videos. You can restore it later.'],
+        restore:['Restore','Move this video back into your active catalog and My videos.']
       };
       const [verb,description]=messages[action]||[];
       if(!verb)return;

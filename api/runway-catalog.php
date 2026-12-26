@@ -115,6 +115,10 @@ function sf_runway_catalog_change(int $uid,string $id,string $action,string $tit
                 $state['catalog'][$id]['archived']=$action==='archive';
                 break;
             case 'delete':
+                // Removing a saved copy must never make its temporary source reappear in My videos.
+                foreach(['tests','productions'] as $bucket){
+                    if(isset($state[$bucket][$record['job']]))$state[$bucket][$record['job']]['libraryHidden']=true;
+                }
                 unset($state['catalog'][$id]);
                 return $record;
             default:throw new SfRunwayError('Unknown video catalog action.');
