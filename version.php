@@ -3,7 +3,8 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 echo json_encode([
-  'stonefellow'=>'1.3.365',
+  'stonefellow'=>'1.3.366',
+  'runway_script'=>'Recent lyric themes, published song stories, related tracks and private narration choices',
   'runway_credits'=>'Runway API balance in DDD, rejected submission releases and local reservation review',
   'music_analytics'=>'Live listeners and Jukebox parties, song retention, release windows and matched outcomes',
   'runway_diagnostics'=>'Admin DDD diagnostics, saved key check and image-aware personal prompts',

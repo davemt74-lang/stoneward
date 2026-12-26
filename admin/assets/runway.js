@@ -119,7 +119,7 @@
       const panel=$('#runwayPersonal'),personal=data.personal;
       if(!personal)return;
       const {tracks,defaultTrack,hasHistory,first,reason}=personal;
-      let job=personal.job,timeout,preview,revision=0,busy=false,referenceUrl,loaded=false;
+      let job=personal.job,timeout,preview,revision=0,busy=false,referenceUrl,loaded=false,unverified=false;
       const live=token=>panel.isConnected&&token===revision;
       const close=()=>{revision++;clearTimeout(timeout);preview?.destroy();refreshTest=null;};
       panel.innerHTML=`
@@ -150,14 +150,17 @@
         </figure>
         <div id="runwayPersonalDraftActions" class="actions">
           <button class="secondary" type="button" id="runwayPersonalDraft">Test personalized video</button>
-          <span class="hint">No Runway credits. Your AI provider may receive this banner and bill for image analysis and writing.</span>
+          <span class="hint">The writer can compare published lyrics from this song and up to three recent listens. Your AI provider may charge for banner analysis and writing. Reviewing takes uses no Runway credits.</span>
         </div>
         <div id="runwayPersonalReview" hidden>
           <strong id="runwayPersonalSong"></strong>
           <p class="hint" id="runwayPersonalContext"></p>
           <dl>
             <div><dt>Video prompt</dt><dd id="runwayPersonalPrompt"></dd></div>
-            <div><dt>Voice script</dt><dd id="runwayPersonalLine"></dd></div>
+            <div><dt class="runway-script-head">Voice script
+              <select id="runwayPersonalTake" aria-label="Voice script take" aria-controls="runwayPersonalLine" hidden></select>
+            </dt><dd id="runwayPersonalLine" aria-live="polite"></dd></div>
+            <div class="runway-song-connection" hidden><dt>Song connection</dt><dd id="runwayPersonalConnection"></dd></div>
           </dl>
         </div>
         <div class="runway-preview"></div>
@@ -170,6 +173,8 @@
       const track=$('#runwayPersonalTrack'),source=$('#runwayPersonalSource');
       const draft=$('#runwayPersonalDraft'),start=$('#runwayPersonalStart'),remove=$('#runwayPersonalRemove');
       const status=$('#runwayPersonalStatus'),resume=$('#runwayPersonalResume');
+      const take=$('#runwayPersonalTake');
+      const connection=$('#runwayPersonalConnection');
       const full=$('#runwayPersonalFull'),imageStatus=$('#runwayPersonalImageStatus');
       const providers={openai:'OpenAI',anthropic:'Anthropic'};
       const sameSource=()=>job?.source===source.value&&job.reference?.url===data.references?.[source.value]?.url;
@@ -218,11 +223,13 @@
       function checkDraft(){
         draft.disabled=busy||!!reason||!track.value||!source.value||!loaded;
         if(job?.state!=='draft'||busy)return;
+        if(job.takes?.length&&job.takes[job.take??0]!==job.line)unverified=true;
         const changed=job.track!==track.value||!sameSource()||job.voice!==data.settings.voice;
         const limit=studio.today>=data.settings.daily||studio.reserved+data.cost>data.settings.budget;
         $('#runwayPersonalReview').hidden=changed;
-        start.disabled=changed||!loaded||unsaved()||limit||!data.enabled;
+        start.disabled=unverified||changed||!loaded||unsaved()||limit||!data.enabled;
         status.textContent=changed?'Run the test again to use the new selection or saved voice.':
+          unverified?'Reload or choose another take to verify the saved voice script.':
           !loaded?'Check the reference image before generating a video.':
           unsaved()?'Choose Save Runway ML above before generating a video.':
           !data.enabled?'Save and enable the Runway ML key above to render your draft.':
@@ -242,6 +249,15 @@
         $('#runwayPersonalContext').textContent=[data.scenes[job.scene],job.voice+' voice',writer,...job.signals].join(' · ');
         $('#runwayPersonalPrompt').textContent=job.prompt;
         $('#runwayPersonalLine').textContent=job.line;
+        connection.textContent=editable&&typeof job.connection==='string'?job.connection.trim():'';
+        connection.parentElement.hidden=!connection.textContent;
+        const choices=editable&&Array.isArray(job.takes)?job.takes:[];
+        take.hidden=choices.length<2;
+        take.replaceChildren();
+        if(!take.hidden){
+          choices.forEach((_,i)=>take.add(new Option('Take '+(i+1)+' of '+choices.length,String(i))));
+          take.value=String(job.take??0);
+        }
         if(editable)return;
         if(job.state==='failed'){status.textContent=job.message||'The private render stopped.';return;}
         if(!data.enabled){status.textContent='Enable Runway ML to resume this test.';return;}
@@ -256,16 +272,24 @@
         clearTimeout(timeout);
         const token=++revision;
         const polling=body.action==='personal_poll';
+        const restoreFocus=body.action==='personal_take'&&document.activeElement===take;
         resume.hidden=true;
         if(!polling){
           busy=true;
-          for(const element of [track,source,draft,start,remove])element.disabled=true;
+          for(const element of [track,source,draft,start,remove,take])element.disabled=true;
           status.textContent=body.action==='personal_draft'?'Reviewing the banner and writing your prompt and voice script…':
+            body.action==='personal_take'?'Saving the voice script…':
             body.action==='personal_start'?'Checking your Runway key and balance before rendering…':'Removing test…';
         }
         try{
           const result=await request(body);
           if(!live(token))return;
+          if(body.action==='personal_take'){
+            const saved=result.job;
+            if(saved?.id!==job.id||saved.state!=='draft'||saved.take!==body.take||
+              saved.line!==job.takes[body.take]||saved.takes?.[body.take]!==saved.line)
+              throw new Error('The voice script changed.');
+          }
           if(result.studio){
             syncBudget(result.studio);
             close();
@@ -274,29 +298,45 @@
           }
           syncBudget(result);
           job=result.job;
+          unverified=false;
           if(sameSource()&&job.reference?.description)data.references[job.source]=job.reference;
           busy=false;
           present();
         }catch(err){
           if(!live(token))return;
           busy=false;
+          if(body.action==='personal_take'||err.payload?.stale)unverified=true;
           checkDraft();
           status.textContent=err.message||'Could not load your private test. Refresh to check its status.';
+          if(unverified&&!err.payload?.stale)status.textContent+=' Reload to verify the saved script.';
           resume.hidden=!polling&&!(body.action==='personal_remove'&&job.state!=='draft'&&job.state!=='failed');
           if(!resume.hidden)preview?.destroy();
         }finally{
-          if(live(token)&&!polling)track.disabled=source.disabled=remove.disabled=false;
+          if(live(token)&&!polling){
+            track.disabled=source.disabled=remove.disabled=take.disabled=false;
+            if(restoreFocus&&document.activeElement===document.body&&!take.hidden)take.focus({preventScroll:true});
+          }
         }
       }
       refreshTest=track.onchange=checkDraft;
       source.onchange=()=>{showReference();checkDraft();};
+      take.onchange=()=>{
+        if(busy||take.hidden||job?.state!=='draft')return;
+        const index=take.selectedIndex;
+        // Keep the visible choice paired with the last verified script until the server accepts it.
+        take.value=String(job.take??0);
+        if(index>=0&&index<job.takes.length&&index!==job.take)
+          submit({action:'personal_take',id:job.id,take:index});
+      };
       draft.onclick=()=>submit({action:'personal_draft',track:track.value,source:source.value});
       resume.onclick=()=>submit({action:'personal_poll',id:job.id});
       start.onclick=async()=>{
         if(unsaved())return refreshKey();
-        const id=job.id;
-        if(await ask({title:'Generate your private video?',description:`Runway will receive this banner, the exact video prompt and the voice script with your first name. This five-second test reserves about ${data.cost} credits and stays out of the public library.`,actionLabel:'Generate private video'})&&panel.isConnected)
-          submit({action:'personal_start',id,confirmed:true});
+        if(busy||start.disabled||job?.state!=='draft')return;
+        const reviewed=job;
+        const confirmed=await ask({title:'Generate your private video?',description:`Runway will receive this banner and prompt for a private five-second video. This reserves about ${data.cost} credits. ${job.voice} will say “${job.line}”`,actionLabel:'Generate private video'});
+        if(confirmed&&panel.isConnected&&job===reviewed&&!busy&&!start.disabled&&!unsaved())
+          submit({action:'personal_start',id:reviewed.id,take:reviewed.take??0,confirmed:true});
       };
       remove.onclick=async()=>{
         const id=job.id;

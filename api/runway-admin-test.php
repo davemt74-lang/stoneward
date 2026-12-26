@@ -2,6 +2,12 @@
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 
+final class SfRunwayStaleTake extends SfRunwayError {
+    public function __construct(){
+        parent::__construct('The voice script changed. Reload and review the selected take before rendering.');
+    }
+}
+
 /** The host supplies the signed-in account. No playback, listener token or simulated event is created. */
 function sf_runway_test_context(?array $user): array {
     if(($user['role']??'')!=='admin'||($user['status']??'')!=='active')throw new SfRunwayError('Admin access required.');
@@ -42,12 +48,17 @@ function sf_runway_test_tracks(int $uid): array {
         if(isset($catalog[$id]))$recent[$id]=$catalog[$id];
     }
     if(!$catalog)throw new SfRunwayError('Publish a playable song before testing a personal message.');
-    return [$recent?:$catalog,(bool)$recent];
+    return [$recent?:$catalog,(bool)$recent,$catalog];
 }
 
 function sf_runway_test_view(array $job,array $context): array {
     $view=sf_runway_view($job,true);
     $view['line']=sf_runway_narration($context['first'],$job['line']);
+    if($job['state']==='draft'){
+        $view['take']=$job['take']??0;
+        $view['connection']=$job['connection']??'';
+        $view['takes']=array_map(static fn($text)=>sf_runway_narration($context['first'],$text),$job['takes']??[$job['line']]);
+    }
     $source=sf_runway_sources()[$job['source']]??[];
     $view['reference']=sf_runway_reference($job['source'],$source&&sf_runway_valid($job,$source)?$source:[],$job['analysis']??[]);
     return $view+array_intersect_key($job,array_flip(['writer','track','title','signals']));
@@ -80,7 +91,7 @@ function sf_runway_test_draft(array $user,array $body): array {
     sf_runway_trace('Test',$id);
     $context=sf_runway_test_context($user);
     $uid=$context['user_id'];
-    [$tracks,$history]=sf_runway_test_tracks($uid);
+    [$tracks,$history,$catalog]=sf_runway_test_tracks($uid);
     $trackId=$body['track']??(string)array_key_first($tracks);
     if(!is_string($trackId)||!isset($tracks[$trackId]))throw new SfRunwayError('Choose an available song from the list.');
     $track=$tracks[$trackId];
@@ -104,7 +115,9 @@ function sf_runway_test_draft(array $user,array $body): array {
     if($others)$signals[]=$others.' other recent '.($others===1?'song':'songs');
     if($brief['daypart']!=='unspecified')$signals[]=ucfirst($brief['daypart']);
     if($brief['locale']!=='')$signals[]=$brief['locale'];
-    $job=sf_runway_script($brief,$sources[$key])+[
+    $script=sf_runway_script($brief,$sources[$key],$context,$trackId,$catalog);
+    $signals=array_merge($signals,$script['sources']);
+    $job=$script+[
         'id'=>$id,'testOwner'=>$uid,'stamp'=>sf_runway_test_stamp($context,$id),
         'source'=>$key,'sha'=>$sources[$key]['sha'],'scene'=>$scene,'voice'=>$state['settings']['voice'],
         'track'=>$trackId,'title'=>$track['title'],'signals'=>$signals,'state'=>'draft','stage'=>'video',
@@ -122,17 +135,36 @@ function sf_runway_test_draft(array $user,array $body): array {
     return sf_runway_test_view($job,$context);
 }
 
+/** Only an index into the current private draft is accepted. Changing takes cannot invoke a provider. */
+function sf_runway_test_take(array $user,string $id,mixed $take): array {
+    $context=sf_runway_test_context($user);
+    if(!is_int($take)||$take<0||$take>2)throw new SfRunwayStaleTake();
+    $job=sf_runway_update(static function(&$state)use($context,$id,$take){
+        $job=$state['tests'][$id]??null;
+        if(!sf_runway_test_valid($job,$context)||$job['state']!=='draft'||!isset($job['takes'][$take]))
+            throw new SfRunwayStaleTake();
+        $job['line']=$job['takes'][$take];
+        $job['take']=$take;
+        return $state['tests'][$id]=$job;
+    });
+    return sf_runway_test_view($job,$context);
+}
+
 /** Never accept script, scene, account, price or voice overrides at confirmation time. */
-function sf_runway_test_render(array $user,string $id,bool $start): array {
+function sf_runway_test_render(array $user,string $id,bool $start,mixed $take=0): array {
     $context=sf_runway_test_context($user);
     $state=sf_runway_read();
     $job=$state['tests'][$id]??null;
-    if(!sf_runway_test_valid($job,$context))throw new SfRunwayError('Test unavailable. Refresh and create a new draft.');
+    if(!sf_runway_test_valid($job,$context)){
+        if($start)throw new SfRunwayStaleTake();
+        throw new SfRunwayError('Test unavailable. Refresh and create a new draft.');
+    }
     sf_runway_trace('Test',$id);
     if(!sf_runway_enabled())throw new SfRunwayError('Enable Runway ML and save its API key first.');
     $image=null;
     if($job['state']==='draft'){
         if(!$start)throw new SfRunwayError('Review the script and confirm the render first.');
+        if(($job['take']??0)!==$take)throw new SfRunwayStaleTake();
         if($state['settings']['voice']!==$job['voice'])throw new SfRunwayError('The voice changed. Create a new draft.');
         if(!sf_runway_room($state))throw new SfRunwayError('The daily render limit or total budget has been reached.');
         if(!function_exists('curl_init'))throw new SfRunwayError('Runway needs the PHP cURL extension.');
@@ -150,13 +182,15 @@ function sf_runway_test_render(array $user,string $id,bool $start): array {
             throw $error;
         }
         sf_runway_test_recheck($job);
-        $job=sf_runway_update(static function(&$state)use($id,$context){
+        $job=sf_runway_update(static function(&$state)use($id,$context,$take){
             $current=$state['tests'][$id]??null;
-            if(!sf_runway_test_valid($current,$context))throw new SfRunwayError('Draft replaced. Review the latest draft.');
+            if(!sf_runway_test_valid($current,$context))throw new SfRunwayStaleTake();
+            if(($current['take']??0)!==$take)throw new SfRunwayStaleTake();
             if($current['state']!=='draft')return $current;
             if($state['settings']['voice']!==$current['voice'])throw new SfRunwayError('The voice changed. Create a new draft.');
             if(!sf_runway_room($state))throw new SfRunwayError('The daily render limit or total budget has been reached.');
             $current['reservation']=sf_runway_reserve($state);
+            unset($current['takes'],$current['connection']);
             $current['state']='queued';
             $current['created']=time();
             return $state['tests'][$id]=$current;

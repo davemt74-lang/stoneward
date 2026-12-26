@@ -63,6 +63,14 @@ jobs:
         run: python3 tests/runway-messages.py
       - name: Private Admin drafts, confirmed rendering and account isolation
         run: python3 tests/runway-personal-preview.py
+      - name: Published song details and recent listening context
+        run: |
+          python3 tests/runway-song-context.py
+          python3 tests/runway-themes.py
+      - name: Personalized artist narration and private take selection
+        run: |
+          python3 tests/runway-script.py
+          python3 tests/runway-script-ui.py
       - name: Hero banner preview, image analysis and reference integrity
         run: python3 tests/runway-reference.py
       - name: Video diagnostics, keyboard access and safe reporting

@@ -230,7 +230,7 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
         if($job['stage']==='writing'){
             $job['state']='sending';
             sf_runway_save_job($job);
-            $job=array_replace($job,sf_runway_script($job['brief'],$source));
+            $job=array_replace($job,sf_runway_script($job['brief'],$source,$listener,$listener['track_id']));
             unset($job['brief']);
             $job['stage']=$job['reuse']?'voice':'video';
             $job['progress']=$job['reuse']?75:1;

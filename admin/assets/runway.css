@@ -37,7 +37,13 @@
 #runwayPersonalReview dl div {background:var(--bg);border:1px solid var(--line);padding:14px}
 #runwayPersonalReview dt,.runway-reference-heading span,#runwayPersonalAnalysis {color:var(--accent);text-transform:uppercase;font-size:.66rem;letter-spacing:.1em;font-weight:700}
 #runwayPersonalReview dd {margin:8px 0 0;font-size:.92rem;line-height:1.6;white-space:pre-wrap}
+#runwayPersonalReview .runway-script-head {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#runwayStudio #runwayPersonalTake {width:auto;min-height:36px;padding:6px 9px;font:500 .84rem system-ui;letter-spacing:normal;text-transform:none;border:1px solid var(--line2);border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer;appearance:auto}
+#runwayPersonalTake:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+#runwayStudio #runwayPersonalTake:disabled {opacity:.65;cursor:wait}
 #runwayPersonalReview #runwayPersonalLine {font:400 1.25rem/1.4 Georgia,serif}
+#runwayPersonalReview .runway-song-connection:not([hidden]) {grid-column:1/-1;display:flex;gap:6px 14px;align-items:baseline;flex-wrap:wrap;padding:10px 14px}
+#runwayPersonalReview #runwayPersonalConnection {flex:1 1 260px;margin:0;font-size:.87rem}
 #runwayPersonalStatus:not(:empty) {margin:12px 0;line-height:1.5}
 #runwayPersonalStatus progress {accent-color:var(--accent)}
 @container (max-width:660px){
@@ -49,4 +55,5 @@
 }
 @media(max-width:760px){
   #runwayPersonal .actions button {width:100%}
+  #runwayStudio #runwayPersonalTake {font-size:1rem;min-height:42px}
 }

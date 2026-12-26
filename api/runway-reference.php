@@ -8,7 +8,7 @@ function sf_runway_reference(string $key,array $source,array $analysis=[]): arra
 }
 
 /** Only the verified public image goes to vision. Listener details belong to the separate writing step. */
-function sf_runway_analyze(array $source): array {
+function sf_runway_analyze(array $source,array &$unauthorized=[]): array {
     try{[$mime,$bytes]=sf_runway_reference_bytes($source);}
     catch(Throwable $e){sf_runway_problem('reference',$e);throw $e;}
     sf_runway_log('reference','ok','Verified the selected banner and prepared the reference image.');
@@ -49,6 +49,7 @@ function sf_runway_analyze(array $source): array {
                     ||preg_match('~[<>{}\[\]@\x00-\x1F]|https?:|www\.|data:|key_[0-9a-z]~iu',$description))
                     throw new RuntimeException('Invalid visual description.');
             }catch(Throwable $e){
+                if($e instanceof SfProviderHttpError&&$e->getCode()===401)$unauthorized[]=$name;
                 sf_runway_log('analysis','warning',$label.' could not describe the image. Check model image support and access.',
                     $e instanceof SfProviderHttpError?(int)$e->getCode():0,(int)((hrtime(true)-$start)/1000000));
                 continue;
