@@ -37,10 +37,10 @@
           <label>Video title<input id="runwayCatalogTitle" maxlength="90" required></label>
           <div id="runwayCatalogRemixFields">
             <div class="rc-source"><img id="runwayCatalogPoster" alt="Original reference banner"><p class="rc-muted">
-              Keep the same banner and save a new five-second version. The original stays in your catalog.</p></div>
+              Create a new version with the same banner and timing. The original stays in your catalog.</p></div>
             <label>Video motion prompt<textarea id="runwayCatalogPrompt" rows="4" minlength="10" maxlength="900" required></textarea></label>
             <label>Voice<select id="runwayCatalogVoice" required></select></label>
-            <label>Voice script<textarea id="runwayCatalogLine" rows="2" minlength="4" maxlength="50" required></textarea></label>
+            <label>Voice script<textarea id="runwayCatalogLine" rows="3" minlength="4" required></textarea></label>
             <div class="rc-legend"><span>Include the name if you want it spoken.</span><span id="runwayCatalogCount"></span></div>
           </div>
           <p id="runwayCatalogError" role="alert"></p>
@@ -97,7 +97,7 @@
       }
       if(canPlay){
         shot.setAttribute('aria-label','Preview '+title(item));
-        shot.append(el('span','','rc-play'),el('span','0:05','rc-duration'));
+        shot.append(el('span','','rc-play'),el('span',item.loop?'5s loop':item.seconds===10?'0:10':'0:05','rc-duration'));
       }else{
         shot.append(el('span',active(item)?item.progress+'%':item.state==='draft'?'Draft':'Unavailable','rc-progress'));
       }
@@ -257,7 +257,8 @@
       if(!media(item.video)||item.audio&&!media(item.audio))return;
       $('PlayerTitle').textContent=title(item);
       playback=window.SFRunwayVideo.player($('Frame'),$('Controls'),{
-        video:media(item.video),audio:media(item.audio),line:item.line||''
+        video:media(item.video),audio:media(item.audio),line:item.line||'',
+        format:item.format,seconds:item.seconds,loop:item.loop
       });
       if(media(item.poster))playback.video.poster=media(item.poster);
       player.showModal();
@@ -290,17 +291,26 @@
         $('Line').value=item.line;
         $('Prompt').value=item.prompt;
         voices(item.voice);
-        $('Count').textContent=Array.from(item.line).length+' / 50';
-      }
-      $('Submit').textContent=remix?'Generate remix · ≈ '+studio.cost+' credits':'Save title';
+        edit.spec=studio.formats.find(f=>f.id===item.format);
+        updatePrice();
+      }else $('Submit').textContent='Save title';
       lock();editor.showModal();
       $('Title').focus();$('Title').select();
     }
     function clearEditor(){
       edit=null;
+      $('Line').setCustomValidity('');
       $('Form').reset();$('Voice').replaceChildren();$('Poster').removeAttribute('src');$('Error').textContent='';
     }
-    $('Line').oninput=()=>$('Count').textContent=Array.from($('Line').value).length+' / 50';
+    function updatePrice(){
+      const count=Array.from($('Line').value.trim()).length;
+      const spec=edit.spec;
+      edit.cost=spec.cost-spec.voiceCost+Math.max(1,Math.ceil(count/50));
+      $('Count').textContent=count+' / '+spec.maxCharacters;
+      $('Line').setCustomValidity(count>spec.maxCharacters?'Use up to '+spec.maxCharacters+' characters.':'');
+      $('Submit').textContent='Generate remix · ≈ '+edit.cost+' credits';
+    }
+    $('Line').oninput=updatePrice;
     $('Cancel').onclick=()=>editor.close();
     editor.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
     editor.addEventListener('close',clearEditor);
@@ -319,7 +329,7 @@
         }
         const confirmed=await window.SFAdminConfirm.ask({
           title:'Create a private remix?',
-          description:'Generate a five-second video and voice for about '+studio.cost+' Runway credits. The new version will be saved separately. '+voiceName(body.voice)+' will say “'+body.line+'”',
+          description:'Generate a '+target.spec.seconds+'-second '+(target.spec.loop?'loop':'video')+' and voice for about '+target.cost+' Runway credits. The new version will be saved separately. '+voiceName(body.voice)+' will say “'+body.line+'”',
           actionLabel:'Generate remix'
         });
         if(!confirmed||edit!==target||!editor.open||busy)return;

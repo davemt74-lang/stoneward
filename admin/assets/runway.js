@@ -21,6 +21,25 @@
       refreshTest?.();
     }
     document.addEventListener('runway-voices-changed',voicesChanged);
+    const formatName=s=>({short:'5 seconds',long:'10 seconds',loop:'5-second loop'})[s.format]||'5 seconds';
+    const costSummary=data=>formatName(data.settings)+' · Up to '+data.personalCost+' credits for a new message or '+data.voiceCost+' for speech on a saved shot. '+data.visualCount+' matching silent shots saved.';
+    function listenerChanged({detail:data}){
+      if(!studio||!data?.settings||!root.isConnected)return;
+      studio.settings.mode=data.settings.mode;
+      studio.settings.format=data.settings.format;
+      $('#runwaySettings [name="mode"]').value=data.settings.mode;
+      $('#runwayCostSummary').textContent=costSummary(data);
+      studio.personalCost=data.personalCost;
+      syncBudget(data);
+    }
+    function personalChanged({detail:data}){
+      if(!studio||!data?.personal||!root.isConnected)return;
+      syncBudget(data);
+      closeTest?.();
+      closeTest=mountPersonal(data);
+    }
+    document.addEventListener('runway-listener-changed',listenerChanged);
+    document.addEventListener('runway-personal-changed',personalChanged);
     const report=text=>{if($('#runwayNote'))$('#runwayNote').textContent=text;};
     const error=e=>report(e.message||'Could not load Runway settings.');
     const ask=options=>window.SFAdminConfirm.ask(options);
@@ -50,6 +69,8 @@
     const watcher=new MutationObserver(()=>{
       if(root.isConnected)return;
       document.removeEventListener('runway-voices-changed',voicesChanged);
+      document.removeEventListener('runway-listener-changed',listenerChanged);
+      document.removeEventListener('runway-personal-changed',personalChanged);
       key?.removeEventListener('input',refreshKey);
       enabled?.removeEventListener('change',refreshKey);
       clearTimeout(timer);player?.destroy();closeTest?.();cycle++;watcher.disconnect();
@@ -60,7 +81,7 @@
       studio=data;
       const s=data.settings;
       root.innerHTML=`<div class="panel-title"><div><h2>Hero video</h2>
-        <p>Gen-4 Turbo · 5 seconds · AI voiceover</p></div>
+        <p>Gen-4 Turbo · AI voiceover</p></div>
         <div class="actions">
           <button type="button" class="secondary" id="runwayCheck" ${data.enabled?'':'disabled'}>Check connection</button>
           <button type="button" class="secondary" data-runway-debug>Video production · DDD</button>
@@ -76,7 +97,7 @@
             <label class="field">Renders per day<input type="number" name="daily" required min="1" max="100" value="${s.daily}"></label>
             <label class="field">Total credit budget<input type="number" name="budget" required min="0" max="1000000" value="${s.budget}"></label>
           </div>
-          <p class="hint">Each new shot and voice reserves about ${data.cost} credits. A fresh voice with a saved shot reserves one. ${data.visualCount} silent shots saved. <span id="runwayToday">${data.today}</span> of ${s.daily} renders used today (UTC). Stoneward has reserved <span id="runwayReserved">${data.reserved}</span> of ${s.budget} local credits. Confirmed rejections release the unused amount. Open Video production for your Runway API balance and saved videos.</p>
+          <p class="hint"><span id="runwayCostSummary">${esc(costSummary(data))}</span> Choose a format in Video production. <span id="runwayToday">${data.today}</span> of ${s.daily} renders used today (UTC). Stoneward has reserved <span id="runwayReserved">${data.reserved}</span> of ${s.budget} local credits. Confirmed rejections release the unused amount. Open Video production for your Runway API balance and saved videos.</p>
           <p class="hint">At halfway, eligible signed-in listeners get a new script based on the song, their activity, locale and local time. The message appears only after they finish. Chat provider usage is billed separately. Without a chat provider, Stoneward composes the message locally. Runway receives the published image, motion prompt and a private voice line starting with the listener’s first name.</p>
           <div class="actions"><button class="primary">Save hero settings</button></div>
         </form>
@@ -110,7 +131,7 @@
         const mode=form.get('mode');
         if(form.get('voice')?.startsWith('custom:')&&form.get('voice')!==s.voice&&
            !await ask({title:'Use your custom voice?',description:'This changes the default for new samples and personalized renders, including automatic listener messages when enabled.',actionLabel:'Use voice'}))return;
-        if(mode==='auto'&&!await ask({title:'Enable automatic renders?',description:'Halfway through eligible songs, Stoneward may use your configured chat provider and Runway credits. The first name goes to Runway for private speech. Skipped songs may still cost credits.',actionLabel:'Enable automatic renders'}))return;
+        if(mode==='auto'&&!await ask({title:'Enable automatic renders?',description:'Halfway through eligible songs, Stoneward may use your configured chat provider and up to '+studio.personalCost+' Runway credits per message. The first name goes to Runway for private speech. Skipped songs may still cost credits.',actionLabel:'Enable automatic renders'}))return;
         try{
           const r=await request({action:'save',confirmed:true,mode,variants:Number(form.get('variants')),voice:form.get('voice'),daily:Number(form.get('daily')),budget:Number(form.get('budget'))});
           draw(r.studio);report('Hero settings saved.');
@@ -183,7 +204,7 @@
         <div class="runway-preview"></div>
         <div class="runway-status" id="runwayPersonalStatus" role="status"></div>
         <div class="actions">
-          <button class="primary" type="button" id="runwayPersonalStart" hidden>Generate private video · ≈ ${data.cost} credits</button>
+          <button class="primary" type="button" id="runwayPersonalStart" hidden>Generate private video</button>
           <button class="secondary" type="button" id="runwayPersonalResume" hidden>Resume test</button>
           <button class="secondary" type="button" id="runwayPersonalRemove" hidden>Remove test</button>
         </div>`;
@@ -242,7 +263,8 @@
         if(job?.state!=='draft'||busy)return;
         if(job.takes?.length&&job.takes[job.take??0]!==job.line)unverified=true;
         const changed=job.track!==track.value||!sameSource()||job.voice!==studio.settings.voice;
-        const limit=studio.today>=data.settings.daily||studio.reserved+data.cost>data.settings.budget;
+        const limit=studio.today>=data.settings.daily||studio.reserved+job.cost>data.settings.budget;
+        start.textContent='Generate private video · ≈ '+job.cost+' credits';
         $('#runwayPersonalReview').hidden=changed;
         start.disabled=unverified||changed||!loaded||unsaved()||limit||!data.enabled;
         status.textContent=changed?'Run the test again to use the new selection or saved voice.':
@@ -250,7 +272,7 @@
           !loaded?'Check the reference image before generating a video.':
           unsaved()?'Choose Save Runway ML above before generating a video.':
           !data.enabled?'Save and enable the Runway ML key above to render your draft.':
-          limit?'The daily render limit or credit budget has been reached.':'Review the prompt and script before generating your five-second video.';
+          limit?'The daily render limit or credit budget has been reached.':'Review the prompt and script before generating your video.';
       }
       function present(){
         const editable=!job||job.state==='draft';
@@ -263,7 +285,7 @@
         if(!job){status.replaceChildren();return;}
         const writer=providers[job.writer]||'Stoneward (local)';
         $('#runwayPersonalSong').textContent=job.title+' · '+(data.sources[job.source]||'Unpublished banner');
-        $('#runwayPersonalContext').textContent=[data.scenes[job.scene],voiceName(job.voice)+' voice',writer,...job.signals].join(' · ');
+        $('#runwayPersonalContext').textContent=[data.scenes[job.scene],formatName(job),job.line.trim().split(/\s+/u).length+' words',voiceName(job.voice)+' voice',writer,...job.signals].join(' · ');
         $('#runwayPersonalPrompt').textContent=job.prompt;
         $('#runwayPersonalLine').textContent=job.line;
         connection.textContent=editable&&typeof job.connection==='string'?job.connection.trim():'';
@@ -351,7 +373,7 @@
         if(unsaved())return refreshKey();
         if(busy||start.disabled||job?.state!=='draft')return;
         const reviewed=job;
-        const confirmed=await ask({title:'Generate your private video?',description:`Runway will receive this banner and prompt for a private five-second video. This reserves about ${data.cost} credits. ${voiceName(job.voice)} will say “${job.line}”`,actionLabel:'Generate private video'});
+        const confirmed=await ask({title:'Generate your private video?',description:`Runway will receive this banner and prompt for your private video (${formatName(job)}). This reserves about ${job.cost} credits. ${voiceName(job.voice)} will say “${job.line}”`,actionLabel:'Generate private video'});
         if(confirmed&&panel.isConnected&&job===reviewed&&!busy&&!start.disabled&&!unsaved())
           submit({action:'personal_start',id:reviewed.id,take:reviewed.take??0,confirmed:true});
       };

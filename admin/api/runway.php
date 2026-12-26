@@ -23,6 +23,7 @@ try{
         case 'balance':sf_json_response(['ok'=>true]+sf_runway_refresh_balance());
         case 'release_legacy':sf_json_response(['ok'=>true]+sf_runway_release_legacy($body));
         case 'save':sf_runway_settings($body,(int)$user['id']);break;
+        case 'listener_settings':sf_runway_listener_settings($body,(int)$user['id']);break;
         case 'remove':sf_runway_remove($id);break;
         case 'personal_draft':sf_json_response(['ok'=>true,'job'=>sf_runway_test_draft($user,$body)]);
         case 'personal_take':sf_json_response(['ok'=>true,'job'=>sf_runway_test_take($user,$id,$body['take']??null)]);

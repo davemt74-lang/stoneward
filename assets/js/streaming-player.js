@@ -1,13 +1,14 @@
 /* One queue and one media element for browsing, playlist dialogs and the lock screen. */
 (() => {
   'use strict';
-  function create({audio, catalog, preview:needsPreview, update, tick, notify, signIn, reportHalfway}) {
+  function create({audio, catalog, preview:needsPreview, update, tick, notify, signIn, reportHalfway, afterSong}) {
     const lifecycle = window.StonefellowPlaybackLifecycle.create();
     const provider = window.SFVP3Music;
     let order = [...catalog], original = [...catalog], index = 0;
     let shuffled = false, repeat = 'off', locked = false, resumeAt = 0, waiting = false;
     let restore = null, networkRetry = false, vp3 = null, wantsPlay = false;
     let station=null, priorControls=null;
+    let completedPlay='',interlude=null;
     const track = () => order[index];
     const preview = () => !track()?.teaser && needsPreview();
     const external = () => !!track()?.audio_source || !localSource(track()?.audio);
@@ -20,6 +21,7 @@
     window.SFListeningTelemetry?.observeMain(audio,{
       getTrack:()=>track()?.teaser?null:track(), getContext:()=>({app:true}), method:'main',
       reportHalfway:()=>!!reportHalfway?.()&&!preview()&&!track()?.teaser,
+      onComplete:id=>{completedPlay=id;},
       details:()=>({surface:station?'radio':'streaming',release_id:track()?.releaseId||''}),
       isRecovering:()=>!!restore||!!vp3?.isRenewing(),
       canComplete:()=>!track()?.teaser && !(preview() && (track()?.duration>60 || audio.currentTime>=59.8)) &&
@@ -54,7 +56,34 @@
       })
     });
     function publish() { sync(); update(state()); tick(state()); }
+    // A manual transport action always takes priority over a deferred end-of-song continuation.
+    function interrupt(){
+      const pending=interlude;
+      interlude=null;
+      pending?.abort();
+    }
+    function hold(show,done){
+      const token=lifecycle.token();
+      const pending=interlude=new AbortController();
+      function finish(){
+        if(interlude!==pending||!lifecycle.isCurrent(token))return;
+        interlude=null;
+        done();
+      }
+      let wait;
+      try{wait=show(pending.signal);}catch{pending.abort();}
+      if(wait)Promise.resolve(wait).then(finish,finish);
+      else finish();
+    }
+    // A late message plays only when explicitly requested. Preserve the new song's position.
+    function playMessage(show){
+      const resume=!audio.paused&&!audio.ended;
+      if(resume)pause();else interrupt();
+      hold(show,()=>{if(resume)void play();});
+    }
     function cancel() {
+      interrupt();
+      completedPlay='';
       restore?.cancel(); restore=null; waiting=false;
       vp3?.cancelPending();
       return lifecycle.begin(position());
@@ -78,6 +107,7 @@
     }
     function seek(seconds) {
       if (!track() || !Number.isFinite(seconds) || locked) return;
+      interrupt();
       const at = Math.max(0, Math.min(duration(),seconds));
       if (preview() && at>=60) { cutoff(); return; }
       if (restore || !audio.getAttribute('src')) {
@@ -267,6 +297,7 @@
     }
     // Called after changing the authenticated viewer. Always discard the old decoder on a policy change.
     function changeAccess(before) {
+      interrupt();
       if (!track() || track().teaser || before===preview()) return;
       const at=resumeAt || audio.currentTime || 0;
       const resume=locked || wantsPlay || !audio.paused;
@@ -298,21 +329,31 @@
         else fail('This recording is unavailable. Try another song.');
       }
     });
-    audio.addEventListener('ended',()=>{
-      if (!audio.ended || locked || !track() || !lifecycle.claimEnded(lifecycle.token())) return;
-      if (preview() && (audio.currentTime>=59.8 || (track().duration>60 && audio.currentTime>=59))) { cutoff(); return; }
+    function continueQueue(){
+      if(!audio.ended||locked||!track())return;
       if(station && index===order.length-1 && repeat!=='one')refill();
       if (repeat==='one') start(index);
       else if (index+1<order.length) start(index+1);
       else if (repeat==='all') start(0);
       else { wantsPlay=false; publish(); }
+    }
+    audio.addEventListener('ended',()=>{
+      const playId=completedPlay;
+      completedPlay='';
+      if (!audio.ended || locked || !track() || !lifecycle.claimEnded(lifecycle.token())) return;
+      if (preview() && (audio.currentTime>=59.8 || (track().duration>60 && audio.currentTime>=59))) { cutoff(); return; }
+      if(playId&&afterSong&&!preview()&&!track().teaser){
+        wantsPlay=false;waiting=false;
+        hold(signal=>afterSong(playId,signal),continueQueue);
+      }else continueQueue();
     });
     audio.addEventListener('playing',()=>{
+      if(!audio.ended)interrupt();
       if (locked || (preview() && (external() || audio.currentTime>=60))) { audio.pause();return; }
       wantsPlay=true;waiting=false;publish();
     });
     for (const event of ['pause','loadedmetadata','durationchange','seeked']) audio.addEventListener(event,publish);
-    return {state,select,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,
+    return {state,select,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,
       toggle:()=>audio.paused && !waiting ? play() : pause()};
   }
   window.StonefellowStreamingPlayer={create};

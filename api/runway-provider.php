@@ -103,7 +103,7 @@ function sf_runway_create(array $job,?string $image): string {
         catch(SfRunwayError $e){throw new SfRunwayRejected($e->getMessage());}
     }
     $payload=$video?
-        ['model'=>'gen4_turbo','promptImage'=>$image,'promptText'=>$job['prompt'],'duration'=>5,'ratio'=>'1584:672']:
+        ['model'=>'gen4_turbo','promptImage'=>$image,'promptText'=>$job['prompt'],'duration'=>$job['seconds']??5,'ratio'=>'1584:672']:
         ['model'=>'eleven_multilingual_v2','promptText'=>$job['line'],
             'voice'=>$custom??['type'=>'runway-preset','presetId'=>$job['voice']]];
     $r=sf_runway_request($video?'image_to_video':'text_to_speech',$payload);

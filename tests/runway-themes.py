@@ -20,7 +20,7 @@ def verify(site, base):
     catalog = site/'data/catalog.json'
     songs = json.loads(catalog.read_text())
     examples = ['A red boat entering the harbor.', 'A small train leaving the station.',
-                'An old car on the road.', 'Another account only.', 'Incomplete draft.',
+                'An old car on the road.', 'Another train leaves a distant city.', 'Incomplete draft.',
                 'Brief start only.', 'No history entry.']
     for i, text in enumerate(examples):
         songs[i]['lyrics'] = text
@@ -38,7 +38,9 @@ def verify(site, base):
         sf_listen_record(2,'fixture-owner','song-4','complete',76,76);
         sf_listen_record(2,'fixture-owner','song-5','start',0,76);
     """)
-    lines = ['which journey feels like coming home?', 'I recorded this by the water.', 'would you play this one again?']
+    lines = ['a train leaves while a boat arrives. Which feels like coming home?',
+             'I recorded this song in a boathouse. Can you hear it?',
+             'would you play this journey again, or follow the train?']
     link = 'Arriving and leaving give the journeys different endings.'
     script['answer'](site, openai={'motion':script['motion'], 'connection':link, 'lines':lines})
 
@@ -56,8 +58,16 @@ def verify(site, base):
         event('complete', 14, 14)
         return client.json(api, req)['job']['line']
 
-    assert listen(user) == 'River, ' + lines[0]
+    heard = listen(user)
+    assert heard == 'River, ' + lines[0] and len(heard.split()) == 13
     brief = script['calls'](site)[-1][1]
+    assert brief['max_characters'] == 100 - len('River, ')
+    assert brief['banner_description'] == 'Sunlight reflects on the water.'
+    video, speech = [body for _, body in hero['calls'](site) if body]
+    script['check_shot'](video['promptText'])
+    assert video['duration'] == 5 and 'River' not in video['promptText']
+    assert speech['promptText'] == heard and lines[0] not in video['promptText']
+    assert admin.json(hero['admin_api'])['studio']['reserved'] == 27
     assert brief['lyrics'] == examples[0] and sorted(brief['recent_lyrics']) == sorted(examples[1:3])
     assert brief['song_note'] == 'Recorded in a boathouse.'
     assert brief['related_song'] in {songs[k]['title'] for k in [6,8]}

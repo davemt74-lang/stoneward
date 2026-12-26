@@ -27,7 +27,7 @@ function sf_runway_debug_message(string $message): string {
 /** Pass only fixed application messages. Keep logging isolated from paid job transactions. */
 function sf_runway_log(string $stage,string $level,string $message,int $http=0,?int $elapsedMs=null): void {
     try{
-        if(!in_array($stage,['settings','connection','reference','analysis','script','budget','video','poll','voice','download','delivery','storage','studio'],true)
+        if(!in_array($stage,['settings','connection','trigger','reference','analysis','script','budget','video','poll','voice','download','delivery','storage','studio'],true)
             ||!in_array($level,['ok','warning','error','info'],true))return;
         $message=sf_runway_debug_message($message);
         $context=$GLOBALS['sf_runway_trace']??['scope'=>'Studio','ref'=>''];
@@ -56,7 +56,58 @@ function sf_runway_problem(string $stage,Throwable $e): void {
     else sf_runway_log($stage,'error','Could not complete this step. Check the server configuration and storage permissions.');
 }
 
-/** Read-only health projection for Admin. No network requests, media, raw provider responses or account data. */
+/* Only check the signed-in Admin's ability to test as a listener. Never identify a triggering account. */
+function sf_runway_debug_account(int $uid): ?array {
+    try{
+        $q=sf_db()->prepare("SELECT u.display_name,p.listening_history_enabled,p.personalization_enabled
+            FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
+            WHERE u.id=? AND u.role='admin' AND u.status='active'");
+        $q->execute([$uid]);
+        $row=$q->fetch(PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        if(!$row)return null;
+        // A missing profile defaults to enabled, as in sf_privacy_default_profile().
+        return ['history'=>(bool)($row['listening_history_enabled']??true),
+            'personalization'=>(bool)($row['personalization_enabled']??true),
+            'firstName'=>sf_runway_first_name($row['display_name']??'')!==''];
+    }catch(Throwable){return null;}
+}
+
+function sf_runway_listener_status(int $uid,array $checks,?array $s,array $balance,array $events,int $heroUpdated): array {
+    $last=null;
+    $updated=max($heroUpdated,(int)strtotime($checks['updated']));
+    $changed=false;
+    $connection=null;
+    foreach($events as $event){
+        if($event['stage']==='settings'&&$event['level']==='ok')$changed=true;
+        if($event['stage']==='connection'&&$connection===null&&!$changed)$connection=$event;
+        if($event['stage']==='trigger'&&$last===null){
+            $last=['time'=>$event['time'],'level'=>$event['level'],'message'=>sf_runway_debug_message($event['message']),
+                'beforeSettings'=>$changed||$event['time']<$updated];
+        }
+    }
+    $api=$balance['stale']?null:$balance['credits'];
+    $left=$s?$s['budget']-$s['reserved']:0;
+    [$status,$reason]=match(true){
+        !$checks['index']||!$s=>['blocked','Check the Runway cache index.'],
+        $s['mode']!=='auto'=>['off',($s['mode']==='library'?'Reuse saved clips only. ':'Admin previews only. ').
+            'Enable personal messages here and save to start listener renders.'],
+        !$checks['configured']=>['blocked','Save your Runway developer key in AI Providers.'],
+        !$checks['enabled']=>['blocked','Enable Runway ML in AI Providers.'],
+        !$checks['curl']||!$checks['storage']||!$checks['banners']=>['blocked','Check the server and reference banner in Connection.'],
+        $s['today']>=$s['daily']=>['blocked','Daily render limit reached. Resets at midnight UTC.'],
+        $left<$s['voiceCost']=>['blocked','The local credit budget cannot reserve fresh speech.'],
+        $api!==null&&$api<1=>['blocked','Runway has less than one API credit available.'],
+        $connection&&$connection['level']==='error'&&in_array($connection['http'],[401,403],true)
+            =>['blocked','Runway rejected the key. Check access in Connection.'],
+        $left<$s['personalCost']||($api!==null&&$api<$s['personalCost'])=>['limited','Check the budget for a new video. A matching saved shot costs less.'],
+        default=>['on','Starts halfway through an eligible signed-in listen.'],
+    };
+    return ['status'=>$status,'reason'=>$reason,'admin'=>sf_runway_debug_account($uid),'last'=>$last,
+        'enabled'=>($s['mode']??null)==='auto','formats'=>array_map('sf_runway_format',array_keys(SF_RUNWAY_FORMATS))];
+}
+
+/** Read-only health projection for Admin. No network requests, media, raw provider responses or identities. */
 function sf_runway_diagnostics(int $uid): array {
     $dir=SF_RUNWAY_DIR;
     $checks=['curl'=>function_exists('curl_init'),'storage'=>is_dir($dir)?is_writable($dir):is_writable(dirname($dir)),
@@ -82,7 +133,9 @@ function sf_runway_diagnostics(int $uid): array {
         $state=sf_runway_read();
         $checks['index']=true;
         foreach($sources as $source)if(isset($state['references'][$source['sha']]))$checks['analyzed']++;
-        $settings=array_intersect_key($state['settings'],SF_RUNWAY_DEFAULTS)+sf_runway_counters($state)+['cost'=>SF_RUNWAY_COST];
+        $format=sf_runway_format($state['settings']['format']);
+        $settings=array_intersect_key($state['settings'],SF_RUNWAY_DEFAULTS)+sf_runway_counters($state)+
+            ['cost'=>SF_RUNWAY_COST,'personalCost'=>$format['cost'],'voiceCost'=>$format['voiceCost']];
         if($checks['configured']&&$checks['enabled'])$balance=sf_runway_balance_report($state,sf_runway_balance_scope());
         if(!in_array($settings['voice'],SF_RUNWAY_VOICES,true))$settings['voice']='Custom voice';
         foreach(['jobs','tests','productions'] as $bucket)foreach($state[$bucket]??[] as $job){
@@ -91,6 +144,8 @@ function sf_runway_diagnostics(int $uid): array {
             if((isset($job['play'])||isset($job['testOwner']))&&time()-$job['created']>86400)continue;
             $released=$job['reservation']['released']??0;
             $jobs[]=['scope'=>sf_runway_job_scope($job),
+                'words'=>empty($job['line'])?0:count(preg_split('/\s+/u',trim($job['line'])))+
+                    (int)(isset($job['play'])||isset($job['testOwner'])),
                 'reserved'=>($job['reservation']['credits']??0)-$released,'released'=>$released,
                 'ref'=>substr(hash('sha256','runway-debug:'.$job['id']),0,8),'created'=>$job['created'],
                 'stage'=>$job['state']==='draft'?'review':$job['stage'],'state'=>$job['state'],
@@ -98,9 +153,11 @@ function sf_runway_diagnostics(int $uid): array {
                 'reuse'=>!empty($job['reuse']),'writer'=>$job['writer']??'',
                 'available'=>$job['state']==='ready'&&sf_runway_complete($job)&&isset($sources[$job['source']])
                     &&sf_runway_valid($job,$sources[$job['source']]),
-                'message'=>$job['state']==='failed'?sf_runway_debug_message($job['message']??'Render failed.'):''];
+                'message'=>$job['state']==='failed'?sf_runway_debug_message($job['message']??'Render failed.'):'']+sf_runway_timing($job);
         }
         usort($jobs,static fn($a,$b)=>$b['created']<=>$a['created']);
     }catch(Throwable){$checks['index']=false;}
-    return ['time'=>time(),'checks'=>$checks,'balance'=>$balance,'settings'=>$settings,'jobs'=>array_slice($jobs,0,16),'events'=>$events];
+    $listener=sf_runway_listener_status($uid,$checks,$settings,$balance,$events,(int)($state['heroUpdated']??0));
+    return ['time'=>time(),'checks'=>$checks,'balance'=>$balance,'settings'=>$settings,'listener'=>$listener,
+        'jobs'=>array_slice($jobs,0,16),'events'=>$events];
 }

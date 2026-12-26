@@ -34,6 +34,7 @@ jobs:
           node --test tests/jukebox-clock.cjs
           node --test tests/section91b21b2-playback.cjs
           node --test tests/media-session.test.cjs
+          node --test tests/streaming-interlude.test.cjs
           node tests/section91b14d-playback-completion.cjs
           php tests/section91b14d-media-stream-range.php
       - name: Production media HTTP route and same-session concurrency
@@ -69,6 +70,8 @@ jobs:
           python3 tests/runway-themes.py
       - name: Personalized artist narration and private take selection
         run: |
+          python3 tests/runway-motion.py
+          python3 tests/runway-formats.py
           python3 tests/runway-script.py
           python3 tests/runway-script-ui.py
       - name: Hero banner preview, image analysis and reference integrity

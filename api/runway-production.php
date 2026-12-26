@@ -108,12 +108,12 @@ function sf_runway_production_studio(array $user): array {
             'message'=>sf_runway_debug_message($job['message']??''),'scene'=>$job['scene'],'voice'=>$job['voice'],
             'model'=>SF_RUNWAY_MODEL_LABEL,'savedId'=>$saved[$id]??'','available'=>$available,
             'poster'=>$active?sf_runway_reference($job['source'],$source)['url']:'',
-            'video'=>$available?$media:'','audio'=>($available&&$job['audio'])?$media.'&voice=1':''];
+            'video'=>$available?$media:'','audio'=>($available&&$job['audio'])?$media.'&voice=1':'']+sf_runway_timing($job);
     }
     usort($renders,static fn($a,$b)=>$b['created']<=>$a['created']);
     return ['autoSave'=>!empty($state['catalogAuto'][$uid]),'voices'=>array_keys($labels),'voiceLabels'=>$labels,
         'cost'=>SF_RUNWAY_COST,'enabled'=>sf_runway_enabled(),'model'=>SF_RUNWAY_MODEL_LABEL,
-        'renders'=>$renders,'catalog'=>$catalog];
+        'formats'=>array_map('sf_runway_format',array_keys(SF_RUNWAY_FORMATS)),'renders'=>$renders,'catalog'=>$catalog];
 }
 
 /** The client picks the edits. Server-owned parent, banner, billing and account scope are rechecked under lock. */
@@ -126,7 +126,7 @@ function sf_runway_remix(int $uid,string $id,array $body): string {
     $edit=[
         'parent'=>$id,'voice'=>$voice,'title'=>sf_runway_production_text($body['title']??null,1,90,'title'),
         'prompt'=>sf_runway_production_text($body['prompt']??null,10,900,'video prompt'),
-        'line'=>sf_runway_production_text($body['line']??null,4,50,'voice script')
+        'line'=>sf_runway_production_text($body['line']??null,4,150,'voice script')
     ];
     $jobId=substr(hash('sha256','remix|'.$uid.'|'.$token),0,32);
     sf_runway_trace('Remix',$jobId);
@@ -141,19 +141,23 @@ function sf_runway_remix(int $uid,string $id,array $body): string {
     if($match($state))return $jobId;
     $original=sf_runway_catalog_owned($state,$uid,$id);
     if($original['archived'])throw new SfRunwayError('Restore this video before creating a new version.');
-    if(!sf_runway_room($state))throw new SfRunwayError('The daily render limit or total budget has been reached.');
+    $spec=sf_runway_format($original['format']??'short');
+    sf_runway_production_text($edit['line'],4,$spec['maxCharacters'],'voice script');
+    $speech=sf_runway_speech_cost($edit['line']);
+    $cost=$spec['seconds']*5+$speech;
+    if(!sf_runway_room($state,$cost))throw new SfRunwayError('The daily render limit or total budget has been reached.');
     $source=sf_runway_source($original['source']);
     if(!sf_runway_valid($original,$source))throw new SfRunwayError('The original published reference image has changed.');
     $image=sf_runway_image($source);
-    if(sf_runway_refresh_balance(true)['balance']<SF_RUNWAY_COST)
+    if(sf_runway_refresh_balance(true)['balance']<$cost)
         throw new SfRunwayError('The Runway balance is too low for this revision.');
-    $job=sf_runway_update(static function(&$state)use($uid,$id,$edit,$match,$jobId,$source,$voice){
+    $job=sf_runway_update(static function(&$state)use($uid,$id,$edit,$match,$jobId,$source,$voice,$cost,$speech){
         if($match($state))return null;
         $parent=sf_runway_catalog_owned($state,$uid,$id);
         if($parent['archived']||!sf_runway_valid($parent,$source)||!sf_runway_voice_allowed($uid,$voice))
             throw new SfRunwayError('The selected video or voice changed. Review the catalog.');
-        return $state['productions'][$jobId]=$edit+[
-            'catalogOwner'=>$uid,'id'=>$jobId,'reservation'=>sf_runway_reserve($state),
+        return $state['productions'][$jobId]=$edit+sf_runway_timing($parent)+[
+            'catalogOwner'=>$uid,'id'=>$jobId,'reservation'=>sf_runway_reserve($state,$cost)+['speech'=>$speech],
             'source'=>$parent['source'],'sha'=>$parent['sha'],'scene'=>$parent['scene'],
             'auto'=>false,'state'=>'queued','progress'=>0,'stage'=>'video','created'=>time(),'next'=>0,'audio'=>''
         ];

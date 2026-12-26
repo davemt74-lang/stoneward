@@ -142,7 +142,10 @@
         if(!play||!play.valid||disposed||!audio.ended)return;sample(true);
         const allowed=settings.canComplete?settings.canComplete():duration()>0&&at()>=Math.max(0,duration()-2);
         if(!allowed){buffer();return;}
+        const completedId=play.id;
         report('complete');play=null;
+        // Pass the exact play to the queue before its ended handler. Server acceptance still arrives asynchronously.
+        settings.onComplete?.(completedId);
       }
       function stop(reason='skip'){
         if(play?.valid){sample(true);report(reason==='complete'?'complete':reason==='pause'?'pause':'skip');}

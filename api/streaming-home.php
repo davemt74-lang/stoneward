@@ -15,9 +15,8 @@ try{$music['banners']=sf_stream_banners($music['tracks']);}
 catch(Throwable $e){$music['banners']=[];error_log('Streaming banners unavailable: '.get_class($e));}
 try{
     require_once __DIR__.'/runway-hero.php';
-    $music['heroVideo']=sf_runway_public();
-    $music['songMessages']=$music['heroVideo']&&sf_runway_read()['settings']['mode']==='auto';
-}catch(Throwable){$music['heroVideo']=false;}
+    $music+=sf_runway_stream_flags();
+}catch(Throwable){$music['heroVideo']=$music['songMessages']=false;}
 $music['upcoming']=sf_stream_announcements();
 $pins=sf_stream_spotlight();
 $music['featured']=[
@@ -116,7 +115,7 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
   <div id="notice" role="status" aria-live="polite"></div>
   <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
   <script type="application/json" id="library"><?=json_encode($music,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS|JSON_INVALID_UTF8_SUBSTITUTE)?></script>
-  <?php foreach(['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-radio','streaming-banners',...($music['heroVideo']?['runway-video','streaming-stage']:[]),'streaming-plans','streaming'] as $script): ?>
+  <?php foreach(['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-radio','streaming-banners','runway-video','streaming-stage','streaming-plans','streaming'] as $script): ?>
   <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>"></script>
   <?php endforeach; ?>
 </body>

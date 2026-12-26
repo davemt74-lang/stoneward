@@ -2,10 +2,10 @@
 (() => {
   'use strict';
   const version=document.currentScript?.dataset.build;
-  let modal,opener,catalog,report,csrf,timer,live=true,generation=0,sequence=0,lastKey=0;
-  let reading=false,operation='',lastProbe=0,probeFailed=false,keyStamp=null,renderStamp='';
+  let modal,opener,catalog,settingsPanel,report,csrf,timer,live=true,generation=0,sequence=0,lastKey=0;
+  let reading=false,listenerRefresh=false,operation='',lastProbe=0,probeFailed=false,keyStamp=null,renderStamp='';
   const $=part=>modal.querySelector('#runwayDebug'+part);
-  const titles={connection:'Connection',reference:'Reference image',analysis:'Image analysis',script:'Script',
+  const titles={trigger:'Listener request',connection:'Connection',reference:'Reference image',analysis:'Image analysis',script:'Script',
     budget:'Budget',video:'Video',voice:'Voice',poll:'Task status',download:'Download',delivery:'Delivery',
     storage:'Storage',studio:'Studio',settings:'Provider settings',writing:'Writing',review:'Review'};
   const time=value=>new Date(value*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
@@ -34,6 +34,10 @@
       </header>
       <main class="rd-body">
         <div class="rd-stamp"><span id="runwayDebugTime"></span><span id="runwayDebugNote" role="status"></span></div>
+        <section id="runwayDebugListener" aria-label="Listener messages" hidden>
+          <div id="runwayDebugListenerInfo"></div>
+          <div id="runwayListenerControls" hidden></div>
+        </section>
         <div id="runwayVoiceStudio"></div>
         <div class="rd-production">
           <section id="runwayDebugRecentSection" aria-label="Recent renders"></section>
@@ -64,6 +68,10 @@
       </dialog>
     </div>`;
     document.body.append(modal);
+    settingsPanel=window.SFRunwayListener?.mount(modal,{csrf:()=>csrf,unsaved,refresh:()=>{
+      // A background read started before this edit must not restore the previous setting.
+      if(reading)listenerRefresh=true;else refresh();
+    }});
     catalog=window.SFRunwayCatalog?.mount(modal,{csrf:()=>csrf,unsaved,refresh});
     $('Close').onclick=close;
     modal.addEventListener('cancel',event=>{
@@ -124,10 +132,38 @@
     const rows=report.events.filter(e=>!connection(e)&&matches(e)).map(eventRow);
     replace('Events',rows.length?rows:[element('p',filter==='all'?'No video activity recorded yet.':'No matching issues.','rd-empty')]);
   }
+  function renderListener(){
+    const listener=report.listener;
+    $('Listener').hidden=!listener;
+    settingsPanel?.update(report);
+    if(!listener){replace('ListenerInfo',[]);return;}
+    const {status,reason,admin,last}=listener;
+    const statusClass=status==='on'?'ok':status==='blocked'?'error':'warning';
+    const title=element('div','','rd-listener-title');
+    title.append(element('strong','Listener messages'),element('span',status,'rd-label is-'+statusClass));
+    const current=element('div','');
+    current.append(title,element('div',reason));
+    const missing=[];
+    if(admin){
+      if(!admin.history)missing.push('enable listening history');
+      if(!admin.personalization)missing.push('enable personalization');
+      if(!admin.firstName)missing.push('add a first name to your display name');
+    }
+    if(!admin||missing.length)current.append(element('div',admin?'Your Admin account · '+missing.join(' · '):
+      'Your Admin account · Listening eligibility unavailable','is-warning'));
+    const latest=element('div','');
+    latest.append(element('strong','Last listener request'+(last?' · '+time(last.time):'')));
+    if(last?.beforeSettings)latest.append(element('small','Before settings changed'));
+    const empty=status==='on'?'No halfway request in recent activity. Reload the music page and play a full song without seeking.':
+      'No halfway request in recent activity.';
+    latest.append(element('div',last?.message||empty,last&&!last.beforeSettings?'is-'+last.level:''));
+    replace('ListenerInfo',[current,latest]);
+  }
   function render(){
     const {checks:c,settings:s,jobs,events,balance:b}=report;
     $('Time').textContent='Updated '+time(report.time)+' · '+(report.build||'Runway ML');
     $('Copy').disabled=false;
+    renderListener();
     const probe=events.find(e=>e.stage==='connection'&&['ok','error'].includes(e.level)||e.stage==='settings'&&e.level==='ok');
     const latest=probe?.stage==='connection'?probe:null;
     // A successful balance check resolves an earlier key error. Keep history in Activity.
@@ -140,14 +176,15 @@
     const checking=operation==='balance'||operation==='check';
     if(!checking&&!probeFailed&&!unsaved())$('ConnectionNote').textContent=known?
       (stale?'Last known balance · ':'Available on Runway · ')+credits(b.credits)+' · '+time(b.checkedAt):'';
-    const low=known&&!stale&&s&&b.credits<s.cost;
+    const cost=s?.mode==='auto'?s.personalCost??s.cost:s?.cost;
+    const low=known&&!stale&&s&&b.credits<cost;
     const fault=!c.index?'The job index could not be read. Check the Runway cache and restore it from backup if necessary.':
       !c.storage?'The Runway cache is not writable. Check the storage folder permissions.':
       !c.curl?'Enable the PHP cURL extension to contact Runway.':
       missing?'Save and enable your Runway developer key in AI Providers.':
       !c.banners?'Check your published banner files in Settings.':
       s&&s.today>=s.daily?'The daily render limit has been reached. It resets at midnight UTC.':
-      s&&remaining<s.cost?'The remaining local credit budget is too low for a fresh video and voice.':
+      s&&remaining<cost?'The remaining local credit budget is too low for a fresh video and voice.':
       low?'Your Runway API balance is below the estimate for a new video and voice.':'';
     const errorLabel=lastError?[titles[lastError.stage]||lastError.stage,lastError.http?'HTTP '+lastError.http:'',time(lastError.time)].filter(Boolean).join(' · '):'';
     const problem=fault||lastError?.message;
@@ -162,7 +199,7 @@
         known?(stale?'Last known · ':'Checked ')+new Date(b.checkedAt*1000).toLocaleString():
         missing?'Save and enable a developer key':checking?'Reading from Runway':'Check connection for a balance',!known||stale||low),
       metric('Stoneward budget',s?credits(Math.max(0,remaining))+' left':'Unavailable',
-        s?s.reserved.toLocaleString()+' of '+s.budget.toLocaleString()+' reserved locally':'Local budget unavailable',!s||remaining<s.cost),
+        s?s.reserved.toLocaleString()+' of '+s.budget.toLocaleString()+' reserved locally':'Local budget unavailable',!s||remaining<cost),
       metric('Daily renders',s?s.today+' / '+s.daily:'Unavailable','Resets at midnight UTC',!s||s.today>=s.daily)
     ]);
     replace('Checks',[
@@ -181,7 +218,8 @@
       const meter=element('progress','');meter.max=100;meter.value=j.progress;meter.setAttribute('aria-label','Render progress');
       const state=j.state==='ready'&&!j.available?'media unavailable':j.state;
       const status=element('span',state,'rd-label '+(state==='ready'?'is-ok':state==='failed'||state==='media unavailable'?'is-error':'is-info'));
-      const detail=[j.scope,j.ref,j.writer,j.reuse?'Saved shot':'',j.retry?j.retry+' retries':'',
+      const detail=[j.scope,j.ref,j.writer,j.seconds?j.seconds+'s'+(j.loop?' loop':''):'',j.words?j.words+' words':'',
+        j.reuse?'Saved shot':'',j.retry?j.retry+' retries':'',
         j.reserved?credits(j.reserved)+' reserved':'',j.released?credits(j.released)+' released':''].filter(Boolean).join(' · ');
       row.append(element('time',time(j.created)),status,element('strong',detail),element('span',titles[j.stage]||j.stage),meter,element('span',j.progress+'%'));
       if(j.message)row.append(element('span',j.message,'rd-job-note'));
@@ -226,7 +264,7 @@
       const res=await fetch('api/runway-debug.php',{cache:'no-store',credentials:'same-origin'});
       const data=await res.json();
       if(!res.ok||!data.ok)throw new Error();
-      if(!modal.open||generation!==token)return;
+      if(!modal.open||generation!==token||listenerRefresh)return;
       report=data.report;csrf=data.csrf;
       if(version)report.build='Stoneward v'+version;
       if(unsaved())$('Note').textContent='Save Runway changes first. This report uses the saved key.';
@@ -242,7 +280,8 @@
     }finally{
       if(generation===token){
         reading=false;controls();
-        if(auto)request('balance');else schedule();
+        if(listenerRefresh){listenerRefresh=false;refresh();}
+        else if(auto)request('balance');else schedule();
       }
     }
   }
@@ -297,7 +336,7 @@
       target=document.getElementById('adminProfileToggle');target.click();
     }
     opener=target;
-    generation++;reading=false;operation='';keyStamp=null;
+    generation++;reading=listenerRefresh=false;operation='';keyStamp=null;
     $('Time').textContent='Reading video activity…';
     $('Copy').disabled=$('Check').disabled=true;
     $('Filter').value='all';
@@ -311,6 +350,8 @@
   function close(){
     generation++;clearTimeout(timer);
     window.SFRunwayVoices?.close();
+    settingsPanel?.close();
+    $('Listener').hidden=true;
     catalog?.close();
     $('ConnectionDialog').close();
     report=csrf=null;
@@ -318,7 +359,7 @@
     document.documentElement.classList.remove('rd-open');
     modal.close();
     delete $('Connection').dataset.health;
-    for(const id of ['Last','Health','Checks','Jobs','Events','Probes','Note','ConnectionNote','Time','Mode','LegacyAmount'])$(id).replaceChildren();
+    for(const id of ['ListenerInfo','Last','Health','Checks','Jobs','Events','Probes','Note','ConnectionNote','Time','Mode','LegacyAmount'])$(id).replaceChildren();
     $('Text').value='';$('Text').hidden=true;
     if(opener?.isConnected)opener.focus({preventScroll:true});
   }

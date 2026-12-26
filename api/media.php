@@ -34,7 +34,7 @@ if(!$admin){
     if(!$viewAllowed){http_response_code(404);exit('Media not available.');}
     if($download&&!$downloadAllowed){http_response_code(403);exit('Download not allowed.');}
 }
-if($asset['category']==='image'&&empty($asset['variants'][$variant]['path']))$variant='original';
+if(($asset['category']??'')==='image'&&empty($asset['variants'][$variant]['path']))$variant='original';
 $rel=(string)$asset['stored_path'];if($variant!=='original'&&!empty($asset['variants'][$variant]['path']))$rel=(string)$asset['variants'][$variant]['path'];$root=realpath(SF_ROOT.'/storage/media');$file=realpath(SF_ROOT.'/'.ltrim($rel,'/'));if(!$root||!$file||!str_starts_with($file,$root.DIRECTORY_SEPARATOR)||!is_file($file)){http_response_code(404);exit('Media file missing.');}$size=filesize($file)?:0;$mime=$variant==='original'?(string)$asset['mime_type']:(str_ends_with($file,'.webp')?'image/webp':'image/jpeg');if($variant==='original'&&strtolower((string)$asset['extension'])==='vtt')$mime='text/vtt';
 if($size<1){http_response_code(404);exit('Media file empty.');}
 if(($_GET['palette']??null)==='1'&&!$download){

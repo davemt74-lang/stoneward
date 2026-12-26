@@ -40,7 +40,8 @@ function sf_runway_length(string $s): int {
 }
 
 /** Only published music and coarse signals go to the text provider. No names or raw listening logs. */
-function sf_runway_brief(array $play,array $track,array $view,string $scene): array {
+function sf_runway_brief(array $play,array $track,array $view,string $scene,string $format='short'): array {
+    $spec=sf_runway_format($format);
     $uid=(int)$play['user_id'];
     $favorites=sf_personalization_favorites($uid);
     $liked=in_array($track['id'],array_column($favorites['tracks'],'id'),true);
@@ -67,7 +68,9 @@ function sf_runway_brief(array $play,array $track,array $view,string $scene): ar
     return ['song'=>sf_clean_text($track['title'],72),'album'=>sf_clean_text($track['release'],72),
         'scene'=>sf_runway_scenes()[$scene][0], 'locale'=>$profile['locale'],'daypart'=>$time,
         'liked_song'=>$liked,'liked_album'=>$album,'replay'=>$replay,'recently_viewed'=>$viewed,
-        'other_recent_songs'=>count($recent),'max_characters'=>48-sf_runway_length($play['first'])];
+        'other_recent_songs'=>count($recent),'format'=>$format,'shot_seconds'=>$spec['seconds'],
+        'min_words'=>$spec['minWords']-1,'max_words'=>$spec['maxWords']-1,
+        'max_characters'=>$spec['maxCharacters']-2-sf_runway_length($play['first'])];
 }
 
 /** Only the owner of an Admin draft can see alternate takes. Automatic renders use the lead take. */
@@ -89,29 +92,41 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     [$motion,,$writer,$takes,$motionWriter]=sf_runway_write($brief+$context,$unauthorized,$play['first'],$connection);
     $takes=sf_runway_fresh_takes($takes,$play);
     $line=$takes[0];
-    $prompt='One continuous five-second shot. '.$motion.
-        ' Preserve the exact reference scene, likeness and composition. Natural motion, clear dark space on the left. No text.';
-    $script=compact('prompt','line','writer','motionWriter','analysis');
+    $scene=array_search($brief['scene'],array_map(static fn($item)=>$item[0],sf_runway_scenes()),true);
+    $timing=sf_runway_timing($brief);
+    $prompt=sf_runway_motion_prompt($motion,$brief['banner_description']??'',$scene?:'welcome',$timing['seconds']);
+    if($timing['loop'])$prompt.=' The motion comes back to the opening pose and framing for a smooth loop.';
+    $script=compact('prompt','line','writer','motionWriter','analysis')+$timing+['motionVersion'=>SF_RUNWAY_MOTION_VERSION];
+    sf_runway_log('script','info','Lead take has '.(1+count(preg_split('/\s+/u',$line))).' words including the name. '.
+        $timing['seconds'].' seconds of video'.($timing['loop']?' on repeat.':'.'));
     if($tracks)$script+=compact('sources','takes','connection')+['take'=>0];
     return $script;
 }
 
 function sf_runway_narration(string $first,string $line): string {
     $speech=$first.', '.$line;
-    if(sf_runway_length($speech)>50)throw new SfRunwayError('Narration is too long.');
+    if(sf_runway_length($speech)>150)throw new SfRunwayError('Narration is too long.');
     return $speech;
 }
 
 /** Only the silent visual can be shared. Build several matching shots before rotating among them. */
 function sf_runway_prepare(array $body,int $uid,string $token): array {
     $none=['state'=>'still'];
-    if(!$uid||!sf_runway_enabled()||!is_string($body['play']??null))return $none;
+    if(!$uid||!is_string($body['play']??null))return $none;
+    sf_runway_trace('Listener');
+    $skip=static function(string $reason)use($none): array {
+        sf_runway_log('trigger','warning',$reason);
+        return $none;
+    };
     $state=sf_runway_read();
-    if($state['settings']['mode']!=='auto'||!function_exists('curl_init'))return $none;
+    if($state['settings']['mode']!=='auto')return $skip('Listener messages are disabled. Save Personal messages after songs.');
+    if(!sf_runway_enabled()||!function_exists('curl_init'))return $skip('Runway is unavailable. Check the key and cURL under Connection.');
     $play=sf_runway_play($body['play'],$uid,$token);
-    if(!$play||$play['state']!=='playing'||$play['last_at_ms']<microtime(true)*1000-90000)return $none;
+    if(!$play)return $skip('Check the signed-in playback session, display name, history and personalization.');
+    if($play['state']!=='playing'||$play['last_at_ms']<microtime(true)*1000-90000)
+        return $skip('The song stopped or the latest playback report expired before the request arrived.');
     $track=array_column(sf_streaming_catalog(false)['tracks'],null,'id')[$play['track_id']]??null;
-    if(!$track)return $none;
+    if(!$track)return $skip('The recording is no longer in the streaming catalog.');
     $q=sf_db()->prepare('SELECT duration_seconds FROM listening_events WHERE play_id=? AND duration_seconds>0 ORDER BY id DESC LIMIT 1');
     $q->execute([$play['play_id']]);$measured=(int)$q->fetchColumn();$q->closeCursor();
     // Catalog lengths may be rounded to the next whole second.
@@ -119,39 +134,43 @@ function sf_runway_prepare(array $body,int $uid,string $token): array {
     if($measured&&(!$duration||abs($duration-$measured)<=2))$duration=$measured;
     // Ignore scrub distance. Allow for a small amount of timing lost to buffering and reporting.
     if(!$duration||$play['last_position']<$duration*.5||$play['last_position']>=$duration||
-        $play['listened_seconds']<$duration*.45)return $none;
-    sf_runway_trace('Listener');
+        $play['listened_seconds']<$duration*.45)return $skip('Recorded playback has not met the halfway requirement. Check the track duration and listening time.');
     $sources=sf_runway_sources();
     $key=$body['source']??array_key_first($sources);
-    if(!is_string($key)||!isset($sources[$key]))return $none;
+    if(!is_string($key)||!isset($sources[$key]))return $skip('The reference banner changed. Reload the listener page.');
+    sf_runway_log('trigger','info','Halfway listen verified. Checking the reference image and available budget.');
     $source=$sources[$key];
     $view=is_array($body['view']??null)?$body['view']:[];
     [$matches]=sf_runway_match($uid,['track'=>$track['id'],'playing'=>true,'view'=>$view]);
     $scene=$matches[0];
-    $brief=sf_runway_brief($play,$track,$view,$scene);
+    $brief=sf_runway_brief($play,$track,$view,$scene,$state['settings']['format']);
     // Test readability before committing a reservation. Never store the image in the job index.
     sf_runway_image($source);
     $job=sf_runway_update(static function(&$state)use($play,$brief,$scene,$key,$source,$duration){
-        if($state['settings']['mode']!=='auto')return null;
+        if($state['settings']['mode']!=='auto'||$state['settings']['format']!==$brief['format'])return null;
+        $format=sf_runway_format($brief['format']);
         foreach($state['jobs'] as $existing){
             if(($existing['play']??null)===$play['play_id'])return $existing;
         }
         $pool=[];
         foreach($state['visuals']??[] as $id=>$shot){
-            if($shot['sha']===$source['sha']&&$shot['scene']===$scene&&is_file(SF_RUNWAY_DIR.'/'.$id.'.mp4'))$pool[]=$id;
+            if(($shot['motionVersion']??0)===SF_RUNWAY_MOTION_VERSION&&($shot['seconds']??5)===$format['seconds']&&$shot['sha']===$source['sha']&&
+                $shot['scene']===$scene&&is_file(SF_RUNWAY_DIR.'/'.$id.'.mp4'))$pool[]=$id;
         }
         $reuse=count($pool)>=($state['settings']['variants']??3)?$pool[random_int(0,count($pool)-1)]:null;
-        $cost=$reuse?1:SF_RUNWAY_COST;
+        $cost=$reuse?$format['voiceCost']:$format['cost'];
         if(!sf_runway_room($state,$cost))return null;
         $id=bin2hex(random_bytes(16));
         return $state['jobs'][$id]=[
             'reservation'=>sf_runway_reserve($state,$cost),
             'id'=>$id,'play'=>$play['play_id'],'duration'=>$duration,'source'=>$key,'sha'=>$source['sha'],
             'scene'=>$scene,'brief'=>$brief,'voice'=>$state['settings']['voice'],'reuse'=>$reuse,
-            'auto'=>true,'state'=>'queued','progress'=>0,'stage'=>'writing','created'=>time(),'next'=>0,'audio'=>''];
+            'auto'=>true,'state'=>'queued','progress'=>0,'stage'=>'writing','created'=>time(),'next'=>0,'audio'=>'']+sf_runway_timing($brief);
     });
-    if(!$job)sf_runway_log('budget','warning','Automatic generation unavailable. Check the streaming mode and render limits.');
-    return $job?sf_runway_message($job['id'],$uid,$token):$none;
+    if(!$job)return $skip('No render reserved. Check the daily limit, remaining local budget and streaming mode.');
+    sf_runway_trace('Listener',$job['id']);
+    sf_runway_log('trigger','ok',empty($job['reuse'])?'Halfway request accepted for a new video and voice.':'Halfway request accepted for fresh speech with a matching video.');
+    return sf_runway_message($job['id'],$uid,$token);
 }
 
 function sf_runway_owner(array $job,int $uid=0,string $token=''): ?array {

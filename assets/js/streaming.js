@@ -135,6 +135,7 @@
   }
   function repaintLibrary(){
     // Refresh the account rail independently of an open form, search, or countdown.
+    if(page==='home'&&films?.showing()){rail();paintLikes();return;}
     if(!sheet.open&&['home','history','playlists','liked','list','search'].includes(page))render();
     else{rail();paintPlayer(player.state());paintLikes();}
   }
@@ -203,13 +204,24 @@
       if(ticket===epoch&&page==='list'&&detail===id){loadingList=false;render();}
     }
   }
-  const songMessages=()=>!!(data.songMessages&&owner()&&book?.owner===owner()&&book.historyEnabled&&book.personalizationEnabled);
+  const eligibleListener=()=>!!(owner()&&book?.owner===owner()&&book.historyEnabled&&book.personalizationEnabled);
+  const songMessages=()=>!!data.songMessages&&eligibleListener();
+  let checkedPlay='';
   window.SFListeningTelemetry?.create({
     getOwner:()=>String(owner()||''),
     readProtocol:signal=>json('api/listening.php?protocol=2',null,null,signal),
     post:async(payload,csrf,signal)=>{
       const listener=owner();
-      const result=await json('api/listening.php',payload,csrf,signal);
+      const check=eligibleListener()&&payload.play_id!==checkedPlay&&payload.event_type==='progress'&&
+        payload.duration_seconds>0&&payload.position_seconds>=payload.duration_seconds*.5&&
+        payload.elapsed_played_seconds>=payload.duration_seconds*.45;
+      const result=await json('api/listening.php',check?{...payload,check_song_message:true}:payload,csrf,signal);
+      if(check&&listener===owner()&&!signal.aborted&&result.video&&result.listened_seconds>=payload.duration_seconds*.45){
+        checkedPlay=payload.play_id;
+        data.songMessages=result.video.songMessages;
+        data.heroVideo=result.video.heroVideo;
+        if(!data.songMessages)films?.reset();
+      }
       // Never delay the playback observer or its queue on a video request.
       if(listener===owner()&&songMessages()&&!signal.aborted)films?.listen(payload,result,listener);
       if(owner()&&!document.hidden&&['start','resume','pause','complete','skip'].includes(payload.event_type)){
@@ -220,7 +232,8 @@
     }
   });
   const player=window.StonefellowStreamingPlayer.create({
-    audio,reportHalfway:songMessages,catalog:first?[first,...songs.filter(t=>t!==first)]:songs,preview,update:paintPlayer,tick,notify,
+    audio,reportHalfway:eligibleListener,catalog:first?[first,...songs.filter(t=>t!==first)]:songs,preview,update:paintPlayer,tick,notify,
+    afterSong:(play,signal)=>songMessages()?films?.afterSong(play,signal):null,
     signIn:clip=>{
       // A preview can finish while the listener is typing. Keep their form intact.
       if(sheet.open&&modal==='auth')return;
@@ -453,15 +466,37 @@
   const reduceMotion=matchMedia('(prefers-reduced-motion:reduce)');
   const touchPointer=matchMedia('(pointer:coarse)');
   let stageOpen=false,stageManual=false,lastStageY=0;
+  let priorScroll=0;
   const films=window.SFRunwayStage?.create(banners,async body=>{
     if(!data.csrf)await request();
     if(owner()!==body.owner)throw new Error('Account changed');
     return json('api/streaming-stage.php',body);
+  },{
+    audio,playMessage:player.playMessage,
+    available:()=>songMessages()&&!document.hidden&&!sheet.open,
+    expand(){
+      if(!$('#hero'))return;
+      priorScroll=scrollY;
+      setStage(true);
+      if(priorScroll>1)window.scrollTo(0,0);
+    },
+    collapse(){
+      const hero=$('#hero');
+      if(!hero)return;
+      setStage(false);
+      if(priorScroll>1&&scrollY<=1){
+        lastStageY=priorScroll;
+        window.scrollTo(0,priorScroll);
+      }
+      priorScroll=0;
+      const closing=hero.getAnimations?.().find(a=>a.transitionProperty==='min-height');
+      if(closing)return Promise.race([closing.finished.catch(()=>{}),new Promise(resolve=>setTimeout(resolve,750))]);
+    }
   });
   function updateFilm(){
     if(!films)return;
     if(films.present($('#hero')))return;
-    if(!stageOpen){films.close();return;}
+    if(!stageOpen||!data.heroVideo){films.close();return;}
     const personalized=!!(book?.historyEnabled&&book.personalizationEnabled&&book.owner===owner());
     films.update($('#hero'),current(),!!audio.getAttribute('src'),owner(),personalized);
   }
@@ -484,7 +519,7 @@
     setStage(false);
   }
   function autoStage(){
-    return page==='home'&&!stageManual&&desktop.matches&&!touchPointer.matches&&!reduceMotion.matches&&!sheet.open;
+    return page==='home'&&!films?.showing()&&!stageManual&&desktop.matches&&!touchPointer.matches&&!reduceMotion.matches&&!sheet.open;
   }
   function stageWheel(e){
     if(!autoStage()||scrollY>1||e.defaultPrevented||!e.cancelable||e.ctrlKey||e.metaKey||e.shiftKey||
@@ -678,6 +713,7 @@
     updateClocks();paintPlayer(player.state());
   }
   function go(key,id='',push=true){
+    films?.skip();
     resetStage();
     if(owner()&&book?.historyEnabled&&book.personalizationEnabled)films?.visit(key,id);
     sheet.close();page=key;detail=id;
@@ -692,6 +728,7 @@
     if(page==='search')search.focus();else $('#music').focus({preventScroll:true});
   }
   function openSheet(kind,title,body){
+    if(films?.showing())films.skip();
     modal=kind;
     sheet.dataset.kind=kind;
     sheet.innerHTML=`<div class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2>${button('close','close','Close')}</div>${body}`;
@@ -971,7 +1008,7 @@
       painted=key;
       $('#playing').classList.toggle('preview',s.preview);
       $('#playing').innerHTML=`<button data-action="expand" class="row-body" aria-label="Currently Listening · ${esc(t.title)}">${art(t)}${summary(t,t.teaser?'Release preview':s.restricted?'Sign in to play':s.preview?'Preview · '+(s.locked?'Sign in to continue':'60 sec'):t.release)}</button>${like(t)}`;
-      if($('#hero'))$('#hero').innerHTML=hero(t);
+      if($('#hero')&&!films?.showing())$('#hero').innerHTML=hero(t);
     }
     if(banners&&$('#hero')){
       const history=book?.historyEnabled&&book.personalizationEnabled&&book.owner===owner()
@@ -1132,6 +1169,7 @@
       case 'expand':expanded();break;
       case 'stage':
         stageManual=true;
+        if(films?.showing()){films.skip();break;}
         setStage(!stageOpen);
         break;
       case 'close':sheet.close();break;

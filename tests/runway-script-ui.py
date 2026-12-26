@@ -11,7 +11,9 @@ script = runpy.run_path(str(Path(__file__).with_name('runway-script.py')))
 hero = script['hero']
 cli, server, Client, launch, check, calls = [hero[k] for k in ('cli', 'server', 'Client', 'launch', 'check', 'calls')]
 api = hero['admin_api']
-takes = ['thanks for hearing Daily Delusions.', 'that last verse was for you.', 'glad you came back for this one.']
+takes = ['leaving feels almost hopeful here. Did the other departure feel different?',
+         'one departure felt uncertain. Does this one sound more hopeful to you?',
+         'listen again for the turn from hesitation to hope.']
 spoken = ['River, ' + text for text in takes]
 connection = 'Both songs explore leaving home, one with hope and the other with doubt.'
 
@@ -87,6 +89,9 @@ def verify(site, base, browser):
     selected(0)
     original = job()
     assert original['takes'] == spoken and original['take'] == 0
+    assert [len(text.split()) for text in spoken] == [12, 13, 10]
+    assert all(50 < len(text) <= 100 for text in spoken)
+    assert script['motion'] in original['prompt'] and connection not in original['prompt']
     for width in (320, 390, 1440):
         page.set_viewport_size({'width': width, 'height': 900})
         assert review.evaluate('e=>e.scrollWidth<=e.clientWidth+1 && e.getBoundingClientRect().right<=innerWidth+1')
@@ -94,7 +99,7 @@ def verify(site, base, browser):
         if os.getenv('SF_RUNWAY_CAPTURE'):
             review.evaluate("e=>e.scrollIntoView({block:'center',behavior:'instant'})")
             review.screenshot(path=os.environ['SF_RUNWAY_CAPTURE']+f'-takes-{width}.png')
-    check(True, 'three compact choices fit desktop, 390px and 320px viewports')
+    check(True, '10 to 13 word voice choices fit desktop, 390px and 320px viewports')
 
     take.select_option('1')
     expect(status).to_contain_text('Simulated interruption')
@@ -165,6 +170,9 @@ def verify(site, base, browser):
     paid = [(path, body) for path, body in calls(site) if body]
     assert [path for path, _ in paid] == ['image_to_video', 'text_to_speech']
     assert paid[1][1]['promptText'] == spoken[1] and paid[0][1]['promptText'] == replacement['prompt']
+    script['check_shot'](paid[0][1]['promptText'])
+    assert 'River' not in paid[0][1]['promptText'] and paid[0][1]['duration'] == 5
+    assert admin.json(api)['studio']['reserved'] == 27
     assert len(script['calls'](site)) == 2 and not errors, errors
     page.close()
     check(True, 'confirmed selection survives reload and sends exactly the chosen narration once')

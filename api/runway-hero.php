@@ -9,9 +9,29 @@ require_once __DIR__.'/runway-production.php';
 require_once __DIR__.'/runway-voices.php';
 
 const SF_RUNWAY_DIR=SF_ROOT.'/storage/runway';
-const SF_RUNWAY_COST=26; // 5s Gen-4 Turbo plus one line of at most 50 characters.
-const SF_RUNWAY_DEFAULTS=['mode'=>'off','daily'=>2,'budget'=>1000,'voice'=>'Clint','variants'=>3];
+const SF_RUNWAY_COST=26; // Five-second public samples and pre-upgrade accounting.
+const SF_RUNWAY_MOTION_VERSION=2;
+const SF_RUNWAY_FORMATS=[
+    'short'=>['seconds'=>5,'loop'=>false,'minWords'=>10,'maxWords'=>13,'maxCharacters'=>100],
+    'long'=>['seconds'=>10,'loop'=>false,'minWords'=>18,'maxWords'=>22,'maxCharacters'=>150],
+    'loop'=>['seconds'=>5,'loop'=>true,'minWords'=>18,'maxWords'=>22,'maxCharacters'=>150],
+];
+const SF_RUNWAY_DEFAULTS=['mode'=>'off','daily'=>2,'budget'=>1000,'voice'=>'Clint','variants'=>3,'format'=>'short'];
 const SF_RUNWAY_MODEL_LABEL='Gen-4 Turbo';
+
+function sf_runway_format(mixed $id): array {
+    if(!is_string($id)||!isset(SF_RUNWAY_FORMATS[$id]))throw new SfRunwayError('Choose an available message format.');
+    $spec=SF_RUNWAY_FORMATS[$id];
+    $voiceCost=(int)ceil($spec['maxCharacters']/50);
+    return $spec+['id'=>$id,'voiceCost'=>$voiceCost,'cost'=>5*$spec['seconds']+$voiceCost];
+}
+
+/** Older jobs are always five seconds. A later settings change never alters a reviewed draft. */
+function sf_runway_timing(array $job): array {
+    $format=$job['format']??'short';
+    $spec=sf_runway_format($format);
+    return ['format'=>$format,'seconds'=>$spec['seconds'],'loop'=>$spec['loop']];
+}
 
 /** State lives alongside the private media. Atomic replacements allow lock-free reads. */
 function sf_runway_read(): array {
@@ -25,8 +45,11 @@ function sf_runway_read(): array {
     return $state;
 }
 
-function sf_runway_public(): bool {
-    return is_file(SF_RUNWAY_DIR.'/index.json')&&sf_runway_read()['settings']['mode']!=='off'&&sf_runway_enabled();
+/** Public switches only. Recheck at the midpoint, even when the player opened before a mode change. */
+function sf_runway_stream_flags(): array {
+    $mode=is_file(SF_RUNWAY_DIR.'/index.json')?sf_runway_read()['settings']['mode']:'off';
+    $enabled=$mode!=='off'&&sf_runway_enabled();
+    return ['heroVideo'=>$enabled,'songMessages'=>$enabled&&$mode==='auto'];
 }
 
 function sf_runway_ensure_dir(): void {
@@ -82,8 +105,26 @@ function sf_runway_settings(array $body,int $uid=0): void {
         throw new SfRunwayError('Enable Runway and confirm automatic rendering before saving.');
     sf_runway_update(static function(&$state)use($body,$uid){
         if(!sf_runway_voice_allowed($uid,$body['voice']))throw new SfRunwayError('Choose a ready voice.');
-        $state['settings']=array_intersect_key($body,SF_RUNWAY_DEFAULTS);
+        $state['settings']=array_intersect_key($body,array_diff_key(SF_RUNWAY_DEFAULTS,['format'=>true]))+$state['settings'];
+        $state['heroUpdated']=time();
     });
+}
+
+/** Change just the listener switch and format, preserving limits, voice, and any saved library-only mode. */
+function sf_runway_listener_settings(array $body,int $uid): void {
+    $format=sf_runway_format($body['format']??null);
+    $enabled=$body['enabled']??null;
+    if(!is_bool($enabled))throw new SfRunwayError('Choose whether to play personal messages.');
+    if($enabled&&(($body['confirmed']??false)!==true||!sf_runway_enabled()))
+        throw new SfRunwayError('Enable Runway and confirm automatic rendering before saving.');
+    sf_runway_update(static function(&$state)use($format,$enabled,$uid){
+        $settings=&$state['settings'];
+        if($enabled&&!sf_runway_voice_allowed($uid,$settings['voice']))throw new SfRunwayError('Choose a ready voice.');
+        $settings['format']=$format['id'];
+        $settings['mode']=$enabled?'auto':($settings['mode']==='library'?'library':'off');
+        $state['heroUpdated']=time();
+    });
+    sf_runway_log('settings','ok',$enabled?'Personal messages enabled for eligible listens.':'Personal messages disabled. Admin tests remain available.');
 }
 
 function sf_runway_source(string $key): array {
@@ -113,7 +154,7 @@ function sf_runway_complete(array $job): bool {
 }
 
 function sf_runway_view(array $job,bool $admin=false): array {
-    $view=['id'=>$job['id'],'state'=>$job['state'],'progress'=>$job['progress'],'stage'=>$job['stage']];
+    $view=['id'=>$job['id'],'state'=>$job['state'],'progress'=>$job['progress'],'stage'=>$job['stage']]+sf_runway_timing($job);
     if($admin)$view+=['source'=>$job['source'],'scene'=>$job['scene'],'voice'=>$job['voice'],'message'=>$job['message']??'',
         'prompt'=>$job['prompt'],'line'=>$job['line']];
     if($job['state']==='ready'){
@@ -134,10 +175,13 @@ function sf_runway_admin_state(?array $user=null): array {
         $jobs[]=sf_runway_view($job,true)+['active'=>$active];
     }
     $labels=sf_runway_voice_labels((int)($user['id']??0));
+    $format=sf_runway_format($state['settings']['format']);
     $studio=['enabled'=>sf_runway_enabled(),'settings'=>$state['settings'],'voices'=>array_keys($labels),'voiceLabels'=>$labels,
         'sources'=>array_map(static fn($s)=>$s['label'],$sources),'scenes'=>array_map(static fn($s)=>$s[0],sf_runway_scenes()),
         'reserved'=>$state['reserved'],'today'=>$state['date']===gmdate('Y-m-d')?$state['today']:0,
-        'visualCount'=>count($state['visuals']??[]),'cost'=>SF_RUNWAY_COST,'jobs'=>$jobs];
+        'visualCount'=>count(array_filter($state['visuals']??[],static fn($shot)=>($shot['motionVersion']??0)===SF_RUNWAY_MOTION_VERSION
+            &&($shot['seconds']??5)===$format['seconds'])),
+        'cost'=>SF_RUNWAY_COST,'personalCost'=>$format['cost'],'voiceCost'=>$format['voiceCost'],'jobs'=>$jobs];
     if($user){
         require_once __DIR__.'/runway-admin-test.php';
         foreach($sources as $key=>$source){
@@ -198,7 +242,7 @@ function sf_runway_start(array $body,bool $admin,int $uid): array {
         if($found)return $found;
         if(!sf_runway_room($state))return null;
         $id=bin2hex(random_bytes(16));
-        return $state['jobs'][$id]=sf_runway_direction($matches[0])+[
+        return $state['jobs'][$id]=sf_runway_direction($matches[0],$state['references'][$source['sha']]['description']??'')+[
             'sampleOwner'=>$uid,
             'reservation'=>sf_runway_reserve($state),
             'id'=>$id,'source'=>$key,'sha'=>$source['sha'],'voice'=>$state['settings']['voice'],
@@ -214,12 +258,20 @@ function sf_runway_save_job(array &$job,bool $rejected=false): void {
         $stored=$state[$bucket][$job['id']]??null;
         if(!$stored||in_array($stored['state'],['ready','failed'],true))return 0;
         $job['reservation']=$stored['reservation'];
+        if(!$rejected&&$stored['stage']==='writing'&&$job['stage']!=='writing'){
+            // A listener job reserves the format maximum before writing, then only the actual text length.
+            $actual=($job['reuse']?0:5*$job['seconds'])+$job['speechCredits'];
+            $state['reserved']-=$job['reservation']['credits']-$actual;
+            $job['reservation']['credits']=$actual;
+            $job['reservation']['speech']=$job['speechCredits'];
+        }
         $amount=$rejected?sf_runway_release_rejected($state,$job):0;
         if(in_array($job['state'],['ready','failed'],true)||($stored['state']==='sending'&&$job['state']==='pending'))
             $state['balanceChanged']=microtime(true);
         $state[$bucket][$job['id']]=$job;
         if(isset($job['play'])&&empty($job['reuse'])&&$job['state']==='ready'){
-            $state['visuals'][$job['id']]=['sha'=>$job['sha'],'scene'=>$job['scene']];
+            $state['visuals'][$job['id']]=['sha'=>$job['sha'],'scene'=>$job['scene'],'seconds'=>$job['seconds']??5,
+                'motionVersion'=>$job['motionVersion']??1];
         }
         return $amount;
     });
@@ -247,6 +299,10 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
             $job['state']='sending';
             sf_runway_save_job($job);
             $job=array_replace($job,sf_runway_script($job['brief'],$source,$listener,$listener['track_id']));
+            $job['speechCredits']=sf_runway_speech_cost(sf_runway_narration($listener['first'],$job['line']));
+            if((empty($job['reuse'])?5*$job['seconds']:0)+$job['speechCredits']>$job['reservation']['credits'])
+                throw new SfRunwayError('The new message exceeds the earlier reservation. Start a new listen.');
+            $job['recipient']=hash('sha256',$listener['play_id'].'|'.$listener['first']);
             unset($job['brief']);
             $job['stage']=$job['reuse']?'voice':'video';
             $job['progress']=$job['reuse']?75:1;

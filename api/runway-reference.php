@@ -14,7 +14,7 @@ function sf_runway_analyze(array $source,array &$unauthorized=[]): array {
     sf_runway_log('reference','ok','Verified the selected banner and prepared the reference image.');
     $sha=$source['sha'];
     $cache=sf_runway_read()['references'][$sha]??null;
-    if($cache){
+    if(($cache['motionVersion']??0)===SF_RUNWAY_MOTION_VERSION){
         sf_runway_log('analysis','ok','Reused the visual description for this exact banner.');
         return $cache;
     }
@@ -33,8 +33,9 @@ function sf_runway_analyze(array $source,array &$unauthorized=[]): array {
             sf_runway_log('analysis','warning','Image analysis busy. Using the listening context for this draft.');
             return [];
         }
-        if($cache=sf_runway_read()['references'][$sha]??null)return $cache;
-        $question='In one or two plain English sentences under 360 characters, describe the visible subject, its position, surroundings, light, color and space for subtle natural motion. Do not transcribe text, invent a story or give instructions. Return only the description.';
+        $cache=sf_runway_read()['references'][$sha]??null;
+        if(($cache['motionVersion']??0)===SF_RUNWAY_MOTION_VERSION)return $cache;
+        $question='In plain English under 360 characters describe visible subjects and their positions. If people are visible, distinguish the foreground person from background figures, describe their pose, gaze, visible hands and any instrument. Identify objects and depth layers that could move. Do not identify people by name, transcribe text, invent a story or give instructions.';
         $transport=static fn($url,$headers,$body)=>sf_http_json($url,$headers,$body,9);
         foreach($providers as $provider){
             $name=$provider['provider'];
@@ -54,7 +55,7 @@ function sf_runway_analyze(array $source,array &$unauthorized=[]): array {
                     $e instanceof SfProviderHttpError?(int)$e->getCode():0,(int)((hrtime(true)-$start)/1000000));
                 continue;
             }
-            $cache=['description'=>$description,'provider'=>$name];
+            $cache=['description'=>$description,'provider'=>$name,'motionVersion'=>SF_RUNWAY_MOTION_VERSION];
             sf_runway_update(static function(&$state)use($sha,$cache){
                 $state['references'][$sha]=$cache;
                 $state['references']=array_slice($state['references'],-SF_STREAM_BANNER_LIMIT,null,true);

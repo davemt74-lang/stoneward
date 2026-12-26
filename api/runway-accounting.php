@@ -3,6 +3,10 @@ declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 
 /** Local spending limits. The provider balance is independent of these estimates. */
+function sf_runway_speech_cost(string $speech): int {
+    return max(1,(int)ceil(sf_runway_length($speech)/50));
+}
+
 function sf_runway_reserve(array &$state,int $credits=SF_RUNWAY_COST): array {
     if(!sf_runway_room($state,$credits))throw new SfRunwayError('The daily render limit or total budget has been reached.');
     $state['reserved']+=$credits;
@@ -14,8 +18,8 @@ function sf_runway_reserve(array &$state,int $credits=SF_RUNWAY_COST): array {
 function sf_runway_release_rejected(array &$state,array &$job): int {
     if(!empty($job['task'])||empty($job['reservation'])||$job['reservation']['released']!==0)return 0;
     $hold=&$job['reservation'];
-    // Voice is the only remaining charge after video acceptance. A reused visual started with just one credit.
-    $amount=$job['stage']==='voice'?1:$hold['credits'];
+    // Older voice reservations were one credit. A video already accepted stays charged.
+    $amount=$job['stage']==='voice'?($hold['speech']??1):$hold['credits'];
     if($amount<1||$amount>$hold['credits']||$amount>$state['reserved'])return 0;
     $hold['released']=$amount;
     $state['reserved']-=$amount;

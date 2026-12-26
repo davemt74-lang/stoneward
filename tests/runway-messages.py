@@ -29,7 +29,7 @@ def seed(site, *, intercept_request=None):
     }
     $brief=json_decode($claude?$content:$content[0]['text'],true);
     file_put_contents(SF_ROOT.'/briefs',json_encode($brief)."\n",FILE_APPEND|LOCK_EX);
-    $copy=$brief['liked_song']?'you saved Daily Delusions!':'thanks for hearing Daily Delusions.';
+    $copy=$brief['liked_song']?'are you up for a spin of Daily Delusions?':'what hit you most at the end of that?';
     $angle=$brief['liked_song']?'amber':'silver';
     $detail=isset($brief['banner_description'])?'the clouds':'the background';
     return $reply(json_encode(['line'=>$copy,'motion'=>"A narrow band of $angle light crosses $detail."]));
@@ -145,12 +145,27 @@ def verify(site,base):
     check(True,'skip and privacy changes withhold messages and revoke access')
     return admin
 
-def browser_test(site,base,browser,admin):
-    # Use a fresh banner so this play needs both remote operations and finishes before the clip does.
-    r['stage']['publish'](site)
-    admin.json(admin_api,{**settings,'variants':3})
-    page=browser.new_page(viewport={'width':390,'height':844},has_touch=True,is_mobile=True,service_workers='block')
+def finish_render(site,job):
+    # Advance only this listener's simulated provider tasks on the test worker.
+    # Playback time and browser delivery still use the real telemetry and HTTP endpoints.
+    assert job['state']=='pending' and job['stage']=='video',job
+    assert len(job['id'])==32 and job['id'].isalnum()
+    assert cli(site,"$id='"+job['id']+"';"+"""
+        require_once SF_ROOT.'/api/runway-hero.php';
+        for($n=0;$n<4;$n++){
+            sf_runway_update(static function(&$state)use($id){$state['jobs'][$id]['next']=0;});
+            $view=sf_runway_step($id,false,null,true);
+            if($view['state']==='ready')break;
+        }
+        echo $view['state'];
+    """)=='ready'
+
+def browser_test(site,base,browser,mobile,*,late=False,enable_midplay=None):
+    label='late mobile' if late else 'mobile' if mobile else 'desktop'
+    viewport={'width':390,'height':844} if mobile else {'width':1440,'height':900}
+    page=browser.new_page(viewport=viewport,has_touch=mobile,is_mobile=mobile,service_workers='block')
     page.set_default_timeout(11000)
+    page.route('**/*',lambda route: route.continue_() if route.request.url.startswith(base+'/') else route.abort())
     errors=[];events=[];matches=[]
     page.on('pageerror',lambda error:errors.append(str(error)))
     def observed(req):
@@ -158,48 +173,166 @@ def browser_test(site,base,browser,admin):
         if req.url.endswith('/api/listening.php'):events.append(req.post_data_json['event_type'])
         if req.url.endswith('/api/streaming-stage.php'):matches.append(req.post_data_json)
     page.on('request',observed)
+    # Observe real media, including the private speech element outside the DOM.
+    # Never mock play(), seek the test song, or grant a gesture at the transition.
+    page.add_init_script("""(()=>{
+        window.sequence=[];
+        window.Audio=new Proxy(Audio,{construct(target,args){
+            const voice=new target(...args);
+            voice.addEventListener('playing',()=>{
+                if(voice.src.includes('/api/runway-media.php')){
+                    window.narration=voice;
+                    sequence.push('voice');
+                }
+            });
+            return voice;
+        }});
+        for(const type of ['playing','ended'])document.addEventListener(type,e=>{
+            if(e.target.id==='persistentAudio')sequence.push('music-'+type);
+            if(e.target.matches('video.runway-film'))sequence.push('video-'+type);
+        },true);
+    })()""")
     csrf=page.request.get(base+'/api/auth.php').json()['csrf']
     assert page.request.post(base+'/api/auth.php',data={'action':'login','email':'listener@example.invalid','password':'fixture-only-password'},headers={'X-CSRF-Token':csrf}).ok
     page.goto(base)
     page.locator('.stream-backdrop img').first.wait_for()
-    page.locator('[aria-label="Pause banners"]').tap()
-    assert page.evaluate("JSON.parse(document.querySelector('#library').textContent).songMessages")
+    def activate(target):
+        if mobile:target.tap()
+        else:target.click()
+    activate(page.locator('[aria-label="Pause banners"]'))
+    assert page.evaluate("JSON.parse(document.querySelector('#library').textContent).songMessages") is (enable_midplay is None)
     toggle=page.locator('#hero [data-action=stage]')
     before=len(calls(site))
-    page.locator('#hero [data-action=toggle]').tap()
-    page.wait_for_function("document.querySelector('audio').currentTime>3")
-    assert not matches and len(calls(site))==before
-    expect(page.locator('.song-message-progress')).to_be_visible()
+    with page.expect_response(lambda res:res.url.endswith('/'+api) and res.request.method=='POST' and
+                              res.request.post_data_json['action']=='message',timeout=15500) as submitted:
+        activate(page.locator('#hero [data-action=toggle]'))
+        page.wait_for_function("document.querySelector('#persistentAudio').currentTime>3")
+        assert not matches and len(calls(site))==before
+        if enable_midplay:
+            enable_midplay.json(admin_api,{**settings,'variants':3})
+        expect(page.locator('.song-message-progress')).to_be_visible()
+    if not late:finish_render(site,submitted.value.json()['job'])
+    if enable_midplay:
+        report=enable_midplay.json('admin/api/runway-debug.php')['report']['listener']
+        assert report['status']=='on' and report['last']['level']=='ok' and not report['last']['beforeSettings']
+        check(True,'already-open player picks up Personal messages after songs at halfway and DDD confirms the trigger')
     assert not page.locator('.song-message').count()
-    assert page.evaluate("document.querySelector('audio').currentTime>=7")
+    assert page.evaluate("document.querySelector('#persistentAudio').currentTime>=7")
     assert len([m for m in matches if m['action']=='prepare'])==1
     expect(toggle).to_have_attribute('aria-expanded','false')
-    page.wait_for_function("!document.querySelector('#playing').textContent.includes('Daily Delusions') && document.querySelector('audio').currentTime>0",timeout=15500)
-    assert 'complete' in events
-    panel=page.locator('.song-message')
-    expect(panel).to_be_visible(timeout=24000)
+    page.wait_for_function("sequence.includes('music-ended')")
+    if late:
+        # The unassisted fixture needs two five-second polls. While it's finishing,
+        # the next song must start on its own and may only be interrupted by a tap.
+        page.wait_for_function("""()=>{
+            const song=document.querySelector('#persistentAudio');
+            return !song.paused && song.currentTime>.4 && !document.querySelector('#playing').textContent.includes('Daily Delusions');
+        }""",timeout=5500)
+        offer=page.locator('.song-offer')
+        expect(offer).to_be_visible(timeout=18000)
+        expect(toggle).to_have_attribute('aria-expanded','false')
+        assert page.evaluate("!window.narration && !sequence.includes('video-playing') && !document.querySelector('#persistentAudio').paused")
+        song=page.locator('#playing').inner_text()
+        activate(offer.get_by_role('button',name='Play personal video'))
+        expect(offer).to_have_count(0)
+    expect(toggle).to_have_attribute('aria-expanded','true',timeout=4500)
+    panel=page.locator('#hero .song-message')
     expect(panel.locator('.runway-line')).to_contain_text('Dave,')
-    assert page.evaluate("!document.querySelector('#persistentAudio').paused")
-    expect(toggle).to_have_attribute('aria-expanded','false')
-    assert panel.locator('video').evaluate('v=>v.playsInline && v.muted')
-    assert panel.evaluate("n=>n.getBoundingClientRect().bottom<=document.querySelector('#player').getBoundingClientRect().top")
+    page.wait_for_function("""()=>{
+        const video=document.querySelector('#hero .song-message video');
+        return video?.playsInline && !video.paused && video.currentTime>0 &&
+            window.narration && !narration.muted && narration.volume>0 && !narration.paused && narration.currentTime>0;
+    }""",timeout=4000)
+    assert 'complete' in events and events.count('start')==(2 if late else 1),events
+    if late:
+        held=page.locator('#persistentAudio').evaluate('a=>a.paused && a.currentTime')
+        assert held>.4 and page.locator('#playing').inner_text()==song
+    else:
+        assert page.evaluate("document.querySelector('#persistentAudio').ended")
+        expect(page.locator('#playing')).to_contain_text('Daily Delusions')
+    page.wait_for_function("""()=>{
+        const hero=document.querySelector('#hero.stage-open');
+        return hero?.querySelector('.runway-film.on') && !hero.getAnimations({subtree:true}).some(a=>a.playState==='running');
+    }""",timeout=3500)
+    if os.getenv('SF_RUNWAY_CAPTURE'):
+        page.screenshot(path=os.environ['SF_RUNWAY_CAPTURE']+'-'+label.replace(' ','-')+'.png')
+    assert page.evaluate("""()=>{
+        const box=s=>document.querySelector(s).getBoundingClientRect();
+        const panel=box('#hero .stage-film-controls');
+        return box('#hero .hero-actions').bottom<panel.top && panel.bottom<=box('#hero').bottom &&
+            panel.left>=0 && panel.right<=innerWidth;
+    }""")
     assert not errors,errors
     new_videos=[b for path,b in calls(site)[before:] if path=='image_to_video']
     assert len(new_videos)==1
     assert base64.b64decode(new_videos[0]['promptImage'].split(',')[1])==(site/'storage/media/ember.webp').read_bytes()
-    check(True,'real audio crosses halfway once and a late private clip follows completion without pausing the next song')
-    toggle.tap()
-    expect(page.locator('#hero .song-message')).to_be_visible()
-    page.wait_for_function("!document.querySelector('#hero').getAnimations({subtree:true}).some(a=>a.playState==='running')")
-    assert page.evaluate("""()=>{const box=s=>document.querySelector(s).getBoundingClientRect();
-        return box('#hero .hero-actions').bottom<box('#hero .stage-film-controls').top}""")
-    panel.get_by_text('Play with voice').tap()
-    expect(panel).to_contain_text('Mute voice')
-    panel.get_by_text('Dismiss').tap()
-    expect(panel).to_have_count(0)
+    if late:check(True,'late clip leaves the next song playing until explicit playback pauses it in place')
+    else:check(True,label+' automatically opens the hero and plays private speech and video only after song completion')
+    page.wait_for_function("""position=>{
+        const song=document.querySelector('#persistentAudio');
+        return !document.querySelector('#playing').textContent.includes('Daily Delusions') && !song.paused && song.currentTime>position+.5;
+    }""",arg=held if late else 0)
+    expect(toggle).to_have_attribute('aria-expanded','false')
+    expect(page.locator('.song-message,.song-message-progress')).to_have_count(0)
+    sequence=page.evaluate('sequence')
+    assert sequence.index('music-ended')<sequence.index('voice')<sequence.index('video-ended'),sequence
+    assert sequence.index('music-ended')<sequence.index('video-playing')<sequence.index('video-ended'),sequence
+    assert sequence[sequence.index('music-ended')+1:].count('music-playing')==(2 if late else 1) and sequence[-1]=='music-playing',sequence
+    assert events.count('start')==2 and events.count('complete')==1,events
     assert not errors,errors
-    check(True,'mobile remains manual, video moves to the open hero and voice plays only on request')
+    if late:
+        assert page.locator('#playing').inner_text()==song
+        assert page.locator('#persistentAudio').evaluate('a=>a.currentTime')<held+3
+        check(True,'late clip collapses, then resumes the new song at the same position without a second start')
+    else:check(True,label+' collapses after the five-second clip, then starts the next song exactly once')
     page.close()
+
+def media_controls(base,browser):
+    page=browser.new_page(service_workers='block')
+    page.route('**/*',lambda route: route.continue_() if route.request.url.startswith(base+'/') else route.abort())
+    page.goto(base)
+    page.evaluate("""() => {
+        const frame=document.createElement('aside'),panel=document.createElement('div');
+        frame.className='song-message';panel.className='stage-film-controls';
+        document.body.append(frame);frame.append(panel);
+        const music=document.getElementById('persistentAudio');
+        const play=HTMLMediaElement.prototype.play;
+        let block=true;
+        HTMLMediaElement.prototype.play=function(){
+            if(this.tagName==='AUDIO'&&this!==music){
+                window.voice=this;
+                if(block){block=false;return Promise.reject(new DOMException('Test autoplay policy','NotAllowedError'));}
+            }
+            return play.call(this);
+        };
+        window.finished=0;
+        window.mount=()=>{
+            window.clip=SFRunwayVideo.message(frame,panel,{video:'test.mp4',audio:'assets/audio/brief.mp3',line:'Sample'},
+                music,()=>{window.finished++;window.clip.destroy();frame.querySelectorAll('video').forEach(v=>v.remove());});
+        };
+        mount();
+    }""")
+    try:
+        panel=page.locator('.song-message')
+        expect(panel.get_by_text('Play with voice')).to_be_visible()
+        assert page.evaluate('voice.paused && voice.muted')
+        panel.get_by_text('Play with voice').click()
+        page.wait_for_function('!voice.muted && !voice.paused && voice.currentTime>0')
+        panel.get_by_text('Mute voice').click()
+        assert page.evaluate('voice.muted')
+        panel.get_by_text('Skip video').click()
+        assert page.evaluate('finished===1 && voice.paused')
+        check(True,'a blocked voice gets an explicit play control and skip stops both media elements')
+        page.evaluate("document.getElementById('persistentAudio').muted=true; mount()")
+        expect(panel.get_by_text('Unmute voice')).to_be_visible()
+        assert page.evaluate('voice.muted')
+        panel.get_by_text('Unmute voice').click()
+        assert page.evaluate("!voice.muted && document.getElementById('persistentAudio').muted")
+        panel.get_by_text('Mute voice').click()
+        assert page.evaluate('voice.muted')
+        panel.get_by_text('Skip video').click()
+        check(True,'the voice respects mute and its controls preserve the music volume')
+    finally:page.close()
 
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as temp:
@@ -207,7 +340,16 @@ if __name__=='__main__':
         seed(site)
         with server(site) as base:
             admin=verify(site,base)
+            r['stage']['publish'](site)
+            admin.json(admin_api,{**settings,'variants':3})
             with sync_playwright() as pw:
-                browser=launch(pw,os.getenv('SF_BROWSER','chromium'))
-                try:browser_test(site,base,browser,admin)
+                engine=os.getenv('SF_BROWSER','chromium')
+                # Use the browser's normal autoplay policy. Only the listener starts the first song.
+                browser=pw.chromium.launch(headless=True,executable_path=os.getenv('CHROMIUM_EXECUTABLE') or None) if engine=='chromium' else launch(pw,engine)
+                try:
+                    media_controls(base,browser)
+                    browser_test(site,base,browser,True)
+                    admin.json(admin_api,{**settings,'mode':'off','variants':3})
+                    browser_test(site,base,browser,False,enable_midplay=admin)
+                    browser_test(site,base,browser,True,late=True)
                 finally:browser.close()

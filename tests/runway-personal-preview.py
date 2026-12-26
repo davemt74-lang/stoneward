@@ -68,7 +68,7 @@ def verify(site, base):
     admin.json(api, {**draft, 'track': 'song-2'}, 422)
     old = admin.json(api, {**draft, 'user_id': 2, 'first': 'Mallory', 'line': 'override',
                            'prompt': 'override', 'voice': 'Maya', 'scene': 'bright'})['job']
-    assert 'silver light' in old['prompt'] and old['line'] == 'River, thanks for hearing Daily Delusions.'
+    assert 'silver light' in old['prompt'] and old['line'] == 'River, what hit you most at the end of that?'
     assert old['voice'] == 'Clint' and old['scene'] == 'acoustic'
     start['id'] = old['id']
     admin.json(api, start, 422)  # Insufficient total budget.
@@ -105,7 +105,7 @@ def browser_test(site, base, browser, admin, listener, guest, old_start):
     prompt = panel.locator('#runwayPersonalPrompt')
     line = panel.locator('#runwayPersonalLine')
     expect(prompt).to_contain_text('amber light')
-    expect(line).to_have_text('River, you saved Daily Delusions!')
+    expect(line).to_have_text('River, are you up for a spin of Daily Delusions?')
     data = admin.json(api)['studio']
     job = data['personal']['job']
     assert job['writer'] == 'openai' and job['state'] == 'draft' and job['scene'] == 'acoustic'

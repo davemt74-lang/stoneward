@@ -28,7 +28,7 @@ def prepare(site, base):
 
 
 def private_render(site, admin):
-    job = admin.json(studio, {'action': 'personal_draft', 'source': 'default', 'track': 'song-0'})['job']
+    job = admin.json(studio, {'action': 'personal_draft', 'source': 'default', 'track': 'song-0', 'format': 'loop'})['job']
     job = admin.json(studio, {'action': 'personal_start', 'id': job['id'], 'confirmed': True, 'take': 0})['job']
     for _ in range(3):
         cli(site, """require_once SF_ROOT.'/api/runway-hero.php';
@@ -38,7 +38,7 @@ def private_render(site, admin):
     return job
 
 
-def verify_http(site, base, admin, private, deleted, request):
+def verify_http(site, base, admin, private, deleted, request, expected_total):
     before = admin.json(catalog)['studio']
     calls_before = calls(site)
     revision, = [item for item in before['renders'] if item['scope'] == 'Remix']
@@ -82,14 +82,14 @@ def verify_http(site, base, admin, private, deleted, request):
     admin.json(catalog, {**request, 'title': 'Different edit, same confirmation'}, 422)
     attempt = {**request, 'token': 'b'*32}
     for key, value in (('confirmed', False), ('token', ''), ('title', '<b>title</b>'), ('voice', 'unavailable'),
-                       ('line', 'é'*51), ('prompt', 'tiny'), ('prompt', 'x'*901)):
+                       ('line', 'é'*101), ('prompt', 'tiny'), ('prompt', 'x'*901)):
         admin.json(catalog, {**attempt, key: value}, 422)
     assert calls(site) == calls_before
     (site/'response').write_text('empty')
     admin.json(catalog, attempt, 422)
     assert calls(site)[len(calls_before):] == [['organization', None]]
     assert admin.json(catalog)['studio'] == before
-    assert admin.json(studio)['studio']['reserved'] == 78
+    assert admin.json(studio)['studio']['reserved'] == expected_total
     check(True, 'invalid edits, changed retries and an insufficient balance preserve all media and reservations')
 
 
@@ -192,6 +192,10 @@ def verify(site, base, browser, admin, original):
     assert post('autosave', auto)['enabled'] is True
     expect(auto).to_be_checked()
     personal = private_render(site, admin)
+    assert personal['loop'] and 18 <= len(personal['line'].split()) <= 22
+    assert personal['cost'] == 25 + (len(personal['line']) + 49)//50
+    before_remix = 26 + personal['cost']
+    expected_total = before_remix + 27
     admin.json(studio, {'action': 'personal_remove', 'id': personal['id']})
     page.wait_for_load_state('networkidle')
     page.reload()
@@ -201,7 +205,8 @@ def verify(site, base, browser, admin, original):
     saved = state()['catalog']
     assert len(saved) == 2 and len(paid()) == 4
     private, = [item for item in saved if item['id'] != source['id']]
-    assert private['line'] == personal['line']
+    assert private['line'] == personal['line'] and private['loop'] and private['format'] == 'loop'
+    expect(card(library, private)).to_contain_text('5s loop')
     expect(card(library, private)).to_be_visible()
     search = page.locator('#runwayCatalogSearch')
     search.fill('at the LAKE')
@@ -237,7 +242,7 @@ def verify(site, base, browser, admin, original):
     remix_title = 'Evening at the lake · alternate'
     revised_prompt = 'Keep the camera steady as soft light moves across the foreground.'
     revised_voice = 'Eleanor'
-    revised_line = 'what did the last note bring back?'
+    revised_line = 'which part of the song would you choose to hear again?'
     button(library, source, 'remix').click()
     expect(editor).to_be_visible()
     expect(prompt).to_have_value(source['prompt'])
@@ -249,14 +254,14 @@ def verify(site, base, browser, admin, original):
     line.fill(revised_line)
     fits(editor, 'remix-390')
     submit.click()
-    expect(confirm).to_contain_text('26')
+    expect(confirm).to_contain_text('27')
     expect(confirm).to_contain_text(revised_line)
     page.keyboard.press('Escape')
     expect(confirm).not_to_be_visible()
     expect(editor).to_be_visible()
     expect(prompt).to_have_value(revised_prompt)
     assert not submissions and len(paid()) == 4 and len(state()['catalog']) == 2
-    assert admin.json(studio)['studio']['reserved'] == 52
+    assert admin.json(studio)['studio']['reserved'] == before_remix
     check(True, 'canceling a remix keeps the revised form, source and credit budget untouched')
 
     submit.click()
@@ -268,7 +273,7 @@ def verify(site, base, browser, admin, original):
     body = post('remix', accept)
     assert body['id'] == source['id'] and body['confirmed'] and re.fullmatch('[0-9a-f]{32}', body['token'])
     assert submissions == [body, body]
-    assert len(paid()) == 5 and admin.json(studio)['studio']['reserved'] == 78
+    assert len(paid()) == 5 and admin.json(studio)['studio']['reserved'] == expected_total
     check(True, 'retrying a lost confirmation reuses the same request token, reservation and video task')
     assert (body['title'], body['prompt'], body['voice'], body['line']) == (
         remix_title, revised_prompt, revised_voice, revised_line)
@@ -285,7 +290,7 @@ def verify(site, base, browser, admin, original):
     assert video[0] == 'image_to_video' and video[1]['promptText'] == revised_prompt
     assert speech[0] == 'text_to_speech' and speech[1]['promptText'] == revised_line
     assert speech[1]['voice']['presetId'] == revised_voice
-    assert admin.json(studio)['studio']['reserved'] == 78
+    assert admin.json(studio)['studio']['reserved'] == expected_total
     check(True, 'one confirmed remix creates a separate saved version with the exact prompt, voice and line')
 
     def change(action):
@@ -310,11 +315,11 @@ def verify(site, base, browser, admin, original):
     active.click()
     expect(card(library, source)).to_be_visible()
     assert {item['id'] for item in state()['catalog']} == {source['id'], private['id']}
-    assert len(paid()) == 6 and admin.json(studio)['studio']['reserved'] == 78
+    assert len(paid()) == 6 and admin.json(studio)['studio']['reserved'] == expected_total
     check(True, 'archive, restore, cancel and confirmed delete affect only the chosen version and preserve accounting')
     assert not errors, errors
     page.close()
-    verify_http(site, base, admin, private, remix, body)
+    verify_http(site, base, admin, private, remix, body, expected_total)
 
 
 if __name__ == '__main__':
