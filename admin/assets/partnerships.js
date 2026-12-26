@@ -44,13 +44,15 @@
     if(!root.isConnected||root!==page)return;
     const {partners,songs,today}=data;
     const labels=new Map(songs.map(s=>[s.id,s.title]));
-    const active=partners.filter(p=>p.active&&p.remaining>0&&(!p.expires||p.expires>=today)).length;
+    const full=p=>p.campaign?.voucherLimit>0&&p.allocated>=p.campaign.voucherLimit;
+    const active=partners.filter(p=>p.active&&!full(p)&&p.remaining>0&&(!p.expires||p.expires>=today)).length;
     const total=partners.reduce((n,p)=>n+p.issued,0);
     const card=(p,index)=>{
       const expired=p.expires&&p.expires<today;
-      const state=expired?'Expired':!p.active?'Paused':p.spent>=p.budget?'Budget reached':p.remaining<=0?'Fully reserved':'Active';
+      const state=expired?'Expired':!p.active?'Paused':full(p)?'Voucher limit reached':p.spent>=p.budget?'Budget reached':p.remaining<=0?'Fully reserved':'Active';
       const tags=p.anySong?'Any song':p.tracks.map(id=>labels.get(id)||'Unavailable song').join(' · ');
       const audience=[tags,p.genres.join(', '),p.dayparts.map(id=>dayparts.find(row=>row[0]===id)[1]).join(', ')].filter(Boolean);
+      if(p.campaign?.appearances>1)audience.push(p.campaign.appearances+' chapters · '+p.campaign.spacingDays+'d apart');
       return '<article class="partner-row" data-partner="'+index+'">'+
         '<div class="partner-goods">'+(p.photos.length?image(p.photos[0],p.product):'<span>No photo</span>')+'</div>'+
         '<div class="partner-info"><div class="partner-brand">'+(p.logo?image(p.logo,''):'')+
@@ -59,7 +61,8 @@
           '<div class="partner-audience">'+audience.map(t=>'<span>'+esc(t)+'</span>').join('')+'</div></div>'+
         '<div class="partner-numbers"><strong>'+number(p.remaining)+' of '+number(p.budget)+' credits left</strong>'+
           '<p>'+number(p.spent)+' charged · '+number(p.held)+' held</p>'+
-          '<p>'+number(p.issued)+' issued · '+number(p.redeemed)+' redeemed</p></div>'+
+          '<p>'+number(p.issued)+' issued · '+number(p.redeemed)+' redeemed</p>'+
+          (p.campaign?.voucherLimit?'<p>'+number(p.allocated)+' of '+number(p.campaign.voucherLimit)+' vouchers allocated</p>':'')+'</div>'+
         '<div class="partner-actions"><button class="secondary" data-edit>Edit</button>'+
           (!expired?'<button class="secondary" data-toggle>'+(p.active?'Pause':'Activate')+'</button>':'')+'</div></article>';
     };
@@ -151,6 +154,7 @@
     const field=(key,label,limit,extra='')=>'<label class="field">'+label+'<input name="'+key+'" maxlength="'+limit+'" value="'+esc(p[key])+'" '+extra+'></label>';
     const area=(key,label,limit,placeholder)=>'<label class="field">'+label+'<textarea name="'+key+'" rows="2" maxlength="'+limit+'" placeholder="'+esc(placeholder)+'">'+esc(p[key])+'</textarea></label>';
     const inputFile=(key,multiple=false)=>'<input id="partner'+key+'" type="file" accept="image/png,image/jpeg,image/webp" '+(multiple?'multiple':'')+' hidden>';
+    const story=p.campaign||{appearances:1,spacingDays:1,beats:[],objective:'',voucherLimit:0};
     const photos=[...p.photos];
     let logo=p.logo||'',busy=false;
     const heading=title(root,head('Commerce & VIP',previous?'Edit partnership':'New partnership',
@@ -166,12 +170,22 @@
         inputFile('PhotosInput',true)+'<div id="partnerPhotos"></div><p>JPEG, PNG or WebP · 12 MB per image</p></div>'+
       '<h2>Offer & delivery</h2>'+field('reward','Partnership reward',80,'required placeholder="Save 10% or buy one, get one free"')+
       area('mission','Partnership mission',360,'How should the artist introduce the product and invite the listener to use the reward?')+
+      '<label class="field">Campaign voucher limit<input type="number" name="voucherLimit" min="1" max="1000000" step="1" placeholder="No limit" value="'+(story.voucherLimit||'')+'"></label>'+
+      '<p>Each listener can earn one voucher. The limit includes reserved final videos and issued vouchers.</p>'+
       area('instructions','How to redeem',480,'Show your voucher code at the counter.')+
       field('url','Redemption link · optional',500,'type="url" placeholder="https://"')+
       '<div class="partner-pair">'+field('expires','Valid through · UTC',10,'type="date"')+
          field('budget','Campaign budget · credits',9,'type="number" min="1" max="999999999" step="1" required')+'</div>'+
       '<p id="partnerBudgetHelp">The campaign uses one credit per Runway credit and one per 1,000 combined input and output tokens for script writing and vision review. New renders stop at this limit. This is a local budget, separate from provider billing.</p>'+
       '<p>First-time rewards use new cinematic shots in Auto or Cinematic mode. Each new still, including a quality retry, adds 2 credits. Existing video budgets also apply.</p>'+
+      '<h2>Campaign story</h2><div class="partner-pair">'+
+        '<label class="field">Appearances per listener<select name="appearances">'+Array.from({length:8},(_,i)=>
+          '<option value="'+(i+1)+'" '+(i+1===story.appearances?'selected':'')+'>'+(i?(i+1)+' chapters':'1 · Immediate reward')+'</option>').join('')+'</select></label>'+
+        '<label class="field" id="partnerSpacing">Minimum days apart<input name="spacingDays" type="number" min="1" max="90" step="1" value="'+story.spacingDays+'" required></label></div>'+
+      '<p id="partnerPacing" role="status"></p><section id="partnerSeries">'+
+        '<label class="field">Campaign objective<textarea name="objective" rows="2" maxlength="160" required placeholder="What should the listener discover along the way?">'+esc(story.objective)+'</textarea></label>'+
+        '<div id="partnerBeats"></div><p>Every chapter needs an eligible listen, story memory and enough budget for a new render. A skip doubles the wait. Two skips stop this series for that listener.</p>'+
+      '</section>'+
       '</section><aside class="partner-target"><section class="partner-preview" aria-label="Voucher preview"></section>'+
       '<section class="partner-fields"><h2>Match listeners</h2>'+
       '<div class="partner-radios"><label><input type="radio" name="target" value="any" '+(p.anySong?'checked':'')+'> Any song</label>'+
@@ -191,6 +205,7 @@
     heading.scrollIntoView({block:'start'});
     const one=selector=>root.querySelector(selector),form=one('#partnerEditor'),fields=form.elements;
     const save=one('[type=submit]'),logoInput=one('#partnerLogo'),photoInput=one('#partnerPhotosInput');
+    const campaign=seriesEditor(root,form,story);
     const back=()=>render();
     heading.querySelector('#partnerBack').onclick=one('[data-cancel]').onclick=back;
     const preview=()=>{
@@ -248,7 +263,7 @@
       if(fields.active.checked&&(!fields.product.value.trim()||!photos.length)){
         notice(root,'An active partnership needs a product name and at least one photo.',true);return;
       }
-      const partner={...selected,active:fields.active.checked,photos,budget:Number(fields.budget.value)};
+      const partner={...selected,active:fields.active.checked,photos,budget:Number(fields.budget.value),campaign:campaign()};
       for(const key of ['brand','product','description','reward','mission','instructions','expires','url'])partner[key]=fields[key].value;
       if(logo!==(p.logo||''))partner.logoData=logo;
       if(previous)Object.assign(partner,{id:p.id,revision:p.revision,version:p.version});
@@ -259,6 +274,41 @@
       }catch(error){if(form.isConnected)notice(root,error.message,true);}
       finally{busy=save.disabled=false;save.textContent='Save partnership';}
     };
+  }
+
+  function seriesEditor(root,form,story){
+    const pick=selector=>root.querySelector(selector);
+    const {appearances,objective,spacingDays,voucherLimit}=form.elements;
+    const beats=[...story.beats],list=pick('#partnerBeats');
+    const update=()=>{
+      const n=Number(appearances.value);
+      pick('#partnerSeries').hidden=pick('#partnerSpacing').hidden=spacingDays.disabled=objective.disabled=n===1;
+      pick('#partnerPacing').textContent=n===1?'The first eligible video delivers the voucher.':
+        'The first '+(n===2?'chapter introduces the product.':(n-1)+' chapters build the story.')+
+        ' Only chapter '+n+' delivers the voucher.';
+      const fields=[];
+      if(n>1)for(let i=0;i<n;i++){
+        const label=document.createElement('label'),input=document.createElement('textarea');
+        label.className='field';
+        label.textContent='Chapter '+(i+1)+(i===n-1?' · Deliver reward':i?' · Continue':' · Introduce');
+        input.rows=2;input.maxLength=180;input.required=true;input.name='chapter'+(i+1);
+        input.placeholder=i===n-1?'Connect the earlier moment to the reward.':i?'How does the artist build on the previous scene?':'Where does the listener first see the product?';
+        input.value=beats[i]||'';
+        input.oninput=()=>{beats[i]=input.value;};
+        label.append(input);
+        fields.push(label);
+      }
+      list.replaceChildren(...fields);
+    };
+    appearances.onchange=update;
+    update();
+    return ()=>({
+      appearances:Number(appearances.value),
+      spacingDays:spacingDays.disabled?1:Number(spacingDays.value),
+      objective:objective.disabled?'':objective.value,
+      beats:Array.from(list.querySelectorAll('textarea'),e=>e.value),
+      voucherLimit:Number(voucherLimit.value)
+    });
   }
 
   function filters(root,form,data,p){

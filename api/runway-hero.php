@@ -15,6 +15,10 @@ require_once __DIR__.'/runway-conversation.php';
 require_once __DIR__.'/runway-journey.php';
 require_once __DIR__.'/runway-gifts.php';
 require_once __DIR__.'/runway-story.php';
+require_once __DIR__.'/runway-chapters.php';
+require_once __DIR__.'/runway-song-film.php';
+require_once __DIR__.'/runway-collection.php';
+require_once __DIR__.'/runway-surprises.php';
 require_once __DIR__.'/runway-schedule.php';
 
 const SF_RUNWAY_DIR=SF_ROOT.'/storage/runway';
@@ -322,6 +326,7 @@ function sf_runway_save_job(array &$job,bool $rejected=false): void {
         if(!empty($stored['songEnded']))$job['songEnded']=true;
         if(!isset($stored['story']))unset($job['story']);
         sf_director_step($state,$job,$stored);
+        sf_surprise_settle($state,$job);
         $state[$bucket][$job['id']]=$job;
         if(isset($job['play'])&&$job['state']==='ready'){
             sf_runway_insight_record($state,$job,[]);
@@ -331,7 +336,7 @@ function sf_runway_save_job(array &$job,bool $rejected=false): void {
             $avoided=!empty($job['reuse'])?$equivalent:(isset($job['avatarCost'])?max(0,$equivalent-$job['avatarCost']-($job['spentImages']??0)):0);
             $state['qualitySavings']=($state['qualitySavings']??0)+$avoided;
         }
-        if(empty($job['experience'])&&isset($job['play'])&&!isset($job['avatarId'])&&empty($job['reuse'])&&$job['state']==='ready'){
+        if(empty($job['experience'])&&empty($job['story']['filmBeat'])&&isset($job['play'])&&!isset($job['avatarId'])&&empty($job['reuse'])&&$job['state']==='ready'){
             $state['visuals'][$job['id']]=['sha'=>$job['sha'],'scene'=>$job['scene'],'seconds'=>$job['seconds']??5,
                 'motionVersion'=>$job['motionVersion']??1]+array_intersect_key($job,array_flip(['performance','prompt','model','cinema','filmKey','artKey']));
         }

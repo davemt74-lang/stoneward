@@ -69,15 +69,22 @@ function sf_runway_reference_sheet(array $photos,int &$used): string {
  * account and consent checks used by My Videos. Never carry an old sponsor's
  * product into the next placement, even if the program is still active. */
 function sf_runway_previous_source(array $job,array $play): ?string {
-    $id=$job['story']['previous']??null;
+    $anchor=$job['story']['anchor']??'';
+    $id=$anchor?:($job['story']['previous']??null);
     if(!is_string($id)||$id===$job['id']||!preg_match('/^[0-9a-f]{32}$/D',$id)
         ||empty($job['auto'])||!empty($job['autoAvatar']))return null;
     $state=sf_runway_read();
     $owner=sf_runway_memory_key($play);
     if(($job['story']['owner']??null)!==$owner||!sf_story_current($state,$job['story'])||
-        ($state['stories'][$owner]['last']??null)!==$id||empty(sf_story_settings($state,$play)['enabled']))return null;
+        empty(sf_story_settings($state,$play)['enabled']))return null;
+    // Recover a saved environment only from its last authorized non-commercial
+    // visit. Never accept a caller-supplied job ID as a location reference.
+    $memory=$state['stories'][$owner]??[];
+    $expected=$anchor?($memory['sets'][$job['story']['place']]['anchor']??''):($memory['last']??'');
+    if($expected!==$id)return null;
     $prior=$state['jobs'][$id]??null;
     if(!$prior||($prior['story']['owner']??null)!==$owner||empty($prior['auto'])||isset($prior['avatarId'])||!empty($prior['experience']['offer'])||
+        ($anchor&&($prior['story']['place']??'')!==$job['story']['place'])||
         ($prior['experience']['revision']??'')!==($job['experience']['revision']??'')||
         ($prior['sha']??'')!==$job['sha']||!empty($prior['reuse']))return null;
     $viewer=['id'=>(int)$play['user_id'],'display_name'=>$play['display_name'],'status'=>'active','role'=>'listener'];
@@ -109,7 +116,8 @@ function sf_runway_previous_frame(array $job,array $play): ?string {
 
 function sf_runway_attach_previous(array $job,array $play,array &$refs,string &$prompt): void {
     if(count($refs)<3&&isset($job['story']['previous'])){
-        $next=$prompt.' Match @previous wardrobe and palette.';
+        $next=$prompt.(empty($job['story']['anchor'])?' Match @previous wardrobe and palette.':
+            ' Restore the layout, furnishings, light and wardrobe of @previous.');
         if(preg_match_all('/./us',$next)+preg_match_all('/[\x{10000}-\x{10ffff}]/u',$next)<=1000
             &&($previous=sf_runway_previous_frame($job,$play))){
             $refs[]=['tag'=>'previous','uri'=>$previous];

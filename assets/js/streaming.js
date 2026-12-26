@@ -165,7 +165,7 @@
       // Invalidate earlier video reads if that snapshot denies personalization.
       const revalidateVideos=!book||eligibleListener();
       data.csrf=r.csrf;book=r;
-      if(revalidateVideos&&!eligibleListener()){films?.reset();journey?.reset();}
+      if(revalidateVideos&&!eligibleListener()){films?.reset();journey?.reset();listener?.clearCollection();}
       if(page==='sessions'&&eligibleListener()!==revalidateVideos)void journey?.load();
       if(lineup.length&&JSON.stringify(priorTaste)!==JSON.stringify(radioTaste()))lineup=[];
       if(priorTaste&&!radioTaste()&&player.state().station)player.clearRadioHistory();
@@ -237,7 +237,8 @@
     readProtocol:signal=>json('api/listening.php?protocol=2',null,null,signal),
     post:async(payload,csrf,signal)=>{
       const listener=owner();
-      const point=checkpoint(payload.play_id,payload.duration_seconds);
+      const film=player.isFilmPlay(payload.play_id);
+      const point=!film&&checkpoint(payload.play_id,payload.duration_seconds);
       const check=point&&payload.play_id!==checkedPlay&&payload.event_type==='progress'&&
         payload.duration_seconds>0&&payload.position_seconds>=point.start&&payload.elapsed_played_seconds>=point.minimum;
       const result=await json('api/listening.php',check?{...payload,check_song_message:true}:payload,csrf,signal);
@@ -250,7 +251,7 @@
         if(wasAutomatic&&!data.songMessages)films?.cancelAutomatic();
       }
       // Never delay the playback observer or its queue on a video request.
-      if(listener===owner()&&songMessages()&&!signal.aborted)films?.listen(payload,result,listener,point);
+      if(!film&&listener===owner()&&songMessages()&&!signal.aborted)films?.listen(payload,result,listener,point);
       if(owner()&&!document.hidden&&['start','resume','pause','complete','skip'].includes(payload.event_type)){
         clearTimeout(refreshTimer);
         refreshTimer=setTimeout(()=>{if(page==='home'||page==='radio'||page==='history'&&!book?.before)void syncLibrary();},450);
@@ -500,12 +501,15 @@
   const desktop=matchMedia('(min-width:971px)');
   const reduceMotion=matchMedia('(prefers-reduced-motion:reduce)');
   const touchPointer=matchMedia('(pointer:coarse)');
-  let stageOpen=false,stageManual=false,lastStageY=0;
+  let stageOpen=false,stageManual=false,lastStageY=0,openingGesture=null;
   let priorScroll=0;
   async function sendStage(body){
     if(!data.csrf)await request();
     if(!owner()||owner()!==body.owner)throw new Error('Account changed');
-    return json('api/streaming-stage.php',body);
+    const result=await json('api/streaming-stage.php',body);
+    if((body.action==='played'||body.action==='delete')&&owner()===body.owner&&listener?.inboxOpen())
+      void listener.refreshCollection();
+    return result;
   }
   const journey=window.SFListeningJourney?.create({owner,send:sendStage,player,esc,art,icon,time,byId,openSheet,sheet,notify,
     home:()=>go('home')});
@@ -583,7 +587,7 @@
   });
   const listener=window.SFStreamingListener?.create({
     owner,csrf:()=>data.csrf,byId,icon,esc,json,notify,openSheet,sheet,content,
-    sendStage,changed:()=>films?.refreshLibrary(),
+    sendStage,player,audio,time,art,changed:()=>films?.refreshLibrary(),
     preferencesChanged:settings=>{
       videosPaused=settings.frequency==='off';
       if(videosPaused)films?.cancelAutomatic();
@@ -601,6 +605,7 @@
   function setStage(open){
     if(stageOpen===open)return;
     stageOpen=open;
+    if(!open)openingGesture=null;
     const hero=$('#hero');
     if(!hero){films?.mount(null);return;}
     hero.classList.toggle('stage-open',open);
@@ -630,9 +635,17 @@
       if(stageOpen)setStage(false);
       return;
     }
-    // Consume the first delta and hold the frame only while its height is
-    // changing. Image crossfades and video playback never block scrolling.
-    if(stageOpen&&!hero.getAnimations?.().some(a=>a.transitionProperty==='min-height'&&a.playState==='running'))return;
+    // Trackpad momentum can outlast the height transition. Finish just
+    // this short burst, then release the catalog even on a continuous scroll.
+    const now=performance.now();
+    const small=e.deltaMode===0&&e.deltaY<=280;
+    if(!stageOpen)openingGesture=small?{first:now,last:now}:null;
+    else{
+      const continuing=small&&openingGesture&&now-openingGesture.last<=220&&now-openingGesture.first<=850;
+      const changing=hero.getAnimations?.().some(a=>a.transitionProperty==='min-height'&&a.playState==='running');
+      if(!changing&&!continuing){openingGesture=null;return;}
+      if(openingGesture)openingGesture.last=now;
+    }
     e.preventDefault();
     setStage(true);
   }
@@ -1235,7 +1248,7 @@
       case 'clear-history':
         if(confirm('Clear your listening history and saved positions across all devices?')){
           await mutate({action:'clear_all'},'api/listening-history.php');
-          films?.reset();journey?.reset();window.SFListeningTelemetry?.privacyChanged();await syncLibrary();
+          films?.reset();journey?.reset();listener?.clearCollection();window.SFListeningTelemetry?.privacyChanged();await syncLibrary();
         }
         break;
       case 'import-device':

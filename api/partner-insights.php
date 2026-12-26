@@ -62,6 +62,7 @@ function sf_partner_record_usage(array $job,string $event,array $images=[]): voi
         $args=[$key,$partner,$revision,$audience];
         $q->execute($args);
         sf_partner_measure($job,$args,$event,$images);
+        sf_partner_story_observe($event,$id,$partner,$revision,$audience);
         if($event==='image'&&$images){
             // Record only submitted product and logo assets, never a listener photo.
             $q=$db->prepare('SELECT p.* FROM video_partner_usage u JOIN video_partners p ON p.id=u.partner_id

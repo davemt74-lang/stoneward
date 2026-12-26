@@ -296,7 +296,8 @@
   // A local refresh runs every five seconds. Balance reads are gated by the server's
   // freshness flag, the saved key, accepted tasks and the one-minute polling interval.
   function needsBalance(){
-    if(quality?.simulating())return false;
+    // Keep the underlying dashboard local while either rehearsal is open.
+    if(quality?.simulating()||document.getElementById('sdDialog')?.open)return false;
     const {checks:c,balance,jobs}=report;
     const stamp=[c.updated,c.enabled,c.configured].join('/');
     const opened=keyStamp!==stamp;

@@ -109,7 +109,7 @@ function sf_runway_library(?array $user): array {
         $track=$row['track']??$record['actionTrack']??$record['track']??'';
         $actions=$tracks?sf_runway_stage_actions($record,$track,$tracks):[];
         $story=sf_story_view($state,$record);
-        $items[]=($story?['story'=>$story]:[])+(isset($record['experience']['offer'])?['gift'=>true]:[])+['id'=>$id,'personal'=>true,'created'=>$record['created'],'line'=>$row['line'],
+        $items[]=($story?['story'=>$story]:[])+(sf_partner_reward_now($record['experience']['offer']??null)?['gift'=>true]:[])+['id'=>$id,'personal'=>true,'created'=>$record['created'],'line'=>$row['line'],
             'actions'=>$actions,
             'title'=>sf_runway_library_title($row),'video'=>$url,'audio'=>$record['audio']!==''?$url.'&part=audio':'',
             'poster'=>$row['bucket']==='catalog'?$url.'&part=poster':sf_runway_library_poster($record,$banners)
@@ -135,6 +135,7 @@ function sf_runway_library_archive(array $user,string $id): bool {
             $state['catalog'][$id]['shared']=false;
             return true;
         }
+        sf_film_forget_clip($state,$record);
         if(isset($record['experience']['revision'])){
             sf_runway_delete_files($record);
             unset($state[$bucket][$id]);

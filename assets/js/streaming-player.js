@@ -8,6 +8,8 @@
     let shuffled = false, repeat = 'off', locked = false, resumeAt = 0, waiting = false;
     let restore = null, networkRetry = false, vp3 = null, wantsPlay = false;
     let station=null, priorControls=null, sessionControls=null;
+    let filmReplay=false;
+    const filmPlays=new Set();
     let completedPlay='',interlude=null,nextPick=null;
     let mark=null,dismissMoment=null;
     const track = () => order[index];
@@ -21,7 +23,14 @@
     // Install the shared observer before the queue advances on 'ended'.
     window.SFListeningTelemetry?.observeMain(audio,{
       getTrack:()=>track()?.teaser?null:track(), getContext:()=>({app:true}), method:'main',
-      reportHalfway:(play,seconds)=>!preview()&&!track()?.teaser&&reportHalfway?.(play,seconds),
+      // Bind credit-free replays to the exact local playback, even if the film
+      // window closes, a consent epoch rolls over or telemetry arrives late.
+      onBegin(id){
+        if(!filmReplay)return;
+        filmPlays.add(id);
+        if(filmPlays.size>256)filmPlays.delete(filmPlays.values().next().value);
+      },
+      reportHalfway:(play,seconds)=>!filmPlays.has(play)&&!preview()&&!track()?.teaser&&reportHalfway?.(play,seconds),
       onComplete:id=>{completedPlay=id;},
       details:()=>({surface:station?'radio':'streaming',release_id:track()?.releaseId||''}),
       isRecovering:()=>!!restore||!!vp3?.isRenewing(),
@@ -212,8 +221,9 @@
       networkRetry=true;
       void play(Math.max(position(), lifecycle.position(lifecycle.token())),true);
     }
-    function start(i,at=0,question='') {
+    function start(i,at=0,question='',film=false) {
       if (!order[i]) return;
+      filmReplay=film;
       // Let a question at the very end remain readable over a natural handoff.
       if(!audio.ended||question)clearDiscovery();
       mark=question&&onMoment?{song:order[i],seconds:at,question}:null;
@@ -294,6 +304,21 @@
       order=shuffled?[song,...randomize(catalog.filter(t=>t.id!==song.id))]:[...original];
       index=order.indexOf(song);
       publish();
+    }
+    function startFilm(id) {
+      const song=catalog.find(row=>row.id===id&&!row.teaser);
+      if(!song||needsPreview())return false;
+      if(station)leaveRadio();
+      if(sessionControls)endSession();
+      let at=id===track()?.id?index:order.findIndex(row=>row.id===id);
+      if(at<0){
+        // A film outside the active playlist must not discard the rest of its queue.
+        at=index+1;
+        original.splice(original.indexOf(track())+1,0,song);
+        order.splice(at,0,song);
+      }
+      start(at,0,'',true);
+      return true;
     }
     function select(rows,i=0,at=0) {
       if (!rows[i]) return;
@@ -443,7 +468,7 @@
       if (preview() && (audio.currentTime>=59.8 || (track().duration>60 && audio.currentTime>=59))) { cutoff(); return; }
       checkMoment(true);
       // A private rehearsal can supply a local interlude without creating a listening receipt.
-      const show=playId&&afterSong?signal=>afterSong(playId,signal):localInterlude;
+      const show=playId&&!filmPlays.has(playId)&&afterSong?signal=>afterSong(playId,signal):localInterlude;
       if(show&&!preview()&&!track().teaser){
         wantsPlay=false;waiting=false;
         hold(show,continueQueue);
@@ -455,7 +480,7 @@
       wantsPlay=true;waiting=false;publish();
     });
     for (const event of ['pause','loadedmetadata','durationchange','seeked']) audio.addEventListener(event,publish);
-    return {state,select,startSession,endSession,discover,clearDiscovery,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,chooseNext,messageSong,pause,
+    return {state,startFilm,isFilmPlay:id=>filmPlays.has(id),select,startSession,endSession,discover,clearDiscovery,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,chooseNext,messageSong,pause,
       toggle:()=>audio.paused && !waiting ? play() : pause()};
   }
   window.StonefellowStreamingPlayer={create};

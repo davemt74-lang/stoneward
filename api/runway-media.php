@@ -13,7 +13,15 @@ try{
     $id=$_GET['id']??null;
     $user=sf_current_user();
     if(!$user||!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id))throw new RuntimeException();
-    if(isset($_GET['preview'])){
+    if(isset($_GET['bonus'])){
+        $item=sf_collection_items($state,$user,$id)[0]??null;
+        if(empty($item['bonus']))throw new RuntimeException();
+        $reward=$state['bonusReward'];
+        $path=sf_surprise_path($reward['id']);
+        if(is_link($path)||!is_file($path))throw new RuntimeException();
+        $mime=$reward['mime'];
+        header("Content-Security-Policy: default-src 'none'; sandbox");
+    }elseif(isset($_GET['preview'])){
         require_once __DIR__.'/runway-admin-test.php';
         $test=$state['tests'][$id]??null;
         if(!sf_runway_test_valid($test,sf_runway_test_context($user))||$test['state']!=='draft'||

@@ -27,7 +27,7 @@
     }finally{URL.revokeObjectURL(url);}
   }
 
-  function create({owner,csrf,byId,icon,esc,json,notify,openSheet,sheet,content,changed,sendStage,preferencesChanged}){
+  function create({owner,csrf,byId,icon,esc,json,notify,openSheet,sheet,content,changed,sendStage,preferencesChanged,player,audio,time,art}){
     const photoAPI='api/streaming-likeness.php',inboxAPI='api/streaming-vouchers.php';
     const tabs=document.createElement('div'),panel=document.createElement('section');
     tabs.className='listener-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Listener');
@@ -41,7 +41,7 @@
     let uid=0,revision=0,ticket=0,selected=false,libraryPanel,items=null,problem='';
     const inboxOpen=()=>!!owner()&&owner()===uid&&selected;
     function reset(){
-      ++revision;++ticket;uid=0;items=null;problem='';selected=false;
+      clearCollection();++revision;++ticket;uid=0;items=null;problem='';selected=false;
       libraryPanel=null;panel.replaceChildren();badge.hidden=true;badge.textContent='';
       inboxTab.removeAttribute('aria-label');
       if(document.querySelector('#notice .open-inbox'))notify('');
@@ -124,9 +124,11 @@
         <div role="status">${problem?esc(problem):!items?'Checking your inbox…':''}</div>
         ${items?.length?group(items.filter(t=>t.status==='available'),'Ready to use')+
           group(items.filter(t=>t.status!=='available'),'Past vouchers'):
-          items&&!problem?`<div class="inbox-empty">${icon('ticket')}<strong>Your inbox is empty</strong>
+          items&&!problem?`<div class="inbox-empty">${icon('ticket')}<strong>No vouchers yet</strong>
             <p>When a partner gives you a reward in a video, your voucher will appear here.</p>
-            <button class="outline" type="button">Back to music</button></div>`:''}`;
+            <button class="outline" type="button">Back to music</button></div>`:''}
+        <section class="my-collection"></section>`;
+      drawCollection();
       panel.querySelector('.inbox-refresh').onclick=()=>refresh();
       const back=panel.querySelector('.inbox-empty button');
       if(back)back.onclick=()=>change(false);
@@ -138,6 +140,7 @@
     }
     async function refresh(read='',delivery=''){
       if(!uid||owner()!==uid)return;
+      if(inboxOpen()&&!read)void refreshCollection();
       const task=++ticket;
       panel.setAttribute('aria-busy','true');
       try{
@@ -162,7 +165,7 @@
       }catch(error){
         if(task!==ticket||owner()!==uid)return;
         if([401,403,409].includes(error.status)){
-          items=null;
+          clearCollection();items=null;
           if(sheet.dataset.kind==='voucher')sheet.close();
         }
         problem='Could not refresh your vouchers. Try again.';draw();
@@ -216,6 +219,336 @@
       if(item.unread)void refresh(item.id);
     }
 
+    // A collection is fetched only when the Inbox is open. The server checks
+    // owner, privacy, the original completed listen and current media access.
+    let collection=null,collectionTicket=0,collectError='',stopViewer=null;
+    const ink=['#cf9767','#9fc7af','#a6bad2','#e2b76d','#cf8f94'];
+    const collectionTitle=item=>item.moment||item.name;
+    function dismissViewer(){
+      stopViewer?.();stopViewer=null;
+      if(sheet.open&&['film','keepsake'].includes(sheet.dataset.kind))sheet.close();
+    }
+    function clearCollection(){
+      ++collectionTicket;collection=null;collectError='';
+      dismissViewer();panel.classList.remove('has-collection');panel.querySelector('.my-collection')?.replaceChildren();
+    }
+    function filmCard(item){
+      const song=byId.get(item.track);
+      if(!song||song.teaser||!item.scenes?.length)return '';
+      return `<button type="button" class="listener-film" data-film="${esc(item.track)}">
+        ${art(song)}<span><small>${item.complete?'Complete film':esc(item.count)+' of '+esc(item.total)+' scenes'}</small>
+        <strong>${esc(song.title)}</strong>
+        <span class="film-marks">${Array.from({length:item.total},(_,i)=>'<i'+(i<item.count?' class="filled"':'')+'></i>').join('')}</span>
+        <span class="film-action">${icon('play')}${item.complete?'Watch film':'Watch preview'}</span></span>
+      </button>`;
+    }
+    function earnedBonus(item){
+      const bonus=item?.bonus;
+      return bonus&&['audio','art'].includes(bonus.kind)&&/^[a-f0-9]{32}$/.test(item.id)&&
+        bonus.url==='api/runway-media.php?bonus=1&id='+item.id?bonus:null;
+    }
+    function keepsakeCard(item){
+      const bonus=earnedBonus(item);
+      const song=byId.get(item.track);
+      return `<button class="keepsake-card" type="button" data-keepsake="${esc(item.id)}" style="--tint:${ink[item.palette]}">
+        <span class="print-frame ${esc(item.type)}">${art(song)}
+          <span class="print-number">№ ${esc(String(item.chapter).padStart(2,'0'))}</span>
+          <b>${esc(item.place)}</b></span>
+        <span class="print-title">${esc(collectionTitle(item))}</span>
+        <span class="print-song">${esc(item.title)}</span>
+        ${bonus?`<span class="earned-bonus">${bonus.kind==='audio'?icon('songs')+'Exclusive audio':icon('portrait')+'Signed artwork'}</span>`:''}
+      </button>`;
+    }
+    function drawCollection(){
+      const host=panel.querySelector('.my-collection');
+      if(!host)return;
+      const focused=document.activeElement?.dataset||{};
+      if(!collection){
+        host.innerHTML=`<p class="collection-note" role="status">${esc(collectError||'Checking your collection…')}</p>`;
+        return;
+      }
+      const {films,keepsakes}=collection;
+      const cards=films.map(filmCard).join('');
+      panel.classList.toggle('has-collection',!!(cards||keepsakes.length));
+      host.innerHTML=`
+        <h2>My collection</h2>
+        <h3>Music films</h3>
+        ${cards?`<div class="listener-films">${cards}</div>
+          <p class="collection-note">Watch with the original recording. Replaying a film uses no render credits.</p>`:
+          `<p class="collection-note">Turn on music films in Video preferences. Each eligible new scene brings a song closer to its full film.</p>`}
+        <button type="button" class="collection-settings" data-action="experience">${icon('settings')}Video preferences</button>
+        <h3>Story keepsakes${keepsakes.length?' · '+keepsakes.length:''}</h3>
+        ${keepsakes.length?`<div class="keepsake-grid">${keepsakes.map(keepsakeCard).join('')}</div>`:
+          '<p class="collection-note">Watch a new personal chapter to collect your first illustrated print.</p>'}
+        <p class="collection-note" role="status">${esc(collectError)}</p>`;
+      for(const button of host.querySelectorAll('[data-keepsake]')){
+        button.onclick=()=>openKeepsake(keepsakes.find(k=>k.id===button.dataset.keepsake));
+        if(focused.keepsake===button.dataset.keepsake)button.focus({preventScroll:true});
+      }
+      for(const button of host.querySelectorAll('[data-film]')){
+        button.onclick=()=>openFilm(films.find(f=>f.track===button.dataset.film));
+        if(focused.film===button.dataset.film)button.focus({preventScroll:true});
+      }
+    }
+    async function refreshCollection(remove=''){
+      if(!inboxOpen())return false;
+      const task=++collectionTicket,account=uid;
+      try{
+        const result=await sendStage({owner:account,action:'collection',...(remove?{remove,confirmed:true}:{})});
+        if(owner()!==uid||account!==uid||task!==collectionTicket)return false;
+        if(result.owner!==uid||!Array.isArray(result.keepsakes)||!Array.isArray(result.films))throw Error();
+        const {films,keepsakes}=result;
+        const active=sheet.querySelector('[data-print-id],[data-film-id]')?.dataset;
+        if(active?.printId){
+          const item=keepsakes.find(k=>k.id===active.printId);
+          if(!item||active.reward!==JSON.stringify(earnedBonus(item)))dismissViewer();
+        }
+        if(active?.filmId&&!films.some(f=>f.track===active.filmId&&f.scenes.map(s=>s.id).join('.')===active.clips))dismissViewer();
+        collectError='';collection={films,keepsakes};drawCollection();
+        return true;
+      }catch{
+        if(task===collectionTicket){
+          clearCollection();collectError='Collection unavailable. Refresh your inbox to try again.';drawCollection();
+        }
+        return false;
+      }
+    }
+    function watchViewer(close){
+      stopViewer=close;
+      const observer=new MutationObserver(()=>{
+        if(!sheet.open||!['film','keepsake'].includes(sheet.dataset.kind)){
+          observer.disconnect();
+          if(stopViewer===close){stopViewer=null;close();}
+        }
+      });
+      observer.observe(sheet,{attributes:true,attributeFilter:['open','data-kind']});
+      return ()=>observer.disconnect();
+    }
+
+    // A downloadable illustrated print is composed locally. A scene photograph
+    // uses one frame from this private video. Other editions use album artwork.
+    function openKeepsake(item){
+      if(!item||!inboxOpen())return;
+      const bonus=earnedBonus(item);
+      openSheet('keepsake',collectionTitle(item),`
+        <div class="keepsake-detail" data-print-id="${esc(item.id)}">
+          <canvas width="1080" height="840" role="img" aria-label="${esc(item.name+' · '+item.place+' · '+item.title)}"></canvas>
+          <p>${esc(item.name)} · Chapter ${esc(item.chapter)} · ${esc(date(item.received))}</p>
+          <p class="note">${item.type==='ticket'?'Collectible artwork only. Cannot be used for admission.':'Only you can see this print in your collection.'}</p>
+          ${bonus?`<section class="bonus-detail">
+            <small>${bonus.kind==='audio'?'Exclusive recording':'Signed artwork'}</small>
+            <strong>${esc(bonus.title)}</strong>
+            ${bonus.kind==='audio'?`<button type="button" class="outline play-bonus">${icon('play')}Play recording</button>
+              <audio hidden controls preload="none" aria-label="${esc(bonus.title)}"></audio>`:
+              `<img alt="${esc(bonus.title)}" src="${esc(bonus.url)}">
+              <a href="${esc(bonus.url)}" download>Save artwork</a>`}
+            <p class="note">Removing this print also removes access to this bonus.</p>
+          </section>`:''}
+          <p role="status">Preparing your print…</p>
+          <div><button type="button" class="outline remove-print">${icon('trash')}Remove</button>
+          <a class="save-print" hidden download="Stonefellow-Chapter-${esc(item.chapter)}.png">Save print</a></div>
+        </div>`);
+      const container=sheet.querySelector('.keepsake-detail'),canvas=container.querySelector('canvas');
+      const download=container.querySelector('.save-print'),remove=container.querySelector('.remove-print');
+      container.dataset.reward=JSON.stringify(bonus);
+      const recording=container.querySelector('audio'),controller=new AbortController();
+      if(recording){
+        const playBonus=container.querySelector('.play-bonus');
+        const stop=()=>recording.pause();
+        const signal=controller.signal;
+        playBonus.onclick=()=>{
+          if(!inboxOpen()||!sheet.open||signal.aborted)return;
+          player.pause();
+          recording.src=bonus.url;recording.hidden=false;playBonus.hidden=true;
+          recording.play().catch(()=>{}); // Native controls remain available to retry.
+        };
+        recording.addEventListener('play',()=>{
+          if(!inboxOpen()||!sheet.open||signal.aborted){stop();return;}
+          player.pause();
+        },{signal});
+        recording.addEventListener('error',()=>{
+          recording.hidden=true;playBonus.hidden=false;playBonus.textContent='Retry recording';
+        },{signal});
+        for(const type of ['play','emptied','loadstart'])audio.addEventListener(type,stop,{signal});
+      }
+      const msg=container.querySelector('[role=status]'),ctx=canvas.getContext('2d');
+      const source=item.type==='print'?document.createElement('video'):new Image();
+      let url='',finished=false;
+      const dispose=watchViewer(()=>{
+        dispose();finished=true;clearTimeout(timeout);controller.abort();
+        if(recording){recording.pause();recording.removeAttribute('src');recording.load();}
+        source.removeAttribute('src');
+        if(source.tagName==='VIDEO'){source.pause();source.load();}
+        if(url)URL.revokeObjectURL(url);
+      });
+      remove.onclick=async()=>{
+        const prompt=bonus?'Remove this print and lose access to its bonus?':'Remove this print?';
+        if(!confirm(prompt+' Your saved video and vouchers will stay available.'))return;
+        remove.disabled=true;
+        if(await refreshCollection(item.id))notify('Print removed');
+        else if(remove.isConnected){remove.disabled=false;msg.textContent='Refresh your inbox to confirm this change.';}
+      };
+      function paint(image){
+        if(finished||!container.isConnected)return;
+        finished=true;clearTimeout(timeout);
+        const paper='#f2ebd8',dark='#1a1a1b',color=ink[item.palette];
+        ctx.fillStyle=paper;ctx.fillRect(0,0,1080,840);
+        function label(text,size,x,y,width,serif=false){
+          ctx.font=(serif?'normal ':'600 ')+size+'px '+(serif?'Georgia,serif':'system-ui,sans-serif');
+          ctx.fillText(text,x,y,width);
+        }
+        ctx.fillStyle=dark;
+        label('STONEFELLOW',40,48,69,690,true);
+        label('CHAPTER '+String(item.chapter).padStart(2,'0'),24,795,67,240);
+        ctx.fillRect(48,100,984,495);
+        ctx.save();
+        const {type}=item;
+        if(type==='pick'){
+          ctx.beginPath();ctx.moveTo(540,566);
+          ctx.bezierCurveTo(435,555,178,150,540,130);
+          ctx.bezierCurveTo(902,150,645,555,540,566);
+          ctx.clip();
+        }else if(type==='ticket'){
+          ctx.fillStyle=color;ctx.fillRect(866,100,166,495);
+          ctx.save();ctx.translate(925,519);ctx.rotate(-Math.PI/2);ctx.fillStyle=dark;
+          label('SOUVENIR   /   '+item.chapter,42,0,40,375);ctx.restore();
+          ctx.beginPath();ctx.rect(48,100,818,495);ctx.clip();
+        }else{ctx.beginPath();ctx.rect(48,100,984,495);ctx.clip();}
+        ctx.fillStyle=color;ctx.fillRect(48,100,984,495);
+        if(image){
+          const width=source.videoWidth||source.naturalWidth,height=source.videoHeight||source.naturalHeight;
+          const limit=type==='pick'?430:type==='ticket'?818:984,scale=Math.max(limit/width,495/height);
+          ctx.drawImage(source,(type==='ticket'?457:540)-width*scale/2,348-height*scale/2,width*scale,height*scale);
+        }else{
+          ctx.strokeStyle=dark;ctx.globalAlpha=.34;ctx.lineWidth=4;
+          for(let i=1;i<26;i++){ctx.beginPath();ctx.arc(540,348,i*23,0,Math.PI*2);ctx.stroke();}
+        }
+        ctx.restore();ctx.fillStyle=dark;
+        label(item.place,68,48,680,972,true);label(item.title,34,48,733,972);
+        ctx.fillRect(48,758,984,2);
+        label(item.moment||item.motif,25,48,803,675);label(date(item.received),23,795,804,240);
+        if(type==='print'&&!image){msg.textContent='Could not load this scene. Reopen the print to try again.';return;}
+        canvas.toBlob(blob=>{
+          if(!container.isConnected||!sheet.open)return;
+          if(!blob){msg.textContent='Unable to prepare the download.';return;}
+          url=URL.createObjectURL(blob);download.href=url;download.hidden=false;msg.textContent='';
+        });
+      }
+      const timeout=setTimeout(()=>paint(false),8000);
+      source.onerror=()=>paint(false);
+      if(item.type==='print'){
+        source.muted=true;source.playsInline=true;source.preload='auto';
+        source.onloadeddata=()=>paint(true);
+        source.src='api/runway-media.php?library=1&id='+item.id+'#t=0.15';
+      }else{
+        const cover=byId.get(item.track)?.artwork;
+        source.onload=()=>paint(true);
+        let local;try{if(cover)local=new URL(cover,document.baseURI);}catch{/* Missing album artwork. */}
+        if(local&&local.origin===location.origin){source.crossOrigin='anonymous';source.src=local.href;}
+        else paint(false);
+      }
+    }
+
+    // Only the existing authorized player provides sound. A scene is a silent
+    // visual loop aligned to a section of the song, never a new media purchase.
+    function openFilm(item){
+      if(!inboxOpen()||!item?.scenes?.length)return;
+      const song=byId.get(item.track);
+      if(!song||song.teaser||!item.scenes.every(scene=>
+        /^[a-f0-9]{32}$/.test(scene.id)&&scene.video==='api/runway-media.php?library=1&id='+scene.id))return;
+      const motion=matchMedia('(prefers-reduced-motion:reduce)');
+      let animate=!motion.matches,index=-1,done=false,blocked=false,loading=false;
+      const limit=item.complete?1:(item.until??item.count/item.total);
+      openSheet('film',song.title,`
+        <div class="film-view" data-film-id="${esc(item.track)}" data-clips="${esc(item.scenes.map(s=>s.id).join('.'))}">
+          <div class="film-screen">
+            <video muted playsinline loop disablepictureinpicture preload="auto" aria-hidden="true"></video>
+            <p class="film-cue" aria-live="polite"></p>
+          </div>
+          <div class="film-controls">
+            <button class="film-pause" type="button" aria-label="Pause">${icon('pause')}</button>
+            <input type="range" aria-label="Film position" min="0" max="1000" value="0">
+            <span class="film-elapsed"></span>
+            <button type="button" class="film-motion"></button>
+          </div>
+          <div class="film-chapters">${item.scenes.map((scene,i)=>`
+            <button type="button" data-scene="${i}"><small>Scene ${i+1}</small><span>${esc(scene.title)}</span></button>`).join('')}</div>
+          <p class="note film-tip"></p>
+          <p role="status"></p>
+        </div>`);
+      const box=sheet.querySelector('.film-view'),video=box.querySelector('video');
+      const cue=box.querySelector('.film-cue'),hint=box.querySelector('.film-tip');
+      const position=box.querySelector('input'),toggle=box.querySelector('.film-pause'),status=box.querySelector('[role=status]');
+      const elapsed=box.querySelector('.film-elapsed'),movement=box.querySelector('.film-motion');
+      const chapters=box.querySelectorAll('[data-scene]');
+      const controller=new AbortController(),signal=controller.signal;
+      const duration=()=>player.state().duration||song.duration||1;
+      const dispose=watchViewer(()=>{
+        dispose();controller.abort();video.pause();video.removeAttribute('src');video.load();
+      });
+      function sync(){
+        if(signal.aborted||done||!sheet.open)return;
+        if(!inboxOpen()||player.state().track?.id!==item.track||audio.ended){
+          dismissViewer();return;
+        }
+        const length=duration(),t=player.state().position;
+        if(!item.complete&&t>=length*limit){
+          done=true;video.pause();dismissViewer();notify('Preview finished. The song keeps playing.');return;
+        }
+        // Media decoders round seeks to a sample. Resolve the clicked chapter
+        // even when the paused position rounds a fraction below its boundary.
+        let next=0;
+        item.scenes.forEach((s,i)=>{if(s.at*length<=t+.005)next=i;});
+        const scene=item.scenes[next];
+        if(index!==next){
+          index=next;blocked=false;loading=true;video.pause();video.src=scene.video;
+          video.load();cue.textContent=scene.detail||scene.title;
+          chapters.forEach((el,k)=>el.setAttribute('aria-current',String(k===index)));
+        }
+        const playing=player.state().playing;
+        if(!playing||!animate||blocked)video.pause();
+        if(!blocked&&!loading&&animate&&video.duration>0&&Number.isFinite(video.duration)){
+          const end=item.scenes[index+1]?.at??limit;
+          const section=Math.max(.2,length*(end-scene.at));
+          // Fit the nearest whole number of cycles and resync after a seek or stall.
+          const rate=Math.max(.75,Math.min(1.25,Math.round(section/video.duration)*video.duration/section));
+          video.playbackRate=Math.min(3,Math.max(.25,audio.playbackRate*rate));
+          const offset=Math.max(0,t-scene.at*length)*rate%video.duration;
+          if(!video.seeking&&Math.abs(video.currentTime-offset)>.8)video.currentTime=offset;
+          if(playing&&video.paused)video.play().catch(error=>{
+            if(!signal.aborted&&error.name!=='AbortError'&&index===next&&animate){blocked=true;sync();}
+          });
+        }
+        const label=playing?'Pause':'Play';
+        if(toggle.getAttribute('aria-label')!==label){
+          toggle.innerHTML=icon(playing?'pause':'play');toggle.setAttribute('aria-label',label);
+        }
+        movement.textContent=blocked?'Retry video':animate?'Still frames':'Animate';
+        status.textContent=blocked?'Video unavailable. Audio continues.':loading?'Loading scene…':'';
+        elapsed.textContent=time(t)+' / '+time(length*limit);
+        position.value=String(Math.round(1000*t/(length*limit)));
+        position.setAttribute('aria-valuetext',elapsed.textContent);
+      }
+      hint.textContent=item.complete?'Close to keep listening.':'Preview · '+item.count+' of '+item.total+' scenes. The song continues after the preview.';
+      position.oninput=()=>{player.seek(Number(position.value)/1000*duration()*limit);sync();};
+      for(const chapter of chapters)chapter.onclick=()=>{
+        player.seek(item.scenes[Number(chapter.dataset.scene)].at*duration());sync();
+      };
+      toggle.onclick=()=>{player.toggle();sync();};
+      movement.onclick=()=>{
+        if(blocked){index=-1;animate=true;}
+        else animate=!animate;
+        sync();
+      };
+      video.addEventListener('loadeddata',()=>{loading=false;sync();},{signal});
+      video.addEventListener('error',()=>{blocked=true;loading=false;sync();},{signal});
+      motion.addEventListener('change',()=>{animate=!motion.matches;sync();},{signal});
+      if(!player.startFilm(song.id)){dismissViewer();notify('This film is unavailable.');return;}
+      for(const type of ['playing','pause','seeked','timeupdate','ended','loadedmetadata','emptied','ratechange','error'])
+        audio.addEventListener(type,sync,{signal});
+      sync();
+    }
+
     function experience(){
       if(!uid||uid!==owner())return;
       openSheet('experience','Video preferences',`
@@ -237,7 +570,8 @@
       function drawSettings(profile){
         const {enabled,allowed,review,frequency,length,chapters}=profile;
         const recent=enabled&&allowed?profile.recent||[]:[];
-        const learned=enabled&&allowed?profile.profile||[]:[];
+        const learned=enabled&&allowed?[...(profile.relationship||[]),...(profile.profile||[])]:[];
+        const [month,day]=(profile.birthday||'').split('-');
         fields.innerHTML=`
           <h3>After a song</h3>
           <div class="session-selects">
@@ -253,6 +587,18 @@
           ${allowed?'':'<p class="note">Videos need listening history and personalization turned on.</p>'}
           <label class="story-setting"><input type="checkbox" name="enabled" ${enabled?'checked':''} ${allowed?'':'disabled'}>
             <span><strong>Remember my story</strong>Use my listening and choices to continue my storyline across videos. Turning this off clears the story memory.</span></label>
+          <label class="story-setting"><input type="checkbox" name="film" ${profile.film?'checked':''}>
+            <span><strong>Make my music films</strong>Watch scenes with the song in your Inbox. Eligible listens unlock scenes when automatic videos use Cinematic or Auto mode and allow new footage. Story memory is required. Your likeness is optional.</span></label>
+          <label class="story-setting"><input type="checkbox" name="surprises" ${profile.surprises?'checked':''}>
+            <span><strong>Include surprise moments</strong>Celebrate listening milestones and special occasions in my story.</span></label>
+          <div class="birthday-fields">
+            <p class="note">Birthday · optional</p>
+            <div class="session-selects">
+              <label>Month<select name="month"><option value="">Choose</option>
+                ${Array.from({length:12},(_,m)=>`<option value="${String(m+1).padStart(2,'0')}">${esc(new Date(2020,m,1).toLocaleDateString(undefined,{month:'long'}))}</option>`).join('')}</select></label>
+              <label>Day<select name="day"><option value="">Choose</option></select></label>
+            </div>
+          </div>
           <label class="story-setting"><input type="checkbox" name="review" ${review?'checked':''} ${allowed?'':'disabled'}>
             <span><strong>Allow visual quality checks</strong>I allow Stonefellow to send my reference photos and generated stills with my likeness to OpenAI or Anthropic to check the scene before animation. This is optional.</span></label>
           <button type="button" class="accent story-save">Save preferences</button>
@@ -264,23 +610,44 @@
               ${entry.choice?`<span>You chose “${esc(entry.choice)}”</span>`:''}</li>`).join('')}</ol>`:
               '<p class="note">Your recent video chapters will appear here.</p>'}
             <button type="button" class="outline story-reset">Reset story memory</button>
-            <p class="note">This keeps your listening history, saved videos and vouchers.</p>
+            <p class="note">Reset clears keepsakes and music film progress. Listening history, saved videos and vouchers stay available.</p>
           </section>`:'<p class="note">Story memory is off.</p>'}`;
         const control=name=>fields.querySelector('[name="'+name+'"]');
         control('frequency').value=frequency;
         control('length').value=length;
+        function updateControls(){
+          const canSave=allowed&&control('enabled').checked;
+          control('film').disabled=control('surprises').disabled=!canSave;
+          fields.querySelector('.birthday-fields').hidden=!canSave||!control('surprises').checked;
+        }
+        control('enabled').onchange=control('surprises').onchange=updateControls;
+        updateControls();
+        const monthInput=control('month'),dayInput=control('day');
+        monthInput.onchange=()=>{
+          const chosen=dayInput.value;
+          const days=monthInput.value?new Date(2020,Number(monthInput.value),0).getDate():0;
+          dayInput.length=1;
+          for(let i=1;i<=days;i++)dayInput.add(new Option(i,String(i).padStart(2,'0')));
+          dayInput.disabled=!days;
+          dayInput.value=Number(chosen)<=days?chosen:'';
+        };
+        monthInput.value=month||'';monthInput.onchange();dayInput.value=day||'';
         const save=fields.querySelector('.story-save');
         save.after(status,error);
         save.onclick=()=>{
-          if(enabled&&allowed&&!control('enabled').checked&&!confirm('Turn off story memory and clear your previous chapters?'))return;
+          if(enabled&&allowed&&!control('enabled').checked&&!confirm('Turn off story memory and clear your chapters, keepsakes and film progress?'))return;
+          const remember=allowed&&control('enabled').checked;
+          const surprises=remember&&control('surprises').checked;
+          if(surprises&&monthInput.value&&!dayInput.value){error.textContent='Choose the day or clear the month.';return;}
+          const birthday=surprises&&monthInput.value?monthInput.value+'-'+dayInput.value:'';
           update({preferences:{
-            enabled:allowed&&control('enabled').checked,review:allowed&&control('review').checked,
+            enabled:remember,film:remember&&control('film').checked,surprises,birthday,review:allowed&&control('review').checked,
             frequency:control('frequency').value,length:control('length').value
           }});
         };
         const reset=fields.querySelector('.story-reset');
         if(reset)reset.onclick=()=>{
-          if(confirm('Clear your story memory and start a new storyline? This cannot be undone.'))update({reset:true});
+          if(confirm('Clear your story, keepsakes and music film progress? Saved videos and vouchers stay available. This cannot be undone.'))update({reset:true});
         };
       }
       async function update(options={}){
@@ -291,7 +658,11 @@
         try{
           const result=await sendStage({owner:account,action:'experience',...options});
           if(!result.experience)throw new Error('Unable to load video preferences.');
-          if(write&&current===revision&&owner()===account)preferencesChanged(result.experience);
+          if(write&&current===revision&&owner()===account){
+            preferencesChanged(result.experience);
+            if(options.reset||!result.experience.enabled)clearCollection();
+            if(inboxOpen())void refreshCollection();
+          }
           if(!connected())return;
           drawSettings(result.experience);
           status.textContent=options.reset?'Your next video starts a new story.':write?'Preferences saved.':'';
@@ -385,7 +756,7 @@
             try{result=await response.json();}catch{/* The host may reject oversized uploads before PHP. */}
             if(!response.ok||!result?.ok)throw new Error(result?.message||
                 (response.status===413?'The server upload limit is too small for this photo. Try a smaller image.':'Unable to save your changes.'));
-            if(current===revision&&owner()===account&&result.owner===account)changed();
+            if(current===revision&&owner()===account&&result.owner===account){changed();clearCollection();if(inboxOpen())void refreshCollection();}
           }
           if(!connected()||result.owner!==account)return;
           profile=result.profile;show();
@@ -397,7 +768,7 @@
       }
       void update();
     }
-    return {mount,library,reset,photos,experience,refresh,details,inboxOpen};
+    return {mount,library,reset,photos,experience,refresh,details,inboxOpen,clearCollection,refreshCollection};
   }
   window.SFStreamingListener={create};
 })();

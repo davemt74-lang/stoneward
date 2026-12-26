@@ -94,3 +94,9 @@
   .partner-actions>*{flex:1}
   .partner-times label,.partner-radios label{gap:6px;padding:9px 6px}
 }
+
+#partnerSeries:not([hidden]),#partnerBeats{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+#partnerSeries[hidden],#partnerSpacing[hidden]{display:none}
+#partnerBeats .field{border-left:2px solid var(--line2);padding-left:14px}
+#partnerBeats .field:last-child{border-color:var(--accent)}
+#partnerPacing{color:var(--accent)}

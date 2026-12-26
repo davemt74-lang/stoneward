@@ -33,8 +33,15 @@ def verify(site, browser, base):
             expand(){window.started=performance.now();},
             collapse(){window.elapsed=performance.now()-started;window.collapsed++;}
         });
+        // Each actual start emits play followed by playing. Buffer recovery
+        // emits another playing without a new play. Count first decoded frames
+        // while still failing on a real restart of the same shot.
+        const starting=new WeakSet();
+        document.addEventListener('play',event=>{
+            if(event.target.tagName==='VIDEO')starting.add(event.target);
+        },true);
         document.addEventListener('playing',event=>{
-            if(event.target.tagName==='VIDEO')seen.push(event.target.getAttribute('src'));
+            if(starting.delete(event.target))seen.push(event.target.getAttribute('src'));
         },true);
         window.job={video:'test.mp4',audio:'long.mp3',line:'A complete thought. '.repeat(23).trim(),
             loop:true,id:'personal',targetSeconds:15,seconds:5,shots:['second.mp4','third.mp4']};

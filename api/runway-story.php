@@ -4,7 +4,7 @@ if(!defined('SF_ROOT'))exit;
 
 /** The private path belongs to a listening epoch, independently of a public
  * session theme. Only the scene descriptions below enter writer requests. */
-const SF_STORY_DEFAULTS=['enabled'=>true,'review'=>false,'frequency'=>'auto','length'=>'auto'];
+const SF_STORY_DEFAULTS=['enabled'=>true,'review'=>false,'frequency'=>'auto','length'=>'auto','film'=>false,'surprises'=>true,'birthday'=>''];
 const SF_STORY_PLACES=[
     'studio'=>['The writing room','warm tape reels','Choose the first sound of a new arrangement','melody'],
     'backstage'=>['Backstage','velvet curtains','Decide how to open the set','opening'],
@@ -70,6 +70,7 @@ function sf_story_account(array $body,int $uid): array {
             $valid=match($field){
                 'length'=>in_array($value,['auto','short','long'],true),
                 'frequency'=>in_array($value,['auto','often','less','off'],true),
+                'birthday'=>is_string($value)&&($value===''||($allowed&&preg_match('/^(\d{2})-(\d{2})$/D',$value,$md)&&checkdate((int)$md[1],(int)$md[2],2000))),
                 default=>is_bool($value)
             };
             if(!$valid||(!$allowed&&$value===true))throw new InvalidArgumentException();
@@ -82,7 +83,10 @@ function sf_story_account(array $body,int $uid): array {
     }
     $state=sf_runway_read();
     $prefs=sf_story_settings($state,$play);
-    if(!$allowed)$prefs['enabled']=$prefs['review']=false;
+    if(!$allowed){
+        $prefs['enabled']=$prefs['review']=$prefs['surprises']=$prefs['film']=false;
+        $prefs['birthday']='';
+    }
     $memory=$prefs['enabled']?($state['stories'][$key]??[]):[];
     $recent=[];
     foreach(array_reverse($memory['history']??[]) as $entry){
@@ -100,7 +104,7 @@ function sf_story_account(array $body,int $uid): array {
         if($memory['lastChoice']??'')$profile[]='Last choice · '.SF_STORY_CHOICES[$memory['lastChoice']][0];
         if($memory['lastProduct']??'')$profile[]='Last gift opened · '.$memory['lastProduct'];
     }
-    return $prefs+compact('allowed','chapters','profile','recent');
+    return $prefs+compact('allowed','chapters','profile','recent')+['relationship'=>sf_story_relationship($memory)];
 }
 
 function sf_story_shorter(array $memory): bool {
@@ -121,11 +125,13 @@ function sf_story_compose(string $owner,array $memory,array $brief,array $signal
     $root=hash('sha256',implode('|',[$owner,$generation,'artist-story']));
     $seed=hash('sha256',implode('|',[$root,$memory['path']??'',$digest,implode(',',$signals),$n,$last]));
     $motif=$memory['motif']??SF_STORY_MOTIFS[sf_story_hash($root,'motif',count(SF_STORY_MOTIFS))];
-    $places=array_keys(SF_STORY_PLACES);
+    $tastes=sf_chapter_tastes($memory);
     $pool=[];
     foreach(SF_STORY_PLACES as $id=>[,,,$focus]){
         $points=sf_story_hash($seed,$id,60);
         if(in_array($focus,$signals,true))$points+=46;
+        $affinity=['porch'=>'acoustic','studio'=>'lyrics','stage'=>'energy','vinyl'=>'discovery'];
+        if(in_array($affinity[$id]??'',$tastes,true))$points+=34;
         if($id==='porch'&&str_contains(strtolower($brief['album']??''),'acoustic'))$points+=24;
         if($id==='vinyl'&&!empty($brief['replay']))$points+=25;
         if($id==='radio'&&($brief['daypart']??'')==='night')$points+=26;
@@ -138,6 +144,7 @@ function sf_story_compose(string $owner,array $memory,array $brief,array $signal
         $last==='stay'&&$prev!==[]=>$prev['place'],
         isset(SF_STORY_PLACES[$last])=>$last,
         $last==='surprise'=>array_keys($pool)[1+sf_story_hash($seed,'detour',3)],
+        isset($memory['arc'])&&$memory['arc']['step']===$memory['arc']['total']-1=>$memory['arc']['origin'],
         default=>array_key_first($pool)
     };
     [$where,$object,$goal,$focus]=SF_STORY_PLACES[$place];
@@ -156,8 +163,8 @@ function sf_story_compose(string $owner,array $memory,array $brief,array $signal
     $notes=['chapter'=>$n,'setting'=>$where,'recurring_detail'=>$motif,'creative_goal'=>$goal,
         'previous_setting'=>$continuation,'previous_decision'=>$decision,'prior_gift_opened'=>$last==='open',
         'next_scene_options'=>array_map(static fn($id)=>SF_STORY_CHOICES[$id][0],$options)];
-    return compact('owner','generation','seed','motif','title','place','light','object','goal','focus','options',
-        'question','previous','notes')+['number'=>$n];
+    return sf_chapter_decorate(compact('owner','generation','seed','motif','title','place','light','object','goal','focus','options',
+        'question','previous','notes')+['number'=>$n],$memory,$brief,$signals);
 }
 
 function sf_story_context(array $state,array $play,array $brief,array $track): array {
@@ -178,7 +185,15 @@ function sf_story_context(array $state,array $play,array $brief,array $track): a
         $events[]=[$event['track_id'],$event['event_type']];
     }
     $digest=hash('sha256',json_encode([$events,$track['id'],$brief['liked_song'],$brief['recently_viewed'],$brief['daypart']]));
+    if($enabled&&$config['surprises']){
+        try{$brief['moment']=sf_chapter_occasion($uid,$config,$memory,$play,$brief,$track,$events);}
+        catch(Throwable){sf_runway_log('trigger','warning','No milestone selected for this chapter.');}
+    }
     $story=$enabled?sf_story_compose($key,$memory,$brief,$signals,$digest,$state['storyGeneration'][$key]??''):[];
+    if($story&&$config['film']&&($brief['direction']['sourcing']??'auto')!=='reuse'&&
+        in_array(sf_runway_routing($state)['mode'],['auto','cinematic'],true)){
+        $story=sf_film_direct($story,sf_film_plan($memory,$track,$story));
+    }
     $audience=hash_hmac('sha256','partnership-listener|'.$uid,sf_ai_secret_key());
     $excluded=[];
     foreach($state['jobs'] as $other){
@@ -186,6 +201,8 @@ function sf_story_context(array $state,array $play,array $brief,array $track): a
             $excluded[]=$other['experience']['offer']['id'];
     }
     $context=$brief+compact('signals','finished','excluded')+['memory'=>$enabled,
+        'now'=>time(),'campaigns'=>$memory['campaigns']??[],
+        'sponsorFatigue'=>in_array('space',sf_chapter_tastes($memory),true),
         'story'=>$story?implode(' ',[$story['place'],$story['focus'],$story['goal']]):'',
         'previousBrand'=>$memory['previousBrand']??'','seed'=>$story['seed']??$digest,
         'chapter'=>$story['number']??1,'lastChoice'=>$memory['lastChoice']??''];
@@ -203,7 +220,7 @@ function sf_story_view(array $state,array $job): ?array {
     $memory=$state['stories'][$s['owner']]??[];
     $latest=$memory['last']??'';
     if(($memory['chapters']??0)>=$s['number']&&($latest!==$job['id']||!empty($memory['lastChoice'])))return null;
-    $gift=!empty($job['experience']['offer']);
+    $gift=sf_partner_reward_now($job['experience']['offer']??null);
     $ids=$gift?['open',$s['options'][0],'surprise']:$s['options'];
     $choices=[];
     foreach($ids as $id)$choices[]=['id'=>$id,'label'=>SF_STORY_CHOICES[$id][0]]+($id==='open'?['gift'=>true]:[]);
@@ -223,17 +240,25 @@ function sf_story_observe(array &$state,array $job,string $event,?string $cue=nu
         $m['last']=$id;
         $m['path']=$s['seed'];
         $m['lastChoice']='';
-        $m['history'][]=array_intersect_key($s,array_flip(['title','place','light','brand']))+
-            ['id'=>$id,'outcome'=>'shown','time'=>time()];
+        $m['history'][]=array_intersect_key($s,array_flip(['title','place','light','brand','heard']))+
+            ['id'=>$id,'outcome'=>'shown','time'=>time(),'tone'=>$job['performance']['topic']??'',
+                'sponsored'=>!empty($job['experience']['offer'])];
+        if(!empty($job['play'])&&empty($state['storySettings'][$key]['film']))unset($s['filmBeat']);
+        sf_chapter_remember($m,$s,$job['experience']['offer']??null,empty($job['play'])?($job['created']??time()):time());
+        sf_collection_seen($state,$job);
         $m['history']=array_slice($m['history'],-12);
         unset($state['storyBreaks'][$key]);
     }
     $index=array_key_last($m['history']);
-    if(in_array($event,['completed','skipped'],true)&&$m['history'][$index]['outcome']==='shown')
+    if(in_array($event,['completed','skipped'],true)&&$m['history'][$index]['outcome']==='shown'){
         $m['history'][$index]['outcome']=$event;
+        $sponsor=$job['experience']['offer']['id']??'';
+        if($event==='skipped'&&isset($m['campaigns'][$sponsor]))$m['campaigns'][$sponsor]['skips']++;
+    }
     if($event==='answered'&&isset(SF_RUNWAY_DIALOGUE_CUES[$cue])){
         $m['signals']=sf_runway_dialogue_memory([...($m['signals']??[]),$cue]);
         $m['history'][$index]['answer']=SF_RUNWAY_DIALOGUE_CUES[$cue][1];
+        $m['history'][$index]['cue']=$cue;
     }
     if(isset($s['brand']))$m['previousBrand']=$s['brand'];
     $m['time']=time();
@@ -249,7 +274,7 @@ function sf_story_choose(array $body,array $user): array {
     if(!$job||($job['story']['owner']??'')!==$key)throw new SfRunwayError('This scene is unavailable.');
     $voucher=null;
     if($choice==='open'){
-        if(empty($job['experience']['offer']))throw new InvalidArgumentException();
+        if(!sf_partner_reward_now($job['experience']['offer']??null))throw new InvalidArgumentException();
         $q=sf_db()->prepare("SELECT * FROM video_vouchers WHERE user_id=? AND job_id=? AND redeemed_at=''");
         $q->execute([$user['id'],$id]);
         $row=$q->fetch();
@@ -293,6 +318,44 @@ function sf_story_line(array $story,array $brief): string {
         'radio'=>'Who would you play that song for on the radio?',
         default=>'At the workbench, which instrument would you want to hear alone?'
     };
-    if($decision!==''&&$brief['max_words']>=18)$line='I kept your last choice in mind. '.$line;
+    if(isset($story['arc'])&&$story['arc']['step']===$story['arc']['total']){
+        $line=match($story['arc']['key']){
+            'session'=>'Would you keep that last take just as bare?',
+            'encore'=>'We found our encore. Which song opens the next show?',
+            'sleeve'=>'Those two images belong together. Which goes on the cover?',
+            'broadcast'=>'Our last dedication is yours. Who gets the next one?',
+            'detour'=>'We made it back. Which sound would you take home?',
+            default=>'Those songs feel like two sides of one record, right?'
+        };
+    }
+    if(isset($story['filmBeat']))$line=match($story['filmBeat']['number']){
+        1=>'Which image would you open this song’s film with?',
+        2=>'The light changes here. Should the music follow it?',
+        3=>'We’re back at that first image. Does it feel different?'
+    };
+    $line=match($story['moment']??null){
+        'Birthday dedication'=>'Happy birthday! What should we play for your birthday set?',
+        'Listening anniversary'=>'Another year of songs together. Which one takes you back?',
+        'Welcome back'=>'Welcome back. Should we pick up where we left off?',
+        'Album completed'=>'That’s the whole album. Which song surprised you most?',
+        'Release week'=>'You caught this one early. What stayed with you?',
+        'Listening milestone'=>'What a run of songs. Which one deserves another spin?',
+        'A new discovery'=>'What caught your ear the first time through this one?',
+        'A song rediscovered'=>'Did this song sound different after some time away?',
+        default=>$line
+    };
+    $callback=$story['arc']['callback']??'';
+    if($callback!==''&&$brief['max_words']>=18)$line='I took our cue from “'.$callback.'”. '.$line;
+    if(($brief['min_words']??0)>12){
+        $sentences=['I keep coming back to the sound of that last phrase.',
+            'Try hearing the opening against the way the whole song ends.',
+            'One small change in the rhythm can turn the picture around.',
+            'The space before a note can say as much as the note itself.',
+            'I would love to hear which of those details you would keep.'];
+        foreach($sentences as $sentence){
+            if(count(preg_split('/\s+/u',$line))>=$brief['min_words'])break;
+            if(count(preg_split('/\s+/u',"$sentence $line"))<=$brief['max_words'])$line="$sentence $line";
+        }
+    }
     return $line;
 }

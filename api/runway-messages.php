@@ -151,7 +151,7 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     }
     if($writer==='local'&&isset($brief['story'])&&!isset($context['partnership'])&&
         !isset($context['listening_question'])&&!isset($brief['transition'])&&$carry===''&&
-        $brief['story']['number']>1&&preg_match('/^en(?:$|[-_])/i',($brief['locale']??'')?:'en')){
+        ($brief['story']['number']>1||isset($brief['story']['filmBeat'])||!empty($brief['story']['moment']))&&preg_match('/^en(?:$|[-_])/i',($brief['locale']??'')?:'en')){
         $errors=[];
         $sceneLine=sf_runway_takes([sf_story_line($brief['story'],$brief)],$brief+$context,$play['first'],$errors);
         if($sceneLine)$original=$sceneLine;
@@ -317,6 +317,10 @@ function sf_runway_queue_listener(array &$state,array $play,array $brief,string 
     $private['frameCheck']=sf_runway_frame_settings($state)+['consent'=>$cfg['review']];
     $x=$brief['experience']??[];
     unset($brief['experience']);
+    // A scene uses the standard listen's one picture reservation. No second submission.
+    $music=!empty($brief['story']['filmBeat']);
+    if($music&&!$cfg['film'])return null;
+    if($music&&$routing['autoScene'])$x['songFilm']=true;
     if($x&&$policy!=='reuse'&&in_array($routing['mode'],['auto','cinematic'],true)){
         $prior=$state['modelCursor']??0;
         [$model,$cost]=sf_runway_pick_model($state,$format,true);
@@ -327,11 +331,11 @@ function sf_runway_queue_listener(array &$state,array $play,array $brief,string 
                 if(($other['experience']['audience']??null)===$x['audience']&&($other['experience']['offer']['id']??'')===$x['offer']['id']
                     &&$other['state']!=='failed'&&time()-$other['created']<86400){$pending=true;break;}
             }
-            try{$ok=!$pending&&sf_partner_budget_hold($x['offer'],$id,$cost*1000);}
+            try{$ok=!$pending&&sf_partner_budget_hold($x['offer'],$id,$cost*1000,false,$x['audience']);}
             catch(Throwable){sf_runway_log('budget','warning','Partnership hold unavailable. Continuing without a sponsor.');}
             if(!$ok){
                 unset($x['offer'],$x['audience']);
-                if(empty($x['photos']))$x=[];
+                if(empty($x['photos'])&&empty($x['songFilm']))$x=[];
             }
         }
         if($x){
@@ -342,6 +346,12 @@ function sf_runway_queue_listener(array &$state,array $play,array $brief,string 
     }else $x=[];
     if(!$x)[$brief['pictureModel'],$cost]=sf_runway_pick_model($state,$format);
     $voiceOnly=$policy==='reuse'||($policy==='auto'&&in_array($routing['mode'],['auto','cinematic'],true)&&!sf_runway_room($state,$cost));
+    if($music&&$voiceOnly){
+        // The fallback may narrate a saved shot, but must never unlock a film scene.
+        unset($brief['story']['filmBeat'],$brief['story']['notes']['song_film']);
+        $private['story']=$brief['story'];
+        $brief['chapterNotes']=$brief['story']['notes'];
+    }
     if($voiceOnly){
         if(empty($state['visuals'])&&!array_filter(array_column($state['catalog']??[],'shared')))return null;
         $cost=$format['voiceCost'];
@@ -360,11 +370,13 @@ function sf_runway_queue_listener(array &$state,array $play,array $brief,string 
         $brief['sessionTheme']=$film['sessionTheme'];
     }
     $brief['voiceOnlyBudget']=$voiceOnly;
-    return $state['jobs'][$id]=$private+($x?['experience'=>$x]:[])+$film+($parent?['bridgeOf'=>$parent]:[])+[
+    $job=$private+($x?['experience'=>$x]:[])+$film+($parent?['bridgeOf'=>$parent]:[])+[
         'reservation'=>sf_runway_reserve($state,$cost),'routing'=>$routing,'pictureModel'=>$brief['pictureModel'],
         'id'=>$id,'play'=>$play['play_id'],'duration'=>$duration,'source'=>$key,'sha'=>$source['sha'],
         'scene'=>$scene,'brief'=>$brief,'voice'=>$state['settings']['voice'],'reuse'=>null,
         'auto'=>true,'state'=>'queued','progress'=>0,'stage'=>'writing','created'=>time(),'next'=>0,'audio'=>'']+sf_runway_timing($brief);
+    if($revision=sf_surprise_hold($state,$job,$play))$job['bonusRevision']=$revision;
+    return $state['jobs'][$id]=$job;
 }
 
 function sf_runway_owner(array $job,int $uid=0,string $token=''): ?array {
@@ -393,7 +405,7 @@ function sf_runway_message(string $id,int $uid,string $token): array {
     if(!sf_runway_finished($p,$job['duration']))return ['id'=>$id,'state'=>'waiting','progress'=>100,'stage'=>'voice'];
     $status['line']=sf_runway_narration($p['first'],$job['line']);
     $status['engagement']=true;
-    if(isset($job['experience']['offer']))$status['gift']=true;
+    if(sf_partner_reward_now($job['experience']['offer']??null))$status['gift']=true;
     if(isset($job['bridgeOf']))return $status+['bridge'=>true];
     if($story=sf_story_view($state,$job))$status['story']=$story;
     $status['actions']=sf_runway_stage_actions($job,$p['track_id']);

@@ -25,11 +25,12 @@ if(($body['action']??'')==='pronunciation'){
 }
 $library=in_array($body['action']??'',['library','played','delete'],true);
 try{
-    if(in_array($body['action']??null,['experience','story_choice','schedule'],true)){
+    if(in_array($body['action']??null,['experience','story_choice','schedule','collection'],true)){
         if(!$uid)sf_json_response(['ok'=>false],401);
         try{
             $answer=match($body['action']){
                 'experience'=>['experience'=>sf_story_account($body,$uid)],
+                'collection'=>sf_collection_response($body,$user),
                 'schedule'=>['schedule'=>sf_director_schedule($uid,is_string($body['play']??null)?$body['play']:'',$token)],
                 'story_choice'=>sf_story_choose($body,$user)
             };
@@ -66,7 +67,7 @@ try{
         $id=$body['id']??'';
         $row=$uid&&is_string($id)?(sf_runway_library_records(sf_runway_read(),$user,$id)[$id]??null):null;
         $offer=$row['record']['experience']['offer']??null;
-        if(!$offer||$row['bucket']!=='jobs'||empty($row['record']['auto']))sf_json_response(['ok'=>false],404);
+        if(!sf_partner_reward_now($offer)||$row['bucket']!=='jobs'||empty($row['record']['auto']))sf_json_response(['ok'=>false],404);
         $voucher=sf_partner_issue($uid,$row['track'],$offer['id'],$offer['revision'],$id,$offer['matchedDaypart']??'');
         if(!$voucher)sf_json_response(['ok'=>false],409);
         sf_json_response(['ok'=>true,'voucher'=>$voucher]);

@@ -78,7 +78,10 @@ function sf_director_preview(array $data,array $tracks,array $state,bool $sample
         if($i===count($history))break;
         $choice=$step['choice']??'';
         if(!is_string($choice)||(!isset(SF_STORY_CHOICES[$choice])&&$choice!=='song'))throw new InvalidArgumentException();
-        $memory['history'][]=['place'=>$story['place'],'light'=>$story['light'],'id'=>'mock'];
+        $memory['last']='mock-'.$i;
+        $memory['history'][]=['place'=>$story['place'],'light'=>$story['light'],'id'=>$memory['last'],
+            'outcome'=>'completed','choice'=>$choice,'heard'=>$story['heard']];
+        sf_chapter_remember($memory,$story,$match,time());
         $memory['chapters']=$story['number'];
         $memory['path']=hash('sha256',$story['seed'].'|'.$choice);
         $memory['motif']=$story['motif'];
@@ -89,10 +92,10 @@ function sf_director_preview(array $data,array $tracks,array $state,bool $sample
             'choice'=>SF_STORY_CHOICES[$choice][0]??'Play song','brand'=>$match['brand']??''];
     }
     $voice='local';
-    $brief+=['story'=>$story]+sf_runway_gift_brief(['photos'=>$duo?1:0],$match);
+    $brief+=['story'=>$story]+sf_runway_gift_brief(['photos'=>$duo?1:0,'offer'=>$match],$match);
     $name=['dawn'=>'Alex','echo'=>'Sam','tide'=>'Jo'][$persona];
     $line=$match?sf_runway_gift_lines([],$brief,$name,$voice)[0]:sf_story_line($story,$brief);
-    $job=['story'=>$story,'interactive'=>true,'id'=>'mock']+($match?['experience'=>['offer'=>true]]:[]);
+    $job=['story'=>$story,'interactive'=>true,'id'=>'mock']+($match?['experience'=>['offer'=>$match]]:[]);
     $ending=sf_story_view([],$job);
     $shot=sf_runway_experience_plan(['performance'=>['camera'=>'push']],$brief);
     $axes=['artist','anatomy','framing'];
@@ -129,7 +132,14 @@ try{
     $sample=!$tracks;
     if($sample)$tracks=[['id'=>'example','title'=>'Demo listening session','release'=>'Acoustic','duration'=>180]];
     $tracks=array_column($tracks,null,'id');
-    if($method==='POST')sf_json_response(['ok'=>true,'preview'=>sf_director_preview(sf_request_json(),$tracks,$state,$sample)]);
+    if($method==='POST'){
+        $request=sf_request_json();
+        if(($request['mode']??'')==='storyboard'){
+            require_once __DIR__.'/runway-storyboard.php';
+            sf_json_response(['ok'=>true,'board'=>sf_board_project($request,$tracks,$state,$sample)]);
+        }
+        sf_json_response(['ok'=>true,'preview'=>sf_director_preview($request,$tracks,$state,$sample)]);
+    }
     $songs=[];
     foreach($tracks as $track)$songs[]=['id'=>$track['id'],'title'=>$track['title'],'duration'=>(int)($track['duration']??0)?:180];
     $models=[];

@@ -93,6 +93,7 @@
         const initialEvent=prepared?.resume||number(prepared?.startAt)>0||(prepared?.startAt==null&&at()>.25)?'resume':'start';
         play={id:id(),owner,generation,valid:true,method,track_id:selected.track_id,context:Object.freeze(context),state:'playing',elapsed:0,position:at(),clock:clock(),rate:rate(),lastReport:clock(),auth:null};
         prepared=null;continuation=null;
+        settings.onBegin?.(play.id);
         enqueue(play,{...(settings.details?.()||{}),action:'begin',event_type:initialEvent,track_id:play.track_id,context:play.context,playback_method:method,
           position_seconds:at(),duration_seconds:duration(),elapsed_played_seconds:0,playback_rate:rate()});
       }

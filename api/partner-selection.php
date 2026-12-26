@@ -40,7 +40,7 @@ function sf_partner_fit(array $p,array $track,string $daypart,array $context): a
     $previous=$context['previousBrand']??'';
     if($remember&&is_string($previous)&&$previous!==''&&($previous===$p['id']||strcasecmp($previous,$p['brand'])===0)){
         if(in_array('surprise',$signals,true))$score-=3;
-        else{$score+=3;$reasons[]='Continues an earlier brand encounter with a different offer';}
+        else{$score+=3;$reasons[]='Continues an earlier brand encounter';}
     }
     return [$score,$theme,$reasons];
 }
@@ -83,21 +83,30 @@ function sf_partner_committed(): array {
 function sf_partner_select(array $rows,array $track,string $matchedDaypart,int $minimum,array $context): ?array {
     if(!$rows)return null;
     $excluded=is_array($context['excluded']??null)?$context['excluded']:[];
-    $used=sf_partner_committed();
+    $used=$context['committed']??sf_partner_committed();
     $eligible=[];
     foreach($rows as $row){
         $p=sf_partner_details($row);
-        if(in_array($p['id'],$excluded,true)||!sf_partner_eligible($p,$track,$matchedDaypart)
-            ||$p['budget']*1000-($used[$p['id']]??0)<max($minimum,1)*1000)continue;
-        $eligible[]=$p;
+        $id=$p['id'];
+        $spent=max(0,round(($context['spent'][$id]??0)*1000));
+        if(in_array($id,$excluded,true)||!sf_partner_eligible($p,$track,$matchedDaypart)
+            ||$p['budget']*1000-($used[$id]??0)-$spent<max($minimum,1)*1000)continue;
+        if(!empty($p['campaign']['voucherLimit']))$context['inventory']??=sf_partner_story_inventory();
+        $campaign=sf_partner_story_next($p,$context);
+        if($campaign===null)continue;
+        $eligible[]=[$p,$campaign];
     }
     if(!$eligible)return null;
-    $learning=count($eligible)>1?sf_partner_learning($track['id']):[];
+    $learning=count($eligible)>1?($context['learning']??sf_partner_learning($track['id'])):[];
     $seed=($context['memory']??true)&&is_string($context['seed']??null)?$context['seed']:'';
     $salt=$seed.'|'.$track['id'].'|'.$matchedDaypart.'|'.($seed===''?0:(int)($context['chapter']??0));
     $winner=null;
-    foreach($eligible as $p){
+    foreach($eligible as [$p,$campaign]){
         [$fit,$theme,$why]=sf_partner_fit($p,$track,$matchedDaypart,$context);
+        if($campaign){
+            $why[]='Chapter '.$campaign['step'].' of '.$campaign['total'].($campaign['rewardNow']?' · deliver reward':' · story only');
+            if($campaign['step']>1)$fit+=5;
+        }
         $learned=max(-2,min(3,$learning[$p['id']]??0));
         if($learned>.25)$why[]='Positive response to recent placements';
         $tie=hash('sha256',$salt.'|'.$p['id']);
@@ -110,6 +119,7 @@ function sf_partner_select(array $rows,array $track,string $matchedDaypart,int $
         if($winner===null||$rank>$best){
             $best=$rank;
             $decision=compact('why','theme')+['alternatives'=>count($eligible)-1];
+            if($campaign)$decision['campaign']=$campaign;
             $winner=$p+compact('matchedDaypart','decision');
         }
     }

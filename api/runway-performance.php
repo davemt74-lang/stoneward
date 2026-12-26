@@ -125,7 +125,7 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
         'estimatedSeconds'=>$estimate,'reuse'=>null,'catalogShot'=>null,'shotIds'=>[],'canRender'=>true,'reason'=>''];
     $plan['cinema']=$film?sf_runway_film_still($plan,$film,$script['analysis']['description']??''):sf_runway_atmosphere($plan+$script,$brief);
     if(!$test||isset($brief['pictureModel']))$plan['model']=$brief['pictureModel']??'gen4_turbo';
-    if(!empty($brief['experience']))return sf_runway_experience_plan($plan,$brief);
+    if(!empty($brief['experience'])||!empty($brief['story']['filmBeat']))return sf_runway_experience_plan($plan,$brief);
     if(!empty($brief['autoRoute'])){
         $face=empty($brief['requiresPortrait'])||sf_runway_visible_subject($script['analysis']['description']??'')[4];
         if($face&&in_array($plan['performance']['topic'],['question','appreciation','returning'],true))$brief['avatarMode']='hybrid';
@@ -179,6 +179,7 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
         $s=$brief['story'];
         $room=SF_STORY_PLACES[$s['place']][0];
         $direction="Match the artist wardrobe and identity. $room, {$s['object']}, {$s['light']}. Include {$s['motif']}.";
+        if(isset($s['set']))$direction.=' Retain '.$s['set']['detail'].' at the back of the scene.';
         if(!empty($state['quality']['autoScene'])){
             $plan['cinema']['scenePrompt']="Wide cinematic photograph of @artist. $direction Keep hands and faces in the center. No captions.";
             $plan['cinema']['key']=hash('sha256',$s['seed'].'|'.$direction);

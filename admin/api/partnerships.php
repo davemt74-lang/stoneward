@@ -16,10 +16,11 @@ function sf_partner_admin_rows(): array {
     $partners=[];
     $rows=$q->fetchAll();
     $q->closeCursor();
+    $inventory=sf_partner_story_inventory();
     foreach($rows as $row){
         $partner=sf_partner_details($row);
         $costs=sf_partner_budget_totals($partner['id'],$partner['budget']);
-        $partners[]=$partner+['issued'=>(int)$row['issued'],'redeemed'=>(int)$row['redeemed'],
+        $partners[]=$partner+['allocated'=>$inventory[$partner['id']]??0,'issued'=>(int)$row['issued'],'redeemed'=>(int)$row['redeemed'],
             'remaining'=>$costs['remaining'],'spent'=>$costs['spent'],'held'=>$costs['held']];
     }
     return $partners;
@@ -48,6 +49,29 @@ function sf_partner_admin_image(mixed $value,array $allowed,array &$new): string
     $id=bin2hex(random_bytes(16));
     $new[$id]=$m[0].base64_encode($bytes);
     return 'api/partner-image.php?id='.$id;
+}
+
+function sf_partner_admin_story(mixed $config): array {
+    if(!is_array($config)||array_diff_key($config,SF_PARTNER_STORY_DEFAULTS))
+        throw new InvalidArgumentException('Review the campaign story settings.');
+    $c=$config+SF_PARTNER_STORY_DEFAULTS;
+    $appearances=$c['appearances'];
+    $spacingDays=$c['spacingDays'];
+    $voucherLimit=$c['voucherLimit'];
+    if(!is_int($appearances)||$appearances<1||$appearances>8)
+        throw new InvalidArgumentException('Choose one to eight appearances per listener.');
+    if(!is_int($spacingDays)||$spacingDays<1||$spacingDays>90)
+        throw new InvalidArgumentException('Allow one to 90 days between appearances.');
+    if(!is_int($voucherLimit)||$voucherLimit<0||$voucherLimit>1000000)
+        throw new InvalidArgumentException('Choose a voucher limit up to 1,000,000. Zero means no limit.');
+    $objective=sf_partner_field($c['objective'],160,'a campaign objective',$appearances>1);
+    if(!is_array($c['beats'])||!array_is_list($c['beats'])||count($c['beats'])!==($appearances===1?0:$appearances))
+        throw new InvalidArgumentException('Include a story direction for each chapter in a series.');
+    $beats=[];
+    foreach($c['beats'] as $value)$beats[]=sf_partner_field($value,180,'a chapter direction',true);
+    if(count(array_unique($beats))!==count($beats))throw new InvalidArgumentException('Give each chapter a different direction.');
+    if($appearances===1){$objective='';$spacingDays=1;}
+    return compact('appearances','spacingDays','objective','beats','voucherLimit');
 }
 
 function sf_partner_save(array $input,bool $toggle=false): array {
@@ -119,9 +143,12 @@ function sf_partner_save(array $input,bool $toggle=false): array {
     $photos=[];
     foreach($images as $image)$photos[]=sf_partner_admin_image($image,$prior['photos']??[],$new);
     $payload=compact('brand','description','product','reward','mission','instructions','url','tracks','photos','logo','genres','dayparts');
+    $campaign=sf_partner_admin_story($input['campaign']??$prior['campaign']??[]);
+    if($campaign!==SF_PARTNER_STORY_DEFAULTS||isset($prior['campaign']))$payload['campaign']=$campaign;
     // Budget adjustments change the edit token while honoring existing render holds.
     $terms=$payload+['active'=>$active,'anySong'=>$any,'expires'=>$expires];
-    $unchanged=$prior&&array_replace($terms,array_intersect_key($prior,$terms))===$terms;
+    $unchanged=$prior&&($prior['campaign']??SF_PARTNER_STORY_DEFAULTS)===$campaign
+        &&array_replace($terms,array_intersect_key($prior,$terms))===$terms;
     $revision=$unchanged?$prior['revision']:bin2hex(random_bytes(16));
     $payload['budget']=$budget;
     $now=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.u\Z');

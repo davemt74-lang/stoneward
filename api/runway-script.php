@@ -125,6 +125,7 @@ function sf_runway_script_instructions(array $brief): string {
     $rhythm=implode("\n",$guide);
     $focus=$brief['transition']??sf_runway_conversation_focus($brief);
     if(isset($brief['chapterNotes']))$focus.=' This is a continuing private musical story. Use chapterNotes as direction. Make the recurring detail, prior choice or goal meaningful to this recording in the line. The listener can choose the next scene separately. Keep the story fictional and never mention IDs, chapter numbers or past offers. Do not imply that they accepted a gift. No invented history.';
+    if(isset($brief['chapterNotes']['thread']))$focus.=' Build one beat around purpose, using the earlier callback when it is present. At the ending resolve the thread with a concrete musical observation. Use the creative preferences for tone only. If occasion is set, celebrate it briefly. If song_film is present, turn its image into a thought about the song without quoting lyrics or claiming a completed film. Never claim a reward without an explicit partnership handoff.';
     if(isset($brief['listener_in_scene']))$focus.=' '.sf_runway_gift_instructions($brief);
     if(!empty($brief['recent_styles']))$focus.=' '.sf_runway_variety_hint($brief['recent_styles']);
     $buttons=isset($brief['song_options'])?sf_runway_action_instructions():'';

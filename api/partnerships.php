@@ -3,6 +3,7 @@ declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 require_once __DIR__.'/streaming-catalog.php';
 require_once __DIR__.'/migrations.php';
+require_once __DIR__.'/partner-story.php';
 require_once __DIR__.'/partner-budget.php';
 require_once __DIR__.'/partner-selection.php';
 
@@ -35,6 +36,7 @@ function sf_partner_schema(): void {
     require_once __DIR__.'/partner-insights.php';
     sf_partner_usage_schema();
     sf_partner_budget_schema();
+    sf_partner_story_schema();
 }
 
 function sf_partner_catalog(): array {
@@ -75,12 +77,18 @@ function sf_partner_details(array $row): array {
  * and playback identity can select a reward. Never return voucher codes here. */
 function sf_partner_find(int $uid,string $trackId,string $id='',string $revision='',string $jobId='',string $matchedDaypart='',int $minimum=1,array $context=[]): ?array {
     if($uid<1||$trackId===''||!sf_migration_table_exists('video_vouchers'))return null;
+    // A claimed finale must not hide introductory chapters in the private
+    // video library. Validate the stored audience again before returning.
+    $intro=$jobId!==''&&$id!==''&&sf_migration_table_exists('video_partner_steps');
+    $replay=$intro?' OR EXISTS (SELECT 1 FROM video_partner_steps s WHERE s.render_id=?
+        AND s.partner_id=p.id AND s.revision=p.revision AND s.finale=0 AND s.shown_at>0)':'';
     $sql="SELECT p.* FROM video_partners p
         JOIN users u ON u.id=? AND u.status='active'
         LEFT JOIN video_vouchers v ON v.partner_id=p.id AND v.user_id=u.id
         WHERE p.active=1 AND (p.expires='' OR p.expires>=?) AND (v.id IS NULL OR
-          (v.job_id=? AND v.track_id=? AND v.revision=p.revision AND v.redeemed_at=''))";
+          (v.job_id=? AND v.track_id=? AND v.revision=p.revision AND v.redeemed_at='')$replay)";
     $args=[$uid,gmdate('Y-m-d'),$jobId,$trackId];
+    if($intro)$args[]=$jobId;
     if($id!==''){
         $sql.=' AND p.id=? AND p.revision=?';
         array_push($args,$id,$revision);
@@ -91,10 +99,10 @@ function sf_partner_find(int $uid,string $trackId,string $id='',string $revision
     if(!$rows||!($track=sf_partner_catalog()[$trackId]??null))return null;
     if(!in_array($matchedDaypart,SF_PARTNER_DAYPARTS,true))
         $matchedDaypart=sf_partner_daypart(sf_privacy_profile($uid)['timezone']??'');
-    if($id==='')return sf_partner_select($rows,$track,$matchedDaypart,$minimum,$context);
+    if($id==='')return sf_partner_select($rows,$track,$matchedDaypart,$minimum,$context+['memory'=>false]);
     foreach($rows as $row){
         $p=sf_partner_details($row);
-        if(sf_partner_eligible($p,$track,$matchedDaypart))return $p+compact('matchedDaypart');
+        if(sf_partner_eligible($p,$track,$matchedDaypart)&&($jobId===''||sf_partner_story_delivery($p,$uid,$jobId)))return $p+compact('matchedDaypart');
     }
     return null;
 }
@@ -162,7 +170,7 @@ function sf_partner_issue(int $uid,string $trackId,string $id,string $revision,s
         return $row?sf_partner_voucher($row):null;
     };
     $p=sf_partner_current($uid,$trackId,$id,$revision,'',$matchedDaypart);
-    if(!$p)return $receipt();
+    if(!$p||!sf_partner_story_delivery($p,$uid,$jobId,true))return $receipt();
     $snapshot=array_intersect_key($p,array_flip(['brand','description','reward','instructions','url','logo','product','photos']));
     $alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     $code='';

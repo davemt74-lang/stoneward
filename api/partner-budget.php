@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
+require_once __DIR__.'/partner-story.php';
 
 // Integer thousandths of a campaign credit. This subledger attributes existing
 // costs to sponsors. It never debits the listener or makes a second provider charge.
@@ -71,15 +72,15 @@ function sf_partner_budget_report(string $id,int $budget): array {
 }
 
 /** Serialize the budget decision with campaign edits and other listeners. No HTTP inside. */
-function sf_partner_budget_hold(array $offer,string $job,int $units,bool $script=false): bool {
+function sf_partner_budget_hold(array $offer,string $job,int $units,bool $script=false,string $audience=''): bool {
     $db=sf_db();
     $id=$offer['id'];
     $mysql=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
     $db->beginTransaction();
     try{
         if(!$mysql)$db->prepare('UPDATE video_partners SET active=active WHERE id=?')->execute([$id]);
-        $q=$db->prepare('SELECT payload FROM video_partners WHERE id=? AND revision=? AND active=1'.($mysql?' FOR UPDATE':''));
-        $q->execute([$id,$offer['revision']]);
+        $q=$db->prepare("SELECT payload FROM video_partners WHERE id=? AND revision=? AND active=1 AND (expires='' OR expires>=?)".($mysql?' FOR UPDATE':''));
+        $q->execute([$id,$offer['revision'],gmdate('Y-m-d')]);
         $data=json_decode((string)$q->fetchColumn(),true);
         $budget=(int)($data['budget']??0);
         if(!$budget||$units<=0)return false;
@@ -90,6 +91,7 @@ function sf_partner_budget_hold(array $offer,string $job,int $units,bool $script
             $q->execute([$units,$id,$job]);
             if(!$q->rowCount())return false;
         }else{
+            if(!sf_partner_story_reserve($offer,$data['campaign']??[],$job,$audience))return false;
             $db->prepare("INSERT INTO video_partner_costs(partner_id,render_id,created,state,remaining_hold) VALUES(?,?,?,'queued',?)")
                 ->execute([$id,$job,time(),$units]);
         }

@@ -184,10 +184,16 @@ if __name__=='__main__':
             admin=seed(site,base)
             before=snapshot(site)
             http(site,base,admin)
+            assert before==snapshot(site)
             with sync_playwright() as pw:
                 browser=launch(pw,os.getenv('SF_BROWSER','chromium'))
                 try:
                     for width in (1440,375):
+                        # DDD checks an expired balance when the shell first opens.
+                        # Prime its local double separately for each independent login.
+                        admin.json(m['admin_api'],{'action':'balance'})
+                        before=snapshot(site)
                         browser_test(base,browser,width)
+                        assert before==snapshot(site)
                 finally:browser.close()
             check(before==snapshot(site),'no provider calls, saved settings, real render history, vouchers, campaign charges or usage')
