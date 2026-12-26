@@ -76,6 +76,19 @@ def verify(site, browser, base):
     assert page.evaluate('!stage.showing() && collapsed===1 && elapsed<13500')
     check(True, 'a frozen narration releases the queue even while the silent video is moving')
 
+    # Stop a fully buffered picture once narration has ended. Only the video should resume.
+    page.evaluate("""()=>{
+        job.loop=false;job.audio='assets/audio/brief.mp3';
+        window.realEnds=0;
+        document.addEventListener('ended',e=>{if(e.target.tagName==='VIDEO')realEnds++;},true);
+    }""")
+    run.click()
+    page.wait_for_function("voice.ended && document.querySelector('#hero video')?.currentTime>3.2")
+    page.evaluate("document.querySelector('#hero video').pause()")
+    page.wait_for_function('resumed===1', timeout=7200)
+    assert page.evaluate('collapsed===1 && realEnds===1 && elapsed<8200 && observations.length===1')
+    check(True, 'a stalled picture recovers after speech and reaches its native end without a second play receipt')
+    page.evaluate("job.loop=true;job.audio='long.mp3'")
     page.evaluate("""()=>{
         document.querySelector('#start').onclick=()=>{
             window.player=SFRunwayVideo.player(document.querySelector('#hero'),document.querySelector('#controls'),

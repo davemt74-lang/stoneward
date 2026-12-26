@@ -77,7 +77,7 @@
     // Allow the full recording, including natural pauses or a slower speaking voice.
     // A stalled soundtrack cannot keep the queue on a repeating silent shot.
     function watchPlayback(session,node){
-      let driver,position,deadline;
+      let driver,position,deadline,recovered=false;
       function tick(){
         if(session!==turn||session.node!==node)return;
         const media=session.player.driver();
@@ -87,6 +87,19 @@
           const left=(media.duration-at)/(media.playbackRate||1);
           const grace=at>0&&Number.isFinite(left)?Math.min(10,Math.max(0,left)+4):12;
           deadline=now+grace*1000;
+        }
+        // WebKit can stop a fully buffered silent picture after the shorter voice ends.
+        // The player hands control to the picture only once audible speech has finished.
+        // Recover that picture once, without seeking the song or the narration.
+        else if(media.tagName==='VIDEO'&&!media.loop&&at>0&&!media.seeking){
+          if(media.ended){finish(session,false,true);return;}
+          if(!recovered&&!document.hidden&&media.readyState>=2&&Number.isFinite(media.duration)){
+            recovered=true;
+            try{
+              if(media.paused&&at<media.duration)void media.play().catch(()=>{});
+              else media.currentTime=Math.min(media.duration,at+0.01);
+            }catch{/* Keep the original stall deadline. */}
+          }
         }
         if(now>=deadline){finish(session,false,true);return;}
         session.timer=setTimeout(tick,Math.min(1000,deadline-now));
