@@ -14,7 +14,7 @@ sample={'action':'start','confirmed':True,'scene':'welcome','source':'default'}
 query={'action':'match','owner':2,'track':'song-0','source':'default','playing':False}
 secret='key_'+'a'*128
 
-def prepare(site):
+def prepare(site, *, intercept_request=None):
     seed(site)
     catalog=site/'data/catalog.json'
     tracks=json.loads(catalog.read_text())
@@ -31,7 +31,7 @@ def prepare(site):
     # Intercept only in this private temporary copy. No production override or credentials.
     start=code.index('    $ch=curl_init(')
     end=code.index('\n}',start)
-    code=code[:start]+"""
+    simulated="""
     if($key!==('key_'.str_repeat('a',128)))throw new SfRunwayError('Invalid key.');
     file_put_contents(SF_ROOT.'/requests',json_encode([$path,$body],JSON_UNESCAPED_SLASHES)."\\n",FILE_APPEND|LOCK_EX);
     $mode=trim((string)@file_get_contents(SF_ROOT.'/response'));
@@ -47,7 +47,9 @@ def prepare(site):
     if($mode==='running')return ['status'=>'RUNNING','progress'=>.5];
     if($mode==='failed')return ['status'=>'FAILED','failure'=>'do not expose this'];
     return ['status'=>'SUCCEEDED','output'=>['https://cdn.example.invalid/signed?never-return=1']];
-    """+code[end:]
+    """
+    if not intercept_request:
+        code=code[:start]+simulated+code[end:]
     anchor='function sf_runway_download(string $url,string $path,int $limit): void {'
     code=code.replace(anchor,anchor+"""
     if($url!=='https://cdn.example.invalid/signed?never-return=1')throw new RuntimeException();
@@ -57,6 +59,8 @@ def prepare(site):
     anchor='function sf_runway_mux(string $base,string $ext): bool {'
     code=code.replace(anchor,anchor+"\n    if(is_file(SF_ROOT.'/no-ffmpeg'))return false;")
     src.write_text(code)
+    if intercept_request:
+        intercept_request(site)
 
 def calls(site):
     return [json.loads(x) for x in (site/'requests').read_text().splitlines()] if (site/'requests').exists() else []

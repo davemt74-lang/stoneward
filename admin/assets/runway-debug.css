@@ -26,9 +26,14 @@ html.rd-open,html.rd-open body{overflow:hidden}
 #runwayDebug .rd-last div+div{text-align:center}
 #runwayDebug .rd-last div+div small{margin-top:5px}
 #runwayDebug .rd-last span,#runwayDebug .rd-metric span,#runwayDebug small,#runwayDebug time{display:block;color:var(--muted);font-size:.8rem}
-#runwayDebug .rd-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);gap:1px;margin:16px 0;background:var(--line)}
+#runwayDebug .rd-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);gap:1px;margin:16px 0;background:var(--line)}
 #runwayDebug .rd-metric{background:var(--panel);padding:15px 19px}
 #runwayDebug .rd-metric strong{display:block;font-size:1.15rem;margin:4px 0}
+#runwayDebug .rd-metric:first-child:not(.is-warning) strong{color:var(--accent)}
+#runwayDebug .rd-metric .rd-released{color:var(--good)}
+#runwayDebug .rd-legacy:not([hidden]){display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 18px;background:var(--panel);border-left:3px solid var(--line2)}
+#runwayDebug .rd-legacy span{display:block;margin-top:3px;color:var(--muted);font-size:.84rem}
+#runwayDebug .rd-legacy a{color:var(--accent)}
 #runwayDebug .rd-title{margin:28px 0 10px}
 #runwayDebug .rd-event,#runwayDebug .rd-job{display:grid;grid-template-columns:104px 86px 150px 90px 1fr;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:12px 6px;font-size:.86rem}
 #runwayDebug .rd-event:first-child,#runwayDebug .rd-job:first-child{border-top:1px solid var(--line)}
@@ -55,10 +60,11 @@ html.rd-open,html.rd-open body{overflow:hidden}
  #runwayDebug .rd-tools{order:3;width:100%;gap:6px}
  #runwayDebug .rd-tools button{flex:auto;padding:8px 4px;font-size:.78rem}
  #runwayDebug .rd-last{display:block;padding:14px}
- #runwayDebug .rd-last div+div{display:flex;align-items:center;gap:10px;margin-top:14px}
+ #runwayDebug .rd-last div+div{display:flex;align-items:center;gap:10px;margin-top:14px;text-align:left}
  #runwayDebug .rd-stamp{display:block}
  #runwayDebug .rd-title{align-items:baseline;flex-wrap:wrap;gap:6px}
  #runwayDebug .rd-metric{padding:12px}
+ #runwayDebug .rd-metric small{font-size:.61rem;letter-spacing:.06em}
  #runwayDebug .rd-metric strong{font-size:1rem}
  #runwayDebug .rd-event,#runwayDebug .rd-job{grid-template-columns:auto auto 1fr;gap:8px;padding:14px 0}
  #runwayDebug .rd-source,#runwayDebug .rd-job strong{grid-column:1/-1;grid-row:2}

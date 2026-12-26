@@ -1,13 +1,16 @@
-/* Admin-only, read-only diagnostics. Only the explicit connection button contacts Runway. */
+/* DDD reads local activity, checks the Runway balance and never submits a render. */
 (() => {
   'use strict';
   const version=document.currentScript?.dataset.build;
   let modal,opener,report,csrf,timer,live=true,generation=0,sequence=0,lastKey=0;
+  let reading=false,operation='',lastProbe=0,probeFailed=false,keyStamp=null,renderStamp='';
   const $=part=>modal.querySelector('#runwayDebug'+part);
   const titles={connection:'Connection',reference:'Reference image',analysis:'Image analysis',script:'Script',
     budget:'Budget',video:'Video',voice:'Voice',poll:'Task status',download:'Download',delivery:'Delivery',
     storage:'Storage',studio:'Studio',settings:'Provider settings',writing:'Writing',review:'Review'};
   const time=value=>new Date(value*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const credits=value=>value.toLocaleString(undefined,{maximumFractionDigits:8})+(value===1?' credit':' credits');
+  const unsaved=()=>!!document.querySelector('#runwayKeyNotice:not([hidden])');
   const element=(tag,copy,cls='')=>{
     const el=document.createElement(tag);
     el.textContent=copy;
@@ -24,8 +27,11 @@
       '<div class="rd-tools"><button id="runwayDebugLive" aria-pressed="true">Live</button><button id="runwayDebugRefresh">Refresh</button>'+
       '<button id="runwayDebugCopy">Copy report</button></div><button id="runwayDebugClose" aria-label="Close video diagnostics" title="Close (Esc)">Close &nbsp; ×</button></header>'+
       '<main class="rd-body"><div class="rd-stamp"><span id="runwayDebugTime"></span><span id="runwayDebugNote" role="status"></span></div>'+
-      '<section class="rd-last"><div id="runwayDebugLast"></div><div><button id="runwayDebugCheck">Check connection</button><small>Saved key · No render</small></div></section>'+
+      '<section class="rd-last"><div id="runwayDebugLast"></div><div><button id="runwayDebugCheck">Check connection</button><small>Refresh API balance · No render</small></div></section>'+
       '<div id="runwayDebugHealth" class="rd-metrics"></div>'+
+      '<section class="rd-legacy" id="runwayDebugLegacy" hidden><div><strong id="runwayDebugLegacyAmount"></strong>'+
+      '<span>Review <a href="https://dev.runway.com/" target="_blank" rel="noopener noreferrer">Runway request history</a> first. Only release a deleted request you verified was rejected.</span></div>'+
+      '<button id="runwayDebugReview">Review reservation</button></section>'+
       '<section><div class="rd-title"><h2>Recent renders</h2><span id="runwayDebugMode"></span></div><div id="runwayDebugJobs"></div></section>'+
       '<section><div class="rd-title"><h2>Activity</h2><select aria-label="Filter activity" id="runwayDebugFilter"><option value="all">All events</option><option value="issues">Errors and warnings</option><option value="error">Errors only</option></select></div>'+
       '<div id="runwayDebugEvents"></div></section><p class="rd-foot">Up to 120 events from the past 24 hours. Times use your device clock. Reports omit keys, images, account names, prompts and voice scripts.</p>'+
@@ -54,7 +60,8 @@
         $('Note').textContent='Copy the selected report below.';
       }
     };
-    $('Check').onclick=check;
+    $('Check').onclick=()=>request('check');
+    $('Review').onclick=()=>request('release_legacy');
   }
   function metric(title,value,caption,problem){
     const box=element('div','',problem?'rd-metric is-warning':'rd-metric');
@@ -76,44 +83,61 @@
     replace('Events',rows.length?rows:[element('p',filter==='all'?'No video activity recorded yet.':'No matching issues.','rd-empty')]);
   }
   function render(){
-    const {checks:c,settings:s,jobs,events}=report;
+    const {checks:c,settings:s,jobs,events,balance:b}=report;
     $('Time').textContent='Updated '+time(report.time)+' · '+(report.build||'Runway ML');
     $('Copy').disabled=false;
-    $('Check').disabled=!c.enabled||!c.configured||!csrf||checking;
     const probe=events.find(e=>e.stage==='connection'&&['ok','error'].includes(e.level)||e.stage==='settings'&&e.level==='ok');
     const latest=probe?.stage==='connection'?probe:null;
-    const lastError=events.find(e=>e.level==='error');
-    const failed=jobs.find(j=>j.state==='failed');
-    const balance=s?s.budget-s.reserved:0;
+    // A successful balance check resolves an earlier key error. Keep history in Activity.
+    const settingsEvent=events.find(e=>e.stage==='settings'||e.stage==='connection'&&e.level==='ok');
+    const lastError=events.find(e=>e.level==='error'&&
+      (e.stage!=='connection'||e===latest)&&(e.stage!=='settings'||e===settingsEvent));
+    const failed=jobs[0]?.state==='failed'?jobs[0]:null;
+    const remaining=s?s.budget-s.reserved:0;
     const missing=!c.enabled||!c.configured;
+    const known=!missing&&Number.isFinite(b?.credits)&&b.checkedAt;
+    const stale=b?.stale||probeFailed;
+    const checking=operation==='balance'||operation==='check';
+    const low=known&&!stale&&s&&b.credits<s.cost;
     const fault=!c.index?'The job index could not be read. Check the Runway cache and restore it from backup if necessary.':
       !c.storage?'The Runway cache is not writable. Check the storage folder permissions.':
       !c.curl?'Enable the PHP cURL extension to contact Runway.':
       missing?'Save and enable your Runway developer key in AI Providers.':
       !c.banners?'Check your published banner files in Settings.':
       s&&s.today>=s.daily?'The daily render limit has been reached. It resets at midnight UTC.':
-      s&&balance<s.cost?'The remaining local credit budget is too low for a fresh video and voice.':'';
+      s&&remaining<s.cost?'The remaining local credit budget is too low for a fresh video and voice.':
+      low?'Your Runway API balance is below the estimate for a new video and voice.':'';
     const errorLabel=lastError?[titles[lastError.stage]||lastError.stage,lastError.http?'HTTP '+lastError.http:'',time(lastError.time)].filter(Boolean).join(' · '):'';
     const problem=fault||lastError?.message||failed?.message;
     const label=fault?'Configuration':lastError?'Last error · '+errorLabel:failed?'Last failed render':'Runway ML';
     $('Last').className=problem?'is-error':'';
-    replace('Last',[element('small',label),element('strong',problem||'No recent errors recorded.'),
+    replace('Last',[element('small',label),element('strong',problem||(latest?.level==='ok'?'Saved key connected.':'No current issues detected.')),
       element('span',latest?'Last connection check at '+time(latest.time)+' · '+(latest.level==='ok'?'Succeeded':'Failed'):'Check the saved key to verify API access and see your credit balance.')]);
     const health=c.curl&&c.storage&&c.index;
     replace('Health',[
+      metric('Runway API balance',known?credits(b.credits):checking?'Checking…':'Unavailable',
+        known?(stale?'Last known · ':'Checked ')+new Date(b.checkedAt*1000).toLocaleString():
+        missing?'Save and enable a developer key':checking?'Reading from Runway':'Check connection for a balance',!known||stale||low),
+      metric('Stoneward budget',s?credits(Math.max(0,remaining))+' left':'Unavailable',
+        s?s.reserved.toLocaleString()+' of '+s.budget.toLocaleString()+' reserved locally':'Local budget unavailable',!s||remaining<s.cost),
+      metric('Daily renders',s?s.today+' / '+s.daily:'Unavailable','Resets at midnight UTC',!s||s.today>=s.daily),
       metric('Runway API',missing?(c.configured?'Disabled':'No key'):latest?(latest.level==='ok'?'Connected':'Check failed'):'Unchecked',
         c.updated?'Settings saved '+new Date(c.updated).toLocaleString():'Developer project key',missing||latest?.level==='error'),
       metric('Banner analysis',c.banners==null?'Unavailable':c.analyzed+' / '+c.banners+' cached',c.chat.join(' · ')||'Local writing only',!c.chat.length),
-      metric('Daily renders',s?s.today+' / '+s.daily:'Unavailable',s?s.reserved.toLocaleString()+' of '+s.budget.toLocaleString()+' credits reserved':'Budget unavailable',!s||s.today>=s.daily||balance<s.cost),
       metric('Server',health?'Ready':'Check host','PHP cURL '+(c.curl?'on':'off')+' · Cache '+(c.storage&&c.index?'ready':'unavailable'),!health)
     ]);
+    if(s?.released)$('Health').children[1].append(element('span',credits(s.released)+' released locally','rd-released'));
+    $('Legacy').hidden=!s||!(s.legacyUnlinked>=s.cost);
+    if(!$('Legacy').hidden)$('LegacyAmount').textContent=credits(s.legacyUnlinked)+' in older reservations without matching jobs';
+    if(s)document.getElementById('runwayStudio')?.dispatchEvent(new CustomEvent('runway-budget',{detail:s}));
     $('Mode').textContent=s?({off:'Admin previews only',auto:'Personal messages',library:'Reuse saved clips'})[s.mode]+' · '+s.voice:'';
     const records=jobs.map(j=>{
       const row=element('div','','rd-job');
       const meter=element('progress','');meter.max=100;meter.value=j.progress;meter.setAttribute('aria-label','Render progress');
       const state=j.state==='ready'&&!j.available?'media unavailable':j.state;
       const status=element('span',state,'rd-label '+(state==='ready'?'is-ok':state==='failed'||state==='media unavailable'?'is-error':'is-info'));
-      const detail=[j.scope,j.ref,j.writer,j.reuse?'Saved shot':'',j.retry?j.retry+' retries':''].filter(Boolean).join(' · ');
+      const detail=[j.scope,j.ref,j.writer,j.reuse?'Saved shot':'',j.retry?j.retry+' retries':'',
+        j.reserved?credits(j.reserved)+' reserved':'',j.released?credits(j.released)+' released':''].filter(Boolean).join(' · ');
       row.append(element('time',time(j.created)),status,element('strong',detail),element('span',titles[j.stage]||j.stage),meter,element('span',j.progress+'%'));
       if(j.message)row.append(element('span',j.message,'rd-job-note'));
       return row;
@@ -121,11 +145,38 @@
     replace('Jobs',records.length?records:[element('p','No drafts or renders yet. A private test will appear here when you create a draft.','rd-empty')]);
     renderEvents();
   }
-  let checking=false,reading=false;
+  function controls(){
+    const c=report?.checks;
+    const busy=reading||!!operation;
+    $('Refresh').disabled=busy;
+    $('Review').disabled=busy||!csrf;
+    $('Check').disabled=busy||!csrf||!c?.enabled||!c.configured;
+  }
+  function schedule(){
+    clearTimeout(timer);
+    if(live&&modal.open)timer=setTimeout(refresh,5000);
+  }
+  // A local refresh runs every five seconds. Balance reads are gated by the server's
+  // freshness flag, the saved key, accepted tasks and the one-minute polling interval.
+  function needsBalance(){
+    const {checks:c,balance,jobs}=report;
+    const stamp=[c.updated,c.enabled,c.configured].join('/');
+    const opened=keyStamp!==stamp;
+    if(opened||!balance?.stale)probeFailed=false;
+    keyStamp=stamp;
+    const active=jobs.some(j=>!['ready','failed','draft'].includes(j.state));
+    const renders=jobs.filter(j=>!['draft','queued','sending'].includes(j.state)).map(j=>
+      [j.ref,j.stage,['ready','failed'].includes(j.state)?j.state:'active'].join('/')).join('|');
+    const changed=renders!==renderStamp;
+    renderStamp=renders;
+    return balance?.stale&&csrf&&c.enabled&&c.configured&&c.curl&&!unsaved()&&!probeFailed&&
+      (opened||(live&&(changed||active&&Date.now()-lastProbe>=60000)));
+  }
   async function refresh(manual=false){
-    if(!modal.open||reading)return;
+    if(!modal.open||reading||operation)return;
     const token=generation;
-    clearTimeout(timer);reading=true;$('Refresh').disabled=true;
+    clearTimeout(timer);reading=true;controls();
+    let auto=false;
     try{
       const res=await fetch('api/runway-debug.php',{cache:'no-store',credentials:'same-origin'});
       const data=await res.json();
@@ -133,37 +184,65 @@
       if(!modal.open||generation!==token)return;
       report=data.report;csrf=data.csrf;
       if(version)report.build='Stoneward v'+version;
-      if(manual)$('Note').textContent='Report refreshed.';
+      if(unsaved())$('Note').textContent='Save Runway changes first. This report uses the saved key.';
+      else if(manual)$('Note').textContent='Report refreshed.';
+      auto=needsBalance();
       render();
     }catch{
       if(generation===token){
         $('Time').textContent='Update failed. Check your Admin session and reload.';
-        $('Check').disabled=true;
+        csrf=null;
       }
     }finally{
       if(generation===token){
-        reading=false;$('Refresh').disabled=false;
-        if(live&&modal.open)timer=setTimeout(refresh,5000);
+        reading=false;controls();
+        if(auto)request('balance');else schedule();
       }
     }
   }
-  async function check(){
-    if(!csrf||checking)return;
-    if(document.querySelector('#runwayKeyNotice:not([hidden])')){
+  async function request(action){
+    if(!modal.open||!csrf||operation||reading)return;
+    const release=action==='release_legacy';
+    if(!release&&unsaved()){
       $('Note').textContent='Save your Runway changes in AI Providers first.';return;
     }
     const token=generation;
-    checking=true;$('Check').disabled=true;
-    $('Note').textContent='Checking saved key…';
+    const body={action};
+    clearTimeout(timer);operation=action;controls();
     try{
+      if(release){
+        const {legacyUnlinked,cost}=report.settings;
+        if(!(legacyUnlinked>=cost))return;
+        const confirmed=await window.SFAdminConfirm.ask({
+          title:'Release '+credits(cost)+' from the local budget?',
+          description:'Confirm that one deleted video request was rejected before Runway accepted it. Keep successful and uncertain requests counted. This updates Stoneward only. It cannot refund Runway credits.',
+          actionLabel:'Confirm rejected request',danger:true
+        });
+        if(!confirmed||token!==generation)return;
+        body.expected=legacyUnlinked;
+        body.confirmed=true;
+        $('Note').textContent='Updating the local budget…';
+      }else{
+        lastProbe=Date.now();
+        $('Note').textContent='Checking the Runway API balance…';
+        render();
+      }
       const res=await fetch('api/runway.php',{method:'POST',credentials:'same-origin',cache:'no-store',
-        headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({action:'check'})});
+        headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)});
       const data=await res.json();
-      if(generation===token)$('Note').textContent=res.ok&&data.ok?'Connected · '+data.balance.toLocaleString()+' API credits available':data.message||'Connection failed. See recent errors.';
+      if(generation!==token)return;
+      const ok=res.ok&&data.ok;
+      if(!release)probeFailed=!ok;
+      $('Note').textContent=!ok?(data.message||'Request failed. See Activity.'):
+        release?credits(report.settings.cost)+' released from the local budget.':
+        'Runway API balance updated.';
     }catch{
-      if(generation===token)$('Note').textContent='Could not reach the site. Check your connection and Admin session.';
+      if(generation===token){
+        if(!release)probeFailed=true;
+        $('Note').textContent='Could not verify the result. Check your connection and refresh.';
+      }
     }finally{
-      if(generation===token){checking=false;$('Check').disabled=false;refresh();}
+      if(generation===token){operation='';refresh();}
     }
   }
   function open(target){
@@ -173,7 +252,7 @@
       target=document.getElementById('adminProfileToggle');target.click();
     }
     opener=target;
-    generation++;reading=checking=false;
+    generation++;reading=false;operation='';keyStamp=null;
     $('Time').textContent='Reading video activity…';
     $('Copy').disabled=$('Check').disabled=true;
     $('Filter').value='all';
@@ -186,6 +265,7 @@
   function close(){
     generation++;clearTimeout(timer);
     report=csrf=null;
+    $('Legacy').hidden=true;
     document.documentElement.classList.remove('rd-open');
     modal.close();
     for(const id of ['Last','Health','Jobs','Events','Note','Time'])$(id).replaceChildren();
@@ -198,7 +278,7 @@
   });
   document.addEventListener('keydown',event=>{
     if(modal?.open){
-      if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();}
+      if(event.key==='Escape'&&modal.contains(event.target)){event.preventDefault();event.stopPropagation();close();}
       return;
     }
     const target=event.target;

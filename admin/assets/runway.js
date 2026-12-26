@@ -10,6 +10,15 @@
     const report=text=>{if($('#runwayNote'))$('#runwayNote').textContent=text;};
     const error=e=>report(e.message||'Could not load Runway settings.');
     const ask=options=>window.SFAdminConfirm.ask(options);
+    // Update limits without rebuilding the form, interrupting a preview or losing an unsaved selection.
+    function syncBudget(totals){
+      if(!studio||!Number.isInteger(totals?.today)||!Number.isInteger(totals.reserved))return;
+      if(studio.today===totals.today&&studio.reserved===totals.reserved)return;
+      $('#runwayToday').textContent=studio.today=totals.today;
+      $('#runwayReserved').textContent=studio.reserved=totals.reserved;
+      refreshTest?.();
+    }
+    root.addEventListener('runway-budget',event=>syncBudget(event.detail));
     // Checks and renders always use the saved provider. Never send an edited field with either request.
     const key=root.parentElement.querySelector('[data-ai-key="runway"]');
     const enabled=root.parentElement.querySelector('[data-ai-enabled="runway"]');
@@ -52,7 +61,7 @@
             <label class="field">Renders per day<input type="number" name="daily" required min="1" max="100" value="${s.daily}"></label>
             <label class="field">Total credit budget<input type="number" name="budget" required min="0" max="1000000" value="${s.budget}"></label>
           </div>
-          <p class="hint">Each new shot and voice reserves about ${data.cost} credits. A fresh voice with a saved shot reserves one. ${data.visualCount} silent shots saved. <span id="runwayToday">${data.today}</span> of ${s.daily} renders used today (UTC). <span id="runwayReserved">${data.reserved}</span> of ${s.budget} credits reserved across all attempts, including previews and failures.</p>
+          <p class="hint">Each new shot and voice reserves about ${data.cost} credits. A fresh voice with a saved shot reserves one. ${data.visualCount} silent shots saved. <span id="runwayToday">${data.today}</span> of ${s.daily} renders used today (UTC). Stoneward has reserved <span id="runwayReserved">${data.reserved}</span> of ${s.budget} local credits. Confirmed rejections release the unused amount. Open Video diagnostics for your Runway API balance.</p>
           <p class="hint">At halfway, eligible signed-in listeners get a new script based on the song, their activity, locale and local time. The message appears only after they finish. Chat provider usage is billed separately. Without a chat provider, Stoneward composes the message locally. Runway receives the published image, motion prompt and a private voice line starting with the listener’s first name.</p>
           <div class="actions"><button class="primary">Save hero settings</button></div>
         </form>
@@ -210,7 +219,7 @@
         draft.disabled=busy||!!reason||!track.value||!source.value||!loaded;
         if(job?.state!=='draft'||busy)return;
         const changed=job.track!==track.value||!sameSource()||job.voice!==data.settings.voice;
-        const limit=data.today>=data.settings.daily||data.reserved+data.cost>data.settings.budget;
+        const limit=studio.today>=data.settings.daily||studio.reserved+data.cost>data.settings.budget;
         $('#runwayPersonalReview').hidden=changed;
         start.disabled=changed||!loaded||unsaved()||limit||!data.enabled;
         status.textContent=changed?'Run the test again to use the new selection or saved voice.':
@@ -258,14 +267,12 @@
           const result=await request(body);
           if(!live(token))return;
           if(result.studio){
+            syncBudget(result.studio);
             close();
             closeTest=mountPersonal(result.studio);
             return;
           }
-          if(body.action==='personal_start'){
-            $('#runwayToday').textContent=data.today=result.today;
-            $('#runwayReserved').textContent=data.reserved=result.reserved;
-          }
+          syncBudget(result);
           job=result.job;
           if(sameSource()&&job.reference?.description)data.references[job.source]=job.reference;
           busy=false;
@@ -318,6 +325,7 @@
         try{
           const result=await request(job?{action:'poll',id:job.id}:start);
           if(!live())return;
+          syncBudget(result);
           job=result.job;
           if(['ready','failed'].includes(job.state)){
             const data=await request();

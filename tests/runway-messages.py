@@ -9,8 +9,8 @@ api=r['stage_api']
 admin_api=r['admin_api']
 settings={**r['settings'],'daily':20,'variants':2}
 
-def seed(site):
-    r['prepare'](site)
+def seed(site, *, intercept_request=None):
+    r['prepare'](site,intercept_request=intercept_request)
     path=site/'api/agent-runtime.php'
     code=path.read_text()
     ix=code.index('\n',code.index('function sf_http_json('))+1

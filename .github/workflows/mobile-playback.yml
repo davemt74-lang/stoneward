@@ -53,6 +53,10 @@ jobs:
         run: python3 tests/streaming-stage.py
       - name: Admin Runway credential storage and access
         run: python3 tests/runway-api-key.py
+      - name: Runway credit releases and organization balance
+        run: python3 tests/runway-accounting.py
+      - name: Upgrade existing Runway reservations and protect completed jobs
+        run: python3 tests/runway-legacy.py
       - name: Runway video, voice, privacy, reuse, budget limits and browser playback
         run: python3 tests/runway-hero.py
       - name: Halfway video prompts, private playback and silent visual reuse

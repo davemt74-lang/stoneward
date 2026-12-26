@@ -14,12 +14,14 @@ def intercept(site):
     path=site/'api/runway-provider.php'
     code=path.read_text()
     start=code.index('function sf_runway_request(')
-    end=code.index('function sf_runway_balance(')
+    end=code.index('\n}',start)+2
     local=code[start:end].replace('curl_', 'fixture_curl_')
     assert 'fixture_curl_exec(' in local
     path.write_text(code[:start]+local+code[end:]+r"""
 function fixture_curl_init($url){
-    return (object)(['url'=>$url]+json_decode(file_get_contents(SF_ROOT.'/runway-response'),true));
+    $fixture=json_decode(file_get_contents(SF_ROOT.'/runway-response'),true);
+    $path=substr($url,strlen('https://api.dev.runwayml.com/v1/'));
+    return (object)(['url'=>$url]+($fixture['byPath'][$path]??[])+$fixture);
 }
 function fixture_curl_setopt_array($ch,$options){
     $auth=array_values(array_filter($options[CURLOPT_HTTPHEADER],fn($h)=>str_starts_with($h,'Authorization:')));
@@ -33,6 +35,7 @@ function fixture_curl_getinfo($ch,$info){return $ch->code;}
 function fixture_curl_errno($ch){return $ch->errno;}
 function fixture_curl_exec($ch){
     file_put_contents(SF_ROOT.'/runway-http','x',FILE_APPEND);
+    file_put_contents(SF_ROOT.'/runway-endpoints',$ch->path."\n",FILE_APPEND|LOCK_EX);
     return $ch->errno?false:$ch->reply;
 }
 """)

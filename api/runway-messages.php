@@ -173,9 +173,8 @@ function sf_runway_prepare(array $body,int $uid,string $token): array {
         $cost=$reuse?1:SF_RUNWAY_COST;
         if(!sf_runway_room($state,$cost))return null;
         $id=bin2hex(random_bytes(16));
-        $state['reserved']+=$cost;
-        $state['today']++;
         return $state['jobs'][$id]=[
+            'reservation'=>sf_runway_reserve($state,$cost),
             'id'=>$id,'play'=>$play['play_id'],'duration'=>$duration,'source'=>$key,'sha'=>$source['sha'],
             'scene'=>$scene,'brief'=>$brief,'voice'=>$state['settings']['voice'],'reuse'=>$reuse,
             'auto'=>true,'state'=>'queued','progress'=>0,'stage'=>'writing','created'=>time(),'next'=>0,'audio'=>''];

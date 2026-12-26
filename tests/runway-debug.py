@@ -3,13 +3,16 @@ import json
 import os
 import runpy
 import tempfile
+import time
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
-fixtures = runpy.run_path(str(Path(__file__).with_name('runway-messages.py')))
-seed, cli, server, Client, launch, check, calls = [
-    fixtures[k] for k in ('seed', 'cli', 'server', 'Client', 'launch', 'check', 'calls')
+accounting = runpy.run_path(str(Path(__file__).with_name('runway-accounting.py')))
+fixtures = accounting['messages']
+calls, responses = accounting['requests'], accounting['responses']
+seed, cli, server, Client, launch, check = [
+    fixtures[k] for k in ('seed', 'cli', 'server', 'Client', 'launch', 'check')
 ]
 studio = fixtures['admin_api']
 endpoint = 'admin/api/runway-debug.php'
@@ -42,9 +45,9 @@ def verify(site, base):
         sf_listen_record(1,'hidden-history-session','song-0','pause',7,14);""")
     draft = admin.json(studio, {'action': 'personal_draft', 'source': 'default', 'track': 'song-0'})['job']
     assert draft['state'] == 'draft' and draft['line'].startswith('Harbor, ') and not calls(site)
-    (site/'response').write_text('unauthorized')
+    responses(site, failure='organization', code=401)
     admin.json(studio, {'action': 'personal_start', 'confirmed': True, 'id': draft['id']}, 422)
-    assert calls(site) == [['organization', None]]
+    assert calls(site) == ['organization']
     report = admin.json(endpoint)['report']
     assert report['time'] and not report['settings']['today'] and not report['settings']['reserved']
     assert len(report['jobs']) == 1 and report['jobs'][0]['state'] == 'draft'
@@ -60,7 +63,7 @@ def verify(site, base):
     assert not listener.json(endpoint)['report']['jobs']
     forbidden = [draft['id'], draft['line'], draft['prompt'], draft['title'], 'Harbor', 'hidden-history-session',
                  'song-0', 'artist@example.invalid', 'private.example.invalid', 'fake-llm',
-                 fixtures['r']['secret'], 'key_hint', 'secret_payload', 'user_id', 'data:image/']
+                 accounting['private'], fixtures['r']['secret'], 'key_hint', 'secret_payload', 'user_id', 'data:image/']
     if draft.get('reference', {}).get('description'):
         forbidden.append(draft['reference']['description'])
     local_log = (site/'storage/runway/diagnostics.json').read_text()
@@ -68,6 +71,28 @@ def verify(site, base):
     assert all(item not in local_log and item not in response for item in forbidden)
     check(True, 'reports omit private text, reference material, secrets, identities and another admin’s test job')
     return forbidden
+
+
+def legacy_budget(site):
+    # One older rejected sample remains, one rejected test was deleted and one video is ready.
+    path = site/'storage/runway/index.json'
+    state = json.loads(path.read_text())
+    for field in ('legacyUnlinked', 'legacyToday', 'legacyDate', 'released', 'balance'):
+        state.pop(field, None)
+    state.update(reserved=78, today=2)
+    state['settings']['daily'] = 10
+    draft = next(iter(state['tests'].values()))
+    base = dict(source='default', sha=draft['sha'], voice='Clint', auto=False, audio='', next=0,
+                prompt='Fixture prompt', line='Fixture line')
+    sample, ready = 'b' * 32, 'c' * 32
+    state['jobs'] = {
+        sample: dict(base, id=sample, scene='welcome', created=int(time.time()) - 86400,
+                     stage='video', state='failed', progress=0, message='Runway rejected the API key or its permissions.'),
+        ready: dict(base, id=ready, scene='reflective', created=int(time.time()),
+                    stage='voice', state='ready', progress=100)
+    }
+    path.write_text(json.dumps(state))
+    (path.parent/(ready+'.mp4')).write_bytes((site/'test.mp4').read_bytes())
 
 
 def browser_test(site, base, browser, forbidden):
@@ -88,20 +113,28 @@ def browser_test(site, base, browser, forbidden):
     opener = page.locator('#runwayStudio [data-runway-debug]')
     opener.wait_for()
     field = page.locator('[data-ai-key="runway"]')
+    balance = page.locator('#runwayDebugHealth .rd-metric').first
+    budget = page.locator('#runwayDebugHealth .rd-metric').nth(1)
+    review = page.locator('#runwayDebugReview')
+    force = page.locator('#runwayDebugCheck')
     field.focus()
     page.keyboard.type('DdD')
     expect(modal).not_to_be_visible()
     field.fill('')
     focus = page.locator('#runwayCheck')
     focus.focus()
-    page.keyboard.type('DdD')
+    with page.expect_response(lambda res: res.url.endswith('/'+studio) and res.request.method == 'POST') as automatic:
+        page.keyboard.type('DdD')
+    assert automatic.value.request.post_data_json == {'action': 'balance'}
     expect(modal).to_be_visible()
+    expect(balance).to_contain_text('Unavailable')
+    expect(budget).to_contain_text('948 credits left')
+    expect(budget).to_contain_text('26 credits released')
+    expect(review).to_be_visible()
     expect(modal).to_contain_text('401')
     expect(modal).to_contain_text('Fixture cache available.')
     expect(page.locator('#runwayDebugJobs')).to_contain_text('draft')
     assert all(text not in modal.inner_text() for text in forbidden)
-    if os.getenv('SF_RUNWAY_CAPTURE'):
-        page.screenshot(path=os.environ['SF_RUNWAY_CAPTURE']+'-desktop.png')
     check(True, 'DDD opens outside inputs and shows the provider failure without revealing private context')
 
     page.locator('#runwayDebugFilter').select_option('error')
@@ -123,7 +156,20 @@ def browser_test(site, base, browser, forbidden):
     payload = json.loads(copied)
     assert 'events' in payload and 'jobs' in payload and 'csrf' not in copied
     assert all(text not in copied for text in forbidden)
-    assert calls(site) == [['organization', None]]
+    assert payload['balance']['credits'] is None and payload['settings']['legacyUnlinked'] == 26
+    assert calls(site) == ['organization'] * 2
+    check(True, 'opening DDD requests a stale balance once, then local refreshes do not retry a rejected key')
+
+    responses(site, balance=974.25)
+    force.click()
+    expect(balance).to_contain_text('974.25 credits')
+    expect(balance).to_contain_text('Checked')
+    expect(budget).to_contain_text('948 credits left')
+    expect(page.locator('#runwayDebugLast')).not_to_contain_text('HTTP 401')
+    if os.getenv('SF_RUNWAY_CAPTURE'):
+        page.screenshot(path=os.environ['SF_RUNWAY_CAPTURE']+'-desktop.png')
+    assert calls(site) == ['organization'] * 3
+    check(True, 'fractional Runway balance and check time are distinct from local reservations and old failures')
     page.keyboard.press('Escape')
     expect(modal).not_to_be_visible()
     expect(focus).to_be_focused()
@@ -132,17 +178,53 @@ def browser_test(site, base, browser, forbidden):
     page.set_viewport_size({'width': 390, 'height': 844})
     opener.click()
     expect(modal).to_be_visible()
+    expect(balance).to_contain_text('974.25 credits')
     expect(modal).to_contain_text('401')
     assert modal.evaluate("""el=>el.getBoundingClientRect().left>=-1 &&
         el.getBoundingClientRect().right<=innerWidth+1 && el.scrollWidth<=el.clientWidth+1""")
     if os.getenv('SF_RUNWAY_CAPTURE'):
         page.screenshot(path=os.environ['SF_RUNWAY_CAPTURE']+'-phone.png')
-    (site/'response').write_text('')
+    review.click()
+    confirm = page.locator('dialog.sf-admin-confirm')
+    expect(confirm).to_contain_text('cannot refund Runway credits')
+    page.keyboard.press('Escape')
+    expect(confirm).not_to_be_visible()
+    expect(modal).to_be_visible()
+    expect(page.locator('#runwayReserved')).to_have_text('52')
+    review.click()
+    with page.expect_response(lambda res: res.url.endswith('/'+studio) and res.request.method == 'POST') as release:
+        confirm.locator('[data-accept]').click()
+    assert release.value.request.post_data_json == {'action': 'release_legacy', 'expected': 26, 'confirmed': True}
+    expect(review).not_to_be_visible()
+    expect(budget).to_contain_text('974 credits left')
+    expect(budget).to_contain_text('52 credits released')
+    expect(balance).to_contain_text('974.25 credits')
+    expect(page.locator('#runwayReserved')).to_have_text('26')
+    expect(page.locator('#runwayToday')).to_have_text('1')
+    assert calls(site) == ['organization'] * 3
+    check(True, 'one verified legacy correction updates DDD and Studio without contacting Runway or losing a draft')
+    responses(site, failure='organization', code=503)
+    force.click()
+    expect(balance).to_contain_text('Last known')
+    expect(balance).to_contain_text('974.25 credits')
+    responses(site, balance=0)
     with page.expect_response(lambda res: res.url.endswith('/'+studio) and res.request.method == 'POST') as check_result:
-        page.locator('#runwayDebugCheck').click()
+        force.click()
     assert check_result.value.request.post_data_json == {'action': 'check'}
-    assert check_result.value.json()['balance'] == 1000
-    assert calls(site) == [['organization', None], ['organization', None]]
+    assert check_result.value.json()['balance'] == 0
+    expect(balance.locator('strong')).to_have_text('0 credits')
+    expect(balance).to_contain_text('Checked')
+    expect(budget).to_contain_text('974 credits left')
+    assert calls(site) == ['organization'] * 5
+    page.evaluate('window.copiedReport=null')
+    page.locator('#runwayDebugCopy').click()
+    page.wait_for_function('!!window.copiedReport')
+    copied = page.evaluate('window.copiedReport')
+    payload = json.loads(copied)
+    assert payload['balance']['credits'] == 0 and payload['balance']['checkedAt'] and not payload['balance']['stale']
+    assert payload['settings']['reserved'] == 26 and payload['settings']['released'] == 52
+    assert all(text not in copied for text in forbidden)
+    check(True, 'unknown, stale and zero balances are distinct and the copied report contains no provider payloads')
     page.locator('#runwayDebugClose').click()
     expect(modal).not_to_be_visible()
     expect(opener).to_be_focused()
@@ -151,21 +233,41 @@ def browser_test(site, base, browser, forbidden):
     toggle.click()
     page.locator('#adminProfileDropdown [data-runway-debug]').click()
     expect(modal).to_be_visible()
+    expect(balance.locator('strong')).to_have_text('0 credits')
     expect(page.locator('#adminProfileDropdown')).to_be_hidden()
     page.locator('#runwayDebugClose').click()
     expect(toggle).to_be_focused()
-    assert calls(site) == [['organization', None], ['organization', None]]
+    assert calls(site) == ['organization'] * 5
+    check(True, 'mobile diagnostics button, explicit balance check, dismissal and focus restoration')
+
+    # Use the existing draft, accepting the video but rejecting only speech. No real provider calls.
+    page.wait_for_load_state('networkidle')
+    page.goto(base+'/admin/?view=ai')
+    responses(site, balance=974.25, failure='text_to_speech', code=403)
+    page.locator('#runwayPersonalStart').click()
+    confirm.locator('[data-accept]').click()
+    expect(page.locator('#runwayReserved')).to_have_text('52')
+    responses(site, balance=949.25, failure='text_to_speech', code=403)
+    opener.click()
+    expect(balance).to_contain_text('949.25 credits')
+    expect(page.locator('#runwayReserved')).to_have_text('51', timeout=14000)
+    expect(page.locator('#runwayDebugJobs')).to_contain_text('25 credits reserved · 1 credit released', timeout=14000)
+    expect(budget).to_contain_text('949 credits left')
+    expect(balance).to_contain_text('Checked')
+    assert calls(site)[5:] == ['organization', 'image_to_video', 'organization',
+                               accounting['poll'], 'text_to_speech', 'organization'], calls(site)
+    check(True, 'a live video and rejected voice update both budgets, with one balance refresh per changed stage')
     assert not errors, errors
     page.close()
-    check(True, 'mobile diagnostics button, explicit balance check, dismissal and focus restoration')
 
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as temp:
         site = Path(temp)
-        seed(site)
+        seed(site, intercept_request=accounting['keys']['intercept'])
         with server(site) as base, sync_playwright() as pw:
             forbidden = verify(site, base)
+            legacy_budget(site)
             browser = launch(pw, os.getenv('SF_BROWSER', 'chromium'))
             try:
                 browser_test(site, base, browser, forbidden)

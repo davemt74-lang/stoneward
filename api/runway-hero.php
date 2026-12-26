@@ -3,6 +3,7 @@ declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 require_once __DIR__.'/runway-scenes.php';
 require_once __DIR__.'/runway-messages.php';
+require_once __DIR__.'/runway-balance.php';
 
 const SF_RUNWAY_DIR=SF_ROOT.'/storage/runway';
 const SF_RUNWAY_COST=26; // 5s Gen-4 Turbo plus one line of at most 50 characters.
@@ -11,11 +12,12 @@ const SF_RUNWAY_DEFAULTS=['mode'=>'off','daily'=>2,'budget'=>1000,'voice'=>'Clin
 /** State lives alongside the private media. Atomic replacements allow lock-free reads. */
 function sf_runway_read(): array {
     $path=SF_RUNWAY_DIR.'/index.json';
-    if(!is_file($path))return ['settings'=>SF_RUNWAY_DEFAULTS,'jobs'=>[],'reserved'=>0,'today'=>0,'date'=>''];
-    $state=json_decode(file_get_contents($path),true,64,JSON_THROW_ON_ERROR);
+    $state=is_file($path)?json_decode(file_get_contents($path),true,64,JSON_THROW_ON_ERROR)
+        :['settings'=>SF_RUNWAY_DEFAULTS,'jobs'=>[],'reserved'=>0,'today'=>0,'date'=>''];
     if(!isset($state['jobs'],$state['settings'],$state['reserved'],$state['today'],$state['date']))
         throw new SfRunwayError('The saved Runway settings are incomplete. Restore the cache index before rendering.');
     $state['settings']+=SF_RUNWAY_DEFAULTS;
+    sf_runway_upgrade_accounting($state);
     return $state;
 }
 
@@ -181,9 +183,8 @@ function sf_runway_start(array $body,bool $admin,int $uid): array {
         if($found)return $found;
         if(!sf_runway_room($state))return null;
         $id=bin2hex(random_bytes(16));
-        $state['reserved']+=SF_RUNWAY_COST;
-        $state['today']++;
         return $state['jobs'][$id]=sf_runway_direction($matches[0])+[
+            'reservation'=>sf_runway_reserve($state),
             'id'=>$id,'source'=>$key,'sha'=>$source['sha'],'voice'=>$state['settings']['voice'],
             'auto'=>false,'state'=>'queued','progress'=>0,'stage'=>'video','created'=>time(),'next'=>0,'audio'=>''];
     });
@@ -191,22 +192,30 @@ function sf_runway_start(array $body,bool $admin,int $uid): array {
     return sf_runway_step($job['id'],true,$image);
 }
 
-function sf_runway_save_job(array $job): void {
-    sf_runway_update(static function(&$state)use($job){
+function sf_runway_save_job(array &$job,bool $rejected=false): void {
+    $amount=sf_runway_update(static function(&$state)use(&$job,$rejected){
         $bucket=isset($job['testOwner'])?'tests':'jobs';
-        if(!isset($state[$bucket][$job['id']]))return;
+        $stored=$state[$bucket][$job['id']]??null;
+        if(!$stored||in_array($stored['state'],['ready','failed'],true))return 0;
+        $job['reservation']=$stored['reservation'];
+        $amount=$rejected?sf_runway_release_rejected($state,$job):0;
+        if(in_array($job['state'],['ready','failed'],true)||($stored['state']==='sending'&&$job['state']==='pending'))
+            $state['balanceChanged']=microtime(true);
         $state[$bucket][$job['id']]=$job;
         if(isset($job['play'])&&empty($job['reuse'])&&$job['state']==='ready'){
             $state['visuals'][$job['id']]=['sha'=>$job['sha'],'scene'=>$job['scene']];
         }
+        return $amount;
     });
+    if($amount)sf_runway_log('budget','ok','Released '.$amount.' local '.($amount===1?'credit':'credits').' for the unaccepted submission.');
 }
 
-function sf_runway_fail(array &$job,string $message): void {
+function sf_runway_fail(array &$job,string $message,bool $rejected=false): void {
     sf_runway_problem($job['stage']==='writing'?'script':$job['stage'],new SfRunwayError($message));
+    $unsent=$job['state']==='queued'||$job['stage']==='writing';
     $job['state']='failed';
     $job['message']=$message;
-    sf_runway_save_job($job);
+    sf_runway_save_job($job,$rejected||$unsent);
 }
 
 /** Advance just one provider operation. A process crash in a paid POST never causes an automatic resubmit. */
@@ -310,7 +319,8 @@ function sf_runway_process(array $job,?string $image,?string $testFirst=null): a
                     sf_runway_log('poll','warning','Retrieval interrupted. Retrying in ten seconds without a new submission.');
                     $job['next']=microtime(true)+10;$job['state']='retrying';sf_runway_save_job($job);
                 }
-            }catch(SfRunwayError $e){sf_runway_fail($job,$e->getMessage());}
+            }catch(SfRunwayRejected $e){sf_runway_fail($job,$e->getMessage(),true);}
+            catch(SfRunwayError $e){sf_runway_fail($job,$e->getMessage());}
             catch(Throwable){sf_runway_fail($job,'The render stopped. Check Runway and local media storage.');}
         }
         return $job;

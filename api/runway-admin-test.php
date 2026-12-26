@@ -142,7 +142,7 @@ function sf_runway_test_render(array $user,string $id,bool $start): array {
             throw new SfRunwayError('This song is no longer available. Create a new draft.');
         $image=sf_runway_image($source);
         // Fail before committing a reservation. The same reviewed draft can be used after correcting the key.
-        try{$balance=sf_runway_balance();}
+        try{$balance=sf_runway_refresh_balance(true)['balance'];}
         catch(Throwable $e){sf_runway_problem('connection',$e);throw $e;}
         if($balance<SF_RUNWAY_COST){
             $error=new SfRunwayError('The Runway API project needs at least '.SF_RUNWAY_COST.' credits for this test. Check your API balance.');
@@ -156,8 +156,7 @@ function sf_runway_test_render(array $user,string $id,bool $start): array {
             if($current['state']!=='draft')return $current;
             if($state['settings']['voice']!==$current['voice'])throw new SfRunwayError('The voice changed. Create a new draft.');
             if(!sf_runway_room($state))throw new SfRunwayError('The daily render limit or total budget has been reached.');
-            $state['reserved']+=SF_RUNWAY_COST;
-            $state['today']++;
+            $current['reservation']=sf_runway_reserve($state);
             $current['state']='queued';
             $current['created']=time();
             return $state['tests'][$id]=$current;

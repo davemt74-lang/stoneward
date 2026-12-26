@@ -2,9 +2,12 @@
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 require_once __DIR__.'/runway-debug.php';
+require_once __DIR__.'/runway-accounting.php';
 
 /** Only these fixed, safe messages may be surfaced by the Admin API. */
-final class SfRunwayError extends RuntimeException {}
+class SfRunwayError extends RuntimeException {}
+/** Only for a paid submission that was definitely refused or never sent. */
+final class SfRunwayRejected extends SfRunwayError {}
 final class SfRunwayTemporary extends RuntimeException {}
 
 function sf_runway_enabled(): bool {
@@ -50,6 +53,7 @@ function sf_runway_request(string $path,?array $body=null): array {
         catch(Throwable){throw new SfRunwayError('Unable to read the saved Runway key. Check your server’s application secret or save the developer key again.');}
     }catch(SfRunwayError $e){
         sf_runway_log($stage,'error',$e->getMessage());
+        if($body!==null)throw new SfRunwayRejected($e->getMessage());
         throw $e;
     }
     $started=hrtime(true);
@@ -66,7 +70,7 @@ function sf_runway_request(string $path,?array $body=null): array {
     $data=is_string($response)?json_decode($response,true):null;
     $success=$response!==false&&$code>=200&&$code<300;
     $valid=$success&&is_array($data)&&match($stage){
-        'connection'=>is_numeric($data['creditBalance']??null),
+        'connection'=>is_numeric($data['creditBalance']??null)&&is_finite((float)$data['creditBalance']),
         'poll'=>is_string($data['status']??null)&&$data['status']!=='',
         default=>is_string($data['id']??null)&&preg_match('/^[a-f0-9-]{36}$/iD',$data['id'])
     };
@@ -81,6 +85,8 @@ function sf_runway_request(string $path,?array $body=null): array {
         default=>'Runway did not return a usable task ID. Check request history before submitting again.'
     }:sf_runway_request_problem($code,curl_errno($ch),is_array($data));
     sf_runway_log($stage,$temporary&&$stage==='poll'?'warning':'error',$reason,$code,$elapsed);
+    if($body!==null&&$response!==false&&curl_errno($ch)===0&&sf_runway_rejection_code($code))
+        throw new SfRunwayRejected('Runway '.$label.' failed (HTTP '.$code.'). '.$reason,$code);
     if($temporary&&$stage!=='connection')throw new SfRunwayTemporary($reason,$code);
     throw new SfRunwayError('Runway '.$label.' failed'.($code?' (HTTP '.$code.')':'').'. '.$reason,$code);
 }

@@ -12,25 +12,29 @@ $body=$method==='POST'?sf_request_json():[];
 $action=$method==='POST'?($body['action']??''):'status';
 $id=is_string($body['id']??null)?$body['id']:'';
 $stage=match($action){
-    'check'=>'connection','personal_draft'=>'script','start','personal_start'=>'budget',
+    'check','balance'=>'connection','personal_draft'=>'script','start','personal_start','release_legacy'=>'budget',
     'poll','personal_poll'=>'poll',default=>'studio'
 };
 try{
     ignore_user_abort(true);
     switch($action){
         case 'status':break;
-        case 'check':sf_json_response(['ok'=>true,'balance'=>sf_runway_balance()]);
+        case 'check':sf_json_response(['ok'=>true,'balance'=>sf_runway_refresh_balance(true)['balance']]);
+        case 'balance':sf_json_response(['ok'=>true]+sf_runway_refresh_balance());
+        case 'release_legacy':sf_json_response(['ok'=>true]+sf_runway_release_legacy($body));
         case 'save':sf_runway_settings($body);break;
-        case 'start':sf_json_response(['ok'=>true,'job'=>sf_runway_start($body,true,0)]);
-        case 'poll':sf_json_response(['ok'=>true,'job'=>sf_runway_step($id,true)]);
         case 'remove':sf_runway_remove($id);break;
         case 'personal_draft':sf_json_response(['ok'=>true,'job'=>sf_runway_test_draft($user,$body)]);
+        case 'start':
+        case 'poll':
+        case 'personal_poll':
         case 'personal_start':
-            if(($body['confirmed']??null)!==true)throw new SfRunwayError('Confirm the private test before rendering.');
-            $job=sf_runway_test_render($user,$id,true);
-            $state=sf_runway_read();
-            sf_json_response(['ok'=>true,'job'=>$job,'today'=>$state['today'],'reserved'=>$state['reserved']]);
-        case 'personal_poll':sf_json_response(['ok'=>true,'job'=>sf_runway_test_render($user,$id,false)]);
+            if($action==='personal_start'&&($body['confirmed']??null)!==true)throw new SfRunwayError('Confirm the private test before rendering.');
+            $job=match($action){
+                'start'=>sf_runway_start($body,true,0),'poll'=>sf_runway_step($id,true),
+                default=>sf_runway_test_render($user,$id,$action==='personal_start'),
+            };
+            sf_json_response(['ok'=>true,'job'=>$job]+sf_runway_counters(sf_runway_read()));
         case 'personal_remove':sf_runway_remove($id,(int)$user['id']);break;
         default:throw new SfRunwayError('Unknown Runway action.');
     }

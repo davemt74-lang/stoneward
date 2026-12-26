@@ -13,12 +13,12 @@ Only the Admin account that made the test can review its script and media. Each 
 
 ## Diagnose a failed generation
 
-In Admin, press **D** three times outside a text field. You can also select **Video diagnostics** in your profile menu or the Runway ML panel. Press **Esc** or **Close** to return. The full-page view shows recent jobs, the latest error, HTTP status and timing when available, local budget reservations and server checks. Live refresh reads the local report every five seconds. Opening it does not call Runway.
+In Admin, press **D** three times outside a text field. You can also select **Video diagnostics** in your profile menu or the Runway ML panel. Press **Esc** or **Close** to return. The full-page view shows recent jobs, the latest error, HTTP status and timing when available, local budget reservations and server checks. Live refresh reads local activity every five seconds. With a saved and enabled key, opening DDD also checks the Runway API balance if the last reading is missing or stale. This never starts a render.
 
 1. Save and enable your [Runway developer key](https://docs.dev.runwayml.com/). A complete key starts with `key_` followed by 128 lowercase hexadecimal characters. Invalid pastes are rejected before replacing the stored key.
 2. Select **Check connection** to read the API credit balance without creating a video. For HTTP 401, verify that the developer key is active and belongs to the intended organization. For HTTP 403, check project access and request history. A non-JSON denial may come from a gateway or firewall. A successful balance check verifies access to the organization endpoint only.
 3. Use **Errors and warnings** or **Errors only** to find the failed step. Use the short code to match a render with its events. Review Runway request history before resubmitting a timed-out render.
-4. **Copy report** copies up to 120 local events from the past 24 hours, job summaries and configuration checks. The report excludes account names, secret keys, images, prompts and scripts. The log begins with this release. It cannot recover the HTTP code of an earlier rejection.
+4. **Copy report** copies up to 120 local events from the past 24 hours, job summaries, the balance reading and configuration checks. The report excludes account names, secret keys, images, prompts and scripts. Diagnostics cannot recover HTTP codes from before v1.3.364.
 
 ## How the banner guides the prompt
 
@@ -49,12 +49,32 @@ This mode uses a full signed-in listen with both listening history and personali
 
 The public Admin preview library contains only shared clips. Private deliveries expire after 24 hours. Expired voice files and job entries are removed on a subsequent cache update. Account or session changes and disabling personalization or history prevent private playback.
 
-## Spending and maintenance
+## Reading the balances in DDD
 
-Each new video plus voice reserves 26 estimated Runway credits. A fresh voice over a reused silent visual reserves one. The defaults allow two jobs per UTC day and 1,000 credits total. The configured writing provider bills separately. A skip after the halfway trigger can still incur costs. These limits include Admin previews. Reservations count attempted jobs, even on failure or removal. They do not reconcile with Runway billing or reset when the API key changes. Check the actual Runway API balance before increasing the total. No automatic resubmission occurs after an uncertain paid request. Check Runway before removing a failed job. Removing local media does not cancel submitted work.
+**Runway API balance** shows the organization's credit balance and the time Runway reported it. The app reuses a reading for up to one minute and marks it stale when a paid submission is accepted or a render ends. While DDD is live, it can check again as rendering progresses. **Last known** means the reading may be out of date. **Unavailable** means there is no usable reading for this key. **Check connection** always requests a fresh reading. Replacing the key hides the previous reading.
+
+**Stoneward budget** shows the remaining local allowance. The default limits are two renders per UTC day and 1,000 credits in total, including Admin previews. A fresh video and voice reserve an estimated 26 credits. A new voice on a reused shot reserves one. The configured writing provider bills separately. These limits persist across key changes. Actual charges can differ from local estimates.
+
+| Outcome | Local accounting |
+| --- | --- |
+| Runway rejects a new video submission before acceptance | Release 26 credits and return the slot if it is still the original UTC day. |
+| Runway accepts the video and rejects the speech submission | Release one credit. Keep 25 and the daily slot for the video. |
+| Runway rejects speech for a reused shot | Release its single credit and same-day slot. |
+| A request times out, returns a server error or lacks a usable task ID | Keep the reservation. Check Runway request history before trying again. |
+| A status check fails after acceptance, or saved media is deleted | Keep the reservation. Neither action proves that the provider rejected the submission. |
+
+### Reviewing older attempts
+
+The first upgrade from an older build recognizes documented submission rejections on saved jobs without an accepted task ID. A retained task ID protects a failed status check from being treated as a rejected submission. Stoneward applies each release once.
+
+An older deleted job may have left a reservation without a matching record. If **Review reservation** appears, check Runway request history first. Use **Confirm rejected request** only for a deleted full video request that was refused before acceptance. Each confirmation releases 26 credits from the remaining unmatched amount. The same correction cannot be applied twice from an outdated screen. The app returns a daily slot only when it can attribute one to the current UTC day. Removing more jobs cannot add to this allowance. A local correction never issues a provider refund or changes the Runway balance.
+
+## Maintenance
+
+A skip after the halfway trigger can still incur costs. Check the Runway API balance before increasing the total. No automatic resubmission occurs after an uncertain paid request. Removing local media does not cancel submitted work.
 
 No database upgrade is required. PHP cURL handles HTTPS. For best results use a JPEG, PNG or WebP under 3.7 MB. Larger files require GD and must fit the encoded upload limit after resizing. Protect the existing storage directory from direct web access. Back up the private cache and its budget index together under `storage/runway`. Admin previews can combine video and speech with FFmpeg. Personal messages always keep speech separate.
 
 The player follows an in-progress message across the streaming pages. Admin previews follow their own task. Closing the page can pause retrieval. Reopen the same scene or select **Resume** in Admin to continue before the remote output expires. For unattended recovery, the optional CLI command `php api/runway-worker.php` can be run from the site root by an existing maintenance scheduler. Each pass checks up to eight due tasks. It can finish the reserved voiceover and cache results. It never selects a new scene or creates a new reservation.
 
-For local offline coverage, run the six `tests/runway-*.py` scripts with Python 3 and the same PHP and Playwright dependencies as the streaming tests. The disposable test installation intercepts provider traffic and uses silent fixtures.
+For local offline coverage, run the `tests/runway-*.py` scripts with Python 3 and the same PHP and Playwright dependencies as the streaming tests. The disposable test installation intercepts provider traffic and uses silent fixtures.

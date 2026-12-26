@@ -63,6 +63,7 @@ function sf_runway_diagnostics(int $uid): array {
         'index'=>false,'configured'=>false,'enabled'=>false,'updated'=>'','chat'=>[],'banners'=>null,'analyzed'=>0];
     $events=sf_runway_debug_rows();
     $settings=null;$jobs=[];
+    $balance=['credits'=>null,'checkedAt'=>null,'stale'=>true];
     try{
         $key=sf_ai_provider_public('runway');
         $checks['configured']=$key['key_configured'];
@@ -81,12 +82,14 @@ function sf_runway_diagnostics(int $uid): array {
         $state=sf_runway_read();
         $checks['index']=true;
         foreach($sources as $source)if(isset($state['references'][$source['sha']]))$checks['analyzed']++;
-        $settings=array_intersect_key($state['settings'],SF_RUNWAY_DEFAULTS)+[
-            'today'=>$state['date']===gmdate('Y-m-d')?$state['today']:0,'reserved'=>$state['reserved'],'cost'=>SF_RUNWAY_COST];
+        $settings=array_intersect_key($state['settings'],SF_RUNWAY_DEFAULTS)+sf_runway_counters($state)+['cost'=>SF_RUNWAY_COST];
+        if($checks['configured']&&$checks['enabled'])$balance=sf_runway_balance_report($state,sf_runway_balance_scope());
         foreach(['jobs','tests'] as $bucket)foreach($state[$bucket]??[] as $job){
             if(isset($job['testOwner'])&&$job['testOwner']!==$uid)continue;
             if((isset($job['play'])||isset($job['testOwner']))&&time()-$job['created']>86400)continue;
+            $released=$job['reservation']['released']??0;
             $jobs[]=['scope'=>isset($job['testOwner'])?'Test':(isset($job['play'])?'Listener':'Sample'),
+                'reserved'=>($job['reservation']['credits']??0)-$released,'released'=>$released,
                 'ref'=>substr(hash('sha256','runway-debug:'.$job['id']),0,8),'created'=>$job['created'],
                 'stage'=>$job['state']==='draft'?'review':$job['stage'],'state'=>$job['state'],
                 'progress'=>(int)$job['progress'],'retry'=>(int)($job['errors']??0),
@@ -97,5 +100,5 @@ function sf_runway_diagnostics(int $uid): array {
         }
         usort($jobs,static fn($a,$b)=>$b['created']<=>$a['created']);
     }catch(Throwable){$checks['index']=false;}
-    return ['time'=>time(),'checks'=>$checks,'settings'=>$settings,'jobs'=>array_slice($jobs,0,16),'events'=>$events];
+    return ['time'=>time(),'checks'=>$checks,'balance'=>$balance,'settings'=>$settings,'jobs'=>array_slice($jobs,0,16),'events'=>$events];
 }
