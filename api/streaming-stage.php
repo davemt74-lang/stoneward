@@ -11,7 +11,13 @@ $token=$_SESSION['sf_listening_token']??'';
 session_write_close();
 $body=sf_request_json();
 if(($body['owner']??null)!==$uid)sf_json_response(['ok'=>false],409);
+$library=in_array($body['action']??'',['library','played'],true);
 try{
+    if($library){
+        require_once __DIR__.'/runway-library.php';
+        $id=$body['action']==='played'&&is_string($body['id']??null)?$body['id']:'';
+        sf_json_response(['ok'=>true,'items'=>sf_runway_library($uid,$token,$id)]);
+    }
     ignore_user_abort(true);
     $job=match($body['action']??''){
         'prepare'=>sf_runway_prepare($body,$uid,$token),
@@ -25,5 +31,6 @@ try{
     if(in_array($body['action']??'',['prepare','message'],true)&&isset($GLOBALS['sf_runway_trace']))
         sf_runway_problem('delivery',$e);
     if(!$e instanceof SfRunwayError)error_log('Hero video unavailable: '.get_class($e));
+    if($library)sf_json_response(['ok'=>true,'items'=>[]]);
     sf_json_response(['ok'=>true,'job'=>['state'=>'still']]);
 }

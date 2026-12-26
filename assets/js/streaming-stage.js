@@ -3,10 +3,17 @@
   'use strict';
   function create(banners,send,view){
     let active=null,timer,lastView=null;
+    const library=window.SFStageLibrary?.create(send,view,replay);
+    let trackId='',browsing=false;
+    function mount(hero){
+      if(!hero)browsing=false;
+      library?.mount(turn?.node&&!turn.replay?null:hero);
+    }
     const motion=matchMedia('(prefers-reduced-motion: reduce)');
     function close(){
       clearTimeout(timer);
       if(!active)return;
+      library?.highlight('');
       active.player?.destroy();active.panel.remove();
       active.hero.classList.remove('with-clip');
       active=null;banners?.hold(false);
@@ -68,7 +75,8 @@
           session.node.parentElement?.classList.remove('with-clip','with-message');
           session.node.remove();
           banners?.hold(false);
-          closed=view.collapse();
+          if(session.replay)library.highlight('');
+          else closed=view.collapse();
         }
       }finally{
         if(animate&&closed)Promise.resolve(closed).then(session.resolve,session.resolve);
@@ -77,7 +85,15 @@
     }
     function deliver(session,job){
       if(session!==turn)return;
-      if(!view.available()){finish(session);offerMessage(job);return;}
+      if(session.replay){
+        if(!view.canReplay(job)){finish(session);return;}
+        session.player?.destroy();
+        session.node?.remove();
+        library.highlight(job.id);
+      }else{
+        if(!view.available()){finish(session);offerMessage(job);return;}
+        library?.mount(null);
+      }
       if(session.request)discard(session.request);
       clearTimeout(session.timer);
       // Network stalls, missing media and browser playback policies must never strand the queue.
@@ -85,20 +101,29 @@
       close();
       const node=session.node=document.createElement('aside');
       node.className='song-message';
-      node.setAttribute('aria-label','A personal video from Stonefellow');
+      node.setAttribute('aria-label',session.replay?job.title:'A personal video from Stonefellow');
       const panel=document.createElement('div');
       panel.className='stage-film-controls';
       panel.setAttribute('aria-live','polite');
       node.append(panel);
       banners?.hold(true);
-      view.expand();
+      if(!session.replay)view.expand();
       present(document.getElementById('hero'));
-      session.player=window.SFRunwayVideo.message(node,panel,job,view.audio,()=>finish(session,false,true));
+      session.player=window.SFRunwayVideo.message(node,panel,job,view.audio,()=>{
+        if(session.node===node)finish(session,false,true);
+      });
+      const video=node.querySelector('video');
+      library?.watch(video,job);
+      if(session.replay)video.addEventListener('error',()=>{
+        if(session!==turn||session.node!==node)return;
+        view.notify('This video is no longer available.');
+        library.refresh();
+      },{capture:true,once:true});
     }
-    function begin(request,signal,job){
-      clearOffer();
+    function begin(request,signal,job,replay=false){
+      if(!replay)clearOffer();
       return new Promise(resolve=>{
-        const session=turn={request,signal,resolve};
+        const session=turn={request,signal,resolve,replay};
         session.cancel=()=>finish(session);
         signal.addEventListener('abort',session.cancel,{once:true});
         if(job){
@@ -118,6 +143,17 @@
     function playSaved(job,signal){
       if(turn||signal.aborted||!view.available())return null;
       return begin(null,signal,job);
+    }
+    // Keep one music pause across thumbnail switches, even when the first clip is still loading.
+    function replay(job){
+      if(!view.canReplay(job)||turn&&!turn.replay)return;
+      if(turn){
+        try{deliver(turn,job);}catch{finish(turn);}
+        return;
+      }
+      browsing=true;
+      close();
+      view.playMessage(signal=>begin(null,signal,job,true));
     }
     function schedule(request,delay){
       clearTimeout(request.timer);
@@ -187,10 +223,12 @@
     function reset(){
       lastView=null;requested='';
       for(const request of pending.values())discard(request);
-      finish(turn);clearOffer();close();
+      finish(turn);clearOffer();close();library?.reset();browsing=false;
     }
     function update(hero,track,playing,owner,personalized){
       if(!hero?.classList.contains('stage-open')||!track||track.teaser){close();return;}
+      if(trackId!==track.id){trackId=track.id;browsing=false;}
+      if(browsing)return;
       const source=banners?banners.source():'default';
       if(!source){close();return;}
       const key=JSON.stringify([owner,source,track.id,playing,personalized]);
@@ -227,9 +265,17 @@
           if(job.state==='ready'){
             const player=window.SFRunwayVideo.player(session.hero,panel,job);
             session.player=player;
-            player.video.addEventListener('ended',()=>banners?.hold(false));
-            player.video.addEventListener('play',()=>banners?.hold(true));
-            player.video.addEventListener('pause',()=>banners?.hold(false));
+            library?.watch(player.video,job);
+            player.video.addEventListener('playing',()=>{
+              if(active!==session)return;
+              library?.highlight(job.id);
+              banners?.hold(true);
+            });
+            player.video.addEventListener('pause',()=>{
+              if(active!==session||!player.video.paused)return;
+              library?.highlight('');
+              banners?.hold(false);
+            });
             const bounds=session.hero.getBoundingClientRect();
             if(!motion.matches&&!document.hidden&&bounds.bottom>100&&bounds.top<innerHeight)void player.play();
             else banners?.hold(false);
@@ -245,9 +291,10 @@
         void step(query);
       },650);
     }
-    document.addEventListener('visibilitychange',()=>{if(document.hidden){active?.player?.stop();finish(turn,!turn?.node);}});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden){active?.player?.stop();finish(turn,!turn?.node);library?.reset();}});
     window.addEventListener('pagehide',reset);
-    return {update,visit,listen,present,reset,close,afterSong,playSaved,showing:()=>!!turn?.node,skip:()=>finish(turn)};
+    return {update,visit,listen,present,mount,reset,close,afterSong,playSaved,
+      showing:()=>!!turn?.node,replaying:()=>!!turn?.replay,skip:()=>finish(turn)};
   }
   window.SFRunwayStage={create};
 })();

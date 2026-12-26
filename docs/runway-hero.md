@@ -1,5 +1,13 @@
 # Runway hero video
 
+## Replay videos on the listening page
+
+Choose **Open stage** on Home. Once a video starts playing, its thumbnail joins **Video library** along the bottom left of the expanded hero. The strip shows the 24 most recently added eligible clips, with arrows for additional videos and touch scrolling on phones. Select a thumbnail to play the clip with narration. Switching clips keeps the song paused. Finishing the clip or choosing **Skip video** resumes a song that was playing and leaves the stage open. **Close stage** also returns to the compact banner.
+
+Public clips appear for all visitors after their first playback on the listening page. A personalized message appears with **Only you** when its listener reopens the stage after the song. It requires the original signed-in session and expires within 24 hours of creation. Removing a clip, changing the published reference or disabling the corresponding playback mode removes it from subsequent library requests. Private Admin previews, catalog copies and rehearsals stay out of this strip.
+
+Replaying uses the existing video and voice files and costs no Runway credits. Thumbnails use published banner images or a still from the current playback. Opening the library does not download every video.
+
 ## Produce and keep videos in DDD
 
 Press **D** three times in Admin outside a text field or open **Video production** in the profile menu. The dashboard shows completed and in-progress Admin renders, a private catalog, actual Runway API credits, local reservations and a redacted activity log. **Connection** opens provider status and server checks.

@@ -155,8 +155,9 @@
       if(older&&r.historyEnabled)r.history=[...book.history,...r.history];
       const priorTaste=radioTaste();
       if(!older){local=r.lists;liked=r.likes;likedAlbums=r.albums;}
+      const wasEligible=eligibleListener();
       data.csrf=r.csrf;book=r;
-      if(!r.historyEnabled||!r.personalizationEnabled)films?.reset();
+      if(wasEligible&&!eligibleListener())films?.reset();
       if(lineup.length&&JSON.stringify(priorTaste)!==JSON.stringify(radioTaste()))lineup=[];
       if(priorTaste&&!radioTaste()&&player.state().station)player.clearRadioHistory();
       updateAgent(r.agentAccess);
@@ -219,9 +220,10 @@
       const result=await json('api/listening.php',check?{...payload,check_song_message:true}:payload,csrf,signal);
       if(check&&listener===owner()&&!signal.aborted&&result.video&&result.listened_seconds>=payload.duration_seconds*.45){
         checkedPlay=payload.play_id;
+        const wasAutomatic=data.songMessages;
         data.songMessages=result.video.songMessages;
         data.heroVideo=result.video.heroVideo;
-        if(!data.songMessages)films?.reset();
+        if(!data.heroVideo||(wasAutomatic&&!data.songMessages))films?.reset();
       }
       // Never delay the playback observer or its queue on a video request.
       if(listener===owner()&&songMessages()&&!signal.aborted)films?.listen(payload,result,listener);
@@ -476,7 +478,8 @@
     if(owner()!==body.owner)throw new Error('Account changed');
     return json('api/streaming-stage.php',body);
   },{
-    audio,playMessage:player.playMessage,
+    audio,playMessage:player.playMessage,owner,icon,notify,
+    canReplay:job=>data.heroVideo&&(!job.personal||songMessages())&&!document.hidden&&!sheet.open,
     available:()=>(!!rehearsal||songMessages())&&!document.hidden&&!sheet.open,
     expand(){
       if(!$('#hero'))return;
@@ -499,6 +502,7 @@
   });
   function updateFilm(){
     if(!films)return;
+    films.mount(stageOpen&&data.heroVideo&&!document.hidden?$('#hero'):null);
     if(films.present($('#hero')))return;
     if(!stageOpen||!data.heroVideo){films.close();return;}
     const personalized=!!(book?.historyEnabled&&book.personalizationEnabled&&book.owner===owner());
@@ -519,6 +523,7 @@
     toggle.innerHTML=stageLabel();
   }
   function resetStage(){
+    if(films?.replaying())films.skip();
     stageManual=false;
     lastStageY=0;
     setStage(false);
@@ -1184,7 +1189,7 @@
       case 'expand':expanded();break;
       case 'stage':
         stageManual=true;
-        if(films?.showing()){films.skip();break;}
+        if(films?.showing()){films.skip();setStage(false);break;}
         setStage(!stageOpen);
         break;
       case 'close':sheet.close();break;
@@ -1248,6 +1253,7 @@
         if(owner())void syncLibrary();
       }
       if(page==='list'&&shared)void fetchShared(detail);
+      if(stageOpen)updateFilm();
     }catch{/* Browsing and playback do not depend on an account refresh. */}
   }
   document.addEventListener('visibilitychange',refreshViewer);
