@@ -6,7 +6,7 @@ require_once __DIR__.'/api/bootstrap.php';
 if(!sf_installed()){http_response_code(503);exit('Stonefellow database configuration is unavailable.');}
 $adminUser=sf_current_user();
 if(!$adminUser||($adminUser['role']??'')!=='admin'){header('Location: login.php');exit;}
-define('SF_ADMIN_BUILD','1.3.375');
+define('SF_ADMIN_BUILD','1.3.376');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
 ?>
@@ -261,6 +261,7 @@ header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
   <script src="assets/runway-compare.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/runway.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/runway-catalog.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
+  <script src="assets/runway-simulator-story.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/runway-simulator.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/runway-quality.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/runway-voices.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>

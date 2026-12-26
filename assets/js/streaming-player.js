@@ -1,14 +1,15 @@
 /* One queue and one media element for browsing, playlist dialogs and the lock screen. */
 (() => {
   'use strict';
-  function create({audio, catalog, preview:needsPreview, update, tick, notify, signIn, reportHalfway, afterSong,localInterlude}) {
+  function create({audio, catalog, preview:needsPreview, update, tick, notify, signIn, reportHalfway, afterSong,localInterlude,onMoment}) {
     const lifecycle = window.StonefellowPlaybackLifecycle.create();
     const provider = window.SFVP3Music;
     let order = [...catalog], original = [...catalog], index = 0;
     let shuffled = false, repeat = 'off', locked = false, resumeAt = 0, waiting = false;
     let restore = null, networkRetry = false, vp3 = null, wantsPlay = false;
-    let station=null, priorControls=null;
+    let station=null, priorControls=null, sessionControls=null;
     let completedPlay='',interlude=null,nextPick=null;
+    let mark=null,dismissMoment=null;
     const track = () => order[index];
     const preview = () => !track()?.teaser && needsPreview();
     const external = () => !!track()?.audio_source || !localSource(track()?.audio);
@@ -68,7 +69,11 @@
       function finish(){
         if(interlude!==pending||!lifecycle.isCurrent(token))return;
         interlude=null;
-        done(pending);
+        // A timestamp belongs to one recording. Recheck the queue after the
+        // stage closes so a manual change cannot seek a different song.
+        const pick=pending.discovery;
+        if(pick&&order[pick.index]===pick.song)start(pick.index,pick.seconds,pick.question);
+        else done(pending);
       }
       let wait;
       try{wait=show(pending.signal);}catch{pending.abort();}
@@ -108,9 +113,27 @@
       if (at>0 && audio.currentTime>at) audio.currentTime=at;
       publish(); signIn(at>0);
     }
+    function clearDiscovery(){
+      mark=null;dismissMoment?.();dismissMoment=null;
+    }
+    // Check the continuous range actually played from the artist's cue. Buffering,
+    // pausing and moving the playhead do not count as time spent listening.
+    function checkMoment(ended=false){
+      if(!mark||mark.song!==track()||restore||audio.seeking||audio.error||locked||preview())return;
+      const ranges=audio.played;
+      for(let i=0;i<ranges.length;i++){
+        const begin=ranges.start(i),end=ranges.end(i);
+        if(begin>mark.seconds+.25||end<=mark.seconds)continue;
+        if(end-Math.max(begin,mark.seconds)<5&&!(ended&&end>=duration()-.25))continue;
+        const cue=mark;
+        clearDiscovery();
+        dismissMoment=onMoment?.(cue.song,cue.question);
+        return;
+      }
+    }
     function seek(seconds) {
       if (!track() || !Number.isFinite(seconds) || locked) return;
-      interrupt();
+      clearDiscovery();interrupt();
       const at = Math.max(0, Math.min(duration(),seconds));
       if (preview() && at>=60) { cutoff(); return; }
       if (restore || !audio.getAttribute('src')) {
@@ -189,8 +212,11 @@
       networkRetry=true;
       void play(Math.max(position(), lifecycle.position(lifecycle.token())),true);
     }
-    function start(i,at=0) {
+    function start(i,at=0,question='') {
       if (!order[i]) return;
+      // Let a question at the very end remain readable over a natural handoff.
+      if(!audio.ended||question)clearDiscovery();
+      mark=question&&onMoment?{song:order[i],seconds:at,question}:null;
       window.SFListeningTelemetry?.prepareMain({app:true},{trackId:order[i].id,restart:true,startAt:at});
       unload(); index=i; locked=false; resumeAt=0;nextPick=null;
       if(station && index===order.length-1)refill();
@@ -221,6 +247,7 @@
     }
     function tune(channel,rows) {
       if(rows.length<2)return;
+      if(sessionControls)endSession();
       const same=rows[0].id===track()?.id && !audio.ended && !!audio.getAttribute('src');
       if(!station)priorControls={shuffled,repeat};
       station=channel;shuffled=false;repeat='off';
@@ -249,9 +276,29 @@
       index=order.findIndex(t=>t.id===song.id);
       if(stop)pause();else publish();
     }
+    // Ranked sessions, like radio, start in listening order. Preserve the
+    // previous shuffle and repeat controls when the listener leaves the mix.
+    function startSession(rows) {
+      if(!rows.length||preview())return;
+      if(station)leaveRadio();
+      sessionControls??={shuffled,repeat};
+      shuffled=false;repeat='off';
+      original=[...rows];order=[...rows];
+      start(0);
+    }
+    function endSession() {
+      if(!sessionControls)return;
+      const song=track();
+      ({shuffled,repeat}=sessionControls);sessionControls=null;
+      original=[...catalog];nextPick=null;
+      order=shuffled?[song,...randomize(catalog.filter(t=>t.id!==song.id))]:[...original];
+      index=order.indexOf(song);
+      publish();
+    }
     function select(rows,i=0,at=0) {
       if (!rows[i]) return;
       if(station)leaveRadio();
+      if(sessionControls)endSession();
       original=[...rows];
       order=shuffled ? [rows[i],...randomize(rows.filter((_,n)=>n!==i))] : [...rows];
       start(shuffled?0:i,at);
@@ -312,6 +359,15 @@
       publish();
       return true;
     }
+    function discover(id,seconds,signal,question) {
+      if(!interlude||interlude.signal!==signal||signal.aborted||preview()||!track())return false;
+      const song=id===track().id?track():catalog.find(row=>row.id===id);
+      if(!song||song.teaser||!Number.isFinite(seconds)||seconds<0||
+        (seconds>0&&(!song.duration||seconds>=song.duration)))return false;
+      if(song!==track()&&!chooseNext(id,signal))return false;
+      interlude.discovery={index:song===track()?index:index+1,song:song===track()?song:order[index+1],seconds,question};
+      return true;
+    }
     // A late, manually opened message resumes the current song. At a natural ending,
     // follow the same repeat/queue rules as continueQueue. An explicit Play song
     // can supply a new track at the end of a playlist without enabling repeat.
@@ -337,7 +393,7 @@
     }
     // Called after changing the authenticated viewer. Always discard the old decoder on a policy change.
     function changeAccess(before) {
-      interrupt();
+      clearDiscovery();interrupt();
       if (!track() || track().teaser || before===preview()) return;
       const at=resumeAt || audio.currentTime || 0;
       const resume=locked || wantsPlay || !audio.paused;
@@ -355,6 +411,7 @@
         waiting=false;resumeAt=0;publish();
       }
       if (!restore && !locked && !audio.seeking && !audio.error) lifecycle.remember(lifecycle.token(),audio.currentTime);
+      checkMoment();
       tick(state());
     });
     audio.addEventListener('seeking',()=>{
@@ -384,6 +441,7 @@
       completedPlay='';
       if (!audio.ended || locked || !track() || !lifecycle.claimEnded(lifecycle.token())) return;
       if (preview() && (audio.currentTime>=59.8 || (track().duration>60 && audio.currentTime>=59))) { cutoff(); return; }
+      checkMoment(true);
       // A private rehearsal can supply a local interlude without creating a listening receipt.
       const show=playId&&afterSong?signal=>afterSong(playId,signal):localInterlude;
       if(show&&!preview()&&!track().teaser){
@@ -397,7 +455,7 @@
       wantsPlay=true;waiting=false;publish();
     });
     for (const event of ['pause','loadedmetadata','durationchange','seeked']) audio.addEventListener(event,publish);
-    return {state,select,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,chooseNext,messageSong,pause,
+    return {state,select,startSession,endSession,discover,clearDiscovery,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,chooseNext,messageSong,pause,
       toggle:()=>audio.paused && !waiting ? play() : pause()};
   }
   window.StonefellowStreamingPlayer={create};

@@ -25,3 +25,40 @@
   #trackLyrics textarea,#trackLyrics input,#trackLyrics select,#trackTemplate input,#trackTemplate select {font-size:16px}
   #trackLyrics .song-editor-buttons {gap:8px}
 }
+/* Per-recording notes are independent of the catalog metadata and public story. */
+#artistKnowledge {
+  border:1px solid var(--line);
+  padding:clamp(14px,2vw,22px);
+  margin:18px 0;
+  min-width:0;
+  color-scheme:dark;
+}
+#artistKnowledge summary {cursor:pointer;line-height:1.6}
+#artistKnowledge summary span {font:1.25rem Georgia,serif}
+#artistKnowledge summary small {margin-left:10px;color:var(--accent)}
+#artistKnowledge[open] summary {margin-bottom:14px}
+#artistKnowledge .ak-header {display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+#artistKnowledge .ak-header strong {font-size:.92rem;color:var(--accent)}
+#artistKnowledge .ak-header span,#artistKnowledge .ak-header small {font-size:.84rem;color:var(--muted)}
+#artistKnowledge .hint {font-size:.87rem;margin:10px 0 16px}
+#artistKnowledge .ak-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#artistKnowledge .ak-wide {grid-column:1/-1}
+#artistKnowledge .field {min-width:0;line-height:1.45}
+#artistKnowledge .field input,#artistKnowledge textarea {width:100%;min-width:0;line-height:1.5;font-size:.94rem}
+#artistKnowledge .ak-rule {border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+#artistKnowledge audio {flex:1 1 320px;min-width:0;width:100%;height:42px}
+#akCues {margin:14px 0}
+#artistKnowledge .ak-cue {display:grid;grid-template-columns:6rem 1fr 1.4fr;gap:10px;align-items:end;padding:14px;background:var(--panel2);margin-top:10px}
+#artistKnowledge .ak-controls {grid-column:1/-1;display:flex;justify-content:end;gap:10px;flex-wrap:wrap}
+#artistKnowledge .ak-consent {font-size:.93rem;line-height:1.4;display:flex;align-items:start;gap:10px;margin:14px 0}
+#artistKnowledge input[type=checkbox] {width:18px;height:18px;flex:none;margin:2px 0;accent-color:var(--accent)}
+#artistKnowledge button:disabled {opacity:.5;cursor:default}
+#akMessage {line-height:1.6;font-size:.9rem;color:var(--good);margin:12px 0 0}
+#akMessage.ak-error {color:var(--bad)}
+#akMessage:empty {display:none}
+@media(max-width:780px) {
+  #artistKnowledge .ak-fields,#artistKnowledge .ak-cue {grid-template-columns:minmax(0,1fr)}
+  #artistKnowledge .field input,#artistKnowledge textarea {font-size:16px}
+  #artistKnowledge summary small {display:block;margin-left:0}
+  #artistKnowledge button {flex:1 1 110px}
+}

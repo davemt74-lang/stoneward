@@ -12,6 +12,7 @@ require_once __DIR__.'/runway-performance.php';
 require_once __DIR__.'/runway-voices.php';
 require_once __DIR__.'/runway-quality.php';
 require_once __DIR__.'/runway-conversation.php';
+require_once __DIR__.'/runway-journey.php';
 
 const SF_RUNWAY_DIR=SF_ROOT.'/storage/runway';
 const SF_RUNWAY_COST=26; // Five-second studio samples and pre-upgrade accounting.
@@ -77,10 +78,15 @@ function sf_runway_update(callable $edit): mixed {
         $state=sf_runway_read();
         if($state['date']!==gmdate('Y-m-d')){
             $state['date']=gmdate('Y-m-d');$state['today']=0;
-            foreach($state['responseReceipts']??[] as $id=>$row)if($row['created']<time()-86400)unset($state['responseReceipts'][$id]);
+            foreach($state['responseReceipts']??[] as $id=>$row)if(($row['created']??$state['jobs'][$id]['created']??0)<time()-86400)unset($state['responseReceipts'][$id]);
             foreach(['answers','conversationMemory','cadence','threads'] as $bucket){
                 $cutoff=time()-($bucket==='threads'?1:30)*86400;
                 foreach($state[$bucket]??[] as $key=>$entry)if(($entry['time']??0)<=$cutoff)unset($state[$bucket][$key]);
+            }
+            foreach(array_keys($state['journeys']??[]) as $key){
+                $current=sf_runway_session_read($state,$key);
+                if($current)$state['journeys'][$key]=$current;
+                else unset($state['journeys'][$key]);
             }
             foreach($state['rotation']??[] as $key=>$entries){
                 if(($entries[0]['time']??0)<=time()-30*86400)unset($state['rotation'][$key]);
@@ -305,6 +311,7 @@ function sf_runway_save_job(array &$job,bool $rejected=false): void {
             $state['balanceChanged']=microtime(true);
         $state[$bucket][$job['id']]=$job;
         if(isset($job['play'])&&$job['state']==='ready'){
+            sf_runway_insight_record($state,$job,[]);
             $state['qualityCredits']=($state['qualityCredits']??0)+$job['reservation']['credits'];
             $baseline=empty($job['reuse'])?($job['pictureModel']??'gen4_turbo'):($job['model']??'gen4_turbo');
             $equivalent=sf_runway_picture_cost($baseline,$job['seconds']);
@@ -313,7 +320,7 @@ function sf_runway_save_job(array &$job,bool $rejected=false): void {
         }
         if(isset($job['play'])&&!isset($job['avatarId'])&&empty($job['reuse'])&&$job['state']==='ready'){
             $state['visuals'][$job['id']]=['sha'=>$job['sha'],'scene'=>$job['scene'],'seconds'=>$job['seconds']??5,
-                'motionVersion'=>$job['motionVersion']??1]+array_intersect_key($job,array_flip(['performance','prompt','model','cinema']));
+                'motionVersion'=>$job['motionVersion']??1]+array_intersect_key($job,array_flip(['performance','prompt','model','cinema','filmKey','artKey']));
         }
         return $amount;
     });
@@ -342,6 +349,11 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
                 throw new SfRunwayRejected('Video replies were disabled or the original video was removed.');
         }
         $listener=sf_runway_owner($job);
+        if($listener&&isset($job['sessionKey'])&&$job['state']==='queued'){
+            $s=sf_runway_session_read(sf_runway_read(),sf_runway_memory_key($listener));
+            if(($s['active']['id']??null)!==$job['sessionKey'])
+                throw new SfRunwayRejected('The listener ended this session before submission.');
+        }
         if(!$listener)throw new SfRunwayError('Playback no longer eligible.');
         if($job['stage']==='writing'){
             $job['state']='sending';

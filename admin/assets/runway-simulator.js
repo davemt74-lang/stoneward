@@ -10,13 +10,18 @@
         <div><div class="rd-kicker">Video production &nbsp; / &nbsp; DDD</div><h2 id="rsTitle">Interaction simulator</h2></div>
         <div class="rs-tools"><button id="rsReset">Reset</button><button id="rsClose" aria-label="Close simulator">Close &nbsp; ×</button></div>
       </div>
-      <div class="rs-summary"><strong>0 credits</strong><small>Local text rehearsal. No AI calls, media playback or changes to listener accounts.</small></div>
+      <div class="rs-summary"><strong>0 credits</strong><small>Local rehearsal · no provider calls, audio or live changes</small>
+        <button id="rsExamples">Use fictional catalog</button></div>
       <p id="rsStatus" role="status"></p>
       <div id="rsBody" hidden>
         <div class="rs-pickers">
+          <label>Listening session<select id="rsTheme"></select></label>
           <label>Song ending<select id="rsSong"></select></label>
           <label>Opening script<select id="rsSource"></select></label>
         </div>
+        <div class="rs-meta"><small id="rsDescription"></small><small id="rsDemo" hidden>Fictional songs and artist notes</small></div>
+        <div id="rsBoard" aria-label="Scene storyboard" role="group"></div>
+        <section id="rsFrame" hidden aria-label="Scene direction"></section>
         <div class="rs-layout">
           <section class="rs-stage" aria-label="Listener preview">
             <ol id="rsSteps" aria-label="Stage sequence"><li>Message</li><li>Chat</li><li>Video reply</li><li>Song</li></ol>
@@ -30,12 +35,34 @@
             </div>
             <div id="rsActions" aria-label="Simulate listener actions" class="rs-tools"></div>
             <small id="rsFeedback" role="status"></small>
+            <div id="rsStory" hidden></div>
+            <div id="rsMoment" hidden></div>
+            <div id="rsRecommend" hidden>
+              <div><small>Suggested next</small><strong id="rsPick"></strong><small id="rsReason"></small></div>
+              <button id="rsAccept">Choose song</button>
+            </div>
             <div class="rs-player">
               <div><small id="rsQueue"></small><strong id="rsTrack"></strong></div>
               <button id="rsPlay">Play song</button><button id="rsFinish" hidden>Finish song</button>
             </div>
           </section>
           <aside aria-label="Production notes">
+            <div class="rs-tabs" role="group" aria-label="Simulation notes">
+              <button data-rs-pane="Director" aria-pressed="true">Director</button>
+              <button data-rs-pane="Profile" aria-pressed="false">Profile</button>
+              <button data-rs-pane="Results" aria-pressed="false">Results</button>
+            </div>
+            <div id="rsDirector">
+            <section>
+              <div class="rs-decision"><strong id="rsDecision"></strong><small id="rsQuote"></small></div>
+              <small id="rsWhy"></small>
+              <label class="rs-setting">Render conditions<select id="rsModePick">
+                <option value="normal">No matching clip</option>
+                <option value="reuse">Matching silent footage</option>
+                <option value="blocked">Spending limit reached</option>
+              </select></label>
+              <small id="rsScene"></small>
+            </section>
             <section><div class="rd-kicker">Listener memory</div><div id="rsMemory"></div><small id="rsHint"></small></section>
             <section><div class="rd-kicker">Video reply</div><p id="rsDraft"></p>
               <details id="rsDetails" hidden>
@@ -49,6 +76,32 @@
             <section><div class="rd-kicker">Message frequency</div><p id="rsCadence"></p>
               <small id="rsForecast"></small><button id="rsSkip">Simulate a skip</button>
             </section>
+            </div>
+            <div id="rsProfile" hidden>
+              <section>
+                <div class="rd-kicker">Simulated listener</div>
+                <p id="rsProfileName"></p>
+                <small>Only this rehearsal can use these preferences. Closing or resetting clears them.</small>
+                <label class="rs-setting">Preference memory<select id="rsRemember"><option value="yes">Use across songs</option><option value="no">This song only</option></select></label>
+                <div id="rsSignals"></div>
+                <div class="rs-tools" id="rsChange">
+                  <label>Add a preference<select id="rsPreference"></select></label><button id="rsAdd">Add</button>
+                </div>
+                <small>Editing preferences restarts this conversation.</small>
+              </section>
+              <section>
+                <div class="rd-kicker">Continuity</div>
+                <label>Camera and setting<select id="rsContinuity"><option value="yes">Follow the four scenes</option><option value="no">Keep original setting</option></select></label>
+                <p id="rsMemoryScene"></p>
+                <button id="rsVisit">Simulate a return visit</button>
+                <small id="rsVisitInfo"></small>
+              </section>
+            </div>
+            <div id="rsResults" hidden>
+              <div class="rs-tools"><button id="rsWarnings" aria-pressed="false">Try warning examples</button></div>
+              <small id="rsSample"></small>
+              <div class="rs-report" id="rsReport"></div>
+            </div>
           </aside>
         </div>
       </div>`;
@@ -60,15 +113,29 @@
     const button=(label,click)=>{
       const node=element('button',label);node.onclick=click;return node;
     };
-    let controller,csrf,step,session,playing=false;
+    let controller,csrf,step,session,playing=false,preferences=[];
+    const clock=seconds=>Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+    const format={render:'New video',reuse:'Reuse footage',chat:'Agent reply',wait:'Hold video',play:'Play song'};
+    const panes=[...dialog.querySelectorAll('[data-rs-pane]')];
+    function changePane(active){
+      for(const b of panes){
+        const match=active===b.dataset.rsPane;
+        b.setAttribute('aria-pressed',String(match));
+        $(b.dataset.rsPane).hidden=!match;
+      }
+    }
+    for(const b of panes)b.onclick=()=>changePane(b.dataset.rsPane);
     const latest=()=>{$('Transcript').scrollTop=$('Transcript').scrollHeight;};
     // A narrower transcript or a mobile keyboard can wrap the newest response.
     const resize=new ResizeObserver(latest);
     function clear(){
       controller?.abort();controller=csrf=step=session=null;playing=false;resize.disconnect();
+      preferences=[];changePane('Director');$('Warnings').setAttribute('aria-pressed','false');
       $('Body').hidden=true;$('Text').value='';$('Details').open=false;
       for(const name of ['Song','Source','Transcript','Choices','Actions','Feedback','Track','Memory',
-        'Draft','Prompt','Motion','Question','Cost','Mode','Cadence','Forecast','Status'])$(name).replaceChildren();
+        'Draft','Prompt','Motion','Question','Cost','Mode','Cadence','Forecast','Status','Board','Frame','Theme',
+        'Report','Story','Moment','Signals','Description','Queue','Pick','Reason','Preference','Sample',
+        'Decision','Quote','Why','Scene','ProfileName','MemoryScene','VisitInfo'])$(name).replaceChildren();
     }
     function status(message='',error=false){
       $('Status').textContent=message;$('Status').classList.toggle('is-error',error);
@@ -77,6 +144,7 @@
       for(const node of dialog.querySelectorAll('#rsBody :is(input,select,button)')){
         if(node!==$('Play'))node.disabled=!!controller;
       }
+      $('Examples').disabled=!!controller||!step||step.plan.empty;
       $('Send').disabled=!!controller||!$('Text').value.trim();
     }
     function line(role,text,type){
@@ -86,7 +154,113 @@
     }
     const song=id=>Array.from($('Song').options).find(o=>o.value===id)?.textContent;
     const count=n=>n===1?'one song':n+' songs';
-    function render(reply,passed){
+    const available=name=>$(name).value==='yes';
+    const active=()=>step.plan;
+    function report(){
+      const examples=$('Warnings').getAttribute('aria-pressed')==='true';
+      $('Warnings').textContent=examples?'Show this session':'Try warning examples';
+      $('Sample').textContent=examples?'Example data · deliberately repeated messages and skipped picks':
+        'Last 12 simulated plays. Listening time assumes each selected song plays to the end.';
+      window.SFRunwayStory.report($('Report'),examples?active().warningDemo:active().insights,true);
+    }
+    function profile(){
+      const p=active();
+      $('ProfileName').textContent=step.first+' · '+(p.theme||'Open listening');
+      $('Remember').value=p.remember?'yes':'no';
+      $('Change').hidden=!p.remember;
+      $('Signals').replaceChildren(...step.memory.map(id=>{
+        const choice=preferences.find(o=>o.id===id);
+        const row=element('div',''),title=element('strong',choice?.label||id);
+        const source=step.dialogue.signals.includes(id)?'Current reply':'Remembered';
+        title.append(element('small',source+' · '+(choice?.group||'music')));
+        const forget=button('Forget',()=>editMemory(step.memory.filter(signal=>signal!==id)));
+        forget.setAttribute('aria-label','Forget '+choice?.label);
+        row.append(title,forget);return row;
+      }));
+      if(!step.memory.length)$('Signals').textContent=p.remember?'No preferences saved.':'Nothing will carry over to the next song.';
+      $('Continuity').value=p.continuity?'yes':'no';
+      $('MemoryScene').textContent=p.continuity?'Scene '+p.chapter+' · '+p.scene.title+' · '+p.scene.motif:'Original reference setting';
+      $('VisitInfo').textContent=p.visited?'Resumed with the same song, session and saved preferences.':
+        'Leave and come back to the same chapter without saving anything to an account.';
+    }
+    function displayStory(){
+      const p=active(),notes=p.knowledge;
+      const story=$('Story');
+      story.hidden=playing||session.intent!=='story';story.replaceChildren();
+      if(story.hidden)return;
+      const labels={recordedAt:'Recorded at',recordedOn:'Recorded on',production:'Production',inspiration:'Inspiration',
+        meaning:'Meaning',versions:'Other versions'};
+      story.append(element('small',p.demo?'Fictional story':'Artist notes'));
+      if(notes.story)story.append(element('p',notes.story));
+      for(const [key,detail] of Object.entries(notes.details)){
+        if(!labels[key]||detail===notes.story||!detail)continue;
+        story.append(element('small',labels[key]),element('p',detail));
+      }
+      if(!notes.story&&!Object.keys(notes.details).length)
+        story.append(element('p','No artist notes for this recording. Publish a note in the song editor or try the fictional catalog.'));
+    }
+    function songTools(){
+      const p=active(),rec=p.recommendation;
+      $('Recommend').hidden=playing||!rec;
+      $('Pick').textContent=rec?.title||'';
+      $('Reason').textContent=rec?.reason||'';
+      $('Accept').textContent=p.selected?'Keep original':'Choose song';
+      $('Accept').setAttribute('aria-pressed',String(p.selected));
+      const cue=playing?p.currentMoment:p.nextMoment;
+      $('Moment').hidden=!cue;$('Moment').replaceChildren();
+      if(cue){
+        const label=element('span',cue.label);
+        label.prepend(element('small',playing?'Listening cue':'In the next song'));
+        const jump=button('Jump to '+clock(cue.seconds),()=>playing?
+          jumpNow(cue):play(step.dialogue.turn?'answered':'completed',true));
+        jump.id='rsJump';
+        if(playing&&session.jumped)jump.textContent=clock(cue.seconds)+' · Reached';
+        $('Moment').append(label,jump);
+      }
+      if(!playing){
+        $('StoryButton')?.remove();
+        const b=button('Artist story',()=>request({...session,intent:'story',storySeen:true},{retain:true}));
+        b.id='rsStoryButton';$('Actions').append(b);
+      }
+      displayStory();
+    }
+    function notes(){
+      const p=active(),{decision,scene}=p;
+      $('Theme').value=p.themeId;
+      $('Description').textContent=step.themes.find(t=>t.id===p.themeId)?.description||
+        'Choose a session or select a frame to inspect the scene direction.';
+      $('Demo').hidden=!p.demo;
+      $('Examples').textContent=p.demo?(p.empty?'Sample catalog':'Use live catalog'):'Use fictional catalog';
+      $('ModePick').value=p.mode;
+      $('Decision').textContent=format[decision.action];
+      $('Quote').textContent=decision.cost?'Up to '+decision.cost+' credits live':'No render';
+      $('Why').textContent=decision.reason;
+      $('Scene').textContent=p.continuity?scene.action:'Keep the original setting and reference.';
+      window.SFRunwayStory.board($('Board'),$('Frame'),p);
+      songTools();profile();report();
+    }
+    function editMemory(memory){
+      request({...session,source:'continue',turns:[],intent:'',queue:'',memory,remember:available('Remember')},
+        {playingSong:playing});
+    }
+    $('Add').onclick=()=>{
+      const choice=preferences.find(c=>c.id===$('Preference').value);
+      const result=step.memory.filter(s=>preferences.find(c=>c.id===s)?.group!==choice.group);
+      editMemory([...result,choice.id]);
+    };
+    $('Examples').onclick=()=>{
+      changePane('Director');
+      request({demo:!active().demo});
+    };
+    $('Remember').onchange=()=>editMemory([]);
+    $('Visit').onclick=()=>request({...session,source:'continue',visited:true,turns:[],intent:'',memory:step.memory,queue:''});
+    $('Warnings').onclick=()=>{
+      $('Warnings').setAttribute('aria-pressed',String($('Warnings').getAttribute('aria-pressed')!=='true'));report();
+    };
+    $('ModePick').onchange=()=>request({...session,mode:$('ModePick').value},{retain:true,playingSong:playing});
+    $('Continuity').onchange=()=>request({...session,continuity:available('Continuity')},{retain:true,playingSong:playing});
+    $('Accept').onclick=()=>request({...session,queue:active().selected?'':active().recommendation.id,intent:''},{retain:true});
+    function render(reply,passed,retain){
       const {dialogue:d,draft,first}=step;
       $('Song').value=step.song;$('Source').value=step.source;
       $('Text').value='';$('Feedback').textContent='';
@@ -94,24 +268,34 @@
       [...$('Steps').children].forEach((item,i)=>{
         if(i===phase)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current');
       });
-      if(!reply)$('Transcript').replaceChildren();
-      if(playing){
+      if(!reply&&!retain)$('Transcript').replaceChildren();
+      if(retain){
+        // Retarget a pending script if the administrator changed the queue.
+        const draftRow=$('Transcript').querySelector('[data-draft]');
+        if(draft&&draftRow)draftRow.lastChild.textContent=first+', '+draft.line;
+      }else if(playing){
         if(passed)line('Message paused','The listener gets a music-only song.','note');
         line('Stage closed','Playing “'+song(step.song)+'”','artist');
+        if(session.jumped&&step.plan.currentMoment)line('Jumped to '+clock(step.plan.currentMoment.seconds),step.plan.currentMoment.label,'note');
       }else if(reply){
         line('Listener',reply,'listener');
         line('Agent',d.message,'agent');
-        if(d.ready)line('Video reply · script',first+', '+draft.line,'artist');
+        if(d.ready){
+          line('Video reply · script',first+', '+draft.line,'artist');
+          $('Transcript').lastChild.dataset.draft='true';
+        }
       }else{
+        if(step.plan.visited)line('Return visit','Welcome back to “'+song(step.song)+'”.','note');
+        if(step.plan.followup)line('Listening follow-up',step.plan.followup,'agent');
         line('Opening video · script',first+', '+step.opening,'artist');
-        if(!step.opening.endsWith(d.message))line('Agent',d.message,'agent');
+        if(!step.opening.toLowerCase().endsWith(d.message.toLowerCase()))line('Agent',d.message,'agent');
       }
       latest();resize.observe($('Transcript'));
       $('Chat').hidden=playing||d.limit;
       $('Choices').replaceChildren(...d.choices.filter(c=>c.id!=='play').map(c=>{
         const b=button(c.label,()=>answer({choice:c.id},c.label));b.dataset.choice=c.id;return b;
       }));
-      $('Actions').hidden=playing||!step.actions.length;
+      $('Actions').hidden=playing;
       $('Actions').replaceChildren(...step.actions.map(action=>{
         const b=button(action.label,()=>{
           $('Feedback').textContent='Simulated “'+action.label+'” for '+song(step.song)+'. No changes saved.';
@@ -124,7 +308,7 @@
       $('Memory').replaceChildren(...(step.memory.length?step.memory.map(s=>element('span',s)):['No preferences yet']));
       $('Hint').textContent=playing?'Finish the song to test the next decision.':
         d.limit?'Conversation complete. Play song to continue.':
-        draft?'One follow-up queued. More replies can refine memory without triggering another video.':
+        draft?'The script is ready. More replies can refine preferences without a second render.':
         'Choose a response or type one. Distinct musical details shape the next message.';
       $('Draft').textContent=draft?first+', '+draft.line:playing?'Waiting for the next conversation.':'Waiting for new details.';
       $('Details').open=false;$('Details').hidden=!draft;
@@ -136,8 +320,9 @@
       $('Cadence').textContent=!step.adaptive?'Adaptive spacing off':n?'Wait '+count(n)+' before the next message.':'No cooldown.';
       $('Forecast').textContent=step.adaptive?(step.afterSkip?'A skip here would pause messages for '+count(step.afterSkip)+'.':'Two consecutive skips pause messages for two songs.'):'Skips won’t delay the next message.';
       $('Skip').hidden=playing||!!d.turn;
+      notes();
     }
-    async function request(body=null,{reply='',playingSong=false,passed=false}={}){
+    async function request(body=null,{reply='',playingSong=false,passed=false,retain=false}={}){
       controller?.abort();
       const current=controller=new AbortController();
       const typed=reply&&$('Form').contains(document.activeElement);
@@ -151,14 +336,20 @@
         if(!dialog.open||current!==controller)return;
         if(!response.ok||!data.ok)throw new Error(data.message||'Check your Admin session and reset the simulator.');
         csrf=data.csrf;step=data.step;playing=playingSong;
-        if(!body){
+        if(step.songs){
+          preferences=step.preferences;
+          $('Theme').replaceChildren(new Option('Open listening',''),...step.themes.map(t=>{
+            const option=new Option(t.label+(t.available?'':' · unavailable'),t.id);
+            option.disabled=!t.available;return option;
+          }));
+          $('Preference').replaceChildren(...preferences.map(t=>new Option(t.label,t.id)));
           for(const key of ['Song','Source'])$(key).replaceChildren(...step[key.toLowerCase()+'s'].map(o=>new Option(o.title,o.id)));
         }
-        session=body||{song:step.song,source:step.source,turns:[],events:[],memory:[]};
-        $('Body').hidden=false;status();render(reply,passed);
+        session=step.songs?{song:step.song,source:step.source,turns:[],events:[],memory:[],demo:step.plan.demo}:body;
+        $('Body').hidden=false;status();render(reply,passed,retain);
       }catch(error){
         if(current!==controller)return;
-        if(step){$('Song').value=step.song;$('Source').value=step.source;}
+        if(step){$('Song').value=step.song;$('Source').value=step.source;notes();}
         status(error.message||'Unable to load the simulator. Try Reset.',true);
       }finally{
         if(current===controller){
@@ -168,20 +359,41 @@
       }
     }
     function answer(input,reply){
-      if(!controller&&!playing&&!step.dialogue.limit)request({...session,turns:[...session.turns,input]},{reply});
+      if(!controller&&!playing&&!step.dialogue.limit)request({...session,intent:'',turns:[...session.turns,input]},{reply});
     }
-    function play(outcome){
-      request({song:step.next,source:'continue',turns:[],memory:step.memory,events:[...session.events,outcome].slice(-24)},
+    function jumpNow(cue){
+      const history=[...(session.history||[])];
+      if(history.length){
+        const last=history.length-1;
+        history[last]=[...history[last]];
+        history[last][8]=Math.max(0,active().duration-cue.seconds);
+        history[last][12]=true;
+      }
+      request({...session,history,jumped:cue.seconds},{playingSong:true});
+    }
+    function play(outcome,jumped=false){
+      const p=active(),turn=step.dialogue;
+      const choice=turn.signals.at(-1)||'';
+      const kind=step.source.length===32?'saved':step.source;
+      const seconds=Math.max(0,p.nextDuration-(jumped?p.nextMoment?.seconds||0:0));
+      const credits=p.openingDecision.cost+(step.draft?p.replyDecision.cost:0);
+      const row=[step.song,outcome,turn.turn,choice,kind,!!p.recommendation,p.selected,p.visited,
+        seconds,credits,p.chapter,p.storySeen||!!session.storySeen&&!!p.knowledge.story,jumped];
+      request({song:step.next,source:'continue',turns:[],memory:step.memory,events:[...session.events,outcome].slice(-24),
+        history:[...(session.history||[]),row].slice(-12),demo:p.demo,theme:p.themeId,mode:p.mode,jumped:jumped?p.nextMoment.seconds:undefined,
+        chapter:p.chapter%4+1,continuity:p.continuity,remember:p.remember,intent:'song'},
         {playingSong:true,passed:outcome==='passed'});
     }
     function restart(){
-      request({song:$('Song').value,source:$('Source').value,turns:[],events:[],memory:[]});
+      const p=active();
+      request({song:$('Song').value,source:$('Source').value,turns:[],events:[],memory:step.memory,
+        demo:p.demo,theme:$('Theme').value,chapter:1,mode:p.mode,remember:p.remember,continuity:p.continuity});
     }
-    $('Song').onchange=$('Source').onchange=restart;
+    $('Song').onchange=$('Source').onchange=$('Theme').onchange=restart;
     $('Play').onclick=()=>play(step.dialogue.turn?'answered':'completed');
     $('Skip').onclick=()=>play('skipped');
     $('Finish').onclick=()=>{
-      if(step.adaptive&&step.cooldown>0)play('passed');else request(session);
+      if(step.adaptive&&step.cooldown>0)play('passed');else request({...session,intent:''});
     };
     $('Text').oninput=lock;
     $('Form').onsubmit=e=>{

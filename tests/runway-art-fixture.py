@@ -9,7 +9,7 @@ def install(site):
     assert code.count(request) == code.count(download) == 1, 'Install after the local runway-hero.py fixture'
     code = code.replace(request, """
     if($path==='text_to_image'){
-        $portrait=count($body['referenceImages'])===2;
+        $portrait=($body['ratio']??'')==='1024:1024';
         if($mode===($portrait?'reject-portrait':'reject-scene'))throw new SfRunwayRejected('Denied',403);
         return ['id'=>'c'.substr(bin2hex(random_bytes(18)),1)];
     }

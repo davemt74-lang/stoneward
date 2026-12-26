@@ -667,6 +667,7 @@ body:has(#sheet[open]){overflow:hidden}
 .stage-reply strong{display:block;font-size:20px;line-height:1.2;padding-right:30px}
 .stage-reply p{margin:8px 0 14px;color:var(--quiet);font-size:14px}
 .stage-reply div{display:flex;gap:8px;flex-wrap:wrap}
+.stage-discovery p{overflow-wrap:anywhere;margin-bottom:0}
 .stage-reply div :is(button,a){
   display:inline-flex;min-height:40px;align-items:center;border-radius:22px;padding:0 12px;
   border:1px solid var(--edge);font-size:13px;font-weight:600;text-decoration:none;color:inherit
@@ -856,4 +857,87 @@ html:has(#hero .stage-chat){overflow-anchor:none}
   .stage-chat-log p{font-size:16px}
   .stage-chat-actions button{font-size:11px;padding-inline:7px}
   .stage-chat small{font-size:11px}
+}
+
+/* Personal sessions use the streaming theme, including the light palette. */
+#rail nav>[data-go=sessions]{letter-spacing:.08em;padding-right:4px}
+#listening-sessions{max-width:1240px;margin:auto;padding:8px 0}
+.session-heading,.session-controls,.session-story header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.session-heading{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:18px}
+.session-heading h1{font-size:clamp(33px,4vw,56px)}
+#listening-sessions .outline{border-color:var(--edge);background:transparent;color:var(--ink)}
+#listening-sessions .outline:hover{background:var(--selected)}
+.session-active{display:flex;align-items:center;gap:clamp(22px,4vw,60px);padding:clamp(16px,3vw,40px) 0;border-bottom:1px solid var(--line)}
+.session-active .art{width:min(28%,230px);border-radius:4px;box-shadow:0 6px 20px var(--shadow)}
+.session-active>div{min-width:0;flex:1}
+.session-active h2{margin:6px 0;font-size:clamp(30px,3.5vw,48px)}
+.session-active ol{margin:14px 0 18px;list-style:none;padding:0}
+.session-active li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:17px var(--serif);line-height:1.65}
+.session-active li span{display:inline-block;min-width:52px;text-transform:uppercase;letter-spacing:.08em;font:11px system-ui,sans-serif;color:var(--quiet)}
+.session-stop{padding:5px 6px;color:var(--quiet);text-decoration:underline;text-underline-offset:3px}
+.session-note{max-width:72ch;color:var(--quiet);font-size:15px;margin:22px 0}
+.session-themes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,286px),1fr));gap:16px}
+.session-themes article{
+  display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:clamp(16px,1.7vw,26px);
+  background:linear-gradient(136deg,var(--surface),var(--field));border:1px solid var(--line);border-radius:12px
+}
+.session-themes article small{display:flex;width:100%;align-items:center;gap:10px}
+.session-themes svg:not(.i){
+  margin:-8px -2px -8px auto;width:33px;height:33px;fill:none;stroke:#d6bc91;
+  stroke-linejoin:round;stroke-linecap:round;stroke-width:1.5
+}
+:root[data-stream-mode=day] .session-themes svg:not(.i){stroke:#866036}
+.session-themes article small:before{content:'';display:block;width:36px;border-top:1px solid var(--edge)}
+.session-themes h2{font-size:clamp(25px,2vw,31px)}
+.session-themes p{margin:0 0 6px;font-size:14px;color:var(--quiet)}
+.session-themes button{margin-top:auto}
+#sheet[data-kind=preferences],#sheet[data-kind=story]{width:min(540px,100%);padding-top:0;scroll-padding-top:70px}
+#sheet:is([data-kind=preferences],[data-kind=story]) .sheet-head{position:sticky;top:0;padding:14px 0;background:var(--surface);z-index:1;margin:0}
+.session-selects{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;padding:8px 0}
+.session-selects label{font-size:13px;text-transform:capitalize;color:var(--quiet)}
+#sheet .session-selects select{display:block;margin-top:4px;color:var(--ink)}
+#sheet form>.session-consent{display:flex;align-items:center;min-height:42px;font:600 15px system-ui;letter-spacing:0;text-transform:none;color:var(--ink)}
+.session-consent input{width:18px;height:18px;accent-color:var(--ink);flex:none}
+.session-learning{margin-top:4px;border-top:1px solid var(--line);padding-top:14px}
+.session-learning ul{margin:6px 0 0;list-style:none;color:var(--quiet);padding:0;font-size:14px}
+.session-learning li{margin-top:5px}
+.session-learning b{color:var(--ink)}
+.session-forget{font-size:13px}
+.session-story{overflow-wrap:anywhere;margin-bottom:14px}
+.session-story header{margin-bottom:16px;flex-wrap:nowrap}
+.session-story header strong{font-size:25px}
+.session-story .art{width:68px}
+.session-story h3{margin:18px 0 4px;font-size:14px}
+.session-story p{white-space:pre-wrap}
+.session-story button{display:flex;justify-content:flex-start;gap:12px;width:100%;min-height:48px;border-top:1px solid var(--line)}
+.session-story button b{font-size:14px;font-variant-numeric:tabular-nums}
+.stage-session{font:11px/1.4 system-ui;color:#e0c89c;letter-spacing:.08em;margin-bottom:5px;text-transform:uppercase}
+.stage-chat-log p:not(.mine)+p:not(.mine){margin-top:8px}
+.stage-recommend{margin:12px 0 0;padding:0 10px;border-radius:10px;background:#f9dfb011;border:1px solid #d8b47761;color:#fff1d7}
+.stage-recommend summary{font-size:13px;cursor:pointer;overflow-wrap:anywhere;padding:9px 0}
+.stage-recommend strong{font-size:16px}
+.stage-recommend[open]{padding-bottom:10px}
+.stage-recommend p{margin:0 0 9px;font:13px/1.35 system-ui;color:#ddd;overflow-wrap:anywhere}
+.stage-recommend div{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.stage-recommend div+p{margin-top:9px}
+.stage-recommend button{min-height:34px;font-size:12px;padding:0 10px}
+.stage-recommend div button:first-child{background:#fff1d7;color:#1b1914;border-color:transparent}
+.stage-recommend div button:first-child:hover{background:white;color:black}
+.stage-recommend div .stage-dismiss{border:none;color:#ddd;font-weight:400}
+.stage-recommend div .stage-dismiss:hover{color:white}
+.stage-chat-head{position:sticky;top:-1px;background:#0b0b0b;z-index:1}
+@media(max-width:620px){
+  .session-heading{gap:14px;padding-bottom:12px}
+  .session-active{display:block}
+  .session-active .art{float:right;width:23%;margin:0 0 8px 10px}
+  .session-active ol{clear:both}
+  .session-heading .outline,.session-controls .accent{padding-inline:12px}
+  .session-controls{gap:8px}
+  .session-note{font-size:14px;margin:16px 0}
+  .session-themes{gap:12px}
+  .session-themes article{gap:8px}
+  .session-themes p{margin-bottom:6px}
+}
+@media(max-width:380px){
+  .session-selects{grid-template-columns:minmax(0,1fr)}
 }

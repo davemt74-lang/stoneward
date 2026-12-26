@@ -169,6 +169,15 @@ function sf_runway_receipt(array &$state,array $job,string $event,string $key,?s
         $stats[$event]=($stats[$event]??0)+1;
         sf_runway_outcome($state,$job,$event);
     }
+    sf_runway_journey_step($state,$job,$key,$event);
+    if($choice!==null){
+        sf_runway_insight_record($state,$job,['choice'=>SF_RUNWAY_RESPONSES[$choice][0],'turns'=>1]);
+        $row=sf_runway_session_read($state,$key);
+        if(!empty($row['memory'])){
+            sf_runway_learn($row,[$choice],'Conversation');
+            $state['journeys'][$key]=$row;
+        }
+    }
     if(!isset($job['bridgeOf'])&&($state['quality']['interactions']??true)&&($state['quality']['adaptive']??true)){
         $outcome=!empty($receipt['answered'])?'answered':($receipt['outcome']??'');
         if($outcome!=='')sf_runway_cadence_add($state,$key,$id,$outcome);

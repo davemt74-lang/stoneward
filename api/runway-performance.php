@@ -68,6 +68,7 @@ function sf_runway_candidates(array $state,array $plan,array $memory,?int $admin
     $recent=array_slice($memory,0,$limit);
     foreach($pool as $id=>$shot){
         $p=$shot['performance']??[];
+        if(($shot['filmKey']??'')!==($plan['filmKey']??''))continue;
         if(!$p||($shot['motionVersion']??0)!==SF_RUNWAY_MOTION_VERSION||$shot['sha']!==$plan['sha']||
             ($shot['model']??'gen4_turbo')!==($plan['model']??'gen4_turbo')||
             $shot['scene']!==$plan['scene']||$shot['seconds']!==$plan['seconds']||$p['intensity']!==$wanted['intensity']||
@@ -102,6 +103,8 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
     $memory=sf_runway_memory($state,$play);
     $choices=sf_runway_preferences($brief['direction']??[]);
     $brief['direction']=$choices;
+    $film=$brief['film']??null;
+    if($film&&$choices['camera']==='auto')$brief['direction']['camera']=$film['camera'];
     $spoken=sf_runway_narration($play['first'],$script['line']);
     $estimate=max(1,(int)ceil(count(preg_split('/\s+/u',$spoken))/2.45));
     $timing=sf_runway_timing($brief);
@@ -109,9 +112,14 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
     $scores=$test?[]:sf_runway_direction_scores($state,$brief['pictureModel']??'gen4_turbo');
     $direct=sf_runway_direct($brief,$script['line'],$script['motionWriter']==='local'&&!isset($brief['transition'])?'':$script['motion'],
         $script['analysis']['description']??'',$scene,$timing['seconds'],$timing['loop'],$memory,$scores);
+    if($film){
+        $brief['direction']=$choices;
+        $direct=sf_runway_film_direct($direct,$film,$brief,$script['analysis']['description']??'',$timing['seconds'],$timing['loop']);
+        $direct['filmKey']=$film['key'];
+    }
     $plan=$direct+$timing+['sha'=>$sha,'scene'=>$scene,'direction'=>$choices,'motionVersion'=>SF_RUNWAY_MOTION_VERSION,
         'estimatedSeconds'=>$estimate,'reuse'=>null,'catalogShot'=>null,'shotIds'=>[],'canRender'=>true,'reason'=>''];
-    $plan['cinema']=sf_runway_atmosphere($plan+$script,$brief);
+    $plan['cinema']=$film?sf_runway_film_still($plan,$film,$script['analysis']['description']??''):sf_runway_atmosphere($plan+$script,$brief);
     if(!$test||isset($brief['pictureModel']))$plan['model']=$brief['pictureModel']??'gen4_turbo';
     if(!empty($brief['autoRoute'])){
         $face=empty($brief['requiresPortrait'])||sf_runway_visible_subject($script['analysis']['description']??'')[4];
@@ -135,10 +143,15 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
         }
     }
     $threshold=$state['settings']['variants']??3;
-    if($pool&&($mustReuse||count($pool)>=$threshold)){
+    $confident=$film&&$pool&&reset($pool)['score']>0;
+    if($pool&&($mustReuse||$confident||count($pool)>=$threshold)){
         $id=array_key_first($pool);
         $candidate=$pool[$id];
         $plan[$candidate['private']?'catalogShot':'reuse']=$id;
+        if($film&&isset($candidate['shot']['artKey'])){
+            $plan['artKey']=$candidate['shot']['artKey'];
+            $plan['artDone']=true;
+        }
         $plan['performance']=$candidate['shot']['performance'];
         $plan['prompt']=$candidate['shot']['prompt'];
         $plan['cinema']=$candidate['shot']['cinema']??sf_runway_atmosphere($plan+$script,$brief);

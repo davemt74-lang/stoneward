@@ -91,7 +91,7 @@
               </fieldset>
               <small id="rqRotation"></small>
               <label class="rq-option"><input type="checkbox" id="rqAutoScene">Generate matching scenes &amp; avatars</label>
-              <small>Match the light and setting of your banner. Stoneward automatically creates and reuses the avatar ID.</small>
+              <small>Enable this for location changes across the four scenes. With it off, cinematic motion starts from the original banner. Stoneward can create and reuse an avatar ID. New reference images can cost additional credits.</small>
               <details id="rqManual">
                 <summary>Use an existing avatar ID</summary>
                 <label>Runway avatar ID<input id="rqAvatarId" type="text" maxlength="36" placeholder="Optional custom avatar UUID" spellcheck="false" autocapitalize="off"></label>
@@ -133,6 +133,11 @@
         <section id="rqAudience" hidden>
           <div class="rq-spread"><h3>Listener activity</h3><button id="rqRefresh">Refresh activity</button></div>
           <div id="rqStats" class="rd-metrics"></div>
+          <section class="rq-panel rs-report">
+            <h3>Engagement intelligence</h3>
+            <small>Recent listener videos only. A reply, accepted song, artist story or timestamp jump counts as a meaningful interaction. Rehearsals stay separate.</small>
+            <div id="rqIntelligence"></div>
+          </section>
           <div id="rqOutcomesPanel" class="rq-panel">
             <div class="rq-spread">
               <h3>Outcomes by model and topic</h3>
@@ -203,6 +208,7 @@
       $('Manual').open=$('History').open=false;
       $('Breakdown').value='';
       $('MoreRows').setAttribute('aria-expanded','false');
+      $('Intelligence').replaceChildren();
       $('Outcomes').replaceChildren();$('Receipts').replaceChildren();
       for(const key of views)$(key).hidden=true;
       $('Retry').hidden=true;
@@ -573,6 +579,7 @@
     };
     function metrics(){
       outcomes();
+      window.SFRunwayStory.report($('Intelligence'),data.intelligence);
       const m=data.metrics,percent=n=>m.shown?Math.round(100*n/m.shown)+'%':'—';
       const boxes=[
         ['Shown',m.shown,'Listener videos'],

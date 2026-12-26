@@ -2,6 +2,9 @@
 declare(strict_types=1);
 require __DIR__.'/bootstrap.php';
 require_once SF_ROOT.'/api/runway-hero.php';
+require_once __DIR__.'/runway-simulator-session.php';
+require_once SF_ROOT.'/api/runway-knowledge.php';
+header('Cache-Control: private, no-store');
 
 $method=$_SERVER['REQUEST_METHOD']??'GET';
 if(!in_array($method,['GET','POST'],true))sf_json_response(['ok'=>false],405);
@@ -15,11 +18,10 @@ $body=$method==='POST'?sf_request_json():[];
  * memory, provider credentials, reservations, logging or render endpoints. */
 function sf_simulator_step(array $body,array $state,array $user): array {
     $tracks=sf_streaming_catalog(false)['tracks'];
-    $example=!$tracks;
-    if($example)$tracks=[
-        ['id'=>'demo-1','releaseId'=>'demo','title'=>'Line In The Water','release'=>'Acoustic Demos'],
-        ['id'=>'demo-2','releaseId'=>'demo','title'=>'Lowest Line Of Reason','release'=>'Acoustic Demos'],
-    ];
+    $empty=!$tracks;
+    $example=$empty||!empty($body['demo']);
+    $knowledge=[];
+    if($example)[$tracks,$knowledge]=sf_simulator_examples();
     $ids=array_column($tracks,'id');
     $index=array_search($body['song']??$ids[0],$ids,true);
     if($index===false)throw new SfRunwayError('Choose a song from the current catalog.');
@@ -46,7 +48,8 @@ function sf_simulator_step(array $body,array $state,array $user): array {
     $events=$body['events']??[];
     $memory=$body['memory']??[];
     $turns=$body['turns']??[];
-    if(array_diff(array_keys($body),['song','source','turns','events','memory'])
+    if(array_diff(array_keys($body),['song','source','turns','events','memory','theme','chapter','mode','intent','demo',
+        'history','remember','visited','continuity','queue','jumped','storySeen'])
         ||!is_array($events)||!array_is_list($events)||count($events)>24
         ||!is_array($memory)||!array_is_list($memory)||count($memory)>8
         ||!is_array($turns)||!array_is_list($turns)||count($turns)>SF_RUNWAY_TURNS)
@@ -58,6 +61,19 @@ function sf_simulator_step(array $body,array $state,array $user): array {
 
     $quality=($state['quality']??[])+SF_RUNWAY_QUALITY;
     $spec=sf_runway_format('short');
+    $rehearsal=sf_simulator_options($body,$tracks,$state,$spec,$knowledge);
+    if(!$rehearsal['remember'])$memory=[];
+    if($rehearsal['queue']!=='')$next=$tracks[array_search($rehearsal['queue'],$ids,true)];
+    $options=$rehearsal['options'];
+    $options['knowledge']??=sf_runway_journey_facts($tracks);
+    $moments=static fn($t)=>$options['knowledge'][$t['id']]['moments']??[];
+    $cue=$moments($track)[0]??null;
+    if(isset($body['jumped'])){
+        if(!is_int($body['jumped']))throw new SfRunwayError('Choose a published listening cue.');
+        $cue=array_column($moments($track),null,'seconds')[$body['jumped']]??null;
+        if(!$cue)throw new SfRunwayError('The selected cue is unavailable. Reset the simulator.');
+        $options['followup']=$cue['question']??'';
+    }
     $lyrics=!$example&&sf_runway_public_lyrics($track['id'])!=='';
     $context=['song'=>sf_clean_text($track['title'],72),'next'=>sf_clean_text($next['title'],72),
         'album'=>$track['releaseId']!==''?sf_clean_text($track['release'],72):'','format'=>$spec['id']]
@@ -65,15 +81,51 @@ function sf_simulator_step(array $body,array $state,array $user): array {
     $dialogue=sf_runway_dialogue_start($context);
     $opening=$line?:$dialogue['message'];
     $draft=null;
+    $intent='opening';
+    $storySeen=false;
     foreach($turns as $input){
         if(!is_array($input)||count($input)!==1||
             !(isset($input['choice'])&&is_string($input['choice'])&&$input['choice']!=='play'&&
               in_array($input['choice'],array_column($dialogue['choices'],'id'),true)||
               isset($input['text'])&&is_string($input['text'])&&trim($input['text'])!==''&&sf_runway_length($input['text'])<=280))
             throw new SfRunwayError('Choose a current response or type a short reply.');
-        $dialogue=sf_runway_dialogue_turn($context,$dialogue,$input,false);
-        if($dialogue['ready'])$draft=sf_runway_dialogue_video($context,$dialogue);
+        $prior=$dialogue;
+        $dialogue=sf_runway_dialogue_turn($context,$prior,$input,false);
+        $intent=sf_runway_journey_intent($input);
+        if($intent!=='chat'){
+            $dialogue['ready']=false;
+            $dialogue['bridged']=!empty($prior['bridged']);
+            $dialogue['message']=sf_runway_journey_answer($intent,$input,$options['knowledge'][$track['id']]??[],$dialogue['message']);
+            if($intent==='story')$storySeen=true;
+        }elseif($dialogue['ready']){
+            $draft=sf_runway_dialogue_video($context,$dialogue);
+            $intent='transition';
+        }
     }
+    $signals=sf_runway_dialogue_memory([...$memory,...$dialogue['signals']]);
+    $options['ready']=$draft!==null;
+    $options['intent']=$rehearsal['intent']?:$intent;
+    $plan=sf_runway_journey_preview($tracks,$track,$signals,$rehearsal['theme'],$rehearsal['chapter'],
+        $quality['adaptive']?$events:[],$rehearsal['heard'],$options);
+    $plan['storySeen']=$storySeen;
+    $plan['currentMoment']=$cue;
+    $plan['nextMoment']=($plan['discovery']['id']??'')===$next['id']?$plan['discovery']:($moments($next)[0]??null);
+    $plan['nextDuration']=max(0,min(86400,(int)$next['duration']));
+    $plan['replyDecision']=sf_runway_journey_decide($quality['adaptive']?$events:[],['intent'=>'transition']+$options);
+    $plan['openingDecision']=sf_runway_journey_decide($quality['adaptive']?$events:[],['intent'=>'opening']+$options);
+    $plan['followup']=$options['followup'];
+    $plan['insights']=$rehearsal['insights'];
+    $plan['warningDemo']=$rehearsal['warningDemo'];
+    $plan['themeId']=$rehearsal['theme'];
+    $plan['remember']=$rehearsal['remember'];
+    $plan['visited']=$rehearsal['visited'];
+    $plan['chapter']=$rehearsal['chapter'];
+    $plan['mode']=$rehearsal['mode'];
+    $plan['continuity']=$options['continuity'];
+    $plan['demo']=$example;
+    $plan['empty']=$empty;
+    $plan['selected']=$rehearsal['queue']===($plan['recommendation']['id']??null);
+    $plan['duration']=(int)($track['duration']??0);
     $actions=sf_runway_conversation_actions($context,$dialogue);
     $routing=sf_runway_routing($state);
     $models=[];
@@ -83,19 +135,21 @@ function sf_simulator_step(array $body,array $state,array $user): array {
             foreach($routing['activeModels'] as $key)$models[]=SF_RUNWAY_PICTURES[$key][0];
         if($routing['mode']!=='cinematic')$models[]='Runway Avatar';
     }
-    $options=[];
-    if(!$body){
+    $options=['themes'=>$rehearsal['themes']];
+    if(!$body||array_key_exists('demo',$body)&&empty($body['song'])){
         $sources=[];
         foreach($samples as $id=>$sample)$sources[]=['id'=>$id,'title'=>$sample[0]];
         foreach(array_reverse($state['catalog']??[]) as $item){
             if($item['owner']!==(int)$user['id']||$item['archived']||empty($item['line']))continue;
             $sources[]=['id'=>$item['id'],'title'=>'Saved · '.$item['title']];
         }
-        $options=['sources'=>$sources,'songs'=>array_map(static fn($t)=>['id'=>$t['id'],'title'=>$t['title']],$tracks)];
+        $preferences=[];
+        foreach(SF_RUNWAY_DIALOGUE_CUES as $id=>[$group,$label])$preferences[]=compact('id','group','label');
+        $options+=['preferences'=>$preferences,'sources'=>$sources,'songs'=>array_map(static fn($t)=>['id'=>$t['id'],'title'=>$t['title']],$tracks)];
     }
     return $options+[
         'song'=>$track['id'],'next'=>$next['id'],'first'=>$first,'source'=>$source,
-        'opening'=>$opening,'memory'=>sf_runway_dialogue_memory([...$memory,...$dialogue['signals']]),'actions'=>$actions,'draft'=>$draft,
+        'opening'=>$opening,'plan'=>$plan,'memory'=>$rehearsal['remember']?$signals:[],'actions'=>$actions,'draft'=>$draft,
         'dialogue'=>array_intersect_key($dialogue,array_flip(['choices','message','signals','turn','ready']))+['limit'=>$dialogue['turn']>=SF_RUNWAY_TURNS],
         'cooldown'=>sf_runway_cadence($events),'afterSkip'=>sf_runway_cadence([...$events,'skipped']),
         'adaptive'=>$quality['adaptive'],

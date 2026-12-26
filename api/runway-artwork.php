@@ -70,6 +70,12 @@ function sf_runway_art_request(array $job,array $source,string $part): array {
         ]];
     }
     $refs=[['uri'=>sf_runway_image($source),'tag'=>'artist']];
+    if($part==='scene'&&isset($job['film']['priorArt'])){
+        $key=$job['film']['priorArt'];
+        if((sf_runway_read()['artwork'][$key]['scope']??'')!==sf_runway_balance_scope())
+            throw new SfRunwayRejected('The earlier scene is no longer available for this production.');
+        $refs[]=['uri'=>sf_runway_art_uri($key,'scene'),'tag'=>'previous'];
+    }
     if($part==='portrait')$refs[]=['uri'=>sf_runway_art_uri($job['artKey'],'scene'),'tag'=>'scene'];
     return ['text_to_image',['model'=>'gen4_image_turbo','ratio'=>$part==='scene'?'1680:720':'1024:1024',
         'referenceImages'=>$refs,'promptText'=>$job['cinema'][$part.'Prompt']]];
@@ -179,7 +185,10 @@ function sf_runway_art_step(array &$job,array $source): bool {
         unset($art['active']);
         $art[$casting?'avatar':$part]=$value;
         // Replacing a missing file must invalidate any dependent portrait.
-        if($part==='scene')unset($art['portrait'],$art['avatar']);
+        if($part==='scene'){
+            $art['scope']=sf_runway_balance_scope();
+            unset($art['portrait'],$art['avatar']);
+        }
         if($part==='portrait')unset($art['avatar']);
     });
     sf_runway_log($part,'ok',$casting?'The matching avatar is ready.':'Generated and verified the '.$part.' reference.');

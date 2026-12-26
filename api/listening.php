@@ -17,6 +17,13 @@ try{
         if(!is_string($b['session_token']??null)||!hash_equals($session['session_token'],$b['session_token']))throw new SfListeningPlaybackConflict('Playback session changed. Start a fresh observation.','session_changed');
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         $receipt=sf_listening_playback_record($u,$session,$b);
+        if($uid&&$session['history_enabled']&&(($b['action']??'')==='begin'||in_array($b['event_type']??'',['complete','skip','pause'],true))
+            &&is_file(SF_ROOT.'/storage/runway/index.json')){
+            try{
+                require_once __DIR__.'/runway-hero.php';
+                sf_runway_journey_observe($uid,$receipt,$b['action']==='begin'?'begin':$b['event_type']);
+            }catch(Throwable){/* Optional analytics must never reject an accepted play. */}
+        }
         // A page may have been open since before Admin enabled messages. This is a local
         // settings read only. A provider failure must never fail or retry an accepted event.
         if($uid&&($b['check_song_message']??false)===true&&($b['event_type']??'')==='progress'){

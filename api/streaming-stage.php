@@ -25,6 +25,15 @@ if(($body['action']??'')==='pronunciation'){
 }
 $library=in_array($body['action']??'',['library','played','delete'],true);
 try{
+    if(in_array($body['action']??null,['journey','journey_event'],true)){
+        if(!$uid)sf_json_response(['ok'=>false],401);
+        try{
+            if($body['action']==='journey_event')sf_json_response(['ok'=>true,'accepted'=>sf_runway_journey_event($body,$uid,$token)]);
+            sf_json_response(['ok'=>true,'journey'=>sf_runway_journey_profile($body,$uid)]);
+        }catch(InvalidArgumentException){sf_json_response(['ok'=>false,'message'=>'Review the selected session or preferences.'],422);}
+        catch(SfRunwayError){sf_json_response(['ok'=>false,'message'=>'Check your account and listening settings.'],409);}
+        catch(Throwable){sf_json_response(['ok'=>false,'message'=>'Listening sessions are unavailable.'],503);}
+    }
     if(($body['action']??null)==='conversation'){
         if(!$uid)sf_json_response(['ok'=>false],401);
         try{sf_json_response(['ok'=>true]+sf_runway_conversation($body,$user,$token));}

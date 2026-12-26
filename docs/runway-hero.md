@@ -1,5 +1,20 @@
 # Runway hero video
 
+## Rehearse a listening session for free
+
+In Admin, type **ddd** outside a text field. Open **Video quality studio → Interaction simulator**. Select **Use fictional catalog** for sample artist notes and listening moments. Pick **Late Night with Stonefellow** and open a storyboard frame to see its lighting, camera, wardrobe, movement and prompt. Choose **Play song** and **Finish song** to move through Sunset ridge, Lantern path, Fireside and Starlight.
+
+Try **Artist story**, ask about the recording, or choose a suggested song and jump to a listening moment. **Director** simulates fresh footage, matching silent footage with private narration, or a spending limit. **Profile** shows which preferences carry forward and lets you rehearse another visit. **Results** shows the simulated outcomes and warning examples. The illustrations and scripts are local previews. Rehearsing makes no provider calls and creates no audio, video or account history. The live Audience report stays separate. Use the stage test with a saved clip to rehearse actual media playback.
+
+## Use sessions with your catalog
+
+1. In **Admin → Catalog** open a song and expand **Artist knowledge**. Add recording details, a story or timed listening moments. Audition each cue, enter a question, approve and choose **Publish knowledge**. Private drafts stay out of listener messages. Withdraw a published entry to stop using it in future messages.
+2. Signed-in listeners with history and personalization enabled can choose **Listening sessions**. The six themes use playable catalog songs. The Demo Room requires a published demo. Starting or resuming a session replaces the queue. A session can be resumed for up to 30 days. Recommendations explain the choice and leave the listener in control. **Play song** is always available in a conversation.
+3. Listeners can set preferences, optionally enable **Remember my taste for 180 days**, and review or forget saved cues. Turning off long-term learning leaves basic reply cues available for up to 30 days. Clearing preferences also ends the session. It does not remove saved clips or reset credit limits.
+4. For automatic location changes, set **Personal messages after songs**, choose **Cinematic** and enable **Generate matching scenes & avatars**. Enable **Offer interactive replies** for the conversation. Each chapter uses the same published reference while available. When possible the previous scene still supplies visual continuity. Actual appearance depends on the model. With matching scenes off, motion and lighting start from the banner. Reuse-only mode cannot create missing footage.
+5. Showing a new primary message advances the four-shot sequence. A follow-up stays in the same location. Replays do not advance the sequence. **Generate a follow-up video** requires separate confirmation and shares the normal spending limits. No waiting for a late render is required.
+6. In **Audience**, review recent outcomes, listening time after a message, accepted recommendations, credit use and warnings. The recent report covers up to 250 deliveries. Adaptive topic selection needs at least five resolved examples per topic, leaves room to try alternatives and respects explicit direction.
+
 ## Choose how listener messages play
 
 **Admin → AI Providers** separates provider credentials, routing, coding models, Runway settings, video tests and sample clips. Use **Runway** to save the developer key, choose a voice, check the balance and set spending limits. **Video test** works while the streaming hero is set to **Admin previews only**.

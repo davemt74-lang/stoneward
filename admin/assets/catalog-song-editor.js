@@ -73,11 +73,189 @@
     };
   }
 
+  // Story notes have a separate publication boundary. Keep drafts out of generic track saves.
+  function bindKnowledge(form,track,{api},state){
+    const section=document.createElement('details');
+    section.id='artistKnowledge';
+    section.className='form-section';
+    section.innerHTML=`
+      <summary><span>Artist knowledge</span><small>Stories &amp; listening moments</small></summary>
+      <div id="akBody" hidden>
+        <div class="ak-header"><strong id="akStatus"></strong><span id="akPublished"></span></div>
+        <p class="hint">These notes save separately from track metadata. Listeners and the AI writer can use only the version you publish here.</p>
+        <div class="ak-fields">
+          <label class="field ak-wide">Short story<textarea data-fact="story" rows="3" placeholder="What would you tell a listener about this recording?"></textarea></label>
+          <label class="field">Inspiration<textarea data-fact="inspiration" rows="3" placeholder="Where did the song start?"></textarea></label>
+          <label class="field">Meaning behind the lyrics<textarea data-fact="meaning" rows="3" placeholder="Explain an image or a turning point in your own words."></textarea></label>
+          <label class="field">Production notes<textarea data-fact="production" rows="3" placeholder="A performance choice, instrument or studio detail"></textarea></label>
+          <label class="field">Alternate versions<textarea data-fact="versions" rows="3" placeholder="How does this take differ from the others?"></textarea></label>
+          <label class="field">Recording date<input type="date" data-fact="recordedOn"></label>
+          <label class="field">Recording location<input data-fact="recordedAt" placeholder="Studio or city"></label>
+        </div>
+        <div class="ak-rule">
+          <h3>Listening moments</h3>
+          <p class="hint">Mark a detail worth hearing and write a question for the listener. Use the playhead or enter minutes and seconds.</p>
+          <div class="ak-header"><audio id="akAudio" controls preload="none" aria-label="Preview published listening copy"></audio>
+            <button id="akMark" class="secondary" type="button">Mark current time</button>
+          </div>
+          <div id="akCues"></div>
+          <div class="ak-header"><button class="secondary" id="akAdd" type="button">Add moment</button><small id="akLength"></small></div>
+        </div>
+        <div class="ak-rule">
+          <p id="akAvailability" class="hint"></p>
+          <label class="ak-consent"><input type="checkbox" id="akApprove"><span>I verified these details and approve sharing them with listeners and the AI writer.</span></label>
+          <div class="song-editor-buttons">
+            <button type="button" class="secondary" id="akDraft">Save draft</button>
+            <button type="button" class="primary" id="akPublish">Publish knowledge</button>
+            <button type="button" class="secondary" id="akRevert">Discard edits</button>
+            <button type="button" class="danger" id="akWithdraw">Unpublish</button>
+          </div>
+        </div>
+      </div>
+      <p id="akMessage" role="status" tabindex="-1"></p>`;
+    form.querySelector('#trackLyrics').before(section);
+    const $=s=>section.querySelector(s);
+    const body=$('#akBody'),message=$('#akMessage'),player=$('#akAudio'),rows=$('#akCues'),approval=$('#akApprove');
+    const fields=Array.from(section.querySelectorAll('[data-fact]'));
+    const active=()=>form.isConnected&&states.get(form)===state;
+    const time=sec=>Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+    const endpoint='artist-knowledge.php';
+    let data,busy=false,dirty=false;
+    function feedback(text,bad=false){
+      message.textContent=text;
+      message.classList.toggle('ak-error',bad);
+    }
+    function buttons(){
+      $('#akPublish').disabled=!data?.available||!approval.checked;
+      $('#akDraft').disabled=$('#akRevert').disabled=!dirty;
+      $('#akWithdraw').hidden=!data?.live;
+      $('#akWithdraw').disabled=dirty;
+      $('#akAdd').disabled=$('#akMark').disabled=!data?.duration||rows.childElementCount>=data?.limits.moments;
+      $('#akLength').textContent=data.duration?'Song length '+time(data.duration)+' · '+rows.childElementCount+' of '+data.limits.moments+' moments':'Save the song duration to add a moment.';
+      $('#akStatus').textContent=dirty?'Unsaved edits':data.live&&data.current?
+        (JSON.stringify(data.draft)===JSON.stringify(data.live)?'Published':'New draft · earlier version live'):
+        data.live?'Publication paused':data.updatedAt?'Private draft':'No published notes';
+    }
+    function changed(){
+      dirty=true;approval.checked=false;feedback('');buttons();
+    }
+    function add(moment){
+      const row=document.createElement('div');
+      row.className='ak-cue';
+      row.innerHTML=`
+        <label class="field">Time<input data-time maxlength="7" placeholder="0:00" aria-label="Moment time"></label>
+        <label class="field">Listen for<input data-label maxlength="90" placeholder="A double vocal enters"></label>
+        <label class="field">Follow-up question<input data-question maxlength="160" placeholder="What changed in that phrase?"></label>
+        <div class="ak-controls"><button type="button" class="secondary" data-audition>Preview</button>
+        <button type="button" class="secondary" data-remove>Remove</button></div>`;
+      row.querySelector('[data-time]').value=moment?time(moment.seconds):'';
+      row.querySelector('[data-label]').value=moment?.label||'';
+      row.querySelector('[data-question]').value=moment?.question||'';
+      row.querySelector('[data-remove]').onclick=()=>{row.remove();changed();};
+      const listen=row.querySelector('[data-audition]');
+      listen.hidden=!data.audio;
+      listen.onclick=async()=>{
+        try{
+          const at=position(row);
+          player.currentTime=at;
+          await player.play();
+          feedback('');
+        }catch(error){feedback(error instanceof RangeError?error.message:'This preview is unavailable. Check the published recording.',true);}
+      };
+      rows.append(row);
+      return row;
+    }
+    function position(row){
+      const field=row.querySelector('[data-time]');
+      const match=/^(?:(\d{1,4}):([0-5]\d)|(\d{1,5}))$/.exec(field.value.trim());
+      const seconds=match&&(match[3]!==undefined?Number(match[3]):Number(match[1])*60+Number(match[2]));
+      if(!match||seconds>=data.duration||(Number.isFinite(player.duration)&&seconds>=player.duration)){
+        field.focus();
+        throw new RangeError('Use a time inside this recording, for example 0:05 or 5.');
+      }
+      return seconds;
+    }
+    function show(next){
+      data=next;dirty=false;
+      for(const field of fields){
+        field.maxLength=data.limits[field.dataset.fact];
+        field.value=data.draft[field.dataset.fact]||'';
+      }
+      rows.replaceChildren();
+      for(const cue of data.draft.moments)add(cue);
+      player.hidden=$('#akMark').hidden=!data.audio;
+      if(data.audio&&player.getAttribute('src')!=='../'+data.audio)player.src='../'+data.audio;
+      $('#akPublished').textContent=data.current?'Live since '+new Date(data.approvedAt).toLocaleDateString():'';
+      $('#akAvailability').textContent=!data.available?'Publish a playable song and release before sharing artist knowledge.':
+        data.live&&!data.current?'The recording changed. Check all notes and timestamps before publishing again.':
+        'Leave out private information, links and unverified details. Any edits require fresh approval.';
+      approval.disabled=!data.available;
+      approval.checked=false;
+      body.hidden=false;
+      buttons();
+    }
+    function collect(){
+      const result={moments:[]};
+      for(const field of fields)if(field.value.trim())result[field.dataset.fact]=field.value.trim();
+      for(const row of rows.children)result.moments.push({seconds:position(row),
+        label:row.querySelector('[data-label]').value.trim(),question:row.querySelector('[data-question]').value.trim()});
+      return result;
+    }
+    async function update(action){
+      if(busy||!active())return;
+      if(action==='withdraw'&&!confirm('Remove these notes and moments from future messages? Your saved draft will stay here.'))return;
+      try{
+        let input;
+        if(action)input={id:track.id,revision:data.revision,trackRevision:data.trackRevision,action,
+          confirmed:action==='withdraw'||approval.checked,notes:action==='withdraw'?undefined:collect()};
+        busy=true;body.inert=true;
+        feedback(action?'Saving artist knowledge…':'Loading artist knowledge…');
+        const response=await api(endpoint+(action?'':'?id='+encodeURIComponent(track.id)),input);
+        if(!active())return;
+        show(response.knowledge);
+        feedback(({draft:'Private draft saved. Listener messages are unchanged.',publish:'Published for future listener messages.',
+          withdraw:'Unpublished. The private draft is still here.'})[action]||'');
+      }catch(error){if(active())feedback(error.message,true);}
+      finally{busy=false;body.inert=false;}
+    }
+    section.ontoggle=()=>{
+      if(!section.open){player.pause();return;}
+      if(!data)void update();
+    };
+    section.addEventListener('input',event=>{
+      if(!data||event.target===player)return;
+      if(event.target===approval)buttons();
+      else changed();
+    });
+    section.addEventListener('keydown',event=>{
+      if(event.key==='Enter'&&event.target.tagName==='INPUT')event.preventDefault();
+    });
+    $('#akAdd').onclick=()=>{add().querySelector('[data-time]').focus();changed();};
+    $('#akMark').onclick=()=>{
+      const seconds=Math.floor(player.currentTime);
+      if(seconds>=data.duration){feedback('Choose a point before the song ends.',true);return;}
+      player.pause();
+      add({seconds}).querySelector('[data-label]').focus();changed();
+    };
+    $('#akDraft').onclick=()=>update('draft');
+    $('#akPublish').onclick=()=>update('publish');
+    $('#akWithdraw').onclick=()=>update('withdraw');
+    $('#akRevert').onclick=()=>{if(confirm('Discard unsaved changes to artist knowledge?')){show(data);feedback('');}};
+    form.addEventListener('submit',event=>{
+      if(!dirty&&(!busy||!data))return;
+      event.preventDefault();event.stopImmediatePropagation();
+      section.open=true;
+      feedback(busy?'Wait for the artist knowledge save to finish.':'Save your artist knowledge draft or discard those edits before saving the track.',true);
+      message.focus();
+    },true);
+  }
+
   function mount(form,track,context){
     const {api,esc,site}=context;
     const state={revision:track.edit_revision,versions:(track.lyrics_translations||[]).map(v=>({...v}))};
     states.set(form,state);
     bindTemplate(form,track,context,state);
+    bindKnowledge(form,track,context,state);
     const $=s=>form.querySelector(s);
     const editor=$('#trackLyrics'),lyrics=$('[data-p="lyrics"]'),start=$('#translateLyrics'),pause=$('#pauseLyrics');
     const status=$('#lyricsStatus'),progress=$('#lyricsProgress'),languagesHost=$('#languageEditor');

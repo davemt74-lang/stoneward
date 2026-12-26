@@ -170,6 +170,11 @@
         const stop=()=>ended(session,node,'skipped');
         session.chat=window.SFStageConversation.open({
           panel,owner,job,send,view,current,song,stop,track:session.request?.track,
+          queue:id=>current()&&view.chooseNext(id,session.signal),
+          discover:(id,seconds,question)=>{
+            if(!current()||!view.discover(id,seconds,session.signal,question))return false;
+            finish(session,false,true);return true;
+          },
           refresh:()=>library?.refresh(),
           close:()=>finish(session,false,true),
           next:clip=>{

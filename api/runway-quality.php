@@ -127,8 +127,9 @@ function sf_runway_quality_studio(array $user): array {
             array_intersect_key($job,array_flip(['id','title','parent','group','state','progress']));
     }
     $outcomes=sf_runway_outcomes($state);
+    $intelligence=sf_runway_insights($state['insights']??[]);
     $draft=sf_runway_compare_draft($state,$user,$scope);
-    return compact('settings','items','jobs','metrics','first','format','outcomes','draft')+sf_runway_counters($state);
+    return compact('settings','items','jobs','metrics','first','format','outcomes','draft','intelligence')+sf_runway_counters($state);
 }
 
 /** Match a director-approved opening to the current published image, genre, time and engagement.
@@ -140,6 +141,7 @@ function sf_runway_select_scene(array $state,array $plan,array $brief,array $mem
         'evening'=>'evening|sunset|golden','night'=>'night|campfire|moon|late',default=>''
     };
     foreach($state['catalog']??[] as $item){
+        if(($item['filmKey']??'')!==($plan['filmKey']??''))continue;
         if(empty($item['shared'])||($item['review']??'')!=='approved'||!sf_runway_scene_allowed($item)||
             $item['sha']!==$plan['sha']||empty($item['sceneKey']))continue;
         $key=$item['sceneKey'];

@@ -6,6 +6,7 @@
   const rehearsal=data.stageTest?window.SFStageTest.create(data.stageTest,audio):null;
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const icons={
+    sessions:'M3 7h18v14H3zM3 7V3h18v4M8 3l-2 4M14 3l-2 4M20 3l-2 4M10 11l5 3-5 3z',
     radio:'M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M7.4 7.4a6.5 6.5 0 0 0 0 9.2M16.6 7.4a6.5 6.5 0 0 1 0 9.2M4.5 4.5a10.6 10.6 0 0 0 0 15M19.5 4.5a10.6 10.6 0 0 1 0 15',
     lyrics:'M9 5a3 3 0 1 1 6 0v6a3 3 0 1 1-6 0V5ZM5 10v1a7 7 0 1 0 14 0v-1M12 18v4m-4 0h8',
     agent:'M12 2c0 6 4 10 10 10-6 0-10 4-10 10 0-6-4-10-10-10 6 0 10-4 10-10ZM4 2v4M2 4h4M20 18v4M18 20h4',
@@ -160,7 +161,8 @@
       // Invalidate earlier video reads if that snapshot denies personalization.
       const revalidateVideos=!book||eligibleListener();
       data.csrf=r.csrf;book=r;
-      if(revalidateVideos&&!eligibleListener())films?.reset();
+      if(revalidateVideos&&!eligibleListener()){films?.reset();journey?.reset();}
+      if(page==='sessions'&&eligibleListener()!==revalidateVideos)void journey?.load();
       if(lineup.length&&JSON.stringify(priorTaste)!==JSON.stringify(radioTaste()))lineup=[];
       if(priorTaste&&!radioTaste()&&player.state().station)player.clearRadioHistory();
       updateAgent(r.agentAccess);
@@ -241,6 +243,9 @@
     notify:rehearsal?.onError||notify,
     localInterlude:rehearsal?.interlude,
     afterSong:(play,signal)=>songMessages()?films?.afterSong(play,signal):null,
+    onMoment:(song,question)=>{
+      if(songMessages()&&!films?.showing())return journey?.moment(song,question);
+    },
     signIn:clip=>{
       // A preview can finish while the listener is typing. Keep their form intact.
       if(sheet.open&&modal==='auth')return;
@@ -310,7 +315,9 @@
   }
   function navigation(){
     const agentLink=owner()&&data.viewer.agentAccess?'<a class="agent-link" href="?view=agent">'+icon('agent')+'Agent</a>':'';
-    return `<nav aria-label="Music">${[...nav,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}${agentLink}${plansLink()}</nav>
+    const navigationItems=[...nav];
+    if(owner()&&journey)navigationItems.splice(2,0,['sessions','Listening sessions','sessions']);
+    return `<nav aria-label="Music">${[...navigationItems,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}${agentLink}${plansLink()}</nav>
       <div class="section-title"><button data-go="playlists">Playlists</button>${newList()}</div>
       ${device?'<button class="outline" data-action="import-device">Import device library</button>':''}${listTiles(lists())}`;
   }
@@ -475,14 +482,19 @@
   const touchPointer=matchMedia('(pointer:coarse)');
   let stageOpen=false,stageManual=false,lastStageY=0;
   let priorScroll=0;
-  const films=window.SFRunwayStage?.create(banners,async body=>{
+  async function sendStage(body){
     if(!data.csrf)await request();
     if(!owner()||owner()!==body.owner)throw new Error('Account changed');
     return json('api/streaming-stage.php',body);
-  },{
+  }
+  const journey=window.SFListeningJourney?.create({owner,send:sendStage,player,esc,art,icon,time,byId,openSheet,sheet,notify,
+    home:()=>go('home')});
+  const films=window.SFRunwayStage?.create(banners,sendStage,{
     audio,playMessage:player.playMessage,owner,icon,notify,
     candidate:id=>id!==current()?.id?byId.get(id):null,
     chooseNext:player.chooseNext,messageSong:player.messageSong,
+    discover:player.discover,story:journey?.story,time,
+    recording:id=>byId.get(id),
     finishedSong:()=>byId.get(current()?.id),
     eligible:songMessages,
     songAction(action,song){
@@ -509,6 +521,7 @@
     reply(reply,dismiss){
       const song=byId.get(reply.track);
       if(!song||song.teaser||!songMessages())return;
+      player.clearDiscovery();
       const card=document.createElement('aside');
       card.className='stage-reply';
       card.setAttribute('aria-label','After your video');
@@ -733,6 +746,10 @@
   });
 
   function listing(){
+    if(page==='sessions'){
+      if(!owner())return empty('Sign in for listening sessions.')+'<button class="accent" data-action="login">Sign in</button>';
+      return journey?.page()||empty('Listening sessions are unavailable.');
+    }
     if(page==='radio')return radioPage();
     if(page==='plans'&&!pricing)return empty('Pricing is unavailable. Reload the page to try again.');
     if(page==='plans')return '<section id="pricing" aria-label="Pricing and plans"><p role="status">Loading plans…</p></section>';
@@ -763,6 +780,7 @@
     if(playlistView&&markup===playlistMarkup)paintLikes();
     else content.innerHTML=markup;
     playlistMarkup=playlistView?markup:null;
+    if(page==='sessions'&&owner())void journey?.load();
     if(page==='plans')void pricing?.show($('#pricing'),detail);
     if(page!=='home'||!$('#hero'))banners?.detach();
     updateClocks();paintPlayer(player.state());
@@ -783,7 +801,7 @@
     if(page==='search')search.focus();else $('#music').focus({preventScroll:true});
   }
   function openSheet(kind,title,body){
-    if(films?.showing()&&!(films.chatting()&&['lyrics','playlist'].includes(kind)))films.skip();
+    if(films?.showing()&&!(films.chatting()&&['lyrics','playlist','story'].includes(kind)))films.skip();
     modal=kind;
     sheet.dataset.kind=kind;
     sheet.innerHTML=`<div class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2>${button('close','close','Close')}</div>${body}`;
@@ -978,7 +996,7 @@
     return result;
   }
   function setViewer(user){
-    films?.reset();
+    films?.reset();journey?.reset();
     const before=preview();
     if(owner()&&player.state().station)player.leaveRadio();
     lineup=[];
@@ -1069,8 +1087,9 @@
   function account(){
     if(!data.viewer){auth('login','',pricing?.selection());return;}
     const draft=data.viewer.agentAccess?' Ask Agent opens a draft for you to review before sending.':'';
-    const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Music preferences from your replies can shape messages for 30 days.'+draft+' Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
-    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options"><button data-action="pronunciation">${icon('lyrics')}Name pronunciation</button>${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
+    const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Your replies can guide messages for 30 days. You can choose to remember your taste for 180 days in Listening preferences.'+draft+' Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
+    const memory=journey?`<button data-action="preferences">${icon('sessions')}Listening preferences</button>`:'';
+    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options">${memory}<button data-action="pronunciation">${icon('lyrics')}Name pronunciation</button>${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
   }
   function tick(s){
     const seek=$('#seek'),max=s.duration||1;
@@ -1180,7 +1199,7 @@
       case 'clear-history':
         if(confirm('Clear your listening history and saved positions across all devices?')){
           await mutate({action:'clear_all'},'api/listening-history.php');
-          films?.reset();window.SFListeningTelemetry?.privacyChanged();await syncLibrary();
+          films?.reset();journey?.reset();window.SFListeningTelemetry?.privacyChanged();await syncLibrary();
         }
         break;
       case 'import-device':
@@ -1281,6 +1300,7 @@
         strip.scrollBy({left:strip.clientWidth*(action==='back'?-1:1),behavior:'smooth'});break;
       }
       case 'account':account();break;
+      case 'preferences':void journey?.preferences();break;
       case 'pronunciation':await pronunciation();break;
       case 'login':auth('login');break;
       case 'logout':
@@ -1317,7 +1337,7 @@
     const query=new URLSearchParams(location.search);
     if(query.get('view')==='plans'){go('plans',query.get('plan')||'',false);return;}
     const hash=location.hash.slice(1).split('/');
-    if(['radio','albums','album','list','playlists','songs','new','liked','search','upcoming','history','track'].includes(hash[0])){
+    if(['sessions','radio','albums','album','list','playlists','songs','new','liked','search','upcoming','history','track'].includes(hash[0])){
       let id='';try{id=decodeURIComponent(hash[1]||'');}catch{}
       go(hash[0],id,false);return;
     }

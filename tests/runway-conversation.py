@@ -180,6 +180,13 @@ def quick_to_chat(site, base, admin, user):
     next_video = user.json(api, key(job, turn=1, choice='image'))['job']
     assert next_video['bridge'] and state(site)['engagement']['answered'] == 1
     m['check'](True, 'continuing from a quick answer still counts one answered delivery')
+    before = state(site)['today']
+    user.json(api, dict(owner=2,action='journey',op='clear'))
+    assert job['id'] not in state(site)['threads']
+    user.json(api, key(job, choice='lyrics'))
+    assert 'job' not in user.json(api, key(job, turn=1, choice='image'))
+    assert state(site)['today'] == before
+    m['check'](True, 'forgetting a conversation never authorizes a second paid reply')
 
 
 if __name__ == '__main__':
