@@ -1,5 +1,5 @@
 """Runway key management through the existing Admin page and API. Offline, disposable fixtures."""
-import json, os, runpy, secrets, sqlite3, tempfile
+import hashlib, json, os, runpy, secrets, sqlite3, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -7,6 +7,87 @@ fixture=runpy.run_path(str(Path(__file__).with_name('live-streaming.py')))
 seed,cli,server,Client,launch,check=[fixture[k] for k in ('seed','cli','server','Client','launch','check')]
 endpoint='admin/api/ai-providers.php'
 save={'action':'save_provider','provider':'runway','enabled':True}
+
+def intercept(site):
+    # Exercise production header construction and response handling. Only this disposable
+    # installation replaces cURL functions, so no test request can leave the fixture.
+    path=site/'api/runway-provider.php'
+    code=path.read_text()
+    start=code.index('function sf_runway_request(')
+    end=code.index('function sf_runway_balance(')
+    local=code[start:end].replace('curl_', 'fixture_curl_')
+    assert 'fixture_curl_exec(' in local
+    path.write_text(code[:start]+local+code[end:]+r"""
+function fixture_curl_init($url){
+    return (object)(['url'=>$url]+json_decode(file_get_contents(SF_ROOT.'/runway-response'),true));
+}
+function fixture_curl_setopt_array($ch,$options){
+    $auth=array_values(array_filter($options[CURLOPT_HTTPHEADER],fn($h)=>str_starts_with($h,'Authorization:')));
+    if(count($auth)!==1||!hash_equals($ch->header,hash('sha256',$auth[0]))||
+        $ch->url!=='https://api.dev.runwayml.com/v1/'.$ch->path||$options[CURLOPT_FOLLOWLOCATION]!==false||
+        !in_array('X-Runway-Version: 2024-11-06',$options[CURLOPT_HTTPHEADER],true))throw new RuntimeException('Request mismatch');
+    return true;
+}
+function fixture_curl_setopt(...$args){return true;}
+function fixture_curl_getinfo($ch,$info){return $ch->code;}
+function fixture_curl_errno($ch){return $ch->errno;}
+function fixture_curl_exec($ch){
+    file_put_contents(SF_ROOT.'/runway-http','x',FILE_APPEND);
+    return $ch->errno?false:$ch->reply;
+}
+""")
+
+def diagnostics(site,admin,key):
+    endpoint='admin/api/runway.php'
+    private='private-provider-detail-'+key
+    records=site/'storage/runway/diagnostics.json'
+    def response(code,reply=None,errno=0,path='organization'):
+        (site/'runway-response').write_text(json.dumps(dict(
+            code=code,path=path,reply=reply or json.dumps({'error':private}),errno=errno,
+            header=hashlib.sha256(('Authorization: Bearer '+key).encode()).hexdigest())))
+    def last_log(stage,status,http):
+        row=json.loads(records.read_text())[0]
+        assert row['stage']==stage and row['level']==status and row['http']==(http or None),row
+        assert isinstance(row['ms'],int) and row['ms']>=0
+    response(200,'{"creditBalance":1000}')
+    assert admin.json(endpoint,{'action':'check'})['balance']==1000
+    last_log('connection','ok',200)
+    # Recover a previously saved quoted key without changing the stored credential.
+    update="sf_db()->prepare('UPDATE ai_provider_settings SET secret_payload=? WHERE provider=?')->execute([%s,'runway']);"
+    cli(site,update%("sf_ai_encrypt('\""+key+"\"')"))
+    assert admin.json(endpoint,{'action':'check'})['balance']==1000
+    for code,reply,errno,expected in [
+        (401,None,0,'saved key'),(403,None,0,'permissions'),(403,'<html>'+private+'</html>',0,'gateway'),
+        (402,None,0,'credit balance'),(429,None,0,'rate limit'),(503,None,0,'temporarily unavailable'),
+        (200,'<html>'+private+'</html>',0,'credit balance'),(200,'{}',0,'credit balance'),
+        (0,None,6,'DNS'),(0,None,28,'timed out'),(0,None,60,'TLS')]:
+        response(code,reply,errno)
+        result=admin.json(endpoint,{'action':'check'},422)
+        assert expected in result['message'] and 'balance check' in result['message']
+        assert not code or 'HTTP '+str(code) in result['message']
+        assert private not in str(result) and key not in str(result)
+        last_log('connection','error',code)
+    for path,stage in [('image_to_video','video'),('text_to_speech','voice'),('tasks/'+'a'*36,'poll')]:
+        response(401,path=path)
+        result=cli(site,"require_once SF_ROOT.'/api/runway-provider.php';try{sf_runway_request('"+path+
+                   "');}catch(SfRunwayError $e){echo $e->getMessage();}")
+        assert 'HTTP 401' in result and key not in result and private not in result and path not in result
+        last_log(stage,'error',401)
+        response(200,path=path)
+        result=cli(site,"require_once SF_ROOT.'/api/runway-provider.php';try{sf_runway_request('"+path+
+                   "');}catch(SfRunwayTemporary $e){echo $e->getMessage();}")
+        assert ('task status' if stage=='poll' else 'task ID') in result
+        last_log(stage,'warning' if stage=='poll' else 'error',200)
+    count=(site/'runway-http').stat().st_size
+    for credential,message in [("sf_ai_encrypt('key_incomplete')",'invalid format'),("'broken-storage'",'Unable to read')]:
+        cli(site,update%credential)
+        result=admin.json(endpoint,{'action':'check'},422)
+        assert message in result['message'] and 'key_incomplete' not in str(result)
+    assert (site/'runway-http').stat().st_size==count
+    log=records.read_text()
+    assert private not in log and key not in log and 'key_incomplete' not in log and 'a'*36 not in log
+    admin.json('admin/api/ai-providers.php',{**save,'api_key':key})
+    check(True,'one normalized Bearer key, no credential or provider echo, safe connection, render and gateway diagnostics')
 
 def test(site,base,pw):
     admin=Client(base);admin.login('artist')
@@ -25,7 +106,7 @@ def test(site,base,pw):
         admin.json(endpoint,{'action':'save_routing',option:'runway'},422)
     admin.json(endpoint+'?coding_catalog=runway',None,422)
     check(True,'authenticated admin, CSRF, key validation and routing boundaries')
-    keys=['test-'+secrets.token_hex(22) for _ in range(2)]
+    keys=['key_'+secrets.token_hex(64) for _ in range(2)]
     def verify(index,enabled):
         state=admin.json(endpoint)
         r=state['providers']['runway']
@@ -69,11 +150,22 @@ def test(site,base,pw):
             expect(card.locator('.badge')).to_have_text('NOT CONFIGURED' if remove else '••••'+keys[index][-4:])
             assert not any(k in page.content() for k in keys)
             verify(index,active)
-        field.fill(keys[0]);enabled.check();submit(0,True)
+        field.fill('Authorization: Bearer '+keys[0]);enabled.check();submit(0,True)
         page.reload()
         expect(field).to_have_value('');expect(enabled).to_be_checked()
         expect(card.locator('.badge')).to_have_text('••••'+keys[0][-4:])
         check(True,'desktop save, reload, encryption and masked responses')
+        for pasted in ('\ufeff\u00a0'+keys[0]+'\u200b ', "export RUNWAYML_API_SECRET='"+keys[0]+"'",
+                       'RUNWAY_API_KEY="'+keys[0]+'"', 'Bearer '+keys[0]):
+            admin.json(endpoint,{**save,'api_key':pasted})
+            verify(0,True)
+        for invalid in (keys[0][:-1], keys[0]+'a', '••••'+keys[0][-4:], keys[0]+'\n'+keys[1],
+                        keys[0]+'\r\nX-Injected: bad', keys[0][:20]+'\u200b'+keys[0][20:], 'sk-'+keys[0]):
+            rejected=admin.json(endpoint,{**save,'api_key':invalid},422)
+            assert invalid not in str(rejected)
+            verify(0,True)
+        check(True,'paste cleanup and malformed replacement preserve the prior key and routing')
+        diagnostics(site,admin,keys[0])
         enabled.uncheck();submit(0,False)
         check(True,'disabling with a blank field preserves the existing key')
         for w in (1440,390,320):
@@ -96,6 +188,6 @@ def test(site,base,pw):
 
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-        site=Path(tmp);seed(site)
+        site=Path(tmp);seed(site);intercept(site)
         cli(site,"sf_ai_save_provider('elevenlabs',['api_key'=>'fixture-only-voice','enabled'=>true,'voice_id'=>'unchanged']);")
         with server(site) as base:test(site,base,pw)

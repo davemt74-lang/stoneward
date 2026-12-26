@@ -23,10 +23,14 @@ function sf_runway_public(): bool {
     return is_file(SF_RUNWAY_DIR.'/index.json')&&sf_runway_read()['settings']['mode']!=='off'&&sf_runway_enabled();
 }
 
-/** Only short local operations belong inside this lock. No network calls or transcoding. */
-function sf_runway_update(callable $edit): mixed {
+function sf_runway_ensure_dir(): void {
     if(!is_dir(SF_RUNWAY_DIR)&&!@mkdir(SF_RUNWAY_DIR,0700,true)&&!is_dir(SF_RUNWAY_DIR))
         throw new SfRunwayError('The Runway cache directory is not writable.');
+}
+
+/** Only short local operations belong inside this lock. No network calls or transcoding. */
+function sf_runway_update(callable $edit): mixed {
+    sf_runway_ensure_dir();
     $lock=fopen(SF_RUNWAY_DIR.'/.lock','c');
     if(!$lock||!flock($lock,LOCK_EX))throw new SfRunwayError('Could not lock the Runway cache.');
     $tmp=SF_RUNWAY_DIR.'/.next';
@@ -122,6 +126,9 @@ function sf_runway_admin_state(?array $user=null): array {
         'visualCount'=>count($state['visuals']??[]),'cost'=>SF_RUNWAY_COST,'jobs'=>$jobs];
     if($user){
         require_once __DIR__.'/runway-admin-test.php';
+        foreach($sources as $key=>$source){
+            $studio['references'][$key]=sf_runway_reference($key,$source,$state['references'][$source['sha']]??[]);
+        }
         $studio['personal']=sf_runway_test_studio($user,$state);
     }
     return $studio;
@@ -196,6 +203,7 @@ function sf_runway_save_job(array $job): void {
 }
 
 function sf_runway_fail(array &$job,string $message): void {
+    sf_runway_problem($job['stage']==='writing'?'script':$job['stage'],new SfRunwayError($message));
     $job['state']='failed';
     $job['message']=$message;
     sf_runway_save_job($job);
@@ -213,13 +221,14 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
         if($job['stage']==='writing'){
             $job['state']='sending';
             sf_runway_save_job($job);
-            $job=array_replace($job,sf_runway_script($job['brief']));
+            $job=array_replace($job,sf_runway_script($job['brief'],$source));
             unset($job['brief']);
             $job['stage']=$job['reuse']?'voice':'video';
             $job['progress']=$job['reuse']?75:1;
             $job['state']='queued';
             $job['next']=0;
             sf_runway_save_job($job);
+            if($job['reuse'])sf_runway_log('video','info','Using a matching silent video. Only the new voice is queued.');
             return;
         }
     }
@@ -233,6 +242,7 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
             if($listener)$job['recipient']=hash('sha256',$listener['play_id'].'|'.$listener['first']);
         }
         $job['task']=sf_runway_create($request,$video?$image:null);
+        sf_runway_log($job['stage'],'ok',$video?'Video task accepted. Waiting for processing.':'Speech task accepted. Waiting for processing.');
         $job['state']='pending';
         $job['next']=microtime(true)+5;
         sf_runway_save_job($job);
@@ -250,13 +260,16 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
         $url=$result['output'][0]??null;
         if(!is_string($url))throw new SfRunwayError('Runway returned no playable output.');
         $base=sf_runway_base($job);
-        $ext=sf_runway_store($url,$base,$video);
+        try{$ext=sf_runway_store($url,$base,$video);}
+        catch(Throwable $error){sf_runway_problem('download',$error);throw $error;}
+        sf_runway_log('download','ok',$video?'Video downloaded and verified.':'Voice audio downloaded and verified.');
         unset($job['task']);
         if($video){
             $job['state']='queued';$job['stage']='voice';$job['progress']=75;$job['next']=0;
         }else{
             $job['audio']=($listener||$testFirst!==null)?$ext:(sf_runway_mux($base,$ext)?'':$ext);
             $job['state']='ready';$job['progress']=100;
+            sf_runway_log('delivery','ok',$listener?'Media ready. Playback still requires song completion.':'Video and speech are ready for preview.');
         }
     }else throw new SfRunwayError(in_array($status,['FAILED','CANCELED','CANCELLED'],true)
         ?'Runway stopped this task. Check its status before starting another render.':'Unexpected Runway task status.');
@@ -275,6 +288,7 @@ function sf_runway_step(string $id,bool $admin,?string $image=null,bool $persona
 /** Call only after authorizing the job. Both studios use the same per-render lock and retry policy. */
 function sf_runway_process(array $job,?string $image,?string $testFirst=null): array {
     $id=$job['id'];
+    sf_runway_trace(isset($job['testOwner'])?'Test':(isset($job['play'])?'Listener':'Sample'),$id);
     if(isset($job['testOwner'])!==($testFirst!==null))throw new SfRunwayError('Render unavailable.');
     $bucket=$testFirst===null?'jobs':'tests';
     $source=sf_runway_source($job['source']);
@@ -292,7 +306,10 @@ function sf_runway_process(array $job,?string $image,?string $testFirst=null): a
                 $job['errors']=($job['errors']??0)+1;
                 if($job['state']==='sending')sf_runway_fail($job,'Submission unconfirmed. Check the Runway dashboard before retrying.');
                 elseif($job['errors']>=5)sf_runway_fail($job,'Cannot retrieve output. Check Runway before starting another render.');
-                else{$job['next']=microtime(true)+10;$job['state']='retrying';sf_runway_save_job($job);}
+                else{
+                    sf_runway_log('poll','warning','Retrieval interrupted. Retrying in ten seconds without a new submission.');
+                    $job['next']=microtime(true)+10;$job['state']='retrying';sf_runway_save_job($job);
+                }
             }catch(SfRunwayError $e){sf_runway_fail($job,$e->getMessage());}
             catch(Throwable){sf_runway_fail($job,'The render stopped. Check Runway and local media storage.');}
         }

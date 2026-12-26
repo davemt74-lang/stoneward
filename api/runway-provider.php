@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
+require_once __DIR__.'/runway-debug.php';
 
 /** Only these fixed, safe messages may be surfaced by the Admin API. */
 final class SfRunwayError extends RuntimeException {}
@@ -11,31 +12,81 @@ function sf_runway_enabled(): bool {
     return $provider['enabled']&&$provider['key_configured'];
 }
 
+/** Never surface a provider response, request header, task identifier or raw cURL error. */
+function sf_runway_request_problem(int $code,int $errno,bool $json): string {
+    if($errno!==0||$code===0)return match($errno){
+        CURLE_COULDNT_RESOLVE_HOST=>'The host could not resolve api.dev.runwayml.com. Check DNS on your server.',
+        CURLE_COULDNT_CONNECT=>'Check that your server allows outbound HTTPS to api.dev.runwayml.com.',
+        CURLE_OPERATION_TIMEDOUT=>'The request timed out. Check Runway request history before submitting again.',
+        CURLE_SSL_CONNECT_ERROR,CURLE_SSL_CACERT=>'Check your server’s TLS configuration and trusted certificate bundle.',
+        default=>'The connection was interrupted. Check Runway request history before submitting again.'
+    };
+    return match($code){
+        401=>'Runway did not accept the saved key. Verify it is active in the Runway developer portal, then save the full key and check the connection again.',
+        402=>'Check the API project’s credit balance in the Runway developer portal.',
+        403=>$json?'Access was denied. Check the API project, permissions and request history in the Runway developer portal.'
+            :'A gateway or firewall may have blocked the request. Check Runway request history and your host’s outbound HTTPS access to api.dev.runwayml.com.',
+        404=>'This endpoint or task is unavailable. Check Runway request history.',
+        429=>'The API rate limit was reached. Wait before checking again.',
+        default=>$code>=500?'The service is temporarily unavailable. Check Runway request history before retrying.'
+            :'Unexpected response. Review the request in the Runway developer portal.'
+    };
+}
+
 /** Requests go only to the Runway API. Do not forward credentials to output URLs. */
 function sf_runway_request(string $path,?array $body=null): array {
-    if(!sf_runway_enabled())throw new SfRunwayError('Enable Runway ML and save its API key first.');
-    if(!function_exists('curl_init'))throw new SfRunwayError('Runway needs the PHP cURL extension.');
-    $key=sf_ai_provider_secret('runway');
+    [$stage,$label]=match($path){
+        'organization'=>['connection','balance check'],
+        'image_to_video'=>['video','video submission'],
+        'text_to_speech'=>['voice','voice submission'],
+        default=>['poll','task status check']
+    };
+    try{
+        if(!sf_runway_enabled())throw new SfRunwayError('Enable Runway ML and save its API key first.');
+        if(!function_exists('curl_init'))throw new SfRunwayError('Runway needs the PHP cURL extension.');
+        // Apply the same cleanup to keys saved before paste validation was added.
+        try{$key=sf_ai_runway_key(sf_ai_provider_secret('runway'));}
+        catch(InvalidArgumentException){throw new SfRunwayError('The saved Runway key has an invalid format. Save the full developer key starting with key_ followed by 128 lowercase hexadecimal characters.');}
+        catch(Throwable){throw new SfRunwayError('Unable to read the saved Runway key. Check your server’s application secret or save the developer key again.');}
+    }catch(SfRunwayError $e){
+        sf_runway_log($stage,'error',$e->getMessage());
+        throw $e;
+    }
+    $started=hrtime(true);
     $ch=curl_init('https://api.dev.runwayml.com/v1/'.$path);
     curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,
+        CURLOPT_USERAGENT=>'Stonefellow/1.0',
         CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>18,
         CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$key,'X-Runway-Version: 2024-11-06',
             'Accept: application/json','Content-Type: application/json']]);
     if($body!==null)curl_setopt($ch,CURLOPT_POSTFIELDS,json_encode($body,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
     $response=curl_exec($ch);
     $code=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
+    $elapsed=(int)round((hrtime(true)-$started)/1000000);
     $data=is_string($response)?json_decode($response,true):null;
-    if($code>=200&&$code<300&&is_array($data))return $data;
-    if($code===401||$code===403)throw new SfRunwayError('Runway rejected the API key or its permissions.');
-    if($code===402)throw new SfRunwayError('Check your Runway API credit balance.');
-    if($code===429||$code>=500||$code===0||$response===false)throw new SfRunwayTemporary();
-    if($code===404)throw new SfRunwayError('The Runway task is unavailable or expired.');
-    throw new SfRunwayError('Runway could not process this request (HTTP '.$code.'). Check the image and provider settings.');
+    $success=$response!==false&&$code>=200&&$code<300;
+    $valid=$success&&is_array($data)&&match($stage){
+        'connection'=>is_numeric($data['creditBalance']??null),
+        'poll'=>is_string($data['status']??null)&&$data['status']!=='',
+        default=>is_string($data['id']??null)&&preg_match('/^[a-f0-9-]{36}$/iD',$data['id'])
+    };
+    if($valid){
+        sf_runway_log($stage,'ok','Runway returned a response.',$code,$elapsed);
+        return $data;
+    }
+    $temporary=$code===429||$code>=500||$code===0||$response===false||$success;
+    $reason=$success?match($stage){
+        'connection'=>'Runway did not return an API credit balance.',
+        'poll'=>'Runway did not return a task status.',
+        default=>'Runway did not return a usable task ID. Check request history before submitting again.'
+    }:sf_runway_request_problem($code,curl_errno($ch),is_array($data));
+    sf_runway_log($stage,$temporary&&$stage==='poll'?'warning':'error',$reason,$code,$elapsed);
+    if($temporary&&$stage!=='connection')throw new SfRunwayTemporary($reason,$code);
+    throw new SfRunwayError('Runway '.$label.' failed'.($code?' (HTTP '.$code.')':'').'. '.$reason,$code);
 }
 
 function sf_runway_balance(): float {
     $org=sf_runway_request('organization');
-    if(!is_numeric($org['creditBalance']??null))throw new SfRunwayError('Runway did not return an API balance.');
     return (float)$org['creditBalance'];
 }
 
@@ -46,7 +97,6 @@ function sf_runway_create(array $job,?string $image): string {
         ['model'=>'eleven_multilingual_v2','promptText'=>$job['line'],
             'voice'=>['type'=>'runway-preset','presetId'=>$job['voice']]];
     $r=sf_runway_request($video?'image_to_video':'text_to_speech',$payload);
-    if(!is_string($r['id']??null)||!preg_match('/^[a-f0-9-]{36}$/iD',$r['id']))throw new SfRunwayTemporary();
     return $r['id'];
 }
 

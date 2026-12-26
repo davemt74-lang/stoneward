@@ -15,12 +15,24 @@ def seed(site):
     code=path.read_text()
     ix=code.index('\n',code.index('function sf_http_json('))+1
     code=code[:ix]+r"""
-    if($url!=='https://api.openai.com/v1/responses')throw new RuntimeException('Unexpected provider');
-    $brief=json_decode($payload['input'][0]['content'][0]['text'],true);
+    $claude=$url==='https://api.anthropic.com/v1/messages';
+    if(!$claude&&$url!=='https://api.openai.com/v1/responses')throw new RuntimeException('Unexpected provider');
+    $content=$claude?$payload['messages'][0]['content']:$payload['input'][0]['content'];
+    $reply=static fn($text)=>$claude?['content'=>[['type'=>'text','text'=>$text]]]:['output_text'=>$text];
+    if(is_array($content)&&count($content)===2){
+        $image=$claude?$content[0]['source']['data']:explode(',',$content[1]['image_url'])[1];
+        $sha=hash('sha256',base64_decode($image,true));
+        $request=['sha'=>$sha,'provider'=>$claude?'anthropic':'openai'];
+        file_put_contents(SF_ROOT.'/visions',json_encode($request)."\n",FILE_APPEND|LOCK_EX);
+        if(is_file(SF_ROOT.'/no-vision'))throw new SfProviderHttpError('sensitive fixture error',400);
+        return $reply('Clouds above the horizon '.substr($sha,0,8));
+    }
+    $brief=json_decode($claude?$content:$content[0]['text'],true);
     file_put_contents(SF_ROOT.'/briefs',json_encode($brief)."\n",FILE_APPEND|LOCK_EX);
     $copy=$brief['liked_song']?'you saved Daily Delusions!':'thanks for hearing Daily Delusions.';
     $angle=$brief['liked_song']?'amber':'silver';
-    return ['output_text'=>json_encode(['line'=>$copy,'motion'=>"A narrow band of $angle light crosses the background."])];
+    $detail=isset($brief['banner_description'])?'the clouds':'the background';
+    return $reply(json_encode(['line'=>$copy,'motion'=>"A narrow band of $angle light crosses $detail."]));
     """+code[ix:]
     path.write_text(code)
     # An actual short recording for browser verification. The next song must still autoplay.
@@ -31,12 +43,15 @@ def seed(site):
     tracks[0]['duration']=14
     path.write_text(json.dumps(tracks))
     cli(site,"""sf_ai_save_provider('openai',['enabled'=>true,'api_key'=>'fake-llm','model'=>'gpt-4.1-mini']);
-        sf_ai_save_provider('runway',['enabled'=>true,'api_key'=>'simulated-secret-never-public']);
+        sf_ai_save_provider('runway',['enabled'=>true,'api_key'=>'key_'.str_repeat('a',128)]);
         sf_db()->exec("UPDATE users SET display_name='Dave Evans' WHERE id=2");
         sf_privacy_save_profile(2,['timezone'=>'America/Phoenix','locale'=>'en-US','listening_history_enabled'=>true,'personalization_enabled'=>true]);""")
 
 def briefs(site):
     return [json.loads(x) for x in (site/'briefs').read_text().splitlines()] if (site/'briefs').exists() else []
+
+def visions(site):
+    return [json.loads(x) for x in (site/'visions').read_text().splitlines()] if (site/'visions').exists() else []
 
 def record(site,client):
     auth=client.json('api/listening.php?protocol=2')
@@ -105,6 +120,7 @@ def verify(site,base):
         assert client.json(api,{**r['query'],'owner':start['owner']})['job']==none
         delivered.append(ready)
     captured=briefs(site)
+    assert len(visions(site))==1 and all(brief['banner_description'].startswith('Clouds above') for brief in captured)
     assert captured[0]['recently_viewed']=='this album' and captured[0]['locale']=='en-US'
     assert captured[0]['daypart']!='unspecified' and not captured[0]['liked_song'] and captured[1]['liked_song']
     assert captured[1]['replay']

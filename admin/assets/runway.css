@@ -5,12 +5,14 @@
 #runwayStudio .panel-title,.runway-row {justify-content:space-between}
 #runwayStudio .actions {margin:8px 0}
 #runwayNote,.runway-status {font-size:14px}
+#runwayStudio a {color:var(--accent);text-underline-offset:3px}
+#runwayKeyNotice {font-size:.9rem;line-height:1.5;padding:10px 14px;border-left:2px solid var(--accent);background:var(--bg)}
 .runway-create,.runway-library,.runway-row {border-top:1px solid #8884;margin-top:15px;padding-top:12px}
 .runway-row p {margin:4px 0;font-size:13px}
 .runway-preview video {width:100%;max-width:780px;aspect-ratio:1584/672;display:block;background:#111;border-radius:10px;margin:14px 0}
 .runway-status progress {max-width:100%}
 .runway-status button {border:1px solid #8887;color:inherit;background:transparent;border-radius:8px;padding:10px;cursor:pointer}
-#runwayPersonal {margin-top:20px;padding:clamp(12px,2vw,20px);background:var(--panel);border:1px solid var(--line2);border-top:2px solid var(--accent)}
+#runwayPersonal {margin-top:20px;padding:clamp(12px,2vw,20px);background:var(--panel);border:1px solid var(--line2);border-top:2px solid var(--accent);container-type:inline-size}
 #runwayPersonal :is([hidden],.runway-line),#runwayPersonal:empty {display:none}
 #runwayStudio h3 {margin:0;font:400 1.25rem Georgia,serif}
 .runway-test-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -19,15 +21,29 @@
 #runwayPersonal .actions .hint {flex:1 1 200px}
 #runwayPersonal button {max-width:100%;white-space:normal;text-wrap:balance;min-height:42px}
 #runwayPersonal button:disabled {opacity:.58;cursor:default}
+#runwayPersonalReference {margin:14px 0;display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);background:var(--bg);border:1px solid var(--line)}
+.runway-reference-frame {display:grid;place-items:center;align-self:stretch;min-width:0;min-height:116px;background:#06080c}
+#runwayPersonalImage {display:block;width:100%;height:auto;max-height:295px;object-fit:contain}
+#runwayPersonalImageStatus {padding:12px;text-align:center}
+#runwayPersonalReference figcaption {min-width:0;align-self:center;padding:clamp(14px,2cqw,24px)}
+.runway-reference-heading {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+#runwayPersonalFull {font-size:.8rem}
+#runwayPersonalImageName {display:block;font:400 1.22rem/1.4 Georgia,serif}
+#runwayPersonalAnalysis {margin:17px 0 6px}
+#runwayPersonalDescription {font-size:.88rem;line-height:1.55;color:var(--muted);margin:0}
 #runwayPersonalReview {border-top:1px solid var(--line);padding-top:14px;margin-top:16px;container-type:inline-size}
 #runwayPersonalReview strong {font-size:.93rem}
 #runwayPersonalReview dl {display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:12px;margin:12px 0}
 #runwayPersonalReview dl div {background:var(--bg);border:1px solid var(--line);padding:14px}
-#runwayPersonalReview dt {color:var(--accent);text-transform:uppercase;font-size:.66rem;letter-spacing:.1em;font-weight:700}
+#runwayPersonalReview dt,.runway-reference-heading span,#runwayPersonalAnalysis {color:var(--accent);text-transform:uppercase;font-size:.66rem;letter-spacing:.1em;font-weight:700}
 #runwayPersonalReview dd {margin:8px 0 0;font-size:.92rem;line-height:1.6;white-space:pre-wrap}
 #runwayPersonalReview #runwayPersonalLine {font:400 1.25rem/1.4 Georgia,serif}
 #runwayPersonalStatus:not(:empty) {margin:12px 0;line-height:1.5}
 #runwayPersonalStatus progress {accent-color:var(--accent)}
+@container (max-width:660px){
+  #runwayPersonalReference {grid-template-columns:minmax(0,1fr)}
+  .runway-reference-frame {min-height:80px}
+}
 @container (max-width:520px){
   #runwayPersonalReview dl {grid-template-columns:minmax(0,1fr)}
 }

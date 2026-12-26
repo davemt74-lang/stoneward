@@ -22,6 +22,8 @@ try{
     };
     sf_json_response(['ok'=>true,'job'=>$job]);
 }catch(Throwable $e){
+    if(in_array($body['action']??'',['prepare','message'],true)&&isset($GLOBALS['sf_runway_trace']))
+        sf_runway_problem('delivery',$e);
     if(!$e instanceof SfRunwayError)error_log('Hero video unavailable: '.get_class($e));
     sf_json_response(['ok'=>true,'job'=>['state'=>'still']]);
 }

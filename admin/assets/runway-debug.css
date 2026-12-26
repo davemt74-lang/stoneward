@@ -1,0 +1,70 @@
+html.rd-open,html.rd-open body{overflow:hidden}
+#runwayDebug{position:fixed;inset:0;width:100%;height:100%;height:100dvh;max-width:none;max-height:none;border:0;padding:0;margin:0;background:var(--bg);color:var(--ink);overscroll-behavior:contain;overflow-y:auto;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+#runwayDebug::backdrop{background:#09101c}
+#runwayDebug .rd-shell{max-width:1400px;margin:0 auto;padding:env(safe-area-inset-top,0) clamp(16px,4vw,60px) max(42px,env(safe-area-inset-bottom))}
+#runwayDebug .rd-head,#runwayDebug .rd-title,#runwayDebug .rd-last,#runwayDebug .rd-stamp,#runwayDebug .rd-tools{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#runwayDebug .rd-head{position:sticky;top:0;background:var(--bg);z-index:1;padding:22px 0;border-bottom:1px solid var(--line2);flex-wrap:wrap}
+#runwayDebug h1,#runwayDebug h2{margin:0;font-family:Georgia,serif;letter-spacing:-.02em;font-weight:400;line-height:1.2}
+#runwayDebug h1{font-size:clamp(1.45rem,3vw,2.4rem)}
+#runwayDebug h2{font-size:1.4rem}
+#runwayDebug .rd-kicker,#runwayDebug .rd-label,#runwayDebug .rd-metric small,#runwayDebugLast small{text-transform:uppercase;letter-spacing:.11em;font-size:.68rem;font-weight:650}
+#runwayDebug .rd-kicker{color:var(--accent);margin-bottom:6px}
+#runwayDebug .rd-tools{margin-left:auto;gap:8px}
+#runwayDebug :is(button,select){appearance:auto;cursor:pointer;min-height:40px;padding:8px 13px;border:1px solid var(--line2);color:var(--ink);font:500 .83rem system-ui;background:var(--panel);width:auto;max-width:100%;border-radius:5px;white-space:normal}
+#runwayDebug :is(button,select):hover{border-color:var(--accent)}
+#runwayDebug :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#runwayDebug button:disabled{opacity:.65;cursor:default}
+#runwayDebug #runwayDebugCheck{background:var(--accent);border:0;color:#08101b;font-weight:700;white-space:nowrap}
+#runwayDebug #runwayDebugLive:before{display:inline-block;content:"";height:.5rem;width:.5rem;border-radius:50%;margin-right:7px;background:var(--muted)}
+#runwayDebug #runwayDebugLive[aria-pressed=true]:before{background:var(--good)}
+#runwayDebug .rd-stamp,#runwayDebug .rd-foot,#runwayDebug .rd-empty,#runwayDebugMode{color:var(--muted);font-size:.8rem}
+#runwayDebug .rd-stamp{padding:14px 0;flex-wrap:wrap;gap:5px}
+#runwayDebugNote{color:var(--accent)}
+#runwayDebug .rd-last{border:1px solid var(--line2);border-left:3px solid var(--accent);padding:18px 22px;gap:24px;background:var(--panel)}
+#runwayDebug .rd-last:has(.is-error){border-left-color:var(--bad)}
+#runwayDebug .rd-last strong{font-size:1.05rem;display:block;color:var(--ink);margin:5px 0;font-weight:560}
+#runwayDebug .rd-last div+div{text-align:center}
+#runwayDebug .rd-last div+div small{margin-top:5px}
+#runwayDebug .rd-last span,#runwayDebug .rd-metric span,#runwayDebug small,#runwayDebug time{display:block;color:var(--muted);font-size:.8rem}
+#runwayDebug .rd-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);gap:1px;margin:16px 0;background:var(--line)}
+#runwayDebug .rd-metric{background:var(--panel);padding:15px 19px}
+#runwayDebug .rd-metric strong{display:block;font-size:1.15rem;margin:4px 0}
+#runwayDebug .rd-title{margin:28px 0 10px}
+#runwayDebug .rd-event,#runwayDebug .rd-job{display:grid;grid-template-columns:104px 86px 150px 90px 1fr;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:12px 6px;font-size:.86rem}
+#runwayDebug .rd-event:first-child,#runwayDebug .rd-job:first-child{border-top:1px solid var(--line)}
+#runwayDebug .rd-job{grid-template-columns:104px minmax(95px,auto) 1fr 80px 12% 45px}
+#runwayDebug .rd-job progress{width:100%;accent-color:var(--accent)}
+#runwayDebug .rd-job-note{grid-column:1/-1;color:var(--bad)}
+#runwayDebug .rd-label{justify-self:start;border:1px solid currentColor;padding:4px 7px;line-height:1.2;border-radius:3px;font-size:.64rem}
+#runwayDebug .is-error,#runwayDebug .is-error small{color:var(--bad)}
+#runwayDebug .is-ok{color:var(--good)}
+#runwayDebug .is-info{color:var(--accent)}
+#runwayDebug .is-warning{color:#e4b361}
+#runwayDebug time,#runwayDebug .rd-code,#runwayDebug .rd-metric{font-variant-numeric:tabular-nums}
+#runwayDebug .rd-empty{margin:0;border-block:1px solid var(--line);padding:18px 0}
+#runwayDebug .rd-foot{margin:18px 0}
+#runwayDebugText{width:100%;height:25vh}
+@media(max-width:940px){
+ #runwayDebug .rd-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #runwayDebug .rd-event,#runwayDebug .rd-job{grid-template-columns:1fr 1fr 1.5fr 1fr;gap:8px}
+ #runwayDebug .rd-msg,#runwayDebug .rd-job-note{grid-column:1/-1}
+ #runwayDebug .rd-job progress{grid-column:1/4}
+}
+@media(max-width:760px){
+ #runwayDebug .rd-head{padding:12px 0;gap:12px 5px}
+ #runwayDebug .rd-tools{order:3;width:100%;gap:6px}
+ #runwayDebug .rd-tools button{flex:auto;padding:8px 4px;font-size:.78rem}
+ #runwayDebug .rd-last{display:block;padding:14px}
+ #runwayDebug .rd-last div+div{display:flex;align-items:center;gap:10px;margin-top:14px}
+ #runwayDebug .rd-stamp{display:block}
+ #runwayDebug .rd-title{align-items:baseline;flex-wrap:wrap;gap:6px}
+ #runwayDebug .rd-metric{padding:12px}
+ #runwayDebug .rd-metric strong{font-size:1rem}
+ #runwayDebug .rd-event,#runwayDebug .rd-job{grid-template-columns:auto auto 1fr;gap:8px;padding:14px 0}
+ #runwayDebug .rd-source,#runwayDebug .rd-job strong{grid-column:1/-1;grid-row:2}
+ #runwayDebug .rd-source small,#runwayDebug .rd-code small{display:inline;margin-left:6px}
+ #runwayDebug .rd-job progress{grid-column:1/3}
+ #runwayDebug .rd-code{text-align:right}
+ #runwayDebug .rd-kicker{font-size:.6rem}
+ #runwayDebug .rd-last div+div small{margin:0}
+}

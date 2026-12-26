@@ -53,7 +53,7 @@ def verify(site, base):
     assert not briefs(site) and not calls(site)
     check(True, 'admin role and CSRF, published choices and local drafting without keys or history')
 
-    cli(site, """sf_ai_save_provider('runway',['enabled'=>true,'api_key'=>'simulated-secret-never-public']);
+    cli(site, """sf_ai_save_provider('runway',['enabled'=>true,'api_key'=>'key_'.str_repeat('a',128)]);
         sf_ai_save_provider('openai',['enabled'=>true,'api_key'=>'fake-llm','model'=>'gpt-4.1-mini']);
         sf_db()->exec("UPDATE users SET display_name='River Parker' WHERE id=1");
         sf_privacy_save_profile(1,['locale'=>'en-GB','timezone'=>'America/Phoenix',
@@ -139,6 +139,17 @@ def browser_test(site, base, browser, admin, listener, guest, old_start):
     expect(confirm).not_to_be_visible()
     assert not calls(site)
     check(True, 'exact named draft reflects a new favorite, replay, time and locale, with no Runway call on cancel')
+
+    for failure, expected in [('unauthorized','401'),('empty','credits')]:
+        (site/'response').write_text(failure)
+        generate.click()
+        confirm.locator('[data-accept]').click()
+        expect(panel.locator('#runwayPersonalStatus')).to_contain_text(expected)
+        blocked = admin.json(api)['studio']
+        assert not blocked['today'] and not blocked['reserved'] and blocked['personal']['job']==job
+        assert all(p=='organization' and not b for p,b in calls(site))
+    (site/'response').unlink()
+    check(True, 'failed key and balance checks preserve the reviewed draft and budget')
 
     generate.click()
     confirm.locator('[data-accept]').click()

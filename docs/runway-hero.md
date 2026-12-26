@@ -5,11 +5,24 @@
 Open **Admin → Agent & Knowledge → AI Providers → Runway ML → Hero video**. You can leave **Streaming hero** on **Admin previews only**. Use the same Admin account you use for listening, with a first name in your display name and both listening history and personalization enabled.
 
 1. Under **Personalized video test**, choose a song and a published hero banner. The first choice is the most recent playable song from your account's last 24 listening events. If none is available, the panel offers a published song and labels that choice. The test never adds listening events, alters playback progress or unlocks a listener's pending message.
-2. Select **Test personalized video** to review the exact **Video prompt** and **Voice script**. The panel shows the writer, voice, scene and account signals used. The test runs the same writing logic as the halfway trigger, with the selected song as the current track and no assumed page visit. Your saved chat provider may charge for drafting. Local writing works without a provider key. No Runway credits are reserved yet.
-3. For a fresh five-second video, enable the Runway ML key, save the voice and limits, then choose **Generate private video** and confirm. A new render reserves an estimated 26 credits from the shared budget. Runway receives the selected image, the reviewed camera prompt and the spoken line with your first name. Changing the saved voice before confirmation requires a new draft.
+2. Review the **Reference image** and select **Test personalized video** to see the banner description, **Video prompt** and **Voice script**. The panel shows the writer, voice, scene and account signals used. The test runs the same writing logic as the halfway trigger, with the selected song as the current track and no assumed page visit. Your saved chat provider may charge for image analysis and writing. No Runway credits are reserved yet.
+3. For a fresh five-second video, enable the Runway ML key, save the voice and limits, then choose **Generate private video** and confirm. Stoneward checks the saved key and Runway API balance before reserving an estimated 26 credits. A failed balance check leaves the draft intact. Runway receives the selected image, the reviewed camera prompt and the spoken line with your first name. Changing the saved voice or banner before confirmation requires a new draft.
 4. Follow video and voice progress, then choose **Play with voice**. Returning to the same Admin page resumes a confirmed test. Replay is free of additional generation charges. **Remove test** deletes your local copy. Submitted work can still incur charges.
 
 Only the Admin account that made the test can review its script and media. Each account can keep one test at a time. Drafting again replaces a draft. Remove a started test before making another one. Tests expire after 24 hours and are cleaned up on a subsequent cache update. They stay out of public samples, reusable silent shots and the background worker.
+
+## Diagnose a failed generation
+
+In Admin, press **D** three times outside a text field. You can also select **Video diagnostics** in your profile menu or the Runway ML panel. Press **Esc** or **Close** to return. The full-page view shows recent jobs, the latest error, HTTP status and timing when available, local budget reservations and server checks. Live refresh reads the local report every five seconds. Opening it does not call Runway.
+
+1. Save and enable your [Runway developer key](https://docs.dev.runwayml.com/). A complete key starts with `key_` followed by 128 lowercase hexadecimal characters. Invalid pastes are rejected before replacing the stored key.
+2. Select **Check connection** to read the API credit balance without creating a video. For HTTP 401, verify that the developer key is active and belongs to the intended organization. For HTTP 403, check project access and request history. A non-JSON denial may come from a gateway or firewall. A successful balance check verifies access to the organization endpoint only.
+3. Use **Errors and warnings** or **Errors only** to find the failed step. Use the short code to match a render with its events. Review Runway request history before resubmitting a timed-out render.
+4. **Copy report** copies up to 120 local events from the past 24 hours, job summaries and configuration checks. The report excludes account names, secret keys, images, prompts and scripts. The log begins with this release. It cannot recover the HTTP code of an earlier rejection.
+
+## How the banner guides the prompt
+
+The preview serves the same verified image bytes used for analysis and video generation, including resizing when needed. Opening the panel or changing a selection makes no paid request. On a new personalized draft, an enabled OpenAI or Anthropic vision model can describe the banner before the writer chooses a camera movement. The image request carries no listener details. Stoneward saves the description by image content for reuse across accounts. A changed image needs its own description. If vision is unavailable, writing continues from the listening context. If the writer is also unavailable, Stoneward writes locally.
 
 ## Set up a public sample
 
@@ -44,4 +57,4 @@ No database upgrade is required. PHP cURL handles HTTPS. For best results use a 
 
 The player follows an in-progress message across the streaming pages. Admin previews follow their own task. Closing the page can pause retrieval. Reopen the same scene or select **Resume** in Admin to continue before the remote output expires. For unattended recovery, the optional CLI command `php api/runway-worker.php` can be run from the site root by an existing maintenance scheduler. Each pass checks up to eight due tasks. It can finish the reserved voiceover and cache results. It never selects a new scene or creates a new reservation.
 
-For a local offline test, run `python3 tests/runway-hero.py`, `python3 tests/runway-messages.py` and `python3 tests/runway-personal-preview.py` with the same PHP and Playwright dependencies as the streaming tests. The disposable test installation intercepts provider traffic and uses silent fixtures.
+For local offline coverage, run the six `tests/runway-*.py` scripts with Python 3 and the same PHP and Playwright dependencies as the streaming tests. The disposable test installation intercepts provider traffic and uses silent fixtures.

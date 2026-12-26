@@ -12,7 +12,7 @@ stage_api='api/streaming-stage.php'
 settings={'action':'save','mode':'auto','daily':2,'budget':1000,'voice':'Clint','confirmed':True}
 sample={'action':'start','confirmed':True,'scene':'welcome','source':'default'}
 query={'action':'match','owner':2,'track':'song-0','source':'default','playing':False}
-secret='simulated-secret-never-public'
+secret='key_'+'a'*128
 
 def prepare(site):
     seed(site)
@@ -32,10 +32,13 @@ def prepare(site):
     start=code.index('    $ch=curl_init(')
     end=code.index('\n}',start)
     code=code[:start]+"""
-    if($key!=='simulated-secret-never-public')throw new SfRunwayError('Invalid key.');
+    if($key!==('key_'.str_repeat('a',128)))throw new SfRunwayError('Invalid key.');
     file_put_contents(SF_ROOT.'/requests',json_encode([$path,$body],JSON_UNESCAPED_SLASHES)."\\n",FILE_APPEND|LOCK_EX);
     $mode=trim((string)@file_get_contents(SF_ROOT.'/response'));
-    if($path==='organization')return ['creditBalance'=>1000];
+    if($path==='organization'){
+        if($mode==='unauthorized')throw new SfRunwayError('Runway connection failed (HTTP 401).',401);
+        return ['creditBalance'=>$mode==='empty'?0:1000];
+    }
     if($body!==null){
         if($mode==='timeout')throw new SfRunwayTemporary();
         return ['id'=>($path==='image_to_video'?'a':'b').substr(bin2hex(random_bytes(18)),1)];

@@ -21,7 +21,8 @@ function sf_runway_sources(): array {
     return $sources;
 }
 
-function sf_runway_image(array $source): string {
+/** Preview, vision and video generation all use the same verified, size-limited bytes. */
+function sf_runway_reference_bytes(array $source): array {
     $path=SF_ROOT.'/assets/images/streaming-sunset.webp';
     if($source['id']){
         $asset=sf_media_asset($source['id']);
@@ -30,25 +31,38 @@ function sf_runway_image(array $source): string {
         if(!$root||!$path||!str_starts_with($path,$root.DIRECTORY_SEPARATOR))
             throw new SfRunwayError('Choose an available banner from the Media Library.');
     }
-    if(!is_readable($path)||!hash_equals($source['sha'],(string)hash_file('sha256',$path)))
+    if(!is_readable($path)||!is_file($path))throw new SfRunwayError('The banner image is unavailable.');
+    if(filesize($path)>3700000){
+        $dimensions=@getimagesize($path);
+        if(!$dimensions||!function_exists('imagecreatefromstring')||!function_exists('imagejpeg')||$dimensions[0]*$dimensions[1]>16000000)
+            throw new SfRunwayError('Use a banner smaller than 3.7 MB or enable GD image resizing.');
+    }
+    $raw=file_get_contents($path);
+    if(!$raw||!hash_equals($source['sha'],hash('sha256',$raw)))
         throw new SfRunwayError('The hero image changed. Review the published banners.');
-    $info=@getimagesize($path);
+    $info=@getimagesizefromstring($raw);
     $mime=$info['mime']??'';
     if(!in_array($mime,['image/jpeg','image/webp','image/png'],true))
         throw new SfRunwayError('Use a JPEG, WebP or PNG banner.');
     // Runway limits the base64-encoded data URI to 5 MB.
-    if(filesize($path)>3700000){
+    if(strlen($raw)>3700000){
         if(!function_exists('imagecreatefromstring')||!function_exists('imagejpeg')||$info[0]*$info[1]>16000000)
             throw new SfRunwayError('Use a banner smaller than 3.7 MB or enable GD image resizing.');
-        $image=@imagecreatefromstring(file_get_contents($path));
+        $image=@imagecreatefromstring($raw);
         if(!$image)throw new SfRunwayError('This banner could not be resized.');
         $scaled=imagescale($image,min($info[0],2048));
         ob_start();
         try{imagejpeg($scaled,null,86);$raw=ob_get_contents();}
         finally{ob_end_clean();}
         $mime='image/jpeg';
-    }else $raw=file_get_contents($path);
+    }
     if(!$raw||strlen($raw)>3700000)throw new SfRunwayError('Use a smaller banner for Runway.');
+    return [$mime,$raw];
+}
+
+function sf_runway_image(array $source): string {
+    try{[$mime,$raw]=sf_runway_reference_bytes($source);}
+    catch(Throwable $e){sf_runway_problem('reference',$e);throw $e;}
     return 'data:'.$mime.';base64,'.base64_encode($raw);
 }
 

@@ -59,6 +59,10 @@ jobs:
         run: python3 tests/runway-messages.py
       - name: Private Admin drafts, confirmed rendering and account isolation
         run: python3 tests/runway-personal-preview.py
+      - name: Hero banner preview, image analysis and reference integrity
+        run: python3 tests/runway-reference.py
+      - name: Video diagnostics, keyboard access and safe reporting
+        run: python3 tests/runway-debug.py
       - name: Site logo, playlist ownership and deletion menus
         run: python3 tests/streaming-playlist-controls.py
       - name: Streaming plans, account verification and simulated monthly checkout
