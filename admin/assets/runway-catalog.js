@@ -45,6 +45,12 @@
           <div id="runwayCatalogRemixFields">
             <div class="rc-source"><img id="runwayCatalogPoster" alt="Original reference banner"><p class="rc-muted">
               Create a new version with the same banner and timing. The original stays in your catalog.</p></div>
+            <label>Regenerate<select id="runwayCatalogRegenerate">
+              <option value="both">Video and voice</option>
+              <option value="voice">Voice only</option>
+              <option value="video">Video only</option>
+            </select></label>
+            <small id="runwayCatalogPreserve"></small>
             <label>Video motion prompt<textarea id="runwayCatalogPrompt" rows="4" minlength="10" maxlength="900" required></textarea></label>
             <label>Voice<select id="runwayCatalogVoice" required></select></label>
             <label>Voice script<textarea id="runwayCatalogLine" rows="3" minlength="4" required></textarea></label>
@@ -89,7 +95,12 @@
     function lock(){
       $('Auto').disabled=!studio||busy;
       $('Form').querySelectorAll('input,textarea,button,select').forEach(e=>e.disabled=busy);
-      if(edit?.action==='rename')for(const key of ['Line','Voice','Prompt'])$(key).disabled=true;
+      if(!busy&&edit){
+        const remix=edit.action==='remix',mode=$('Regenerate').value;
+        $('Regenerate').disabled=!remix||!edit.separate;
+        $('Line').disabled=$('Voice').disabled=!remix||mode==='video';
+        $('Prompt').disabled=!remix||mode==='voice';
+      }
       root.querySelectorAll('[data-rc]:not([data-rc="preview"])').forEach(btn=>{
         btn.disabled=busy||btn.dataset.unavailable==='true';
       });
@@ -105,7 +116,7 @@
       }
       if(canPlay){
         shot.setAttribute('aria-label','Preview '+title(item));
-        shot.append(el('span','','rc-play'),el('span',item.loop?'5s loop':item.seconds===10?'0:10':'0:05','rc-duration'));
+        shot.append(el('span','','rc-play'),el('span',item.loop?item.seconds+'s loop':item.seconds===10?'0:10':'0:05','rc-duration'));
       }else{
         shot.append(el('span',active(item)?item.progress+'%':item.state==='draft'?'Draft':'Unavailable','rc-progress'));
       }
@@ -119,6 +130,14 @@
       const kind=item.listenerArchive?'Listener archive':stored?(item.parent?'Remix':'Original'):({Test:'Private test',Sample:'Sample',Remix:'Remix'})[item.scope];
       info.append(el('div',[kind,stamp(item.created)].filter(Boolean).join(' · '),'rc-kicker'),
         el('h3',title(item)),el('p',[model(item),voiceName(item.voice)].filter(Boolean).join(' · '),'rc-muted'));
+      const performance=item.performance;
+      if(performance||item.regenerate){
+        const summary=window.SFRunwayListener?.performanceText(performance);
+        const revision=({voice:'Voice only',video:'Video only',both:'Full remix'})[item.regenerate];
+        const details=[revision,summary,performance?.movement,performance?.expression].filter(Boolean);
+        if(details.length)info.append(el('p',details.join(' · '),'rc-muted rl-detail'));
+      }
+      if(item.stages?.length)info.append(el('small',item.stages.join('  /  '),'rl-detail'));
       const actions=el('div','','rc-actions');
       if(item.listenerArchive){
         actions.append(el('span','Removed from My videos · Read only','rc-muted'));
@@ -317,7 +336,7 @@
       $('PlayerTitle').textContent=title(item);
       playback=window.SFRunwayVideo.player($('Frame'),$('Controls'),{
         video:media(item.video),audio:media(item.audio),line:item.line||'',
-        format:item.format,seconds:item.seconds,loop:item.loop
+        format:item.format,seconds:item.seconds,loop:item.loop,shots:(item.shots||[]).map(media).filter(Boolean)
       });
       if(media(item.poster))playback.video.poster=media(item.poster);
       player.showModal();
@@ -340,7 +359,7 @@
     function openEditor(action,item){
       const remix=action==='remix';
       if(remix&&(!item.canRemix||!studio.enabled))return;
-      edit={action,id:item.id};
+      edit={action,id:item.id,source:item,separate:item.separate??!!item.audio};
       $('Heading').textContent=remix?'Remix video':'Rename video';
       $('Title').value=remix?item.title.slice(0,82)+' · Remix':item.title;
       $('RemixFields').hidden=!remix;
@@ -351,6 +370,7 @@
         $('Prompt').value=item.prompt;
         voices(item.voice);
         edit.spec=studio.formats.find(f=>f.id===item.format);
+        $('Regenerate').value='both';
         updatePrice();
       }else $('Submit').textContent='Save title';
       lock();editor.showModal();
@@ -364,12 +384,30 @@
     function updatePrice(){
       const count=Array.from($('Line').value.trim()).length;
       const spec=edit.spec;
-      edit.cost=spec.cost-spec.voiceCost+Math.max(1,Math.ceil(count/50));
+      const mode=$('Regenerate').value;
+      edit.cost=(mode==='voice'?0:edit.source.seconds*5)+(mode==='video'?0:Math.max(1,Math.ceil(count/50)));
+      $('Preserve').textContent=!edit.separate?'This clip has embedded audio. Video and voice will render together.':
+        mode==='video'?'Keep the recorded speech. Only the new motion prompt goes to Runway.':
+        mode==='voice'?'Keep the existing footage. Only the new voice script goes to Runway.':
+        'Create new footage and narration.';
       $('Count').textContent=count+' / '+spec.maxCharacters;
       $('Line').setCustomValidity(count>spec.maxCharacters?'Use up to '+spec.maxCharacters+' characters.':'');
       $('Submit').textContent='Generate remix · ≈ '+edit.cost+' credits';
     }
     $('Line').oninput=updatePrice;
+    $('Regenerate').onchange=()=>{
+      // A preserved track must show the original text. Retain work if the admin toggles back.
+      const mode=$('Regenerate').value;
+      for(const [key,copy] of Object.entries({Prompt:'voice',Voice:'video',Line:'video'})){
+        const field=$(key);
+        if(mode===copy&&!field.disabled){
+          edit[key]=field.value;
+          field.value=edit.source[key.toLowerCase()];
+        }else if(mode!==copy&&field.disabled&&edit[key]!=null)field.value=edit[key];
+      }
+      lock();
+      updatePrice();
+    };
     $('Cancel').onclick=()=>editor.close();
     editor.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
     editor.addEventListener('close',clearEditor);
@@ -382,13 +420,19 @@
       if(!body.title){error.textContent='Enter a video title.';return;}
       if(body.action==='remix'){
         if(hooks.unsaved()){error.textContent='Save your Runway changes in AI Providers first.';return;}
-        body.voice=$('Voice').value;body.prompt=$('Prompt').value.trim();body.line=$('Line').value.trim();
+        body.regenerate=$('Regenerate').value;
+        body.voice=body.regenerate==='video'?target.source.voice:$('Voice').value;
+        body.prompt=body.regenerate==='voice'?target.source.prompt:$('Prompt').value.trim();
+        body.line=body.regenerate==='video'?target.source.line:$('Line').value.trim();
         if(!body.voice||Array.from(body.prompt).length<10||Array.from(body.line).length<4){
           error.textContent='Choose a voice and enter at least 10 characters for motion and 4 for speech.';return;
         }
         const confirmed=await window.SFAdminConfirm.ask({
           title:'Create a private remix?',
-          description:'Generate a '+target.spec.seconds+'-second '+(target.spec.loop?'loop':'video')+' and voice for about '+target.cost+' Runway credits. The new version will be saved separately. '+voiceName(body.voice)+' will say “'+body.line+'”',
+          description:(body.regenerate==='voice'?'Keep this video and generate new speech':
+            'Generate a '+target.source.seconds+'-second '+(target.spec.loop?'loop':'video')+(body.regenerate==='video'?' and keep the original speech':' and voice'))+
+            ' for about '+target.cost+' Runway credits. The new version will be saved separately.'+
+            (body.regenerate==='video'?'':' '+voiceName(body.voice)+' will say “'+body.line+'”'),
           actionLabel:'Generate remix'
         });
         if(!confirmed||edit!==target||!editor.open||busy)return;

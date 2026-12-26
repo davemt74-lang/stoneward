@@ -74,6 +74,25 @@
         else session.resolve();
       }
     }
+    // Allow the full recording, including natural pauses or a slower speaking voice.
+    // A stalled soundtrack cannot keep the queue on a repeating silent shot.
+    function watchPlayback(session,node){
+      let driver,position,deadline;
+      function tick(){
+        if(session!==turn||session.node!==node)return;
+        const media=session.player.driver();
+        const now=performance.now(),at=media.currentTime;
+        if(media!==driver||at!==position){
+          driver=media;position=at;
+          const left=(media.duration-at)/(media.playbackRate||1);
+          const grace=at>0&&Number.isFinite(left)?Math.min(10,Math.max(0,left)+4):12;
+          deadline=now+grace*1000;
+        }
+        if(now>=deadline){finish(session,false,true);return;}
+        session.timer=setTimeout(tick,Math.min(1000,deadline-now));
+      }
+      tick();
+    }
     function deliver(session,job){
       if(session!==turn)return;
       if(session.replay){
@@ -87,8 +106,6 @@
       }
       if(session.request)discard(session.request);
       clearTimeout(session.timer);
-      // Network stalls, missing media and browser playback policies must never strand the queue.
-      session.timer=setTimeout(()=>finish(session),18000);
       session.id=job.id;
       const node=session.node=document.createElement('aside');
       node.className='song-message';
@@ -100,10 +117,17 @@
       banners?.hold(true);
       if(!session.replay)view.expand();
       present(document.getElementById('hero'));
+      const owner=view.owner(),seen=new Set();
       session.player=window.SFRunwayVideo.message(node,panel,job,view.audio,()=>{
         if(session.node===node)finish(session,false,true);
+      },shot=>{
+        if(!owner||!job.id||session!==turn||session.node!==node||owner!==view.owner()||seen.has(shot))return;
+        // One observation per viewed shot. Never count preloading, buffering or repeat passes.
+        seen.add(shot);
+        void send({action:'played',id:job.id,owner,shot}).catch(()=>{});
       });
       const video=node.querySelector('video');
+      watchPlayback(session,node);
       library?.watch(video,job);
       if(session.replay)video.addEventListener('error',()=>{
         if(session!==turn||session.node!==node)return;

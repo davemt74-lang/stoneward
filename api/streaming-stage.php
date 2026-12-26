@@ -14,6 +14,7 @@ if(($body['owner']??null)!==$uid)sf_json_response(['ok'=>false],409);
 $library=in_array($body['action']??'',['library','played','delete'],true);
 try{
     if($library){
+        if($body['action']==='played')sf_runway_remember($user,$body['id']??null,$body['shot']??null);
         if($body['action']==='delete'){
             if(!$uid)sf_json_response(['ok'=>false],401);
             if(($body['confirmed']??false)!==true)sf_json_response(['ok'=>false,'message'=>'Confirm video deletion.'],422);

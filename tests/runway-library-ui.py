@@ -185,7 +185,7 @@ def desktop(browser, base, saved, private, test):
     toggle.click()
     expect(page.locator('.stage-library')).not_to_be_visible()
     page.close()
-    assert set(actions) == {'library'} and not errors, (actions, errors)
+    assert set(actions) == {'library','played'} and actions.count('played') == 1 and not errors, (actions, errors)
     check(True, 'own catalog copies and a personal test appear without a first play, keyboard replay resumes once')
 
 
@@ -218,7 +218,7 @@ def mobile(browser, base, saved, private, test):
     assert page.evaluate('speech.paused')
     expect(page.locator(tiles)).to_have_count(3)
     page.close()
-    assert set(actions) == {'library'} and not errors, (actions, errors)
+    assert set(actions) == {'library','played'} and actions.count('played') == 2 and not errors, (actions, errors)
     check(True, 'switching from embedded audio to separate speech and skipping avoids duplicate music starts')
 
 
@@ -282,7 +282,7 @@ def listener(site, browser, base):
     toggle.tap()
     resumed(page, point)
     expect(toggle).to_have_attribute('aria-expanded', 'false')
-    assert actions.count('prepare') == 1 and costs(site) == before and not errors, (actions, errors)
+    assert actions.count('prepare') == 1 and actions.count('played') == 2 and costs(site) == before and not errors, (actions, errors)
     page.close()
     check(True, 'personal song-ending message appears on reopen and plays in the same hero without regenerating')
 

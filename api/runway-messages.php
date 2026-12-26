@@ -77,6 +77,9 @@ function sf_runway_brief(array $play,array $track,array $view,string $scene,stri
 function sf_runway_script(array $brief,array $source,array $play,string $trackId,array $tracks=[]): array {
     $unauthorized=[];
     $analysis=sf_runway_analyze($source,$unauthorized);
+    $brief['direction']=sf_runway_preferences($brief['direction']??[]);
+    $budgetOnly=$brief['voiceOnlyBudget']??false;
+    unset($brief['voiceOnlyBudget']);
     if($analysis)$brief['banner_description']=$analysis['description'];
     $context=sf_runway_script_context($play,$trackId,$tracks);
     $sources=[];
@@ -89,14 +92,17 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     }
     if($sources)sf_runway_log('script','info','Writing context includes '.implode(', ',$sources).'.');
     $connection='';
-    [$motion,,$writer,$takes,$motionWriter]=sf_runway_write($brief+$context,$unauthorized,$play['first'],$connection);
-    $takes=sf_runway_fresh_takes($takes,$play);
+    $written=sf_runway_write($brief+$context,$unauthorized,$play['first'],$connection);
+    [$motion,,$writer,$original,$motionWriter]=$written;
+    $takes=sf_runway_fresh_takes($original,$play);
     $line=$takes[0];
-    $scene=array_search($brief['scene'],array_map(static fn($item)=>$item[0],sf_runway_scenes()),true);
-    $timing=sf_runway_timing($brief);
-    $prompt=sf_runway_motion_prompt($motion,$brief['banner_description']??'',$scene?:'welcome',$timing['seconds']);
-    if($timing['loop'])$prompt.=' The motion comes back to the opening pose and framing for a smooth loop.';
-    $script=compact('prompt','line','writer','motionWriter','analysis')+$timing+['motionVersion'=>SF_RUNWAY_MOTION_VERSION];
+    if(isset($written[5]))$brief['suggestedTopic']=$written[5];
+    $brief['voiceOnlyBudget']=$budgetOnly;
+    $scene=array_search($brief['scene'],array_map(static fn($item)=>$item[0],sf_runway_scenes()),true)?:'welcome';
+    $script=compact('line','writer','motionWriter','analysis','motion');
+    $timing=sf_runway_plan($script,$brief+$context,$play,$source['sha'],$scene,(bool)$tracks);
+    unset($script['motion']);
+    $script+=$timing;
     sf_runway_log('script','info','Lead take has '.(1+count(preg_split('/\s+/u',$line))).' words including the name. '.
         $timing['seconds'].' seconds of video'.($timing['loop']?' on repeat.':'.'));
     if($tracks)$script+=compact('sources','takes','connection')+['take'=>0];
@@ -105,7 +111,7 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
 
 function sf_runway_narration(string $first,string $line): string {
     $speech=$first.', '.$line;
-    if(sf_runway_length($speech)>150)throw new SfRunwayError('Narration is too long.');
+    if(sf_runway_length($speech)>510)throw new SfRunwayError('Narration is too long.');
     return $speech;
 }
 
@@ -144,6 +150,7 @@ function sf_runway_prepare(array $body,int $uid,string $token): array {
     [$matches]=sf_runway_match($uid,['track'=>$track['id'],'playing'=>true,'view'=>$view]);
     $scene=$matches[0];
     $brief=sf_runway_brief($play,$track,$view,$scene,$state['settings']['format']);
+    $brief['direction']=sf_runway_preferences($state['direction']??[]);
     // Test readability before committing a reservation. Never store the image in the job index.
     sf_runway_image($source);
     $job=sf_runway_update(static function(&$state)use($play,$brief,$scene,$key,$source,$duration){
@@ -152,19 +159,19 @@ function sf_runway_prepare(array $body,int $uid,string $token): array {
         foreach($state['jobs'] as $existing){
             if(($existing['play']??null)===$play['play_id'])return $existing;
         }
-        $pool=[];
-        foreach($state['visuals']??[] as $id=>$shot){
-            if(($shot['motionVersion']??0)===SF_RUNWAY_MOTION_VERSION&&($shot['seconds']??5)===$format['seconds']&&$shot['sha']===$source['sha']&&
-                $shot['scene']===$scene&&is_file(SF_RUNWAY_DIR.'/'.$id.'.mp4'))$pool[]=$id;
-        }
-        $reuse=count($pool)>=($state['settings']['variants']??3)?$pool[random_int(0,count($pool)-1)]:null;
-        $cost=$reuse?$format['voiceCost']:$format['cost'];
+        if(sf_runway_preferences($state['direction']??[])!==$brief['direction'])return null;
+        // The initial hold caps spending. No performance is selected before the script exists.
+        $policy=$brief['direction']['sourcing'];
+        $voiceOnly=$policy==='reuse'||($policy==='auto'&&!sf_runway_room($state,$format['cost']));
+        if($voiceOnly&&empty($state['visuals']))return null;
+        $cost=$voiceOnly?$format['voiceCost']:$format['cost'];
         if(!sf_runway_room($state,$cost))return null;
+        $brief['voiceOnlyBudget']=$voiceOnly;
         $id=bin2hex(random_bytes(16));
         return $state['jobs'][$id]=[
             'reservation'=>sf_runway_reserve($state,$cost),
             'id'=>$id,'play'=>$play['play_id'],'duration'=>$duration,'source'=>$key,'sha'=>$source['sha'],
-            'scene'=>$scene,'brief'=>$brief,'voice'=>$state['settings']['voice'],'reuse'=>$reuse,
+            'scene'=>$scene,'brief'=>$brief,'voice'=>$state['settings']['voice'],'reuse'=>null,
             'auto'=>true,'state'=>'queued','progress'=>0,'stage'=>'writing','created'=>time(),'next'=>0,'audio'=>'']+sf_runway_timing($brief);
     });
     if(!$job)return $skip('No render reserved. Check the daily limit, remaining local budget and streaming mode.');

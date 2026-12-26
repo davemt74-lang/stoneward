@@ -13,8 +13,8 @@ function sf_runway_catalog_owned(array $state,int $uid,string $id): array {
 function sf_runway_catalog_view(array $record): array {
     $url='api/runway-catalog-media.php?id='.$record['id'];
     return array_intersect_key($record,array_flip([
-        'id','title','scene','voice','prompt','line','created','archived','parent'
-    ]))+sf_runway_timing($record)+['video'=>$url,'audio'=>$record['audio']!==''?$url.'&part=audio':'','poster'=>$url.'&part=poster'];
+        'id','title','scene','voice','prompt','line','created','archived','parent','performance','regenerate','estimatedSeconds'
+    ]))+sf_runway_shots($record,$url)+sf_runway_timing($record)+['separate'=>$record['audio']!=='','video'=>$url,'audio'=>$record['audio']!==''?$url.'&part=audio':'','poster'=>$url.'&part=poster'];
 }
 
 function sf_runway_catalog_dir(array $record): string {
@@ -71,7 +71,9 @@ function sf_runway_catalog_save(int $uid,array $job,string $title): array {
         'scene'=>$stored['scene'],'voice'=>$stored['voice'],'prompt'=>$stored['prompt'],'audio'=>$stored['audio'],
         // The authorized test caller supplied the exact prefixed narration used for synthesis.
         'line'=>isset($stored['testOwner'])?$job['line']:$stored['line'],
-    ]+sf_runway_timing($stored);
+    ]+sf_runway_timing($stored)+array_intersect_key($stored,array_flip([
+        'performance','regenerate','estimatedSeconds','motionVersion','shotIds','originalShot'
+    ]));
     $dir=sf_runway_catalog_dir($record);
     if(!@mkdir($dir,0700,true))throw new SfRunwayError('Could not create private video storage. Check folder permissions.');
     $committed=false;

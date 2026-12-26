@@ -126,12 +126,12 @@ def verify(site, base, browser):
     assert not starts and not calls(site)
     start.click()
     expect(confirm).to_contain_text(spoken[2])
-    admin.json(api, {'action':'personal_take', 'id':original['id'], 'take':1})
+    admin.json(api, {'action':'personal_take', 'id':original['id'], 'take':1,'revision':1})
     accept.click()
     expect(status).to_contain_text('Reload')
     expect(start).to_be_disabled()
     expect(line).to_have_text(spoken[2])
-    assert starts == [{'action':'personal_start', 'confirmed':True, 'id':original['id'], 'take':2}]
+    assert starts == [{'action':'personal_start', 'confirmed':True, 'id':original['id'], 'take':2,'revision':1}]
     assert not calls(site) and not admin.json(api)['studio']['reserved']
     check(True, 'cancel is free and a different tab changing the take prevents a stale confirmation')
 
@@ -165,7 +165,7 @@ def verify(site, base, browser):
     expect(panel.locator('video')).to_be_attached(timeout=26000)
     expect(take).not_to_be_visible()
     expect(line).to_have_text(spoken[1])
-    assert starts[-1] == {'action':'personal_start','confirmed':True,'id':replacement['id'],'take':1}
+    assert starts[-1] == {'action':'personal_start','confirmed':True,'id':replacement['id'],'take':1,'revision':1}
     assert len(starts) == 2 and all(pending)
     paid = [(path, body) for path, body in calls(site) if body]
     assert [path for path, _ in paid] == ['image_to_video', 'text_to_speech']

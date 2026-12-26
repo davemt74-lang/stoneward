@@ -10,6 +10,26 @@ function sf_runway_song_plain(string $text): string {
     return trim($text);
 }
 
+/** For offline fallback only, look for literal imagery shared by two distinct approved texts.
+ * Never pass through a lyric fragment or infer anything about the listener from it. */
+function sf_runway_shared_image(array $brief): string {
+    $current=$brief['lyrics']??'';
+    if($current===''||empty($brief['recent_lyrics']))return '';
+    $others=implode("\n",array_diff($brief['recent_lyrics'],[$current]));
+    foreach([
+        'water'=>'oceans?|rivers?|water|lakes?|seas?|tides?|waves?',
+        'a road'=>'roads?|highways?|freeways?',
+        'rain'=>'rain|raindrops?|rainstorms?',
+        'the night sky'=>'stars?|moon|moonlight|starlight',
+        'a doorway'=>'doors?|doorways?',
+        'fire'=>'fires?|flames?|embers?',
+    ] as $image=>$terms){
+        $pattern='/\b(?:'.$terms.')\b/iu';
+        if(preg_match($pattern,$current)&&preg_match($pattern,$others))return $image;
+    }
+    return '';
+}
+
 /** Use the streaming Songbook or the player's approved timed lines for this recording. */
 function sf_runway_public_lyrics(string $id,bool $recent=false): string {
     $book=sf_songbook_public_payload($id);

@@ -13,9 +13,15 @@ try{
     $id=$_GET['id']??null;
     $user=sf_current_user();
     if(!$user||!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id))throw new RuntimeException();
-    if(isset($_GET['library'])){
+    if(isset($_GET['preview'])){
+        require_once __DIR__.'/runway-admin-test.php';
+        $test=$state['tests'][$id]??null;
+        if(!sf_runway_test_valid($test,sf_runway_test_context($user))||$test['state']!=='draft'||
+            (string)($test['revision']??0)!==$_GET['preview']||empty($test['audio']))throw new RuntimeException();
+        [$path,$mime]=sf_runway_library_file($test,false,'audio');
+    }elseif(isset($_GET['library'])){
         $row=sf_runway_library_records($state,$user,$id)[$id]??throw new RuntimeException();
-        [$path,$mime]=sf_runway_library_file($row['record'],$row['bucket']==='catalog',$_GET['part']??'video');
+        [$path,$mime]=isset($_GET['shot'])?sf_runway_shot_file($row['record'],$_GET['shot'],$state):sf_runway_library_file($row['record'],$row['bucket']==='catalog',$_GET['part']??'video');
     }else{
         // The original URL is for live delivery or an authorized studio preview only.
         $job=$state['jobs'][$id]??$state['tests'][$id]??$state['productions'][$id]??null;
@@ -34,7 +40,7 @@ try{
                 if(!sf_runway_test_valid($job,sf_runway_test_context($user)))throw new RuntimeException();
             }
         }
-        [$path,$mime]=sf_runway_library_file($job,false,isset($_GET['voice'])?'audio':'video');
+        [$path,$mime]=isset($_GET['shot'])?sf_runway_shot_file($job,$_GET['shot'],$state):sf_runway_library_file($job,false,isset($_GET['voice'])?'audio':'video');
     }
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $file=@fopen($path,'rb');

@@ -21,7 +21,7 @@
       refreshTest?.();
     }
     document.addEventListener('runway-voices-changed',voicesChanged);
-    const formatName=s=>({short:'5 seconds',long:'10 seconds',loop:'5-second loop'})[s.format]||'5 seconds';
+    const formatName=s=>({short:'5 seconds',long:'10 seconds',loop:'5-second loop',fifteen:'15 seconds',twenty:'20 seconds',thirty:'30 seconds',dynamic:'Dynamic'})[s.format]||'5 seconds';
     const costSummary=data=>formatName(data.settings)+' · Up to '+data.personalCost+' credits for a new message or '+data.voiceCost+' for speech on a saved shot. '+data.visualCount+' matching silent shots saved.';
     function listenerChanged({detail:data}){
       if(!studio||!data?.settings||!root.isConnected)return;
@@ -142,7 +142,7 @@
         const source=$('#runwaySource').value,scene=$('#runwayScene').value;
         const saved=studio.jobs.find(j=>j.source===source&&j.scene===scene&&j.voice===s.voice&&j.active);
         if(saved){watch(saved);return;}
-        if(!await ask({title:'Create a five-second clip?',description:`Runway will animate this public banner and generate a ${voiceName(s.voice)} voiceover. Estimated cost is ${studio.cost} credits. Matching saved clips are reused. The saved hero settings control public playback.`,actionLabel:'Generate clip'}))return;
+        if(!await ask({title:'Create a five-second clip?',description:`Runway will animate the selected banner and generate a ${voiceName(s.voice)} voiceover. Estimated cost is ${studio.cost} credits. Matching saved clips are reused. This sample stays in Admin unless saved to your private catalog.`,actionLabel:'Generate clip'}))return;
         watch(null,{action:'start',confirmed:true,source,scene});
       };
       root.querySelectorAll('[data-review]').forEach(btn=>btn.onclick=()=>watch(studio.jobs.find(j=>j.id===btn.dataset.review)));
@@ -164,6 +164,7 @@
         <div class="runway-test-heading"><h3 id="runwayPersonalTitle">Personalized video test</h3>
           <span class="badge">Private${first?' · '+esc(first):''}</span></div>
         <p class="hint">${esc(reason||'Preview your end-of-song message without playing a song or changing your listening history.')}</p>
+        <label class="rl-details-toggle"><input type="checkbox" id="runwayPersonalDetails">Show production details</label>
         <div id="runwayPersonalChoices">
           ${hasHistory?'':'<p class="hint">No recent plays are available. Choose a published song for this test.</p>'}
           <div class="runway-fields">
@@ -194,10 +195,11 @@
           <strong id="runwayPersonalSong"></strong>
           <p class="hint" id="runwayPersonalContext"></p>
           <dl>
-            <div><dt>Video prompt</dt><dd id="runwayPersonalPrompt"></dd></div>
+            <div class="rl-detail"><dt>Video prompt</dt><dd id="runwayPersonalPrompt"></dd></div>
             <div><dt class="runway-script-head">Voice script
               <select id="runwayPersonalTake" aria-label="Voice script take" aria-controls="runwayPersonalLine" hidden></select>
             </dt><dd id="runwayPersonalLine" aria-live="polite"></dd></div>
+            <div class="rl-detail runway-stages"><dt>Production stages</dt><dd id="runwayPersonalStages"></dd></div>
             <div class="runway-song-connection" hidden><dt>Song connection</dt><dd id="runwayPersonalConnection"></dd></div>
           </dl>
         </div>
@@ -208,6 +210,7 @@
           <button class="secondary" type="button" id="runwayPersonalResume" hidden>Resume test</button>
           <button class="secondary" type="button" id="runwayPersonalRemove" hidden>Remove test</button>
         </div>`;
+      window.SFRunwayListener?.bindDetails($('#runwayPersonalDetails'));
       const track=$('#runwayPersonalTrack'),source=$('#runwayPersonalSource');
       const draft=$('#runwayPersonalDraft'),start=$('#runwayPersonalStart'),remove=$('#runwayPersonalRemove');
       const status=$('#runwayPersonalStatus'),resume=$('#runwayPersonalResume');
@@ -263,16 +266,16 @@
         if(job?.state!=='draft'||busy)return;
         if(job.takes?.length&&job.takes[job.take??0]!==job.line)unverified=true;
         const changed=job.track!==track.value||!sameSource()||job.voice!==studio.settings.voice;
-        const limit=studio.today>=data.settings.daily||studio.reserved+job.cost>data.settings.budget;
-        start.textContent='Generate private video · ≈ '+job.cost+' credits';
+        const limit=job.cost>0&&(studio.today>=data.settings.daily||studio.reserved+job.cost>data.settings.budget);
+        start.textContent=job.cost?'Generate private video · ≈ '+job.cost+' credits':'Assemble private video · No credits';
         $('#runwayPersonalReview').hidden=changed;
-        start.disabled=unverified||changed||!loaded||unsaved()||limit||!data.enabled;
-        status.textContent=changed?'Run the test again to use the new selection or saved voice.':
+        start.disabled=job.canRender===false||unverified||changed||!loaded||unsaved()||limit||!data.enabled;
+        status.textContent=job.reason|| (changed?'Run the test again to use the new selection or saved voice.':
           unverified?'Reload or choose another take to verify the saved voice script.':
           !loaded?'Check the reference image before generating a video.':
           unsaved()?'Choose Save Runway ML above before generating a video.':
           !data.enabled?'Save and enable the Runway ML key above to render your draft.':
-          limit?'The daily render limit or credit budget has been reached.':'Review the prompt and script before generating your video.';
+          limit?'The daily render limit or credit budget has been reached.':'Review your draft before generating the video.');
       }
       function present(){
         const editable=!job||job.state==='draft';
@@ -287,6 +290,7 @@
         $('#runwayPersonalSong').textContent=job.title+' · '+(data.sources[job.source]||'Unpublished banner');
         $('#runwayPersonalContext').textContent=[data.scenes[job.scene],formatName(job),job.line.trim().split(/\s+/u).length+' words',voiceName(job.voice)+' voice',writer,...job.signals].join(' · ');
         $('#runwayPersonalPrompt').textContent=job.prompt;
+        $('#runwayPersonalStages').textContent=(job.stages||[job.stage]).join('\n');
         $('#runwayPersonalLine').textContent=job.line;
         connection.textContent=editable&&typeof job.connection==='string'?job.connection.trim():'';
         connection.parentElement.hidden=!connection.textContent;
@@ -365,7 +369,7 @@
         // Keep the visible choice paired with the last verified script until the server accepts it.
         take.value=String(job.take??0);
         if(index>=0&&index<job.takes.length&&index!==job.take)
-          submit({action:'personal_take',id:job.id,take:index});
+          submit({action:'personal_take',id:job.id,take:index,...(job.revision?{revision:job.revision}:{})});
       };
       draft.onclick=()=>submit({action:'personal_draft',track:track.value,source:source.value});
       resume.onclick=()=>submit({action:'personal_poll',id:job.id});
@@ -373,9 +377,10 @@
         if(unsaved())return refreshKey();
         if(busy||start.disabled||job?.state!=='draft')return;
         const reviewed=job;
-        const confirmed=await ask({title:'Generate your private video?',description:`Runway will receive this banner and prompt for your private video (${formatName(job)}). This reserves about ${job.cost} credits. ${voiceName(job.voice)} will say “${job.line}”`,actionLabel:'Generate private video'});
+        const confirmed=await ask({title:'Generate your private video?',description:(job.reused?'Use saved footage. ':'Runway receives the banner and prompt. ')+(job.previewAudio?'Use your preview audio. ':'')+
+          `${formatName(job)} · About ${job.cost} credits. ${voiceName(job.voice)} will say “${job.line}”`,actionLabel:'Generate private video'});
         if(confirmed&&panel.isConnected&&job===reviewed&&!busy&&!start.disabled&&!unsaved())
-          submit({action:'personal_start',id:reviewed.id,take:reviewed.take??0,confirmed:true});
+          submit({action:'personal_start',id:reviewed.id,take:reviewed.take??0,confirmed:true,...(reviewed.revision?{revision:reviewed.revision}:{})});
       };
       remove.onclick=async()=>{
         const id=job.id;

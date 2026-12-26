@@ -222,6 +222,7 @@
         j.reuse?'Saved shot':'',j.retry?j.retry+' retries':'',
         j.reserved?credits(j.reserved)+' reserved':'',j.released?credits(j.released)+' released':''].filter(Boolean).join(' · ');
       row.append(element('time',time(j.created)),status,element('strong',detail),element('span',titles[j.stage]||j.stage),meter,element('span',j.progress+'%'));
+      if(j.stages?.length)row.append(element('span',j.stages.join('  /  '),'rl-detail rd-stages'));
       if(j.message)row.append(element('span',j.message,'rd-job-note'));
       return row;
     });

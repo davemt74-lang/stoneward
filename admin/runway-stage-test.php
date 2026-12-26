@@ -21,7 +21,7 @@ try{
     }
     // Catalog URLs are normally relative to Admin. The listener player resolves from the site root.
     $item=sf_runway_catalog_view($record);
-    $stageTest=sf_runway_timing($item)+['line'=>$item['line'],'title'=>$item['title'],
+    $stageTest=sf_runway_shots($record,'admin/'.$item['video'])+sf_runway_timing($item)+['line'=>$item['line'],'title'=>$item['title'],
         'video'=>'admin/'.$item['video'],'audio'=>$item['audio']!==''?'admin/'.$item['audio']:'',
         'poster'=>'admin/'.$item['poster']];
 }catch(Throwable){
@@ -29,7 +29,7 @@ try{
 }
 
 // Serve the same listener layout with a read-only, local queue. Never request a remote music session.
-define('SF_BUILD','1.3.371');
+define('SF_BUILD','1.3.372');
 $siteSettings=['guest_song_previews'=>false,'announcement_enabled'=>false];
 $showLaunch=false;
 $initialView='home';

@@ -162,6 +162,75 @@ def verify_writer(site):
     check(True, 'authorization failures are logged without private content or retries of the failed provider')
 
 
+def verify_extended(site):
+    # Validate reusable topic, duration and privacy boundaries independently of paid media work.
+    text = ('is there a place you picture when you hear Low Tide? '
+            'The last part makes me wonder whether the person looking out over the water is arriving or saying goodbye.')
+    assert 30 <= len(text.split()) + 1 <= 38
+    def extended(answer_data, *, topic='auto', fmt='fifteen'):
+        answer(site, openai=answer_data)
+        data = {**brief, 'format':fmt, 'direction':dict(topic=topic, tone='curious',
+                    camera='pull', sourcing='reuse', variety='high', internal='Never forward this')}
+        (site/'script-input').write_text(json.dumps([first, data]))
+        result = cli(site, """require_once SF_ROOT.'/api/runway-hero.php';
+            [$first,$b]=json_decode(file_get_contents(SF_ROOT.'/script-input'),true);
+            $spec=sf_runway_format($b['format']);
+            $b['max_characters']=$spec['maxCharacters']-2-sf_runway_length($first);
+            $b['min_words']=$spec['minWords']-1;$b['max_words']=$spec['maxWords']-1;
+            echo json_encode(sf_runway_write($b,[],$first),JSON_THROW_ON_ERROR);""")
+        sent = calls(site)
+        assert len(sent) == 1 and sent[0][1]['direction'] == dict(topic=topic,tone='curious')
+        assert first not in json.dumps(sent, ensure_ascii=False) and 'Never forward' not in json.dumps(sent)
+        return json.loads(result)
+    chosen = extended({'lines':[text], 'motion':motion, 'topic':'reflection'})
+    assert chosen[1] == text and chosen[5] == 'reflection' and chosen[2] == 'openai'
+    assert '29 to 37 words' in (site/'writing-instructions').read_text()
+    chosen = extended({'lines':[text], 'motion':motion, 'topic':'humor'}, topic='question')
+    assert chosen[5] == 'question'
+    chosen = extended({'lines':[text], 'topic':['bad']})
+    assert len(chosen) == 5
+    check(True, 'only an approved topic suggestion is accepted, manual direction wins and visual controls stay private')
+
+    chosen = extended({'lines':['too short', 'word '*75, text], 'topic':'question'}, fmt='dynamic')
+    assert chosen[3] == [text]
+    assert '9 to 74 words' in (site/'writing-instructions').read_text()
+    chosen = extended({'lines':[text], 'topic':'storytelling'}, fmt='thirty')
+    assert chosen[2] == 'local' and 60 <= len(chosen[1].split()) + 1 <= 75
+    check(True, 'dynamic scripts enforce both boundaries and a short provider response receives a full-length local alternative')
+
+    matrix = json.loads(cli(site, """require_once SF_ROOT.'/api/runway-hero.php';
+        $result=[];$first=str_repeat('A',24);
+        foreach(SF_RUNWAY_FORMATS as $key=>$spec){
+            foreach(array_keys(sf_runway_performances()) as $topic){
+                foreach([1,2] as $sample){
+                    $brief=['song'=>$sample===1?'Tide Song':str_repeat('An overlong title ',4),
+                        'related_song'=>'Echoes of the River','format'=>$key,
+                        'min_words'=>$spec['minWords']-1,'max_words'=>$spec['maxWords']-1,
+                        'max_characters'=>$spec['maxCharacters']-26];
+                    if($sample===1)$brief+=['lyrics'=>'Water over an old bridge', 'recent_lyrics'=>['A distant view across the river']];
+                    $takes=sf_runway_local_conversation($brief,$first,$topic);
+                    $result[$key][$topic][]=array_map(fn($take)=>sf_runway_narration($first,$take),$takes);
+                }
+            }
+        }
+        echo json_encode($result,JSON_THROW_ON_ERROR);"""))
+    limits = dict(short=(10,13,100), long=(18,22,150), loop=(18,22,150),
+                  fifteen=(30,38,260), twenty=(40,50,340), thirty=(60,75,510), dynamic=(10,75,510))
+    assert set(matrix) == set(limits)
+    for fmt, profiles in matrix.items():
+        assert len(profiles) == 12
+        lower, upper, cap = limits[fmt]
+        for key, versions in profiles.items():
+            for takes in versions:
+                assert takes, (fmt, key)
+                for take in takes:
+                    assert lower <= len(take.split()) <= upper and len(take) <= cap, (fmt,key,take)
+                    assert 'Water over an old' not in take and 'A distant view' not in take
+    short, long = matrix['dynamic']['connection'][1][0], matrix['dynamic']['connection'][0][0]
+    assert len(short.split()) < len(long.split()) and 'water' in long
+    check(True, 'all 12 local topics fit every format with a long name, and shared imagery supports a richer dynamic script')
+
+
 def verify_admin(site, base):
     cli(site, """sf_ai_save_routing(['preferred_llm'=>'anthropic','fallback_enabled'=>true]);
         sf_db()->exec("UPDATE users SET display_name='Zélie Taylor' WHERE id=1");""")
@@ -211,6 +280,7 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:
         site = Path(tmp)
         seed(site)
+        verify_extended(site)
         verify_writer(site)
         with hero['server'](site) as base:
             verify_admin(site, base)

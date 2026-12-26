@@ -17,22 +17,108 @@
     if(job?.progress)meter.value=job.progress;else meter.removeAttribute('value');
     host.firstChild.textContent=label+(job?.progress?' · '+job.progress+'%':'');
   }
-  // Native looping avoids a pause between passes. Only a separate, audible speech
-  // track can drive the loop. Other shots keep their last frame until both tracks end.
-  function timing(job,video,voice,finish){
+  // The voice is the clock for extended messages. Only the silent shots change.
+  // Keep a single video element in the layout and prepare at most one extra ahead.
+  function timing(job,video,voice,finish,played){
     const separate=!!voice&&voice!==video;
     const loop=job.loop===true||job.format==='loop';
-    let narrated=false;
+    const urls=loop&&separate&&Array.isArray(job.shots)?
+      [...new Set(job.shots.filter(url=>typeof url==='string'&&url&&url!==job.video))]:[];
+    const loaded=[video];
+    let narrated=false,active=video,rotate=urls.length>0;
     function speech(enabled){
       narrated=separate&&enabled;
-      video.loop=loop&&narrated;
+      active.loop=loop&&narrated&&!rotate;
+      if(narrated&&!active.paused)prepare();
+    }
+    function driver(){
+      return narrated&&!voice.ended?voice:active;
     }
     function complete(){
-      if(video.loop?voice.ended:video.ended&&(!narrated||voice.ended))finish();
+      if(loop&&narrated?voice.ended:active.ended&&(!narrated||voice.ended))finish();
     }
-    video.onended=complete;
+    function show(next){
+      if(active===next)return;
+      active.pause();
+      active.replaceWith(next);
+      active=next;
+      active.classList.add('on');
+    }
+    function recover(){
+      if(!rotate)return;
+      rotate=false;
+      if(active===video&&!active.ended){speech(narrated);return;}
+      show(video);
+      if(!narrated||voice.ended){finish();return;}
+      video.loop=true;
+      video.currentTime=0;
+      video.play().catch(()=>{/* Keep the narration and last visible frame. */});
+    }
+    function prepare(){
+      if(!rotate||!narrated||active!==loaded.at(-1)||loaded.length>urls.length)return;
+      const next=document.createElement('video');
+      next.className=video.className;
+      next.playsInline=true;next.muted=true;next.preload='auto';
+      next.setAttribute('aria-hidden','true');
+      const index=loaded.length-1;
+      next.onplaying=()=>{
+        if(next!==active)return;
+        played?.(index);
+        prepare();
+      };
+      next.onended=advance;
+      next.onerror=()=>{if(active===next)recover();};
+      next.src=urls[index];
+      loaded.push(next);
+    }
+    function advance(){
+      if(!rotate||!narrated||voice.ended){complete();return;}
+      prepare();
+      const next=loaded[(loaded.indexOf(active)+1)%loaded.length];
+      // Browsers can decline preloading. Keep motion on the original if a
+      // subsequent shot is unavailable instead of freezing the performance.
+      if(next.error||next.readyState<2){recover();return;}
+      show(next);
+      next.currentTime=0;
+      next.play().catch(()=>{if(active===next&&narrated)recover();});
+    }
+    function reset(){
+      speech(false);
+      show(video);
+      for(const extra of loaded.splice(1)){
+        extra.onplaying=extra.onended=extra.onerror=null;
+        extra.pause();extra.removeAttribute('src');extra.load();
+      }
+      rotate=urls.length>0;
+    }
+    video.onended=advance;
     if(separate)voice.onended=complete;
-    return {speech,complete};
+    return {speech,complete,prepare,reset,driver};
+  }
+  // Long transcripts would cover the picture and controls on a phone. Use the
+  // actual media timeline and phrase boundaries when timed words are unavailable.
+  function captions(line,text,video,voice,clock){
+    const words=text.split(/\s+/);
+    if(words.length<=22&&text.length<=150)return;
+    const phrases=[];
+    let phrase='';
+    for(const [index,word] of words.entries()){
+      const previous=phrase;
+      if(previous&&(previous.length+word.length>79||previous.length>35&&/[.!?,…]$/u.test(previous))){
+        phrases.push({end:index,phrase});phrase='';
+      }
+      phrase+=phrase?' '+word:word;
+    }
+    phrases.push({end:words.length,phrase});
+    function sync(){
+      const stream=clock.driver();
+      if(stream===video&&voice!==video&&!voice.muted&&voice.ended)return;
+      const at=stream.duration>0?stream.currentTime/stream.duration*words.length:0;
+      const part=phrases.find(p=>p.end>at)||phrases.at(-1);
+      if(line.textContent!==part.phrase)line.textContent=part.phrase;
+    }
+    video.ontimeupdate=voice.ontimeupdate=sync;
+    sync();
   }
   function player(frame,controls,job){
     const video=document.createElement('video'),voice=job.audio?new Audio():null;
@@ -49,7 +135,7 @@
     let run=0,removed=false,active=false,speaking=false;
     const clock=timing(job,video,voice,stop);
     function stop(){
-      run++;active=speaking=false;clock.speech(false);
+      run++;active=speaking=false;clock.reset();
       video.pause();voice?.pause();
       video.classList.remove('on');
       replay.textContent='Replay';
@@ -73,7 +159,7 @@
         await Promise.all(promises);
         if(removed||ticket!==run)return;
         speaking=sound;
-        video.classList.add('on');
+        video.classList.add('on');clock.prepare();
         replay.textContent='Stop';
         if(sound)listen.textContent='Mute voice';
       }catch(e){
@@ -101,7 +187,7 @@
   }
   // Private listener messages have separate video and speech. Never change the music source or
   // use it for narration, since the listening observer measures only the persistent music element.
-  function message(frame,controls,job,music,finish){
+  function message(frame,controls,job,music,finish,played){
     const video=document.createElement('video');
     video.className='runway-film';
     video.playsInline=true;video.muted=true;video.setAttribute('aria-hidden','true');
@@ -112,7 +198,7 @@
     controls.replaceChildren(line,sound,skip);
     frame.append(video);
     let removed=false,attempt=0,quiet=false,blocked=false,override=false;
-    const clock=timing(job,video,voice,finish);
+    const clock=timing(job,video,voice,finish,played);
     function volume(){
       voice.volume=override?(music.volume||1):music.volume;
       voice.muted=quiet||blocked||(!override&&(music.muted||music.volume===0));
@@ -153,17 +239,20 @@
       quiet=!voice.muted;volume();clock.complete();
     };
     skip.onclick=finish;
-    video.onplaying=()=>video.classList.add('on');
+    video.onplaying=()=>{video.classList.add('on');played?.();clock.prepare();};
+    captions(line,job.line,video,voice,clock);
     video.onerror=finish;
     if(voice!==video){voice.onerror=fallback;voice.src=job.audio;}
     music.addEventListener('volumechange',followMusic);
     video.src=job.video;
     void start();
-    return {destroy(){
-      removed=true;attempt++;clock.speech(false);
+    // Native "ended" events handle normal completion. If one never arrives,
+    // monitor the actual foreground stream, not the repeating silent visual.
+    return {driver:clock.driver,destroy(){
+      removed=true;attempt++;clock.reset();
       music.removeEventListener('volumechange',followMusic);
       for(const media of new Set([video,voice])){
-        media.onended=media.onerror=media.onplaying=null;
+        media.onended=media.onerror=media.onplaying=media.ontimeupdate=null;
         media.pause();media.removeAttribute('src');media.load();
       }
     }};

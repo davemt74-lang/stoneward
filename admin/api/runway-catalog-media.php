@@ -17,7 +17,7 @@ try{
     $archive=$state['listenerArchive'][$id]??null;
     if(isset($archive['adminOwner'])&&$archive['adminOwner']!==(int)$user['id'])throw new RuntimeException();
     $record=$archive??sf_runway_catalog_owned($state,(int)$user['id'],$id);
-    [$path,$mime]=sf_runway_library_file($record,!$archive,$_GET['part']??'video');
+    [$path,$mime]=isset($_GET['shot'])?sf_runway_shot_file($record,$_GET['shot'],$state):sf_runway_library_file($record,!$archive,$_GET['part']??'video');
     if(!($file=@fopen($path,'rb')))throw new RuntimeException();
     $size=fstat($file)['size'];
 }catch(Throwable){http_response_code(404);exit;}

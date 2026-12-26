@@ -3,10 +3,10 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 echo json_encode([
-  'stonefellow'=>'1.3.371',
+  'stonefellow'=>'1.3.372',
   'runway_video_library'=>'Private account videos, recovery of earlier renders and archiving on listener deletion',
   'runway_stage_test'=>'Private song ending test with a saved DDD video, narration and next song',
-  'runway_formats'=>'DDD listener controls, private format tests, action-led shots and 10 to 22 words of narration',
+  'runway_formats'=>'DDD performance direction, playback memory, selective regeneration and 10 to 75 spoken words',
   'runway_playback'=>'Automatic voiced video between songs, halfway settings refresh and listener status in DDD',
   'runway_production'=>'DDD private video catalog, revisions, ElevenLabs presets and consent-based custom voices through Runway',
   'runway_script'=>'Recent lyric themes, published song stories, related tracks and private narration choices',

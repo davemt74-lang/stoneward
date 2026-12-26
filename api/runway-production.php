@@ -108,11 +108,12 @@ function sf_runway_production_studio(array $user): array {
         $available=$active&&sf_runway_complete($job);
         $media='../api/runway-media.php?id='.$id;
         $renders[]=['id'=>$id,'scope'=>sf_runway_job_scope($job),'title'=>sf_runway_production_title($job),
+            'stages'=>sf_runway_production_stages($job),'performance'=>$job['performance']??null,'regenerate'=>$job['regenerate']??null,
             'state'=>$job['state'],'stage'=>$job['stage'],'created'=>$job['created'],'progress'=>(int)$job['progress'],
             'message'=>sf_runway_debug_message($job['message']??''),'scene'=>$job['scene'],'voice'=>$job['voice'],
             'model'=>SF_RUNWAY_MODEL_LABEL,'savedId'=>$saved[$id]??'','available'=>$available,
             'poster'=>$active?sf_runway_reference($job['source'],$source)['url']:'',
-            'video'=>$available?$media:'','audio'=>($available&&$job['audio'])?$media.'&voice=1':'']+sf_runway_timing($job);
+            'video'=>$available?$media:'','audio'=>($available&&$job['audio'])?$media.'&voice=1':'']+sf_runway_timing($job)+($available?sf_runway_shots($job,$media):[]);
     }
     usort($renders,static fn($a,$b)=>$b['created']<=>$a['created']);
     return ['autoSave'=>!empty($state['catalogAuto'][$uid]),'voices'=>array_keys($labels),'voiceLabels'=>$labels,
@@ -120,24 +121,50 @@ function sf_runway_production_studio(array $user): array {
         'formats'=>array_map('sf_runway_format',array_keys(SF_RUNWAY_FORMATS)),'renders'=>$renders,'catalog'=>$catalog];
 }
 
-/** The client picks the edits. Server-owned parent, banner, billing and account scope are rechecked under lock. */
+/** Prepare the previously rendered component outside the index lock. The copy is private
+ * to this remix, so removing or archiving the original later cannot break playback. */
+function sf_runway_remix_copy(array $parent,string $component): string {
+    $source=sf_runway_catalog_dir($parent).'/'.$component;
+    $size=@filesize($source);
+    if(!$size||!is_file($source)||is_link($source))
+        throw new SfRunwayError('The original media is missing. Choose another video.');
+    $temp=SF_RUNWAY_DIR.'/.remix-'.bin2hex(random_bytes(16));
+    if(!@copy($source,$temp)||@filesize($temp)!==$size){
+        @unlink($temp);
+        throw new SfRunwayError('Could not copy the original media. Check available storage.');
+    }
+    return $temp;
+}
+
+/** The client chooses the revision. The server resolves the source, unchanged media,
+ * credit amount and account on every new submission, including concurrent retries. */
 function sf_runway_remix(int $uid,string $id,array $body): string {
     $token=$body['token']??null;
     if(($body['confirmed']??false)!==true||!is_string($token)||!preg_match('/^[0-9a-f]{32}$/D',$token))
         throw new SfRunwayError('Confirm the new render before submitting.');
+    $mode=$body['regenerate']??'both';
+    if(!in_array($mode,['voice','video','both'],true))
+        throw new SfRunwayError('Choose voice, video or both.');
     $voice=$body['voice']??null;
-    if(!is_string($voice)||!sf_runway_voice_allowed($uid,$voice))throw new SfRunwayError('Choose a ready voice.');
+    if(!is_string($voice)||($mode!=='video'&&!sf_runway_voice_allowed($uid,$voice)))
+        throw new SfRunwayError('Choose a ready voice.');
     $edit=[
-        'parent'=>$id,'voice'=>$voice,'title'=>sf_runway_production_text($body['title']??null,1,90,'title'),
+        'parent'=>$id,'regenerate'=>$mode,'voice'=>$voice,
+        'title'=>sf_runway_production_text($body['title']??null,1,90,'title'),
         'prompt'=>sf_runway_production_text($body['prompt']??null,10,900,'video prompt'),
-        'line'=>sf_runway_production_text($body['line']??null,4,150,'voice script')
+        'line'=>sf_runway_production_text($body['line']??null,4,max(array_column(SF_RUNWAY_FORMATS,'maxCharacters')),'voice script')
     ];
     $jobId=substr(hash('sha256','remix|'.$uid.'|'.$token),0,32);
     sf_runway_trace('Remix',$jobId);
     $match=static function(array $state)use($uid,$jobId,$edit): bool {
         $prior=$state['productions'][$jobId]??null;
-        if(!$prior)return false;
-        if($prior['catalogOwner']!==$uid||array_diff_assoc($edit,$prior))
+        if(!$prior){
+            // A copied production may have been cleaned up since the first confirmation.
+            if(isset($state['remixConfirmations'][$jobId])||sf_runway_catalog_existing($state,$uid,$jobId))
+                throw new SfRunwayError('Already submitted. Review the saved version in your catalog.');
+            return false;
+        }
+        if($prior['catalogOwner']!==$uid||array_diff_assoc($edit,$prior+['regenerate'=>'both']))
             throw new SfRunwayError('This confirmation was used for another revision. Review the catalog.');
         return true;
     };
@@ -145,27 +172,50 @@ function sf_runway_remix(int $uid,string $id,array $body): string {
     if($match($state))return $jobId;
     $original=sf_runway_catalog_owned($state,$uid,$id);
     if($original['archived'])throw new SfRunwayError('Restore this video before creating a new version.');
+    if($mode!=='both'&&!in_array($original['audio'],['mp3','wav'],true))
+        throw new SfRunwayError('This video has embedded audio. Regenerate both tracks.');
+    if(($mode==='video'&&($edit['line']!==$original['line']||$voice!==$original['voice']))||
+        ($mode==='voice'&&$edit['prompt']!==$original['prompt']))
+        throw new SfRunwayError('The preserved component changed. Choose both to regenerate the entire video.');
     $spec=sf_runway_format($original['format']??'short');
+    $timing=sf_runway_timing($original);
     sf_runway_production_text($edit['line'],4,$spec['maxCharacters'],'voice script');
-    $speech=sf_runway_speech_cost($edit['line']);
-    $cost=$spec['seconds']*5+$speech;
+    $speech=$mode==='video'?0:sf_runway_speech_cost($edit['line']);
+    $cost=($mode==='voice'?0:$timing['seconds']*5)+$speech;
     if(!sf_runway_room($state,$cost))throw new SfRunwayError('The daily render limit or total budget has been reached.');
     $source=sf_runway_source($original['source']);
     if(!sf_runway_valid($original,$source))throw new SfRunwayError('The original published reference image has changed.');
-    $image=sf_runway_image($source);
+    $image=$mode==='voice'?null:sf_runway_image($source);
     if(sf_runway_refresh_balance(true)['balance']<$cost)
         throw new SfRunwayError('The Runway balance is too low for this revision.');
-    $job=sf_runway_update(static function(&$state)use($uid,$id,$edit,$match,$jobId,$source,$voice,$cost,$speech){
-        if($match($state))return null;
-        $parent=sf_runway_catalog_owned($state,$uid,$id);
-        if($parent['archived']||!sf_runway_valid($parent,$source)||!sf_runway_voice_allowed($uid,$voice))
-            throw new SfRunwayError('The selected video or voice changed. Review the catalog.');
-        return $state['productions'][$jobId]=$edit+sf_runway_timing($parent)+[
-            'catalogOwner'=>$uid,'id'=>$jobId,'reservation'=>sf_runway_reserve($state,$cost)+['speech'=>$speech],
-            'source'=>$parent['source'],'sha'=>$parent['sha'],'scene'=>$parent['scene'],
-            'auto'=>false,'state'=>'queued','progress'=>0,'stage'=>'video','created'=>time(),'next'=>0,'audio'=>''
-        ];
-    });
+    $temp=$mode==='both'?null:sf_runway_remix_copy($original,$mode==='voice'?'video':'audio');
+    try{
+        $job=sf_runway_update(static function(&$state)use($uid,$id,$edit,$match,$jobId,$original,$source,$voice,$cost,$speech,$mode,$temp,$timing){
+            if($match($state))return null;
+            $parent=sf_runway_catalog_owned($state,$uid,$id);
+            if($parent!==$original||!sf_runway_valid($parent,$source)||($mode!=='video'&&!sf_runway_voice_allowed($uid,$voice)))
+                throw new SfRunwayError('The selected video or voice changed. Review the catalog.');
+            $job=$edit+$timing+[
+                'catalogOwner'=>$uid,'id'=>$jobId,'reservation'=>sf_runway_reserve($state,$cost)+['speech'=>$speech],
+                'source'=>$parent['source'],'sha'=>$parent['sha'],'scene'=>$parent['scene'],
+                'auto'=>false,'state'=>'queued','progress'=>0,'stage'=>$mode==='voice'?'voice':'video',
+                'created'=>time(),'next'=>0,'audio'=>$mode==='video'?$parent['audio']:''
+            ];
+            if($edit['prompt']!==$parent['prompt'])$job['performance']=['topic'=>'custom','tone'=>'custom','variant'=>'custom','movement'=>'Custom motion prompt'];
+            else $job+=array_intersect_key($parent,array_flip(['performance','motionVersion']));
+            $job['estimatedSeconds']=max(1,(int)ceil(count(preg_split('/\s+/u',$edit['line']))/2.45));
+            if($mode==='voice'){
+                $job['shotIds']=$parent['shotIds']??[];
+                $job['originalShot']=$parent['originalShot']??$parent['job'];
+            }
+            if($temp&&!@rename($temp,sf_runway_base($job).'.'.($mode==='voice'?'mp4':$parent['audio'])))
+                throw new SfRunwayError('Could not keep the original media. Check available storage.');
+            $state['remixConfirmations'][$jobId]=true;
+            return $state['productions'][$jobId]=$job;
+        });
+    }finally{
+        if($temp&&is_file($temp))@unlink($temp);
+    }
     if($job)sf_runway_process($job,$image);
     return $jobId;
 }

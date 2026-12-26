@@ -44,7 +44,8 @@ def report(admin, key, mode='auto'):
     assert listener['enabled'] is (mode == 'auto')
     assert limits['format'] == key and limits['mode'] == mode
     assert limits['personalCost'] == formats[key]['cost'] and limits['voiceCost'] == formats[key]['voiceCost']
-    assert {f['id']: {k: f[k] for k in formats[key]} for f in listener['formats']} == formats
+    assert {f['id']: {k: f[k] for k in formats[key]} for f in listener['formats'] if f['id'] in formats} == formats
+    assert {f['id'] for f in listener['formats']} == set(formats) | {'fifteen','twenty','thirty','dynamic'}
     return limits
 
 

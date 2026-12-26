@@ -54,8 +54,15 @@ function sf_runway_test_tracks(int $uid): array {
 function sf_runway_test_view(array $job,array $context): array {
     $view=sf_runway_view($job,true);
     $view['line']=sf_runway_narration($context['first'],$job['line']);
-    $view['cost']=$view['seconds']*5+sf_runway_speech_cost($view['line']);
+    $view['voiceCost']=sf_runway_speech_cost($view['line']);
+    $view['previewing']=!empty($job['previewing']);
+    $view['reused']=!empty($job['reuse'])||!empty($job['catalogShot'])||!empty($job['originalShot']);
+    $view['revision']=$job['revision']??0;
+    $view['cost']=($view['reused']?0:$view['seconds']*5)+(!empty($job['audio'])&&$job['state']==='draft'?0:$view['voiceCost']);
+    $view['stages']=sf_runway_production_stages($job);
+    $view+=array_intersect_key($job,array_flip(['performance','estimatedSeconds','canRender','reason','direction']));
     if($job['state']==='draft'){
+        if(!empty($job['audio']))$view['previewAudio']='../api/runway-media.php?id='.$job['id'].'&preview='.$view['revision'];
         $view['take']=$job['take']??0;
         $view['connection']=$job['connection']??'';
         $view['takes']=array_map(static fn($text)=>sf_runway_narration($context['first'],$text),$job['takes']??[$job['line']]);
@@ -110,6 +117,7 @@ function sf_runway_test_draft(array $user,array $body): array {
     $scene=$matches[0];
     $format=sf_runway_format($body['format']??$state['settings']['format']);
     $brief=sf_runway_brief($context,$track,[],$scene,$format['id']);
+    $brief['direction']=sf_runway_preferences(array_key_exists('direction',$body)?$body['direction']:($state['direction']??[]));
     $signals=[$history?'Listening history':'Catalog selection'];
     if($brief['replay'])$signals[]='Previously finished';
     if($brief['liked_song'])$signals[]='Favorite song';
@@ -127,34 +135,85 @@ function sf_runway_test_draft(array $user,array $body): array {
         'created'=>time(),'progress'=>0,'next'=>0,'audio'=>''];
     sf_runway_test_recheck($job);
     if(!sf_runway_valid($job,sf_runway_source($key)))throw new SfRunwayError('The banner changed. Create a new draft.');
-    sf_runway_update(static function(&$state)use($job,$uid){
+    $discard=sf_runway_update(static function(&$state)use($job,$uid){
+        $oldDrafts=[];
         foreach($state['tests']??[] as $id=>$old){
             if($old['testOwner']!==$uid)continue;
             if($old['state']!=='draft')throw new SfRunwayError('A render has started. Refresh to review it.');
+            $oldDrafts[]=$old;
             unset($state['tests'][$id]);
         }
         $state['tests'][$job['id']]=$job;
+        return $oldDrafts;
     });
+    foreach($discard as $draft)sf_runway_delete_files($draft);
     return sf_runway_test_view($job,$context);
 }
 
-/** Only an index into the current private draft is accepted. Changing takes cannot invoke a provider. */
-function sf_runway_test_take(array $user,string $id,mixed $take): array {
+/** An edit is a new review, never a paid submission. Recompute direction for a new line or take. */
+function sf_runway_test_change(array $user,string $id,mixed $take,?array $edit=null,mixed $revision=0): array {
     $context=sf_runway_test_context($user);
-    if(!is_int($take)||$take<0||$take>2)throw new SfRunwayStaleTake();
-    $job=sf_runway_update(static function(&$state)use($context,$id,$take){
-        $job=$state['tests'][$id]??null;
-        if(!sf_runway_test_valid($job,$context)||$job['state']!=='draft'||!isset($job['takes'][$take]))
-            throw new SfRunwayStaleTake();
-        $job['line']=$job['takes'][$take];
-        $job['take']=$take;
-        return $state['tests'][$id]=$job;
+    $prior=sf_runway_read()['tests'][$id]??null;
+    if(!sf_runway_test_valid($prior,$context)||$prior['state']!=='draft')throw new SfRunwayStaleTake();
+    $next=$prior;
+    $oldLine=$prior['line'];
+    if($edit!==null){
+        if(($edit['revision']??null)!==($prior['revision']??0))throw new SfRunwayStaleTake();
+        $spec=sf_runway_format($prior['format']??'short');
+        $spoken=sf_runway_production_text($edit['line']??null,4,$spec['maxCharacters'],'voice script');
+        $prefix=$context['first'].', ';
+        if(!str_starts_with($spoken,$prefix)||trim(substr($spoken,strlen($prefix)))==='')
+            throw new SfRunwayError('Keep your account first name followed by a comma at the start of the script.');
+        $next['line']=trim(substr($spoken,strlen($prefix)));
+        $next['takes'][$prior['take']??0]=$next['line'];
+        $prompt=sf_runway_production_text($edit['prompt']??null,10,900,'video prompt');
+    }else{
+        if(($prior['revision']??0)!==$revision||!is_int($take)||$take<0||$take>2||!isset($prior['takes'][$take]))throw new SfRunwayStaleTake();
+        $next['line']=$prior['takes'][$take];
+        $next['take']=$take;
+    }
+    if($oldLine!==$next['line']){
+        $next['audio']='';
+        if(isset($prior['planning'])){
+            $brief=$prior['planning'];
+            if($edit!==null)unset($brief['suggestedTopic']);
+            $plan=sf_runway_plan($next+$brief,$brief,$context,$prior['sha'],$prior['scene'],true);
+            $next=array_replace($next,$plan);
+        }
+    }
+    if(isset($prompt)&&($prompt!==$prior['prompt']||($prior['performance']['variant']??'')==='custom')){
+        if(($prior['direction']['sourcing']??'')==='reuse')
+            throw new SfRunwayError('Editing the motion needs a new shot. Choose Generate new for this test.');
+        $next['reuse']=$next['catalogShot']=null;
+        $next['shotIds']=[];
+        $next['prompt']=$prompt;
+        $next['performance']=['variant'=>'custom','topic'=>'custom','tone'=>'custom','movement'=>'Custom direction',
+            'expression'=>'','camera'=>'custom','intensity'=>'custom','loop'=>$next['loop'],'seconds'=>$next['seconds']];
+        unset($next['motionVersion']);
+    }
+    if($edit!==null||$next!==$prior)$next['revision']=1+($prior['revision']??0);
+    sf_runway_update(static function(&$state)use($prior,$next,$id){
+        if(($state['tests'][$id]??null)!==$prior)throw new SfRunwayStaleTake();
+        $state['tests'][$id]=$next;
     });
-    return sf_runway_test_view($job,$context);
+    return sf_runway_test_view($next,$context);
 }
 
-/** Never accept script, scene, account, price or voice overrides at confirmation time. */
-function sf_runway_test_render(array $user,string $id,bool $start,mixed $take=0): array {
+/** Resolve the exact private or silent track that was shown in the test estimate. */
+function sf_runway_test_stock(array $state,array $job): ?string {
+    if(!empty($job['catalogShot'])){
+        $record=sf_runway_catalog_owned($state,$job['testOwner'],$job['catalogShot']);
+        if($record['archived']||empty($record['audio'])||$record['sha']!==$job['sha'])throw new SfRunwayStaleTake();
+        return sf_runway_catalog_dir($record).'/video';
+    }
+    if(empty($job['reuse']))return null;
+    if(($state['visuals'][$job['reuse']]['sha']??null)!==$job['sha'])throw new SfRunwayStaleTake();
+    return sf_runway_visual($job);
+}
+
+/** Reserve just the missing media. Edits, take changes and stale cross-tab approvals cannot
+ * change the reviewed text on an in-flight voice preview or a render. */
+function sf_runway_test_render(array $user,string $id,bool $start,mixed $take=0,mixed $revision=0,bool $preview=false): array {
     $context=sf_runway_test_context($user);
     $state=sf_runway_read();
     $job=$state['tests'][$id]??null;
@@ -166,41 +225,68 @@ function sf_runway_test_render(array $user,string $id,bool $start,mixed $take=0)
     if(!sf_runway_enabled())throw new SfRunwayError('Enable Runway ML and save its API key first.');
     $image=null;
     if($job['state']==='draft'){
-        if(!$start)throw new SfRunwayError('Review the script and confirm the render first.');
-        if(($job['take']??0)!==$take)throw new SfRunwayStaleTake();
+        if(!$start){
+            if(!empty($job['audio']))return sf_runway_test_view($job,$context);
+            throw new SfRunwayError('Review the script and confirm the render first.');
+        }
+        if(($job['take']??0)!==$take||($job['revision']??0)!==$revision)throw new SfRunwayStaleTake();
         if($state['settings']['voice']!==$job['voice'])throw new SfRunwayError('The voice changed. Create a new draft.');
-        $speech=sf_runway_speech_cost(sf_runway_narration($context['first'],$job['line']));
-        $cost=sf_runway_timing($job)['seconds']*5+$speech;
-        if(!sf_runway_room($state,$cost))throw new SfRunwayError('The daily render limit or total budget has been reached.');
-        if(!function_exists('curl_init'))throw new SfRunwayError('Runway needs the PHP cURL extension.');
+        if(!$preview&&isset($job['canRender'])&&!$job['canRender'])throw new SfRunwayError($job['reason']);
+        $hasAudio=!empty($job['audio']);
+        if($hasAudio&&!is_file(sf_runway_base($job).'.'.$job['audio']))throw new SfRunwayError('Recording unavailable. Create a new draft.');
+        if($hasAudio&&$preview)return sf_runway_test_view($job,$context);
+        $stock=$preview?null:sf_runway_test_stock($state,$job);
+        $speech=$hasAudio?0:sf_runway_speech_cost(sf_runway_narration($context['first'],$job['line']));
+        $cost=($preview||$stock?0:sf_runway_timing($job)['seconds']*5)+$speech;
+        if($cost&&!sf_runway_room($state,$cost))throw new SfRunwayError('The daily render limit or total budget has been reached.');
         $source=sf_runway_source($job['source']);
         if(!sf_runway_valid($job,$source))throw new SfRunwayError('The banner has changed. Create a new draft.');
         if(!in_array($job['track'],array_column(sf_streaming_catalog(false)['tracks'],'id'),true))
             throw new SfRunwayError('This song is no longer available. Create a new draft.');
-        $image=sf_runway_image($source);
-        // Fail before committing a reservation. The same reviewed draft can be used after correcting the key.
-        try{$balance=sf_runway_refresh_balance(true)['balance'];}
-        catch(Throwable $e){sf_runway_problem('connection',$e);throw $e;}
-        if($balance<$cost){
-            $error=new SfRunwayError('The Runway API project needs at least '.$cost.' credits for this test. Check your API balance.');
-            sf_runway_problem('budget',$error);
-            throw $error;
+        if(!$preview&&!$stock)$image=sf_runway_image($source);
+        if($cost){
+            if(!function_exists('curl_init'))throw new SfRunwayError('Runway needs the PHP cURL extension.');
+            try{$balance=sf_runway_refresh_balance(true)['balance'];}
+            catch(Throwable $e){sf_runway_problem('connection',$e);throw $e;}
+            if($balance<$cost){
+                $error=new SfRunwayError('The Runway API project needs at least '.$cost.' credits for this test. Check your API balance.');
+                sf_runway_problem('budget',$error);
+                throw $error;
+            }
         }
         sf_runway_test_recheck($job);
-        $job=sf_runway_update(static function(&$state)use($id,$context,$take,$cost,$speech){
-            $current=$state['tests'][$id]??null;
-            if(!sf_runway_test_valid($current,$context))throw new SfRunwayStaleTake();
-            if(($current['take']??0)!==$take)throw new SfRunwayStaleTake();
-            if($current['state']!=='draft')return $current;
-            if($state['settings']['voice']!==$current['voice']||!sf_runway_voice_allowed($context['user_id'],$current['voice']))
-                throw new SfRunwayError('The voice changed. Create a new draft.');
-            $current['reservation']=sf_runway_reserve($state,$cost)+['speech'=>$speech];
-            unset($current['takes'],$current['connection']);
-            $current['state']='queued';
-            $current['created']=time();
-            return $state['tests'][$id]=$current;
-        });
-        sf_runway_log('budget','ok','Key and balance checked. A private render is reserved.');
+        $temp=null;
+        try{
+            if($stock){
+                $temp=sf_runway_base($job).'.'.bin2hex(random_bytes(6)).'.part';
+                if(is_link($stock)||!is_file($stock)||!filesize($stock)||!@copy($stock,$temp)||filesize($temp)!==filesize($stock))
+                    throw new SfRunwayError('Matched video unavailable. Refresh the draft.');
+            }
+            $job=sf_runway_update(static function(&$state)use($id,$context,$job,$cost,$speech,$preview,$stock,$temp){
+                $current=$state['tests'][$id]??null;
+                if(!sf_runway_test_valid($current,$context)||$current!==$job)throw new SfRunwayStaleTake();
+                if($state['settings']['voice']!==$current['voice']||!sf_runway_voice_allowed($context['user_id'],$current['voice']))
+                    throw new SfRunwayError('The voice changed. Create a new draft.');
+                if($cost)$current['reservation']=sf_runway_reserve($state,$cost)+['speech'=>$speech];
+                if($stock){
+                    if(sf_runway_test_stock($state,$current)!==$stock||!rename($temp,sf_runway_base($current).'.mp4'))
+                        throw new SfRunwayError('Matched video unavailable. Refresh the draft.');
+                    $current['originalShot']=$current['reuse']??$current['catalogShot'];
+                    $current['reuse']=$current['catalogShot']=null;
+                }
+                $current['previewing']=$preview;
+                $current['revision']??=0;
+                if(!$preview)unset($current['takes'],$current['connection'],$current['planning']);
+                $current['state']=$cost?'queued':'ready';
+                $current['progress']=$cost?0:100;
+                $current['stage']=$preview||$stock?'voice':'video';
+                $current['next']=0;
+                $current['created']=time();
+                return $state['tests'][$id]=$current;
+            });
+        }finally{if($temp&&is_file($temp))@unlink($temp);}
+        sf_runway_log('budget','ok',$cost?'Key and balance checked. A private render is reserved.':'Reusing the recorded voice and matched video without a new charge.');
+        if(!$cost)sf_runway_auto_catalog($job,$context['first']);
     }
     $job=sf_runway_process($job,$image,$context['first']);
     sf_runway_test_recheck($job);

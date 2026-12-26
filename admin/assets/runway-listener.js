@@ -1,6 +1,32 @@
-/* Keep private studio data out of the diagnostic report and live refreshes out of draft edits. */
+/* Keep private studio data out of diagnostic reports and live refreshes out of draft edits. */
 (() => {
   'use strict';
+  const fields={
+    topic:'Engagement topic',tone:'Emotional tone',intensity:'Movement intensity',
+    camera:'Camera direction',sourcing:'Video sourcing',variety:'Performance variety'
+  };
+  const label=(choices,key,value)=>choices?.[key]?.[value]||String(value||'').replace(/[_-]/g,' ');
+  function performanceText(p,choices){
+    if(!p||p.variant==='custom')return '';
+    return ['topic','tone','intensity','camera'].map(key=>label(choices,key,p[key])).filter(Boolean).join(' · ');
+  }
+  // Share a display preference across the Admin test panels. Never store prompts or account data.
+  const detailsKey='sf-runway-production-details';
+  let visible=false;
+  try{visible=localStorage.getItem(detailsKey)==='1';}catch{}
+  function bindDetails(input){
+    const apply=()=>{
+      for(const panel of document.querySelectorAll('#runwayDebug,#runwayPersonal'))panel.dataset.details=visible?'on':'off';
+      for(const field of document.querySelectorAll('[data-runway-details]'))field.checked=visible;
+    };
+    input.dataset.runwayDetails='';
+    input.onchange=()=>{
+      visible=input.checked;
+      apply();
+      try{localStorage.setItem(detailsKey,visible?'1':'0');}catch{}
+    };
+    apply();
+  }
   function mount(root,hooks){
     const $=name=>root.querySelector('#runwayListener'+name);
     const host=$('Controls');
@@ -12,48 +38,83 @@
         <button id="runwayListenerSave" disabled>Save settings</button>
         <button id="runwayListenerTest" class="rc-primary" aria-haspopup="dialog">Test privately</button>
       </div>
-      <div class="rl-meta"><span id="runwayListenerTerms"></span><span id="runwayListenerNote" role="status"></span></div>`;
+      <div class="rl-meta"><span id="runwayListenerTerms"></span><span id="runwayListenerNote" role="status"></span></div>
+      <div class="rl-direction" id="runwayListenerDirection"></div>
+      <div class="rl-meta rl-preferences">
+        <span id="runwayListenerMemory">Performance memory favors different movements for each listener.</span>
+        <label class="rl-details-toggle"><input type="checkbox" id="runwayListenerDetails">Show production details</label>
+      </div>`;
+    const menus={};
+    for(const [key,title] of Object.entries(fields)){
+      const field=document.createElement('label');
+      field.textContent=title;
+      const menu=menus[key]=document.createElement('select');
+      menu.id='runwayListener'+key[0].toUpperCase()+key.slice(1);
+      field.append(menu);
+      $('Direction').append(field);
+    }
+    bindDetails($('Details'));
     const dialog=document.createElement('dialog');
     dialog.id='runwayListenerDialog';dialog.className='rd-popup';
     dialog.setAttribute('aria-labelledby','runwayListenerHeading');
     root.append(dialog);
     const format=$('Format'),enabled=$('Enabled'),save=$('Save'),test=$('Test'),note=$('Note');
-    const description=f=>f.seconds+' sec'+(f.loop?' loop':'')+' · '+f.minWords+'–'+f.maxWords+' words';
-    const ask=options=>window.SFAdminConfirm.ask(options);
-    let settings,formats=[],saving=false,version=0,session;
+    const duration=f=>f.targetSeconds===0?'Dynamic':f.id==='loop'?f.seconds+' sec loop':(f.targetSeconds||f.seconds)+' sec';
+    const description=f=>duration(f)+' · '+f.minWords+'–'+f.maxWords+' words';
+    const ask=question=>window.SFAdminConfirm.ask(question);
+    let settings,formats=[],options={},saving=false,version=0,session;
     const selected=()=>formats.find(f=>f.id===format.value);
-    const dirty=()=>!!settings&&(format.value!==settings.format||enabled.checked!==settings.enabled);
+    const direction=()=>Object.fromEntries(Object.entries(menus).map(([key,menu])=>[key,menu.value]));
+    const changed=()=>Object.keys(menus).some(k=>menus[k].value!==(settings.direction?.[k]||''));
+    const dirty=()=>!!settings&&(format.value!==settings.format||enabled.checked!==settings.enabled||changed());
+    const sourcing=(d,f)=>d.sourcing==='reuse'
+      ?'Only a matching saved shot · Up to '+f.voiceCost+' credits for voice'
+      :'Up to '+f.cost+' credits per new render'+(d.sourcing==='new'?'':' · '+f.voiceCost+' for voice on a reused shot');
     function controls(){
-      const f=selected();
+      const f=selected(),dir=direction();
       const available=settings?.available&&!hooks.unsaved();
       save.disabled=saving||!f||!dirty()||enabled.checked&&!available;
       test.disabled=saving||!f||!available;
       enabled.disabled=saving||!available&&!enabled.checked;
       format.disabled=saving;
-      $('Terms').textContent=!available?'Enable and save your Runway key in AI Providers to start rendering.':
-        f?'Up to '+f.cost+' credits per new render · '+f.voiceCost+' for voice on a reused shot':'';
+      for(const menu of Object.values(menus))menu.disabled=saving;
+      $('Terms').textContent=!available?'Enable and save your Runway key in AI Providers to start rendering.':f?sourcing(dir,f):'';
+      $('Memory').textContent=dir.sourcing==='reuse'?'Without a compatible shot, Stoneward skips the render.':
+        'Performance memory favors different movements for each listener.';
     }
     function update(report){
-      const options=report.listener?.formats;
-      host.hidden=!report.settings||!options?.length;
+      const presets=report.listener?.formats;
+      host.hidden=!report.settings||!presets?.length;
       if(host.hidden||saving)return;
       const editing=dirty();
-      const old=format.value;
-      if(JSON.stringify(formats)!==JSON.stringify(options)){
-        formats=options;
-        format.replaceChildren(...formats.map(f=>new Option(description(f),f.id)));
+      if(JSON.stringify(formats)!==JSON.stringify(presets)){
+        const old=format.value;
+        formats=presets;
+        format.replaceChildren(...formats.map(f=>new Option(description(f)+(f.id==='fifteen'?' · Recommended':''),f.id)));
         if(editing)format.value=old;
       }
-      settings={format:report.settings.format,enabled:report.listener.enabled,available:report.checks.enabled&&report.checks.configured};
+      const next=report.listener.options||{};
+      if(JSON.stringify(next)!==JSON.stringify(options)){
+        options=next;
+        for(const [key,menu] of Object.entries(menus)){
+          const old=menu.value;
+          menu.replaceChildren(...Object.entries(options[key]||{}).map(([id,label])=>new Option(label,id)));
+          if(editing&&options[key]?.[old])menu.value=old;
+        }
+      }
+      $('Direction').hidden=!options.topic;
+      settings={format:report.settings.format,enabled:report.listener.enabled,direction:report.listener.direction,
+        available:report.checks.enabled&&report.checks.configured};
       if(!editing){
         format.value=settings.format;
         enabled.checked=settings.enabled;
+        for(const [key,menu] of Object.entries(menus))menu.value=settings.direction?.[key]||'';
       }
       controls();
     }
-    format.onchange=enabled.onchange=()=>{
+    for(const field of [format,enabled,...Object.values(menus)])field.onchange=()=>{
       controls();
-      note.textContent=dirty()?(test.disabled?'Unsaved changes.':'Unsaved changes. Test a format without saving it.') :'';
+      note.textContent=dirty()?(test.disabled?'Unsaved changes.':'Unsaved changes. Test privately before saving.') :'';
     };
     async function request(body){
       const opts={credentials:'same-origin',cache:'no-store'};
@@ -71,13 +132,14 @@
       if(save.disabled)return;
       const token=version,f=selected();
       const next={format:f.id,enabled:enabled.checked};
+      if(changed())next.direction=direction();
       if(next.enabled&&(hooks.unsaved()||!settings.available)){note.textContent='Enable and save your Runway key first.';return;}
       saving=true;controls();
       try{
         if(next.enabled){
           const ok=await ask({title:settings.enabled?'Change automatic messages?':'Enable automatic messages?',
-            description:description(f)+'. A new render reserves up to '+f.cost+' Runway credits. Halfway through an eligible song, writing and rendering can incur charges even if a listener skips. Runway receives the listener’s first name for speech.',
-            actionLabel:settings.enabled?'Change format':'Enable messages'});
+            description:description(f)+(menus.sourcing.value==='reuse'?'. Only saved shots will be used. Voice can reserve up to '+f.voiceCost:'. A new render reserves up to '+f.cost)+' Runway credits. Halfway through an eligible song, writing and rendering can incur charges even if a listener skips. Runway receives the listener’s first name for speech.',
+            actionLabel:settings.enabled?'Save settings':'Enable messages'});
           if(!ok||token!==version)return;
         }
         note.textContent='Saving…';
@@ -97,6 +159,7 @@
       if(!session)return;
       clearTimeout(session.timer);
       session.player?.destroy();
+      $('Audio')?.pause();
       session=null;
       dialog.replaceChildren();
     }
@@ -122,12 +185,16 @@
       clear();
       const ctx=session={};
       const live=()=>session===ctx&&dialog.open;
-      const preset=selected();
+      const preset=selected(),dir=direction(),overrides=changed()?{direction:dir}:{};
       dialog.innerHTML=`
         <div class="rd-popup-head"><div><div class="rd-kicker">Only you · Private test</div>
           <h2 id="runwayListenerHeading">Test a listener message</h2></div>
           <button id="runwayListenerClose" aria-label="Close private test">Close &nbsp; ×</button></div>
         <div id="runwayListenerFormatInfo"></div>
+        <div class="rl-meta">
+          <span id="runwayListenerSelection"></span>
+          <label class="rl-details-toggle"><input type="checkbox" id="runwayListenerShowDetails">Show production details</label>
+        </div>
         <div id="runwayListenerFields" hidden>
           <div class="rl-grid">
             <label><span id="runwayListenerTrackLabel"></span><select id="runwayListenerTrack"></select></label>
@@ -135,7 +202,7 @@
           </div>
           <div class="rl-reference">
             <img id="runwayListenerImage" alt="Reference banner" hidden>
-            <div><div id="runwayListenerAnalysis"></div>
+            <div><div id="runwayListenerAnalysis" class="rl-detail"></div>
               <small>Writing and image analysis may incur AI charges. Drafting uses no Runway credits and leaves automatic messages unchanged.</small>
               <button id="runwayListenerDraft">Create draft</button>
             </div>
@@ -146,7 +213,24 @@
           <div class="rl-heading"><strong>Voice script</strong><select aria-label="Private voice script take" id="runwayListenerTake" hidden></select></div>
           <div id="runwayListenerLine"></div>
           <small id="runwayListenerConnection"></small>
-          <strong>Video prompt</strong><div id="runwayListenerPrompt"></div>
+          <div class="rl-detail" id="runwayListenerBreakdown">
+            <strong>Production stages</strong><ol id="runwayListenerStages"></ol>
+            <strong>Performance</strong><div id="runwayListenerPerformance"></div>
+            <strong>Video prompt</strong><div id="runwayListenerPrompt"></div>
+          </div>
+          <div id="runwayListenerEditTools" class="rl-heading" hidden>
+            <button id="runwayListenerEdit">Edit script and prompt</button>
+            <button id="runwayListenerPreview">Preview voice</button>
+          </div>
+          <form id="runwayListenerEditor" autocomplete="off" hidden>
+            <label>Voice script<textarea id="runwayListenerScriptInput" rows="4" required></textarea></label>
+            <small id="runwayListenerCount"></small>
+            <label>Video prompt<textarea id="runwayListenerPromptInput" rows="5" required></textarea></label>
+            <small id="runwayListenerPromptCount"></small>
+            <div class="rl-actions"><button type="button" id="runwayListenerCancelEdit">Cancel</button>
+              <button type="submit" id="runwayListenerApply" class="rc-primary">Save edits</button></div>
+          </form>
+          <audio id="runwayListenerAudio" controls preload="none" aria-label="Private voice preview" hidden></audio>
         </div>
         <div id="runwayListenerFrame"></div>
         <div id="runwayListenerPlayer"></div>
@@ -154,29 +238,39 @@
         <div class="rl-actions"><button id="runwayListenerRemove" hidden>Remove test</button>
           <button id="runwayListenerRetry" hidden>Reload test</button>
           <button id="runwayListenerStart" class="rc-primary" hidden>Generate private video</button></div>`;
+      bindDetails($('ShowDetails'));
+      $('Selection').textContent=Object.entries(dir).filter(([,v])=>v&&v!=='auto').map(([k,v])=>label(options,k,v)+(k==='variety'?' variety':k==='intensity'?' movement':'')).join(' · ');
       const track=$('Track'),source=$('Source'),draft=$('Draft'),start=$('Start'),remove=$('Remove'),take=$('Take');
-      const status=$('Status'),retry=$('Retry');
+      const status=$('Status'),retry=$('Retry'),editor=$('Editor'),preview=$('Preview'),audio=$('Audio');
+      const scriptField=$('ScriptInput'),promptField=$('PromptInput');
       const current=()=>ctx.studio?.references?.[source.value];
       const verified=()=>ctx.loaded&&ctx.job?.track===track.value&&ctx.job?.source===source.value&&
         ctx.job.reference?.url===current()?.url&&ctx.job.voice===ctx.studio.settings.voice;
       const jobFormat=()=>formats.find(f=>f.id===(ctx.job?.format||'short'));
+      const matching=()=>verified()&&jobFormat()?.id===preset.id&&
+        (!ctx.job.direction||Object.keys(menus).every(k=>dir[k]===ctx.job.direction[k]));
       const estimate=()=>ctx.job?.cost??jobFormat()?.cost;
+      const creditLabel=n=>n+(n===1?' credit':' credits');
       const voice=job=>ctx.studio.voiceLabels?.[job.voice]||'Custom voice';
       const choose=(menu,labels,key)=>{
         menu.replaceChildren(...Object.entries(labels).map(([id,name])=>new Option(name,id)));
         if(labels[key])menu.value=key;
       };
       $('Close').onclick=()=>dialog.close();
-      const selectedTerms=description(preset)+' · Up to '+preset.cost+' credits if you confirm a render';
-      const limited=()=>ctx.studio.today>=ctx.studio.settings.daily||ctx.studio.reserved+estimate()>ctx.studio.settings.budget;
+      const selectedTerms=description(preset)+' · '+sourcing(dir,preset);
+      const limited=cost=>cost>0&&(ctx.studio.today>=ctx.studio.settings.daily||ctx.studio.reserved+cost>ctx.studio.settings.budget);
       $('FormatInfo').textContent=selectedTerms;
       function lock(){
         const job=ctx.job;
         const editable=!job||job.state==='draft';
-        track.disabled=source.disabled=take.disabled=remove.disabled=retry.disabled=!!ctx.busy;
-        draft.disabled=ctx.busy||!ctx.loaded||!track.value||!source.value||!editable;
-        start.disabled=ctx.busy||!editable||!verified()||ctx.unverified||!ctx.studio?.enabled||
-          !Number.isFinite(estimate())||limited()||hooks.unsaved();
+        const blocked=!!ctx.busy||!editor.hidden;
+        track.disabled=source.disabled=take.disabled=remove.disabled=retry.disabled=blocked;
+        draft.disabled=blocked||!ctx.loaded||!track.value||!source.value||!editable;
+        $('Edit').disabled=blocked||!matching()||ctx.unverified;
+        for(const el of editor.elements)el.disabled=!!ctx.busy;
+        const noPaid=blocked||!editable||!matching()||ctx.unverified||!ctx.studio?.enabled||hooks.unsaved();
+        start.disabled=noPaid||job?.canRender===false||!Number.isFinite(estimate())||limited(estimate());
+        preview.disabled=noPaid||!!job?.previewAudio||!Number.isFinite(job?.voiceCost)||limited(job.voiceCost);
       }
       function reference(){
         const ref=current();
@@ -199,37 +293,58 @@
         image.src=ref.url;lock();
       }
       function draftStatus(){
-        const same=verified()&&jobFormat()?.id===preset.id;
+        const same=matching();
         start.hidden=!same;
-        status.textContent=!same?'Create a new draft to use the selected format, song, banner and voice.':
+        status.textContent=!same?'Create a new draft to use the selected settings, song, banner and voice.':
           ctx.unverified?'Reload to verify your test before rendering.':
           !ctx.studio.enabled?'Enable your Runway key in AI Providers to render.':
-          limited()?'The daily render limit or local budget has been reached.':'Review the script and prompt before rendering.';
+          ctx.job.reason||(limited(estimate())?'The daily render limit or local budget has been reached.':
+          ctx.job.previewAudio?'Voice ready. Play the audio to review it before you render.':'Review your draft before rendering.');
+      }
+      function breakdown(job){
+        const p=job.performance||{};
+        const plan=[performanceText(p,options),p.movement,p.expression,job.reused?'Saved footage':''].filter(Boolean);
+        $('Performance').textContent=plan.join(' · ')||'Original direction';
+        $('Stages').replaceChildren(...(job.stages||[job.stage]).map(step=>{
+          const li=document.createElement('li');
+          li.textContent=step;
+          return li;
+        }));
+        $('Prompt').textContent=job.prompt;
       }
       function present(){
         const {job,studio}=ctx;
         const editable=!job||job.state==='draft';
-        $('FormatInfo').textContent=editable?selectedTerms:'You have a private test. Remove it before drafting another message.';
+        $('FormatInfo').textContent=editable?selectedTerms:job.previewing?'Creating a voice preview…':
+          'You have a private test. Remove it before drafting another message.';
         $('Fields').hidden=!editable||!!studio.personal.reason;
         $('Review').hidden=remove.hidden=!job;
-        start.hidden=true;
-        retry.hidden=true;
+        $('EditTools').hidden=!editable;
+        start.hidden=retry.hidden=true;
         status.textContent=studio.personal.reason||'';
+        audio.pause();audio.hidden=true;audio.removeAttribute('src');
         if(!job)return;
         const f=jobFormat();
         const words=job.line?.trim().split(/\s+/u).length;
-        $('Meta').textContent=[job.title,f&&f.seconds+'s'+(f.loop?' loop':''),words&&words+' words',voice(job),job.writer].filter(Boolean).join(' · ');
-        $('Prompt').textContent=job.prompt;
+        const length=job.estimatedSeconds&&f?.loop?'~'+job.estimatedSeconds+'s speech':'';
+        $('Meta').textContent=[job.title,f&&(job.seconds||f.seconds)+'s'+(f.loop?' loop':''),words&&words+' words',length,voice(job),job.writer].filter(Boolean).join(' · ');
         $('Line').textContent=job.line;
         $('Connection').textContent=job.connection||'';
+        breakdown(job);
         take.hidden=!editable||!(job.takes?.length>1);
         if(!take.hidden){
           take.replaceChildren(...job.takes.map((_,i)=>new Option('Take '+(i+1),String(i))));
           take.value=String(job.take??0);
         }
         if(editable){
-          draft.textContent='Replace draft';
-          start.textContent='Generate private video · up to '+estimate()+' credits';
+          draft.textContent='Regenerate script';
+          if(job.previewAudio){
+            const url=new URL(job.previewAudio,document.baseURI);
+            if(url.origin===location.origin){audio.src=url.href;audio.hidden=false;}
+          }
+          preview.hidden=!!job.previewAudio;
+          preview.textContent='Preview voice · '+creditLabel(job.voiceCost);
+          start.textContent=estimate()?'Generate private video · up to '+creditLabel(estimate()):'Assemble private video · No credits';
           draftStatus();return;
         }
         if(job.state==='failed'){status.textContent=job.message||'Test failed. Remove this test before starting another.';return;}
@@ -244,9 +359,10 @@
       async function run(body){
         if(!live()||ctx.busy)return;
         clearTimeout(ctx.timer);
-        ctx.busy=true;lock();
+        ctx.busy=true;audio.pause();lock();
         if(body?.action!=='personal_poll'){
           status.textContent=!body?'Loading your listening history…':body.action==='personal_draft'?'Writing your private message…':
+            body.action==='personal_edit'?'Saving edits…':body.action==='personal_voice'?'Creating your voice preview…':
             body.action==='personal_take'?'Saving this take…':body.action==='personal_start'?'Checking your balance and starting the render…':'Removing test…';
         }
         try{
@@ -262,7 +378,7 @@
             choose(track,personal.tracks,ctx.job?.track||personal.defaultTrack);
             choose(source,sources,ctx.job?.source);
             draft.textContent='Create draft';
-            if(!personal.reason&&(!ctx.job||ctx.job.state==='draft'))reference();
+            if(!personal.reason&&(!ctx.job||ctx.job.state==='draft'||ctx.job.previewing))reference();
           }else{
             const job=result.job;
             if(!job?.id||body.id&&job.id!==body.id||
@@ -272,12 +388,22 @@
           }
           if(ctx.job?.state==='draft'&&ctx.job.takes?.length&&ctx.job.takes[ctx.job.take??0]!==ctx.job.line)
             throw new Error('The saved take changed. Reload before rendering.');
+          if(body?.action==='personal_edit'||!body)editor.hidden=true;
+          if(result.today!==undefined)Object.assign(ctx.studio,{today:result.today,reserved:result.reserved});
           ctx.unverified=false;
           present();
-          if(body?.action==='personal_draft')$('Review').scrollIntoView({block:'nearest'});
+          if(body?.action==='personal_draft')$('Review').scrollIntoView({block:'start'});
+          if(ctx.job?.previewAudio&&body?.action==='personal_poll')audio.scrollIntoView({block:'nearest'});
           if(body&&body.action!=='personal_take'&&body.action!=='personal_draft')hooks.refresh();
         }catch(e){
           if(!live())return;
+          if(body?.action==='personal_edit'){
+            // Keep the attempted edits available for correction. A reload discards them.
+            status.textContent=e.message||'Unable to save this edit. Check the script and try again.';
+            ctx.unverified=true;
+            retry.hidden=false;
+            return;
+          }
           ctx.unverified=true;
           retry.hidden=false;
           status.textContent=e.message||'Reload to verify this test before another attempt.';
@@ -289,19 +415,57 @@
         if(ctx.job)draftStatus();
         reference();
       };
-      draft.onclick=()=>run({action:'personal_draft',track:track.value,source:source.value,format:preset.id});
+      draft.onclick=()=>run({action:'personal_draft',track:track.value,source:source.value,format:preset.id,...overrides});
       take.onchange=()=>{
         const choice=Number(take.value);
         take.value=String(ctx.job.take??0);
-        if(choice!==ctx.job.take)run({action:'personal_take',id:ctx.job.id,take:choice});
+        if(choice!==ctx.job.take)run({action:'personal_take',id:ctx.job.id,take:choice,...(ctx.job.revision?{revision:ctx.job.revision}:{})});
       };
       retry.onclick=()=>run();
+      const namePrefix=()=>ctx.studio.personal.first+', ';
+      function validate(){
+        const text=scriptField.value.trim();
+        const count=Array.from(text).length,max=jobFormat().maxCharacters;
+        const promptLength=Array.from(promptField.value.trim()).length;
+        const error=!text.startsWith(namePrefix())?'Keep “'+namePrefix().trim()+'” at the beginning.':
+          count>max?'Shorten the script to '+max+' characters.':'';
+        $('Count').textContent=[count+' / '+max+' characters',error].filter(Boolean).join(' · ');
+        $('PromptCount').textContent=promptField.readOnly?'Select Generate new to change this motion prompt.':
+          promptLength+' / 900 characters · 10 minimum';
+        scriptField.setCustomValidity(error);
+        promptField.setCustomValidity(promptLength<10||promptLength>900?'Use 10 to 900 characters.':'');
+      }
+      scriptField.oninput=promptField.oninput=validate;
+      $('Edit').onclick=()=>{
+        scriptField.value=ctx.job.line;promptField.value=ctx.job.prompt;
+        promptField.readOnly=ctx.job.direction?.sourcing==='reuse';
+        editor.hidden=false;
+        $('EditTools').hidden=true;
+        audio.pause();validate();lock();scriptField.focus();
+      };
+      $('CancelEdit').onclick=()=>{
+        editor.hidden=true;$('EditTools').hidden=false;lock();
+        (ctx.unverified?retry:$('Edit')).focus();
+      };
+      editor.onsubmit=event=>{
+        event.preventDefault();
+        run({action:'personal_edit',id:ctx.job.id,revision:ctx.job.revision||0,
+          line:scriptField.value.trim(),prompt:promptField.value.trim()});
+      };
+      preview.onclick=async()=>{
+        const job=ctx.job;
+        if(preview.disabled||!job)return;
+        const ok=await ask({title:'Generate only the voice?',description:voice(job)+' will say “'+job.line+'” This uses up to '+job.voiceCost+' Runway '+(job.voiceCost===1?'credit':'credits')+'. No video is generated.',
+          actionLabel:'Generate voice'});
+        if(ok&&live()&&ctx.job===job&&!preview.disabled)
+          run({action:'personal_voice',confirmed:true,id:job.id,take:job.take??0,revision:job.revision||0});
+      };
       start.onclick=async()=>{
         const job=ctx.job;
         if(start.disabled||start.hidden||!job)return;
-        const ok=await ask({title:'Generate your private video?',description:description(jobFormat())+' with '+voice(job)+'. Runway receives the banner and prompt. This reserves up to '+estimate()+' credits. The voice will say “'+job.line+'”',actionLabel:'Generate private video'});
+        const ok=await ask({title:'Generate your private video?',description:description(jobFormat())+' with '+voice(job)+'. '+(job.reused?'Use saved footage. ':'Runway receives the banner and prompt. ')+(job.previewAudio?'Use your preview audio. ':'')+(estimate()?'This reserves up to '+creditLabel(estimate())+'. ':'No new credits. ')+'The voice will say “'+job.line+'”',actionLabel:'Generate private video'});
         if(ok&&live()&&ctx.job===job&&!start.disabled&&!start.hidden)
-          run({action:'personal_start',confirmed:true,id:job.id,take:job.take??0});
+          run({action:'personal_start',confirmed:true,id:job.id,take:job.take??0,...(job.revision?{revision:job.revision}:{})});
       };
       remove.onclick=async()=>{
         const job=ctx.job;
@@ -313,5 +477,5 @@
     };
     return {update,close};
   }
-  window.SFRunwayListener={mount};
+  window.SFRunwayListener={mount,performanceText,bindDetails};
 })();

@@ -143,7 +143,9 @@ function sf_runway_diagnostics(int $uid): array {
             if(isset($job['testOwner'])&&$job['testOwner']!==$uid)continue;
             if((isset($job['play'])||isset($job['testOwner']))&&time()-$job['created']>86400)continue;
             $released=$job['reservation']['released']??0;
-            $jobs[]=['scope'=>sf_runway_job_scope($job),
+            $stages=sf_runway_production_stages($job);
+            if(isset($job['play']))$stages=array_map(static fn($s)=>str_starts_with($s,'Direction ·')?'Direction · Selected':$s,$stages);
+            $jobs[]=['scope'=>sf_runway_job_scope($job),'stages'=>$stages,
                 'words'=>empty($job['line'])?0:count(preg_split('/\s+/u',trim($job['line'])))+
                     (int)(isset($job['play'])||isset($job['testOwner'])),
                 'reserved'=>($job['reservation']['credits']??0)-$released,'released'=>$released,
@@ -158,6 +160,7 @@ function sf_runway_diagnostics(int $uid): array {
         usort($jobs,static fn($a,$b)=>$b['created']<=>$a['created']);
     }catch(Throwable){$checks['index']=false;}
     $listener=sf_runway_listener_status($uid,$checks,$settings,$balance,$events,(int)($state['heroUpdated']??0));
+    $listener+=['options'=>sf_runway_direction_options(),'direction'=>sf_runway_preferences($state['direction']??[])];
     return ['time'=>time(),'checks'=>$checks,'balance'=>$balance,'settings'=>$settings,'listener'=>$listener,
         'jobs'=>array_slice($jobs,0,16),'events'=>$events];
 }

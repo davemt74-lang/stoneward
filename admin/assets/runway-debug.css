@@ -183,3 +183,47 @@ html.rd-open,html.rd-open body{overflow:hidden}
  #runwayDebug .rl-actions button{flex:auto}
  #runwayListenerReview{padding:12px}
 }
+/* The director settings remain editable while live production status refreshes. */
+#runwayDebug:not([data-details="on"]) .rl-detail{display:none}
+#runwayDebug .rl-direction{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin:13px 0 4px}
+#runwayDebug .rl-direction label,#runwayListenerEditor label{display:grid;min-width:0;gap:5px;color:var(--ink);font-weight:500}
+#runwayDebug .rl-direction select{display:block;width:100%;min-width:0;background:var(--bg);padding:8px 9px}
+#runwayDebug .rl-details-toggle{display:inline-flex;align-items:center;gap:7px;min-height:34px;font-size:.8rem;cursor:pointer;white-space:normal;color:var(--ink)}
+#runwayDebug .rl-details-toggle input{appearance:auto;width:16px;height:16px;min-height:0;margin:0;accent-color:var(--accent);cursor:pointer}
+#runwayDebug .rl-preferences{margin:4px 0 -4px}
+#runwayDebug #runwayListenerDialog .rl-meta{color:var(--muted);margin-top:5px}
+#runwayListenerAnalysis{font-size:.82rem}
+#runwayListenerBreakdown{border-top:1px solid var(--line2);padding-top:12px;margin:12px 0}
+#runwayListenerStages{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 18px;margin:7px 0 13px;padding:0;list-style:none;font-size:.82rem}
+#runwayListenerStages li{padding-left:11px;position:relative}
+#runwayListenerStages li:before{content:'';position:absolute;left:0;top:.55em;width:.4em;height:.4em;border-radius:50%;background:var(--accent)}
+#runwayListenerPerformance,#runwayListenerPrompt{color:var(--muted);font-size:.85rem;margin:4px 0 12px}
+#runwayListenerEditTools,#runwayListenerEditor{margin-top:12px}
+#runwayListenerEditor label{margin:10px 0 4px;font-size:.84rem}
+#runwayDebug #runwayListenerEditor textarea{min-width:0;width:100%;resize:vertical;border-radius:5px;background:var(--bg);border:1px solid var(--line2);color:var(--ink);padding:10px 12px;font:400 .96rem/1.46 system-ui}
+#runwayDebug #runwayListenerEditor textarea:invalid{border-color:var(--bad)}
+#runwayListenerEditor .rl-actions{margin-top:12px}
+#runwayDebug #runwayListenerAudio{display:block;width:100%;max-width:100%;margin:14px auto 0}
+#runwayDebug #runwayListenerAudio[hidden]{display:none}
+#runwayDebug #runwayListenerReview:has(form:not([hidden])) :is(.rl-heading,#runwayListenerLine,#runwayListenerConnection,#runwayListenerBreakdown){display:none}
+#runwayDebug #runwayCatalogForm :disabled{opacity:.6;cursor:default}
+#runwayCatalogPreserve{margin-top:6px}
+@media(max-width:1180px){
+ #runwayDebug .rl-direction{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:760px){
+ #runwayDebug .rl-direction{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
+ #runwayDebug .rl-direction select,#runwayDebug #runwayListenerEditor textarea{font-size:1rem}
+ #runwayDebug .rl-preferences{margin-top:9px}
+}
+@media(max-width:570px){
+ #runwayListenerStages{grid-template-columns:minmax(0,1fr)}
+ #runwayDebug #runwayListenerEditTools button{flex:auto}
+ #runwayDebug #runwayListenerDialog .rl-heading{gap:7px}
+}
+#runwayDebug .rd-stages{grid-column:1/-1;color:var(--muted);font-size:.78rem}
+#runwayPersonal:not([data-details="on"]) .rl-detail{display:none}
+#runwayPersonal:not([data-details="on"]) #runwayPersonalReview dl{grid-template-columns:minmax(0,1fr)}
+#runwayPersonal .runway-stages{grid-column:1/-1}
+#runwayPersonal .rl-details-toggle{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:.84rem;min-height:34px}
+#runwayStudio #runwayPersonal .rl-details-toggle input{appearance:auto;width:16px;min-height:0;height:16px;accent-color:var(--accent);margin:0}

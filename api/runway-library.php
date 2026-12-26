@@ -104,7 +104,7 @@ function sf_runway_library(?array $user): array {
         $items[]=['id'=>$id,'personal'=>true,'created'=>$record['created'],'line'=>$row['line'],
             'title'=>sf_runway_library_title($row),'video'=>$url,'audio'=>$record['audio']!==''?$url.'&part=audio':'',
             'poster'=>$row['bucket']==='catalog'?$url.'&part=poster':sf_runway_library_poster($record,$banners)
-        ]+sf_runway_timing($record);
+        ]+sf_runway_timing($record)+sf_runway_shots($record,$url);
     }
     usort($items,static fn($a,$b)=>$b['created']<=>$a['created']?:strcmp($a['id'],$b['id']));
     return $items;
@@ -130,7 +130,7 @@ function sf_runway_library_archive(array $user,string $id): bool {
             $state['catalog'][$saved['id']]['archived']=true;
             return true;
         }
-        $entry=array_intersect_key($record,array_flip(['id','audio','reuse','format','scene','voice','sha','created','line']));
+        $entry=array_intersect_key($record,array_flip(['id','audio','reuse','format','scene','voice','sha','created','line','seconds','shotIds','performance','estimatedSeconds']));
         if($bucket!=='jobs')$entry['adminOwner']=$uid;
         $state['listenerArchive'][$id]=$entry+['title'=>$title,'archivedAt'=>time()];
         unset($state[$bucket][$id]);
@@ -144,7 +144,7 @@ function sf_runway_archive_view(array $record): array {
     return ['id'=>$record['id'],'title'=>$record['title'],'voice'=>$record['voice'],'created'=>$record['archivedAt'],
         'archived'=>true,'listenerArchive'=>true,'canRemix'=>false,'video'=>$url,'line'=>$record['line'],
         'audio'=>$record['audio']!==''?$url.'&part=audio':'','poster'=>'../assets/images/streaming-sunset.webp',
-        'model'=>SF_RUNWAY_MODEL_LABEL]+sf_runway_timing($record);
+        'model'=>SF_RUNWAY_MODEL_LABEL]+sf_runway_timing($record)+sf_runway_shots($record,$url);
 }
 
 /** Resolve only known parts of already authorized records. */

@@ -1,0 +1,169 @@
+<?php
+declare(strict_types=1);
+if(!defined('SF_ROOT'))exit;
+
+/** Direction is separate from the credential and billing form. No listener can set these controls. */
+function sf_runway_preferences(mixed $choices): array {
+    $defaults=['topic'=>'auto','tone'=>'auto','intensity'=>'natural','camera'=>'auto','sourcing'=>'auto','variety'=>'medium'];
+    if(!is_array($choices)||array_diff_key($choices,$defaults))throw new SfRunwayError('Review the performance settings.');
+    foreach(sf_runway_direction_options() as $field=>$options){
+        $value=($choices+$defaults)[$field];
+        if(!is_string($value)||!isset($options[$value]))throw new SfRunwayError('Choose an available '.$field.'.');
+    }
+    return $choices+$defaults;
+}
+
+/** Rotation records contain opaque shot IDs and gestures only, scoped to the current history epoch. */
+function sf_runway_memory_key(array $play): string {
+    return hash('sha256','stage|'.$play['user_id'].'|'.($play['epoch']??$play['privacy_epoch']));
+}
+
+function sf_runway_memory(array $state,array $play): array {
+    $entries=$state['rotation'][sf_runway_memory_key($play)]??[];
+    return array_values(array_filter($entries,static fn($e)=>$e['time']>time()-30*86400));
+}
+
+function sf_runway_remember(?array $user,mixed $id,mixed $extra=null): void {
+    if(!$user||!is_string($id))return;
+    $uid=(int)$user['id'];
+    $profile=sf_privacy_profile($uid);
+    if(!$profile['personalization_enabled']||!$profile['listening_history_enabled'])return;
+    $key=sf_runway_memory_key(['user_id'=>$uid,'epoch'=>sf_listening_playback_epoch($uid)]);
+    $row=sf_runway_library_records(sf_runway_read(),$user,$id)[$id]??null;
+    if(empty($row['record']['performance']['variant']))return;
+    sf_runway_update(static function(&$state)use($key,$row,$id,$extra){
+        $job=$state[$row['bucket']][$id]??null;
+        if($job!==$row['record'])return;
+        $entries=$state['rotation'][$key]??[];
+        $shot=$job['reuse']??$job['originalShot']??$id;
+        $performance=$job['performance'];
+        if($extra!==null){
+            if(!is_int($extra)||!isset($job['shotIds'][$extra]))return;
+            $shot=$job['shotIds'][$extra];
+            $performance=$state['visuals'][$shot]['performance']??null;
+            if(!$performance)return;
+        }
+        if(($entries[0]['shot']??null)===$shot&&$entries[0]['time']>time()-3)return;
+        $entry=['time'=>time(),'shot'=>$shot]+array_intersect_key($performance,array_flip(['topic','variant','camera']));
+        array_unshift($entries,$entry);
+        $state['rotation'][$key]=array_slice($entries,0,16);
+    });
+}
+
+/** Only locally generated, speech-free visuals are reusable across accounts. A private Admin test
+ * may additionally reuse its owner's separate silent catalog track. Neither path reuses speech. */
+function sf_runway_candidates(array $state,array $plan,array $memory,?int $admin): array {
+    $wanted=$plan['performance'];
+    $choices=$plan['direction'];
+    $pool=$state['visuals']??[];
+    if($admin){
+        foreach($state['catalog']??[] as $id=>$item){
+            if($item['owner']!==$admin||$item['archived']||empty($item['audio'])||empty($item['performance']['variant']))continue;
+            $pool[$id]=$item+['privateCopy'=>true];
+        }
+    }
+    $ranked=[];
+    $limit=match($choices['variety']){'low'=>1,'high'=>12,default=>5};
+    $recent=array_slice($memory,0,$limit);
+    foreach($pool as $id=>$shot){
+        $p=$shot['performance']??[];
+        if(!$p||($shot['motionVersion']??0)!==SF_RUNWAY_MOTION_VERSION||$shot['sha']!==$plan['sha']||
+            $shot['scene']!==$plan['scene']||$shot['seconds']!==$plan['seconds']||$p['intensity']!==$wanted['intensity']||
+            ($choices['camera']!=='auto'&&$p['camera']!==$wanted['camera'])||
+            ($choices['tone']!=='auto'&&$p['tone']!==$wanted['tone'])||
+            ($plan['seconds']===10&&$plan['loop']&&!$p['loop']))continue;
+        // Landscape-only footage can bridge related messages. A visible performance must fit the topic.
+        if($p['topic']!==$wanted['topic']&&($choices['topic']!=='auto'||!str_starts_with($p['variant'],'scenery-')))continue;
+        if($p['topic']===$wanted['topic']&&$p['tone']!==$wanted['tone'])continue;
+        $private=!empty($shot['privateCopy']);
+        try{$path=$private?sf_runway_catalog_dir($shot).'/video':SF_RUNWAY_DIR.'/'.$id.'.mp4';}
+        catch(SfRunwayError){continue;}
+        if(is_link($path)||!is_file($path)||!filesize($path))continue;
+        $score=($p['topic']===$wanted['topic']?30:0)+($p['camera']===$wanted['camera']?6:0)
+            +($p['loop']===$wanted['loop']?8:0)+($p['variant']===$wanted['variant']?10:0);
+        foreach($recent as $i=>$view){
+            $weight=($limit-$i)/$limit;
+            if($view['shot']===($shot['originalShot']??$id))$score-=100*$weight;
+            if($view['variant']===$p['variant'])$score-=40*$weight;
+            if($view['camera']===$p['camera'])$score-=12*$weight;
+        }
+        $ranked[$id]=compact('score','private','shot');
+    }
+    uasort($ranked,static fn($a,$b)=>$b['score']<=>$a['score']);
+    return $ranked;
+}
+
+/** Commit the spoken take before choosing footage. Estimate pacing for selection only.
+ * Playback uses the actual decoded narration as its clock. */
+function sf_runway_plan(array $script,array $brief,array $play,string $sha,string $scene,bool $test): array {
+    $state=sf_runway_read();
+    $memory=sf_runway_memory($state,$play);
+    $choices=sf_runway_preferences($brief['direction']??[]);
+    $brief['direction']=$choices;
+    $spoken=sf_runway_narration($play['first'],$script['line']);
+    $estimate=max(1,(int)ceil(count(preg_split('/\s+/u',$spoken))/2.45));
+    $timing=sf_runway_timing($brief);
+    if($timing['format']==='dynamic')$timing['seconds']=$estimate<=5?5:10;
+    $direct=sf_runway_direct($brief,$script['line'],$script['motionWriter']==='local'?'':$script['motion'],
+        $script['analysis']['description']??'',$scene,$timing['seconds'],$timing['loop'],$memory);
+    $plan=$direct+$timing+['sha'=>$sha,'scene'=>$scene,'direction'=>$choices,'motionVersion'=>SF_RUNWAY_MOTION_VERSION,
+        'estimatedSeconds'=>$estimate,'reuse'=>null,'catalogShot'=>null,'shotIds'=>[],'canRender'=>true,'reason'=>''];
+    $pool=$choices['sourcing']==='new'?[]:sf_runway_candidates($state,$plan,$memory,$test?(int)$play['user_id']:null);
+    $mustReuse=$choices['sourcing']==='reuse'||!empty($brief['voiceOnlyBudget']);
+    $threshold=$state['settings']['variants']??3;
+    if($pool&&($mustReuse||count($pool)>=$threshold)){
+        $id=array_key_first($pool);
+        $candidate=$pool[$id];
+        $plan[$candidate['private']?'catalogShot':'reuse']=$id;
+        $plan['performance']=$candidate['shot']['performance'];
+        $plan['prompt']=$candidate['shot']['prompt'];
+        unset($pool[$id]);
+    }elseif($mustReuse){
+        $plan['canRender']=false;
+        $plan['reason']='No compatible silent footage. Choose Automatic or Generate new and check the video budget.';
+    }
+    // Fill long messages using compatible alternate shots, never another paid video request.
+    if($timing['loop']&&$estimate>$timing['seconds']){
+        $seen=[$plan['performance']['variant']];
+        foreach($pool as $id=>$other){
+            if($other['private']||in_array($other['shot']['performance']['variant'],$seen,true))continue;
+            $plan['shotIds'][]=$id;
+            $seen[]=$other['shot']['performance']['variant'];
+            if(count($seen)>=min(3,ceil($estimate/$timing['seconds'])))break;
+        }
+    }
+    if($test)$plan['planning']=['direction'=>$choices,'suggestedTopic'=>$brief['suggestedTopic']??'',
+        'format'=>$timing['format'],'motion'=>$script['motion'],'motionWriter'=>$script['motionWriter']];
+    return $plan;
+}
+
+/** The client receives indices within the authorized video, never a reusable shot's original ID. */
+function sf_runway_shots(array $job,string $url): array {
+    if(empty($job['shotIds']))return [];
+    return ['shots'=>array_map(static fn($i)=>$url.'&shot='.$i,array_keys($job['shotIds']))];
+}
+
+function sf_runway_shot_file(array $record,mixed $index,array $state): array {
+    if(!is_string($index)||!in_array($index,['0','1'],true))throw new SfRunwayError('Invalid clip.');
+    $id=$record['shotIds'][(int)$index]??null;
+    $shot=$state['visuals'][$id]??null;
+    if(!$shot||$shot['sha']!==$record['sha']||$shot['scene']!==$record['scene'])throw new SfRunwayError('Clip unavailable.');
+    $path=SF_RUNWAY_DIR.'/'.$id.'.mp4';
+    if(is_link($path)||!is_file($path))throw new SfRunwayError('Clip unavailable.');
+    return [$path,'video/mp4'];
+}
+
+function sf_runway_production_stages(array $job): array {
+    if($job['stage']==='writing')return ['Listening context · Verified','Reference and script · '.ucfirst($job['state'])];
+    $stages=['Reference image · '.(empty($job['analysis']['description'])?'Verified':'Analyzed'),
+        'Script · '.ucfirst($job['writer']??'reviewed').' · about '.($job['estimatedSeconds']??$job['seconds']??5).' seconds'];
+    if(isset($job['performance']))$stages[]='Direction · '.ucfirst($job['performance']['topic']).' · '.ucfirst($job['performance']['tone']);
+    $stages[]=empty($job['canRender'])&&isset($job['canRender'])?'Footage · No match':
+        ((!empty($job['reuse'])||!empty($job['catalogShot'])||!empty($job['originalShot']))?'Footage · Matched saved shot':'Footage · New shot');
+    if(!empty($job['shotIds']))$stages[]='Sequence · '.(1+count($job['shotIds'])).' compatible shots';
+    $stages[]='Video · '.(!empty($job['previewing'])||$job['state']==='draft'?'Awaiting approval':
+        ($job['stage']==='video'&&$job['state']!=='ready'?ucfirst($job['state']):'Ready'));
+    $stages[]='Voice · '.(!empty($job['audio'])||$job['state']==='ready'?'Ready':($job['stage']==='voice'?ucfirst($job['state']):'Waiting'));
+    if($job['state']==='ready')$stages[]=isset($job['play'])?'Delivery · Requires song completion':'Delivery · Ready';
+    return $stages;
+}

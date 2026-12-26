@@ -26,15 +26,17 @@ try{
         case 'listener_settings':sf_runway_listener_settings($body,(int)$user['id']);break;
         case 'remove':sf_runway_remove($id);break;
         case 'personal_draft':sf_json_response(['ok'=>true,'job'=>sf_runway_test_draft($user,$body)]);
-        case 'personal_take':sf_json_response(['ok'=>true,'job'=>sf_runway_test_take($user,$id,$body['take']??null)]);
+        case 'personal_take':sf_json_response(['ok'=>true,'job'=>sf_runway_test_change($user,$id,$body['take']??null,null,$body['revision']??0)]);
+        case 'personal_edit':sf_json_response(['ok'=>true,'job'=>sf_runway_test_change($user,$id,null,$body)]);
+        case 'personal_voice':
         case 'start':
         case 'poll':
         case 'personal_poll':
         case 'personal_start':
-            if($action==='personal_start'&&($body['confirmed']??null)!==true)throw new SfRunwayError('Confirm the private test before rendering.');
+            if(in_array($action,['personal_voice','personal_start'],true)&&($body['confirmed']??null)!==true)throw new SfRunwayError('Confirm the private test before rendering.');
             $job=match($action){
                 'start'=>sf_runway_start($body,true,(int)$user['id']),'poll'=>sf_runway_step($id,true),
-                default=>sf_runway_test_render($user,$id,$action==='personal_start',$body['take']??0),
+                default=>sf_runway_test_render($user,$id,$action!=='personal_poll',$body['take']??0,$body['revision']??0,$action==='personal_voice'),
             };
             sf_json_response(['ok'=>true,'job'=>$job]+sf_runway_counters(sf_runway_read()));
         case 'personal_remove':sf_runway_remove($id,(int)$user['id']);break;
