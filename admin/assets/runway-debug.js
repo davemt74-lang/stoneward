@@ -33,13 +33,13 @@
         <button id="runwayDebugClose" aria-label="Close video production" title="Close (Esc)">Close &nbsp; ×</button>
       </header>
       <main class="rd-body">
+        <div id="runwayQualityStudio"></div>
         <div class="rd-stamp"><span id="runwayDebugTime"></span><span id="runwayDebugNote" role="status"></span></div>
         <section id="runwayDebugListener" aria-label="Listener messages" hidden>
           <div id="runwayDebugListenerInfo"></div>
           <div id="runwayListenerControls" hidden></div>
         </section>
         <div id="runwayVoiceStudio"></div>
-        <div id="runwayQualityStudio"></div>
         <div class="rd-production">
           <section id="runwayDebugRecentSection" aria-label="Recent renders"></section>
           <aside aria-label="Render budget"><div id="runwayDebugHealth" class="rd-metrics"></div></aside>

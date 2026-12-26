@@ -68,10 +68,25 @@ def rehearse(base, browser):
     csrf = page.request.get(base+'/api/auth.php').json()['csrf']
     assert page.request.post(base+'/api/auth.php', headers={'X-CSRF-Token': csrf}, data={
         'action': 'login', 'email': 'artist@example.invalid', 'password': 'fixture-only-password'}).ok
+    pending = []
+    page.route('**/admin/api/runway-debug.php',lambda route: pending.append(route),times=1)
     page.goto(base+'/admin/?view=dashboard')
     page.locator('#adminProfileToggle').focus()
     page.keyboard.type('ddd')
-    page.locator('#rqSimulator').click()
+    # A press can start before the first activity report paints. The studio
+    # controls must stay under the pointer when the report arrives.
+    button = page.locator('#rqSimulator')
+    expect(button).to_be_visible()
+    first = button.bounding_box()
+    x, y = first['x'] + first['width']/2, first['y'] + first['height']/2
+    page.mouse.move(x,y)
+    page.mouse.down()
+    pending[0].continue_()
+    expect(page.locator('#runwayDebugCopy')).to_be_enabled()
+    last = button.bounding_box()
+    assert last['x']<=x<=last['x']+last['width'] and last['y']<=y<=last['y']+last['height'],(first,last)
+    page.mouse.up()
+    check(True, 'a press during the first DDD refresh still opens the simulator')
 
     def rs(key):
         return page.locator('#rs'+key)
