@@ -480,6 +480,8 @@
     return json('api/streaming-stage.php',body);
   },{
     audio,playMessage:player.playMessage,owner,icon,notify,
+    candidate:id=>id!==current()?.id?byId.get(id):null,
+    chooseNext:player.chooseNext,
     canReplay:job=>job.personal===true&&owner()&&stageOpen&&!document.hidden&&!sheet.open,
     available:()=>(!!rehearsal||songMessages())&&!document.hidden&&!sheet.open,
     expand(){
@@ -985,10 +987,45 @@
       }finally{submit.disabled=false;}
     };
   }
+  async function pronunciation(){
+    const uid=owner();
+    if(!uid)return;
+    openSheet('pronunciation','Name pronunciation',`<form id="nameReading" autocomplete="off">
+      <label>How should the artist say your first name?
+        <input maxlength="32" spellcheck="false" autocapitalize="off" placeholder="Example · Ah-ree" disabled>
+      </label>
+      <p class="note">Runway receives this spelling for new personal video messages when it fits the speech budget. Your display name stays the same. Save an empty field to clear it.</p>
+      <p role="status">Loading…</p>
+      <button class="accent" type="submit" disabled>Save pronunciation</button>
+      <button type="button" data-action="account">Back to account</button>
+    </form>`);
+    const form=$('#nameReading'),field=form.querySelector('input');
+    const status=form.querySelector('[role=status]'),save=form.querySelector('[type=submit]');
+    async function update(value){
+      save.disabled=field.disabled=true;
+      if(value!==undefined)status.textContent='Saving…';
+      try{
+        if(!data.csrf)await request();
+        if(owner()!==uid||!form.isConnected)return;
+        const result=await json('api/streaming-stage.php',{owner:uid,action:'pronunciation',value});
+        if(owner()!==uid||!form.isConnected)return;
+        field.value=result.value;
+        field.placeholder=result.first||'Account name unavailable';
+        if(!result.first){status.textContent='Set a first name in your account to use this setting.';return;}
+        status.textContent=value===undefined?'':result.value?'Pronunciation saved.':'Using your account name.';
+      }catch(error){
+        status.textContent=error.message;
+        if(value===undefined)return;
+      }
+      save.disabled=field.disabled=false;
+    }
+    form.onsubmit=e=>{e.preventDefault();if(!save.disabled)void update(field.value.trim());};
+    await update();
+  }
   function account(){
     if(!data.viewer){auth('login','',pricing?.selection());return;}
-    const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
-    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options">${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
+    const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Your last video answer can shape messages for 30 days. Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
+    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options"><button data-action="pronunciation">${icon('lyrics')}Name pronunciation</button>${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
   }
   function tick(s){
     const seek=$('#seek'),max=s.duration||1;
@@ -1199,6 +1236,7 @@
         strip.scrollBy({left:strip.clientWidth*(action==='back'?-1:1),behavior:'smooth'});break;
       }
       case 'account':account();break;
+      case 'pronunciation':await pronunciation();break;
       case 'login':auth('login');break;
       case 'logout':
         btn.disabled=true;

@@ -2,11 +2,11 @@
 (() => {
   'use strict';
   const version=document.currentScript?.dataset.build;
-  let modal,opener,catalog,settingsPanel,report,csrf,timer,live=true,generation=0,sequence=0,lastKey=0;
+  let modal,opener,catalog,quality,settingsPanel,report,csrf,timer,live=true,generation=0,sequence=0,lastKey=0;
   let reading=false,listenerRefresh=false,operation='',lastProbe=0,probeFailed=false,keyStamp=null,renderStamp='';
   const $=part=>modal.querySelector('#runwayDebug'+part);
   const titles={trigger:'Listener request',connection:'Connection',reference:'Reference image',analysis:'Image analysis',script:'Script',
-    budget:'Budget',video:'Video',voice:'Voice',poll:'Task status',download:'Download',delivery:'Delivery',
+    budget:'Budget',video:'Video',avatar:'Lip sync',voice:'Voice',poll:'Task status',download:'Download',delivery:'Delivery',
     storage:'Storage',studio:'Studio',settings:'Provider settings',writing:'Writing',review:'Review'};
   const time=value=>new Date(value*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
   const credits=value=>value.toLocaleString(undefined,{maximumFractionDigits:8})+(value===1?' credit':' credits');
@@ -39,6 +39,7 @@
           <div id="runwayListenerControls" hidden></div>
         </section>
         <div id="runwayVoiceStudio"></div>
+        <div id="runwayQualityStudio"></div>
         <div class="rd-production">
           <section id="runwayDebugRecentSection" aria-label="Recent renders"></section>
           <aside aria-label="Render budget"><div id="runwayDebugHealth" class="rd-metrics"></div></aside>
@@ -72,7 +73,11 @@
       // A background read started before this edit must not restore the previous setting.
       if(reading)listenerRefresh=true;else refresh();
     }});
-    catalog=window.SFRunwayCatalog?.mount(modal,{csrf:()=>csrf,unsaved,refresh});
+    catalog=window.SFRunwayCatalog?.mount(modal,{csrf:()=>csrf,unsaved,refresh,review:id=>quality?.open('Review',id)});
+    quality=window.SFRunwayQuality?.mount(modal,{csrf:()=>csrf,unsaved,
+      refresh:()=>{catalog?.refresh();refresh();},
+      remix:id=>catalog?.remix(id)
+    });
     $('Close').onclick=close;
     modal.addEventListener('cancel',event=>{
       if(event.target===modal){event.preventDefault();close();}
@@ -353,6 +358,7 @@
     window.SFRunwayVoices?.close();
     settingsPanel?.close();
     $('Listener').hidden=true;
+    quality?.close();
     catalog?.close();
     $('ConnectionDialog').close();
     report=csrf=null;

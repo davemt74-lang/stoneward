@@ -22,7 +22,9 @@
     }
     document.addEventListener('runway-voices-changed',voicesChanged);
     const formatName=s=>({short:'5 seconds',long:'10 seconds',loop:'5-second loop',fifteen:'15 seconds',twenty:'20 seconds',thirty:'30 seconds',dynamic:'Dynamic'})[s.format]||'5 seconds';
-    const costSummary=data=>formatName(data.settings)+' · Up to '+data.personalCost+' credits for a new message or '+data.voiceCost+' for speech on a saved shot. '+data.visualCount+' matching silent shots saved.';
+    const costSummary=data=>data.reuseOnly?formatName(data.settings)+' · Reuse only · Up to '+data.voiceCost+' credits for a voice on an existing matching scene.':
+      ['hybrid','avatar'].includes(data.productionMode)?formatName(data.settings)+' · Up to '+data.personalCost+' credits for a speaking avatar and voice.':
+      formatName(data.settings)+' · Up to '+data.personalCost+' credits for a new message or '+data.voiceCost+' for speech on a saved shot. '+data.visualCount+' matching silent shots saved.';
     function listenerChanged({detail:data}){
       if(!studio||!data?.settings||!root.isConnected)return;
       studio.settings.mode=data.settings.mode;

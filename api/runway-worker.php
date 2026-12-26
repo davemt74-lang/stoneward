@@ -22,7 +22,7 @@ try{
             $advance=static fn($item)=>isset($item['catalogOwner'])?sf_runway_process($item,null):sf_runway_step($id,$preview,null,$personal);
             $job=$advance($job);
             // If the video just finished, submit its already-reserved voiceover.
-            if($job['state']==='queued'&&in_array($job['stage'],['video','voice'],true)&&time()<$until)
+            if($job['state']==='queued'&&in_array($job['stage'],['video','voice','avatar'],true)&&time()<$until)
                 $job=$advance($job);
             echo $id.' '.$job['state'].PHP_EOL;
             $count++;

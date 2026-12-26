@@ -2,6 +2,10 @@
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 
+function sf_runway_model_label(array $job): string {
+    return ($job['kind']??'')==='avatar'?'Runway GWM-1 Avatar':SF_RUNWAY_MODEL_LABEL;
+}
+
 /** Keep all private production IDs out of the streaming job pool. */
 function sf_runway_job_bucket(array $job): string {
     return isset($job['catalogOwner'])?'productions':(isset($job['testOwner'])?'tests':'jobs');
@@ -98,7 +102,7 @@ function sf_runway_production_studio(array $user): array {
         if($item['owner']!==$uid)continue;
         $saved[$item['job']]=$item['id'];
         $active=isset($sources[$item['source']])&&sf_runway_valid($item,$sources[$item['source']]);
-        $catalog[]=sf_runway_catalog_view($item)+['canRemix'=>$active&&!$item['archived'],'model'=>SF_RUNWAY_MODEL_LABEL];
+        $catalog[]=sf_runway_catalog_view($item)+['canRemix'=>$active&&!$item['archived'],'model'=>sf_runway_model_label($item)];
     }
     foreach(['jobs','tests','productions'] as $bucket)foreach($state[$bucket]??[] as $job){
         if(!sf_runway_production_available($job,$uid,$context)||$job['state']==='draft')continue;
@@ -111,7 +115,7 @@ function sf_runway_production_studio(array $user): array {
             'stages'=>sf_runway_production_stages($job),'performance'=>$job['performance']??null,'regenerate'=>$job['regenerate']??null,
             'state'=>$job['state'],'stage'=>$job['stage'],'created'=>$job['created'],'progress'=>(int)$job['progress'],
             'message'=>sf_runway_debug_message($job['message']??''),'scene'=>$job['scene'],'voice'=>$job['voice'],
-            'model'=>SF_RUNWAY_MODEL_LABEL,'savedId'=>$saved[$id]??'','available'=>$available,
+            'model'=>sf_runway_model_label($job),'savedId'=>$saved[$id]??'','available'=>$available,
             'poster'=>$active?sf_runway_reference($job['source'],$source)['url']:'',
             'video'=>$available?$media:'','audio'=>($available&&$job['audio'])?$media.'&voice=1':'']+sf_runway_timing($job)+($available?sf_runway_shots($job,$media):[]);
     }

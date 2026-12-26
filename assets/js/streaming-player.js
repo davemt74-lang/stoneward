@@ -8,7 +8,7 @@
     let shuffled = false, repeat = 'off', locked = false, resumeAt = 0, waiting = false;
     let restore = null, networkRetry = false, vp3 = null, wantsPlay = false;
     let station=null, priorControls=null;
-    let completedPlay='',interlude=null;
+    let completedPlay='',interlude=null,nextPick=null;
     const track = () => order[index];
     const preview = () => !track()?.teaser && needsPreview();
     const external = () => !!track()?.audio_source || !localSource(track()?.audio);
@@ -189,7 +189,7 @@
     function start(i,at=0) {
       if (!order[i]) return;
       window.SFListeningTelemetry?.prepareMain({app:true},{trackId:order[i].id,restart:true,startAt:at});
-      unload(); index=i; locked=false; resumeAt=0;
+      unload(); index=i; locked=false; resumeAt=0;nextPick=null;
       if(station && index===order.length-1)refill();
       publish(); void play(at);
     }
@@ -290,6 +290,25 @@
       if (!song) return;
       order.push(song);original.push(song);publish();notify('Added to queue');
     }
+    // A response may promote one upcoming song, or insert a published song into a short playlist.
+    // Keep every other entry (including intentional repeats), the current position and shuffle state.
+    function chooseNext(id,signal) {
+      if(!interlude||interlude.signal!==signal||signal.aborted||preview()||!track()||id===track().id)return false;
+      const song=catalog.find(row=>row.id===id&&!row.teaser);
+      if(!song)return false;
+      const promote=(rows,at,selected)=>{
+        const result=rows.slice(),found=result.findIndex((row,n)=>n>at&&row.id===id);
+        result.splice(at+1,0,found<0?selected:result.splice(found,1)[0]);
+        return result;
+      };
+      const upcoming=order.findIndex((row,n)=>n>index&&row.id===id);
+      order=promote(order,index,song);
+      if(!shuffled)original=order.slice();
+      else if(upcoming<0)original.splice(original.indexOf(track())+1,0,song);
+      nextPick={from:track(),to:order[index+1]};
+      publish();
+      return true;
+    }
     function remove(i) {
       if (i<=index || !order[i]) return;
       const [song]=order.splice(i,1);
@@ -332,7 +351,8 @@
     function continueQueue(){
       if(!audio.ended||locked||!track())return;
       if(station && index===order.length-1 && repeat!=='one')refill();
-      if (repeat==='one') start(index);
+      if(nextPick?.from===track()&&nextPick.to===order[index+1])start(index+1);
+      else if (repeat==='one') start(index);
       else if (index+1<order.length) start(index+1);
       else if (repeat==='all') start(0);
       else { wantsPlay=false; publish(); }
@@ -355,7 +375,7 @@
       wantsPlay=true;waiting=false;publish();
     });
     for (const event of ['pause','loadedmetadata','durationchange','seeked']) audio.addEventListener(event,publish);
-    return {state,select,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,pause,
+    return {state,select,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,chooseNext,pause,
       toggle:()=>audio.paused && !waiting ? play() : pause()};
   }
   window.StonefellowStreamingPlayer={create};

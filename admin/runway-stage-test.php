@@ -5,7 +5,7 @@ require_once SF_ROOT.'/api/runway-hero.php';
 header('Cache-Control: private, no-store, no-transform');
 header('Referrer-Policy: no-referrer');
 header('X-Frame-Options: SAMEORIGIN');
-header("Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; connect-src 'none'; media-src 'self'; img-src 'self' data:; form-action 'none'");
+header("Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; connect-src 'self'; media-src 'self'; img-src 'self' data:; form-action 'none'");
 if(($_SERVER['REQUEST_METHOD']??'GET')!=='GET'){http_response_code(405);exit;}
 $user=sf_admin_require_auth();
 session_write_close();
@@ -29,7 +29,7 @@ try{
 }
 
 // Serve the same listener layout with a read-only, local queue. Never request a remote music session.
-define('SF_BUILD','1.3.372');
+define('SF_BUILD','1.3.373');
 $siteSettings=['guest_song_previews'=>false,'announcement_enabled'=>false];
 $showLaunch=false;
 $initialView='home';

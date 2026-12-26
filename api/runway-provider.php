@@ -41,6 +41,7 @@ function sf_runway_request(string $path,?array $body=null): array {
     [$stage,$label]=match($path){
         'organization'=>['connection','balance check'],
         'image_to_video'=>['video','video submission'],
+        'avatar_videos'=>['avatar','avatar submission'],
         'text_to_speech'=>['voice','voice submission'],
         default=>['poll','task status check']
     };

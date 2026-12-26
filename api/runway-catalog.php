@@ -72,7 +72,7 @@ function sf_runway_catalog_save(int $uid,array $job,string $title): array {
         // The authorized test caller supplied the exact prefixed narration used for synthesis.
         'line'=>isset($stored['testOwner'])?$job['line']:$stored['line'],
     ]+sf_runway_timing($stored)+array_intersect_key($stored,array_flip([
-        'performance','regenerate','estimatedSeconds','motionVersion','shotIds','originalShot'
+        'performance','regenerate','estimatedSeconds','motionVersion','shotIds','originalShot','kind','leadId','analysisExt'
     ]));
     $dir=sf_runway_catalog_dir($record);
     if(!@mkdir($dir,0700,true))throw new SfRunwayError('Could not create private video storage. Check folder permissions.');
@@ -80,6 +80,7 @@ function sf_runway_catalog_save(int $uid,array $job,string $title): array {
     try{
         $files=['video'=>sf_runway_visual($stored)];
         if($stored['audio']!=='')$files['audio']=sf_runway_base($stored).'.'.$stored['audio'];
+        if(!empty($stored['analysisExt']))$files['audio']=sf_runway_base($stored).'.'.$stored['analysisExt'];
         foreach($files as $part=>$path){
             $size=@filesize($path);
             if(is_link($path)||!$size||!@copy($path,$dir.'/'.$part)||@filesize($dir.'/'.$part)!==$size)
@@ -115,6 +116,7 @@ function sf_runway_catalog_change(int $uid,string $id,string $action,string $tit
             case 'archive':
             case 'restore':
                 $state['catalog'][$id]['archived']=$action==='archive';
+                if($action==='archive')$state['catalog'][$id]['shared']=false;
                 break;
             case 'delete':
                 // Removing a saved copy must never make its temporary source reappear in My videos.

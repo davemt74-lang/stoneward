@@ -20,6 +20,10 @@ function sf_runway_release_rejected(array &$state,array &$job): int {
     $hold=&$job['reservation'];
     // Older voice reservations were one credit. A video already accepted stays charged.
     $amount=$job['stage']==='voice'?($hold['speech']??1):$hold['credits'];
+    if(isset($job['avatarCost'])){
+        // A rejected first-stage voice request leaves the entire avatar hold unused.
+        $amount=$job['stage']==='avatar'?$job['avatarCost']:$hold['credits'];
+    }
     if($amount<1||$amount>$hold['credits']||$amount>$state['reserved'])return 0;
     $hold['released']=$amount;
     $state['reserved']-=$amount;

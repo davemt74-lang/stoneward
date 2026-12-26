@@ -752,3 +752,32 @@ body:has(#sheet[open]){overflow:hidden}
 @media(max-width:655px){
   #hero.stage-open:has(> .stage-library) .stage-film-controls:not([hidden]){width:100%}
 }
+
+/* Keep the speaking portrait centered. The opening shot shares its box and never intercepts taps. */
+#hero .runway-film.runway-avatar,.song-message.message-stage:not(.in-stage) .runway-avatar{object-position:center 34%}
+.song-message.message-stage.runway-hybrid:not(.in-stage){display:grid;grid-template-columns:minmax(0,1fr)}
+.song-message.message-stage.runway-hybrid:not(.in-stage) video{grid-area:2/1;height:100%}
+.song-message.message-stage.runway-hybrid:not(.in-stage) .runway-intro{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .32s ease}
+.song-message.message-stage.runway-hybrid:not(.in-stage) .runway-intro.on{opacity:1}
+#hero.with-message:has(.stage-choices,.runway-avatar):before{background:linear-gradient(0deg,#000a,transparent 57%)}
+#hero.with-message:has(.stage-choices,.runway-avatar) .hero-text{align-self:start;width:auto}
+#hero.with-message:has(.stage-choices,.runway-avatar) .hero-text>:not(.hero-actions),
+#hero.with-message:has(.stage-choices,.runway-avatar) .hero-actions>:not(.stage-toggle){display:none}
+#hero.with-message:has(.stage-choices,.runway-avatar) .hero-actions{margin-top:0}
+#hero.with-message:has(.stage-choices) .stage-film-controls{border-radius:17px;padding:9px 12px;gap:8px;flex-wrap:wrap;justify-content:center}
+#hero.with-message:has(.stage-choices) .runway-line{width:100%;margin:0;text-align:center}
+.stage-choices{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;max-width:100%}
+.stage-choices span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#eee;font-weight:550;max-width:min(60vw,335px)}
+.stage-film-controls .stage-choices button{min-height:38px;background:#f7f5f0;color:#141414;padding-inline:12px;font-weight:600}
+.stage-film-controls .stage-choices button:hover{background:#e0d6c4;color:#141414}
+@media(max-width:790px){
+  #hero.with-message:has(.stage-choices) .stage-film-controls{left:calc(10px + var(--left));right:calc(10px + var(--right));max-width:none;padding:7px;gap:5px}
+  .stage-choices{width:100%;gap:4px}
+  .stage-choices span{width:100%;max-width:100%;text-align:center}
+  .stage-film-controls .stage-choices button{min-height:40px;padding-inline:9px;font-size:12px}
+  .song-message.message-stage:not(.in-stage):has(.stage-choices) .runway-film{max-height:min(52vh,calc(100dvh - var(--mast) - var(--player) - var(--bottom) - 195px))}
+}
+@media(max-width:370px){
+  .stage-film-controls .stage-choices button{padding-inline:6px;font-size:11px}
+}
+@media(prefers-reduced-motion:reduce){.song-message.message-stage.runway-hybrid:not(.in-stage) .runway-intro{transition:none}}

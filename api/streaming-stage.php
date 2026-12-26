@@ -11,8 +11,23 @@ $token=$_SESSION['sf_listening_token']??'';
 session_write_close();
 $body=sf_request_json();
 if(($body['owner']??null)!==$uid)sf_json_response(['ok'=>false],409);
+if(($body['action']??'')==='pronunciation'){
+    if(!$uid)sf_json_response(['ok'=>false],401);
+    $first=sf_runway_first_name($user['display_name']??'');
+    try{
+        if(array_key_exists('value',$body)){
+            if(!is_string($body['value']))sf_json_response(['ok'=>false,'message'=>'Enter a phonetic spelling.'],422);
+            sf_runway_save_pronunciation($uid,$first,$body['value']);
+        }
+        sf_json_response(['ok'=>true,'first'=>$first,'value'=>sf_runway_pronunciation($uid,$first)]);
+    }catch(SfRunwayError $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage()],422);}
+    catch(Throwable){sf_json_response(['ok'=>false,'message'=>'Your pronunciation setting is unavailable. Try again.'],503);}
+}
 $library=in_array($body['action']??'',['library','played','delete'],true);
 try{
+    if(($body['action']??null)==='engage'){
+        sf_json_response(['ok'=>true,'accepted'=>sf_runway_engage($body,$uid,$token)]);
+    }
     if($library){
         if($body['action']==='played')sf_runway_remember($user,$body['id']??null,$body['shot']??null);
         if($body['action']==='delete'){

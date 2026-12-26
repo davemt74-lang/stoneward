@@ -136,8 +136,8 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
   <script type="application/json" id="library"><?=json_encode($music,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS|JSON_INVALID_UTF8_SUBSTITUTE)?></script>
   <?php
   $scripts=isset($stageTest)
-      ?['player-playback-lifecycle','vp3-music-player','streaming-player','streaming-banners','runway-video','streaming-stage','streaming']
-      :['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-radio','streaming-banners','runway-video','streaming-video-library','streaming-stage','streaming-plans','streaming'];
+      ?['player-playback-lifecycle','vp3-music-player','streaming-player','streaming-banners','runway-speech','runway-video','streaming-stage','streaming']
+      :['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-radio','streaming-banners','runway-speech','runway-video','streaming-video-library','streaming-stage','streaming-plans','streaming'];
   if(isset($stageTest)): ?><script defer src="admin/assets/runway-stage-test.js?v=<?=SF_BUILD?>"></script><?php endif; ?>
   <?php foreach($scripts as $script): ?>
   <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>"></script>

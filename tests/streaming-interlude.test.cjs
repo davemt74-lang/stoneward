@@ -221,3 +221,46 @@ for(const surface of ['Listener','Admin']){
     assert.equal(video.onended,null);
   });
 }
+
+test('a private video choice promotes one real song, preserves the queue and beats repeat once',async()=>{
+  const {player,holds,starts}=await fixture({repeat:'one'});
+  const {signal,resolve}=holds[0];
+  assert.equal(player.chooseNext('A',signal),false);
+  assert.equal(player.chooseNext('hidden',signal),false);
+  assert.equal(player.chooseNext('B',new AbortController().signal),false);
+  assert.equal(player.chooseNext('C',signal),true);
+  assert.equal(Array.from(player.state().order,r=>r.id).join(''),'ACB');
+  assert.equal(player.state().repeat,'one');
+  assert.deepEqual(starts,['A']);
+  resolve();
+  await flush();
+  assert.deepEqual(starts,['A','C']);
+  assert.equal(player.chooseNext('B',signal),false);
+  assert.equal(player.state().repeat,'one');
+});
+test('a late choice queues an earlier song without interrupting the current position',async()=>{
+  const {player,starts,audio}=await fixture({mode:'none'});
+  await flush();
+  audio.currentTime=13;
+  let release,signal;
+  player.playMessage(s=>new Promise(done=>{release=done;signal=s;}));
+  assert.ok(player.chooseNext('A',signal));
+  assert.equal(Array.from(player.state().order,r=>r.id).join(''),'ABAC');
+  release();await flush();
+  assert.deepEqual(starts,['A','B','B']);
+  assert.equal(audio.currentTime,13);
+  player.step(1);await flush();
+  assert.equal(starts.at(-1),'A');
+  player.step(1);await flush();
+  assert.equal(starts.at(-1),'C');
+});
+test('an intervening manual selection cancels a pending stage handoff',async()=>{
+  const {player,holds,starts}=await fixture();
+  const {signal,resolve}=holds[0];
+  assert.ok(player.chooseNext('C',signal));
+  player.select(catalog,1);
+  resolve();await flush();
+  assert.ok(signal.aborted);
+  assert.equal(player.chooseNext('C',signal),false);
+  assert.deepEqual(starts,['A','B']);
+});

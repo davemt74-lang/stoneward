@@ -6,7 +6,7 @@ require_once __DIR__.'/api/bootstrap.php';
 if(!sf_installed()){http_response_code(503);exit('Stonefellow database configuration is unavailable.');}
 $adminUser=sf_current_user();
 if(!$adminUser||($adminUser['role']??'')!=='admin'){header('Location: login.php');exit;}
-define('SF_ADMIN_BUILD','1.3.372');
+define('SF_ADMIN_BUILD','1.3.373');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
 ?>
@@ -23,6 +23,7 @@ header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
   <link rel="stylesheet" href="assets/runway.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
   <link rel="stylesheet" href="assets/runway-debug.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
   <link rel="stylesheet" href="assets/runway-catalog.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
+  <link rel="stylesheet" href="assets/runway-quality.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
   <link rel="stylesheet" href="assets/runway-voices.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
   <link rel="stylesheet" href="assets/admin-confirm.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
   <link rel="stylesheet" href="assets/campaigns.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
@@ -253,9 +254,11 @@ header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
   <script src="assets/admin-confirm.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/streaming.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/catalog-song-editor.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
+  <script src="../assets/js/runway-speech.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="../assets/js/runway-video.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/runway.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/runway-catalog.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
+  <script src="assets/runway-quality.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/runway-voices.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/runway-listener.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/runway-debug.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>" data-build="<?=SF_ADMIN_BUILD?>"></script>

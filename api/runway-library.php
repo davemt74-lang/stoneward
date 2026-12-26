@@ -123,14 +123,16 @@ function sf_runway_library_archive(array $user,string $id): bool {
         if($record!==$row['record'])return false;
         if($bucket==='catalog'){
             $state['catalog'][$id]['archived']=true;
+            $state['catalog'][$id]['shared']=false;
             return true;
         }
         // A concurrent automatic catalog save may have committed since the initial lookup.
         if($saved=sf_runway_catalog_existing($state,$uid,$id)){
             $state['catalog'][$saved['id']]['archived']=true;
+            $state['catalog'][$saved['id']]['shared']=false;
             return true;
         }
-        $entry=array_intersect_key($record,array_flip(['id','audio','reuse','format','scene','voice','sha','created','line','seconds','shotIds','performance','estimatedSeconds']));
+        $entry=array_intersect_key($record,array_flip(['id','audio','reuse','format','scene','voice','sha','created','line','seconds','shotIds','performance','estimatedSeconds','kind','leadId','analysisExt']));
         if($bucket!=='jobs')$entry['adminOwner']=$uid;
         $state['listenerArchive'][$id]=$entry+['title'=>$title,'archivedAt'=>time()];
         unset($state[$bucket][$id]);
@@ -144,7 +146,7 @@ function sf_runway_archive_view(array $record): array {
     return ['id'=>$record['id'],'title'=>$record['title'],'voice'=>$record['voice'],'created'=>$record['archivedAt'],
         'archived'=>true,'listenerArchive'=>true,'canRemix'=>false,'video'=>$url,'line'=>$record['line'],
         'audio'=>$record['audio']!==''?$url.'&part=audio':'','poster'=>'../assets/images/streaming-sunset.webp',
-        'model'=>SF_RUNWAY_MODEL_LABEL]+sf_runway_timing($record)+sf_runway_shots($record,$url);
+        'model'=>sf_runway_model_label($record)]+sf_runway_timing($record)+sf_runway_shots($record,$url);
 }
 
 /** Resolve only known parts of already authorized records. */

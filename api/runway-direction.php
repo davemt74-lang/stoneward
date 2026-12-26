@@ -69,6 +69,35 @@ function sf_runway_performances(): array {
     ];
 }
 
+/** The speaking rhythm and visual reaction share one intention. These are writing cues,
+ * never speech markup, performance directions read aloud, or assertions about a listener. */
+function sf_runway_delivery(string $tone): array {
+    [$delivery,$accent,$reaction]=match($tone){
+        'curious'=>['Light, with a pause before the question','Stress the choice','The brows lift, then settle into an attentive gaze'],
+        'thoughtful'=>['Measured, with room between observations','Let one image linger','The eyes refocus slowly and the brow relaxes'],
+        'warm'=>['Conversational, with a gentle landing','Emphasize a specific detail','The eyes soften as a small smile forms'],
+        'playful'=>['A short setup and a beat before the payoff','Land the surprise last','The mouth turns up at one corner before the grin spreads'],
+        'confident'=>['Direct, with one clear invitation','Lead with an active verb','The gaze steadies and the chin rises slightly'],
+        'intimate'=>['Quiet, with a short second thought','Give one word room to breathe','The expression softens with a slow breath'],
+        'excited'=>['Lively, with a quick opening','Give the last phrase a lift','The eyes widen and a bright smile breaks through'],
+    };
+    return compact('delivery','accent','reaction');
+}
+
+/** A first pause moves the visual emphasis earlier or later in the take. Quantize to
+ * three possible marks so shared visual prompts contain no identifying spoken text. */
+function sf_runway_beat(string $line,int $seconds): float {
+    $words=preg_split('/\s+/u',trim($line));
+    $fraction=0.55;
+    foreach($words as $i=>$word){
+        if($i<2||$i===count($words)-1||!preg_match('/[.!?,…—]$/u',$word))continue;
+        $position=($i+1)/count($words);
+        $fraction=$position<0.45?0.35:($position>0.65?0.70:0.55);
+        break;
+    }
+    return round($seconds*$fraction,1);
+}
+
 function sf_runway_direction_options(): array {
     $auto=['auto'=>'Automatic'];
     $topics=$auto;
@@ -270,8 +299,12 @@ function sf_runway_direct(array $brief,string $line,string $motion,string $descr
         'intimate'=>'A soft glow gathers in the center of the frame.',
         'excited'=>'A bright wave of light races across the background.',
     };
+    $delivery=sf_runway_delivery($tone);
+    $beat=sf_runway_beat($line,$seconds);
+    $cue=$portrait?$delivery['reaction'].'.':'';
+    $accent='Start moving immediately. At about '.$beat.' seconds the movement crests, then eases.';
     $finish=$loop?'The shot returns to the starting composition'.($portrait?' and pose':'').' for a smooth loop.':'';
-    $prompt=implode(' ',array_filter([$subject.'.',$pace.'.',$shot.'.',$focus,$lighting,$finish,"One continuous $seconds-second cinematic shot."]));
-    $performance=compact('topic','tone','intensity','camera','movement','expression','variant','loop','seconds');
+    $prompt=implode(' ',array_filter([$subject.'.',$pace.'.',$shot.'.',$accent,$cue,$focus,$lighting,$finish,"One continuous $seconds-second cinematic shot."]));
+    $performance=compact('topic','tone','intensity','camera','movement','expression','variant','loop','seconds','beat')+array_intersect_key($delivery,['delivery'=>true,'accent'=>true]);
     return compact('prompt','performance');
 }

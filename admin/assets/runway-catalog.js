@@ -51,6 +51,15 @@
               <option value="video">Video only</option>
             </select></label>
             <small id="runwayCatalogPreserve"></small>
+            <div id="runwayCatalogIdeas">
+              <label for="runwayCatalogIdea">Scene idea · optional</label>
+              <div class="rq-ideas">
+                <select id="runwayCatalogIdea" aria-describedby="runwayCatalogIdeaHint"><option value="">Choose a direction</option></select>
+                <button type="button" id="runwayCatalogApply" disabled>Apply idea</button>
+                <button type="button" id="runwayCatalogUndo" hidden>Undo</button>
+              </div>
+              <small id="runwayCatalogIdeaHint">Choose an idea that fits the banner. Apply replaces the editable motion prompt. Rendering requires confirmation.</small>
+            </div>
             <label>Video motion prompt<textarea id="runwayCatalogPrompt" rows="4" minlength="10" maxlength="900" required></textarea></label>
             <label>Voice<select id="runwayCatalogVoice" required></select></label>
             <label>Voice script<textarea id="runwayCatalogLine" rows="3" minlength="4" required></textarea></label>
@@ -92,6 +101,34 @@
       btn.type='button';btn.dataset.rc=action;
       return btn;
     };
+    // Scene ideas only edit the prompt. A shared scene requires a real render and separate approval.
+    const ideas={
+      'Mountain overlook':'A cool breeze lifts the artist’s hair as they turn toward the ridge. Pull back slowly to reveal the mountain overlook and cloud shadows moving across the valley.',
+      'Recording studio':'The artist leans toward the studio microphone, listens, then nods once. Glide sideways past the warm glow of the recording console.',
+      'Backstage':'The artist looks toward the stage entrance, then smiles back at the camera. Track closer as a narrow band of backstage light crosses one shoulder.',
+      'Acoustic by a window':'The artist looks down toward an acoustic guitar, then raises their eyes to the window. Drift closer as a soft curtain moves in the daylight.',
+      'Empty venue':'The artist turns to face the empty seats. Ease the camera back across the edge of the stage as a single spotlight brightens.',
+      'Rural road':'The artist walks a few measured steps along the rural road. Track alongside them as roadside grass bends in the wind.',
+      'Writing at night':'The artist looks down at an open notebook, pauses in thought, then looks up. Ease forward as a warm desk lamp catches their face against the night.',
+      'Campfire':'The artist glances toward a campfire and gives a small smile. Move in slowly as flickering amber light plays across their face and sparks drift upward.'
+    };
+    for(const name of Object.keys(ideas))$('Idea').add(new Option(name,name));
+    $('Idea').onchange=()=>{$('Apply').disabled=busy||!$('Idea').value;};
+    $('Apply').onclick=()=>{
+      const idea=ideas[$('Idea').value];
+      if(!edit||!idea||$('Prompt').disabled)return;
+      edit.beforeIdea=$('Prompt').value;
+      $('Prompt').value='Start on the exact reference frame. Keep the same artist, facial features, clothing and surroundings in one continuous shot. '+idea;
+      $('Undo').hidden=false;
+      $('Prompt').focus();
+    };
+    $('Undo').onclick=()=>{
+      if(edit?.beforeIdea===undefined||$('Prompt').disabled)return;
+      $('Prompt').value=edit.beforeIdea;
+      delete edit.beforeIdea;
+      $('Undo').hidden=true;
+      $('Prompt').focus();
+    };
     function lock(){
       $('Auto').disabled=!studio||busy;
       $('Form').querySelectorAll('input,textarea,button,select').forEach(e=>e.disabled=busy);
@@ -100,6 +137,9 @@
         $('Regenerate').disabled=!remix||!edit.separate;
         $('Line').disabled=$('Voice').disabled=!remix||mode==='video';
         $('Prompt').disabled=!remix||mode==='voice';
+        $('Ideas').hidden=$('Idea').disabled=$('Prompt').disabled;
+        $('Apply').disabled=$('Prompt').disabled||!$('Idea').value;
+        $('Undo').hidden=edit.beforeIdea===undefined;
       }
       root.querySelectorAll('[data-rc]:not([data-rc="preview"])').forEach(btn=>{
         btn.disabled=busy||btn.dataset.unavailable==='true';
@@ -116,7 +156,7 @@
       }
       if(canPlay){
         shot.setAttribute('aria-label','Preview '+title(item));
-        shot.append(el('span','','rc-play'),el('span',item.loop?item.seconds+'s loop':item.seconds===10?'0:10':'0:05','rc-duration'));
+        shot.append(el('span','','rc-play'),el('span',item.kind==='avatar'?'Lip sync':item.loop?item.seconds+'s loop':item.seconds===10?'0:10':'0:05','rc-duration'));
       }else{
         shot.append(el('span',active(item)?item.progress+'%':item.state==='draft'?'Draft':'Unavailable','rc-progress'));
       }
@@ -127,7 +167,7 @@
       card.dataset.id=item.id;
       const playable=stored||item.state==='ready'&&item.available;
       const info=el('div','','rc-info');
-      const kind=item.listenerArchive?'Listener archive':stored?(item.parent?'Remix':'Original'):({Test:'Private test',Sample:'Sample',Remix:'Remix'})[item.scope];
+      const kind=item.kind==='avatar'?'Avatar':item.listenerArchive?'Listener archive':stored?(item.parent?'Remix':'Original'):({Test:'Private test',Sample:'Sample',Remix:'Remix'})[item.scope];
       info.append(el('div',[kind,stamp(item.created)].filter(Boolean).join(' · '),'rc-kicker'),
         el('h3',title(item)),el('p',[model(item),voiceName(item.voice)].filter(Boolean).join(' · '),'rc-muted'));
       const performance=item.performance;
@@ -147,13 +187,19 @@
           const test=button('stage-test','Test song ending','rc-primary');
           test.setAttribute('aria-describedby','runwayCatalogStageHint');
           test.setAttribute('aria-haspopup','dialog');
-          const remix=button('remix','Remix');
+          const remix=button('remix',item.kind==='avatar'?'Cinematic remix':'Remix');
           if(!item.canRemix||!studio.enabled){
             remix.dataset.unavailable='true';
             const why=item.canRemix?'Enable Runway to remix.':'The original banner is unavailable.';
             info.append(el('small',why));
           }
-          actions.append(test,remix,button('rename','Rename'),button('archive','Archive'));
+          actions.append(test);
+          if(window.SFRunwayQuality){
+            const review=button('review','Review');
+            review.setAttribute('aria-haspopup','dialog');
+            actions.append(review);
+          }
+          actions.append(remix,button('rename','Rename'),button('archive','Archive'));
         }
         actions.append(button('delete','Delete','rc-delete'));
       }else if(playable){
@@ -335,10 +381,10 @@
       if(!media(item.video)||item.audio&&!media(item.audio))return;
       $('PlayerTitle').textContent=title(item);
       playback=window.SFRunwayVideo.player($('Frame'),$('Controls'),{
-        video:media(item.video),audio:media(item.audio),line:item.line||'',
+        video:media(item.video),audio:media(item.audio),line:item.line||'',kind:item.kind,leadIn:media(item.leadIn),analysisAudio:media(item.analysisAudio),
         format:item.format,seconds:item.seconds,loop:item.loop,shots:(item.shots||[]).map(media).filter(Boolean)
       });
-      if(media(item.poster))playback.video.poster=media(item.poster);
+      if(item.kind!=='avatar'&&media(item.poster))playback.video.poster=media(item.poster);
       player.showModal();
     }
     function clearPlayer(){
@@ -367,7 +413,7 @@
       if(remix){
         $('Poster').src=media(item.poster);
         $('Line').value=item.line;
-        $('Prompt').value=item.prompt;
+        $('Prompt').value=item.kind==='avatar'?studio.catalog.find(i=>i.id===item.parent)?.prompt||'':item.prompt;
         voices(item.voice);
         edit.spec=studio.formats.find(f=>f.id===item.format);
         $('Regenerate').value='both';
@@ -386,7 +432,9 @@
       const spec=edit.spec;
       const mode=$('Regenerate').value;
       edit.cost=(mode==='voice'?0:edit.source.seconds*5)+(mode==='video'?0:Math.max(1,Math.ceil(count/50)));
-      $('Preserve').textContent=!edit.separate?'This clip has embedded audio. Video and voice will render together.':
+      $('Preserve').textContent=edit.source.kind==='avatar'?
+        'Create a new Gen-4 Turbo scene and voiceover. For a new speaking portrait, use Avatar & lip sync.':
+        !edit.separate?'This clip has embedded audio. Video and voice will render together.':
         mode==='video'?'Keep the recorded speech. Only the new motion prompt goes to Runway.':
         mode==='voice'?'Keep the existing footage. Only the new voice script goes to Runway.':
         'Create new footage and narration.';
@@ -482,6 +530,7 @@
       const item=(event.currentTarget===recent?studio.renders:studio.catalog).find(i=>i.id===id);
       if(!item)return;
       if(action==='preview'){preview(item);return;}
+      if(action==='review'){hooks.review(item.id);return;}
       if(action==='stage-test'&&event.currentTarget===library){openStage(item);return;}
       if(action==='save'){await change({action,id},$('Notice'));return;}
       if(['rename','remix'].includes(action)){openEditor(action,item);return;}
@@ -520,7 +569,17 @@
       }
       for(const box of [recent,library,$('Message'),$('Notice')])box.replaceChildren();
     }
-    return {observe,refresh,close};
+    function remix(id){
+      const item=studio?.catalog.find(i=>i.id===id&&!i.archived);
+      if(!item?.canRemix||!studio.enabled||busy)return false;
+      openEditor('remix',item);
+      if(edit.separate){
+        $('Regenerate').value='video';
+        $('Regenerate').onchange();
+      }
+      return true;
+    }
+    return {observe,refresh,close,remix};
   }
   window.SFRunwayCatalog={mount};
 })();

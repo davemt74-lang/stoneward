@@ -53,8 +53,9 @@
       hero?.classList.add('with-clip','with-message');
       return true;
     }
-    function finish(session,keep=false,animate=false){
+    function finish(session,keep=false,animate=false,outcome='skipped'){
       if(!session||session!==turn)return;
+      session.engage?.(outcome);
       turn=null;
       clearTimeout(session.timer);
       session.signal.removeEventListener('abort',session.cancel);
@@ -92,7 +93,7 @@
         // The player hands control to the picture only once audible speech has finished.
         // Recover that picture once, without seeking the song or the narration.
         else if(media.tagName==='VIDEO'&&!media.loop&&at>0&&!media.seeking){
-          if(media.ended){finish(session,false,true);return;}
+          if(media.ended){finish(session,false,true,'completed');return;}
           if(!recovered&&!document.hidden&&media.readyState>=2&&Number.isFinite(media.duration)){
             recovered=true;
             try{
@@ -101,10 +102,55 @@
             }catch{/* Keep the original stall deadline. */}
           }
         }
-        if(now>=deadline){finish(session,false,true);return;}
+        if(now>=deadline){finish(session,false,true,'stalled');return;}
         session.timer=setTimeout(tick,Math.min(1000,deadline-now));
       }
       tick();
+    }
+    // Render only choices from a verified song ending. Replies never block the queue.
+    function interactions(session,job,panel,owner){
+      if(session.replay||!owner||!job.engagement||!job.id)return;
+      let shown=false,answered=false;
+      const current=()=>session===turn&&owner===view.owner()&&!session.signal.aborted;
+      const post=(event,choice)=>send({action:'engage',owner,id:job.id,event,choice:choice?.id,track:choice?.track});
+      session.engage=event=>{
+        if(owner!==view.owner()||!['shown','completed','skipped'].includes(event))return;
+        if(event==='shown'){
+          if(shown)return;
+          shown=true;
+        }else if(!shown)return;
+        void post(event).catch(()=>{});
+      };
+      const options=job.responses;
+      if(!options?.choices?.length)return;
+      const group=document.createElement('div'),label=document.createElement('span');
+      group.className='stage-choices';group.setAttribute('role','group');
+      group.setAttribute('aria-label',options.label);
+      label.textContent=options.label;
+      group.append(label);
+      for(const choice of options.choices){
+        const song=choice.track?view.candidate(choice.track):null;
+        if(choice.track&&!song)continue;
+        const button=document.createElement('button');
+        button.type='button';button.textContent=choice.label;
+        if(song){
+          button.title='Play next · '+song.title;
+          button.setAttribute('aria-label',choice.label+' · '+button.title);
+        }
+        button.onclick=()=>{
+          if(answered||!current()||!view.available())return;
+          if(song&&!view.chooseNext(song.id,session.signal))return;
+          answered=true;
+          group.replaceChildren(label);
+          label.textContent=song?'Up next · '+song.title:'You chose '+choice.label;
+          const failed=()=>{
+            if(current())label.textContent=song?'Queued · Answer not saved':'Answer not saved';
+          };
+          void post('answered',choice).then(reply=>{if(!reply.accepted)failed();},failed);
+        };
+        group.append(button);
+      }
+      if(group.childElementCount>1)panel.querySelector('.runway-line').after(group);
     }
     function deliver(session,job){
       if(session!==turn)return;
@@ -131,14 +177,16 @@
       if(!session.replay)view.expand();
       present(document.getElementById('hero'));
       const owner=view.owner(),seen=new Set();
-      session.player=window.SFRunwayVideo.message(node,panel,job,view.audio,()=>{
-        if(session.node===node)finish(session,false,true);
+      session.player=window.SFRunwayVideo.message(node,panel,job,view.audio,outcome=>{
+        if(session.node===node)finish(session,false,true,outcome);
       },shot=>{
         if(!owner||!job.id||session!==turn||session.node!==node||owner!==view.owner()||seen.has(shot))return;
         // One observation per viewed shot. Never count preloading, buffering or repeat passes.
         seen.add(shot);
+        if(shot===undefined)session.engage?.('shown');
         void send({action:'played',id:job.id,owner,shot}).catch(()=>{});
       });
+      interactions(session,job,panel,owner);
       const video=node.querySelector('video');
       watchPlayback(session,node);
       library?.watch(video,job);

@@ -35,7 +35,7 @@ function sf_runway_remember(?array $user,mixed $id,mixed $extra=null): void {
         $job=$state[$row['bucket']][$id]??null;
         if($job!==$row['record'])return;
         $entries=$state['rotation'][$key]??[];
-        $shot=$job['reuse']??$job['originalShot']??$id;
+        $shot=$job['leadId']??$job['reuse']??$job['originalShot']??$id;
         $performance=$job['performance'];
         if($extra!==null){
             if(!is_int($extra)||!isset($job['shotIds'][$extra]))return;
@@ -58,7 +58,7 @@ function sf_runway_candidates(array $state,array $plan,array $memory,?int $admin
     $pool=$state['visuals']??[];
     if($admin){
         foreach($state['catalog']??[] as $id=>$item){
-            if($item['owner']!==$admin||$item['archived']||empty($item['audio'])||empty($item['performance']['variant']))continue;
+            if($item['owner']!==$admin||$item['archived']||($item['review']??'')==='rejected'||empty($item['audio'])||empty($item['performance']['variant']))continue;
             $pool[$id]=$item+['privateCopy'=>true];
         }
     }
@@ -108,6 +108,7 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
         $script['analysis']['description']??'',$scene,$timing['seconds'],$timing['loop'],$memory);
     $plan=$direct+$timing+['sha'=>$sha,'scene'=>$scene,'direction'=>$choices,'motionVersion'=>SF_RUNWAY_MOTION_VERSION,
         'estimatedSeconds'=>$estimate,'reuse'=>null,'catalogShot'=>null,'shotIds'=>[],'canRender'=>true,'reason'=>''];
+    if(!$test&&function_exists('sf_runway_cast_plan')&&($cast=sf_runway_cast_plan($state,$plan,$brief,$memory)))return $cast;
     $pool=$choices['sourcing']==='new'?[]:sf_runway_candidates($state,$plan,$memory,$test?(int)$play['user_id']:null);
     $mustReuse=$choices['sourcing']==='reuse'||!empty($brief['voiceOnlyBudget']);
     $threshold=$state['settings']['variants']??3;
@@ -139,6 +140,12 @@ function sf_runway_plan(array $script,array $brief,array $play,string $sha,strin
 
 /** The client receives indices within the authorized video, never a reusable shot's original ID. */
 function sf_runway_shots(array $job,string $url): array {
+    if(($job['kind']??'')==='avatar'){
+        $fields=['kind'=>'avatar'];
+        if(!empty($job['leadId']))$fields['leadIn']=$url.'&lead=1';
+        if(!empty($job['analysisExt']))$fields['analysisAudio']=$url.'&analysis=1';
+        return $fields;
+    }
     if(empty($job['shotIds']))return [];
     return ['shots'=>array_map(static fn($i)=>$url.'&shot='.$i,array_keys($job['shotIds']))];
 }
@@ -153,11 +160,28 @@ function sf_runway_shot_file(array $record,mixed $index,array $state): array {
     return [$path,'video/mp4'];
 }
 
-function sf_runway_production_stages(array $job): array {
+function sf_runway_production_stages(array $job,bool $redact=false): array {
     if($job['stage']==='writing')return ['Listening context · Verified','Reference and script · '.ucfirst($job['state'])];
     $stages=['Reference image · '.(empty($job['analysis']['description'])?'Verified':'Analyzed'),
         'Script · '.ucfirst($job['writer']??'reviewed').' · about '.($job['estimatedSeconds']??$job['seconds']??5).' seconds'];
-    if(isset($job['performance']))$stages[]='Direction · '.ucfirst($job['performance']['topic']).' · '.ucfirst($job['performance']['tone']);
+    $performance=$job['performance']??[];
+    $avatar=($job['kind']??'')==='avatar'||isset($job['avatarId']);
+    if($performance){
+        if($redact||isset($job['play']))$stages[]='Direction · Selected';
+        else{
+            $stages[]='Direction · '.ucfirst($performance['topic']).' · '.ucfirst($performance['tone']);
+            if(!empty($performance['delivery']))$stages[]='Speech · '.$performance['delivery'].'. '.$performance['accent'].'.';
+            if(!$avatar&&isset($performance['beat']))$stages[]='Motion peak · About '.$performance['beat'].' seconds';
+        }
+    }
+    if($avatar){
+        $stages[0]='Reference · Custom avatar';
+        if(!empty($job['leadId']))$stages[]='Opening · Approved silent scene';
+        $stages[]='Voice · '.($job['stage']==='voice'?ucfirst($job['state']):'Ready');
+        $stages[]='Avatar lip sync · '.($job['stage']==='avatar'?ucfirst($job['state']):'Waiting');
+        if($job['state']==='ready')$stages[]=isset($job['play'])?'Delivery · Requires song completion':'Delivery · Ready';
+        return $stages;
+    }
     $stages[]=empty($job['canRender'])&&isset($job['canRender'])?'Footage · No match':
         ((!empty($job['reuse'])||!empty($job['catalogShot'])||!empty($job['originalShot']))?'Footage · Matched saved shot':'Footage · New shot');
     if(!empty($job['shotIds']))$stages[]='Sequence · '.(1+count($job['shotIds'])).' compatible shots';

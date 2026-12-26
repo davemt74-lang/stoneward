@@ -27,7 +27,7 @@ function sf_runway_debug_message(string $message): string {
 /** Pass only fixed application messages. Keep logging isolated from paid job transactions. */
 function sf_runway_log(string $stage,string $level,string $message,int $http=0,?int $elapsedMs=null): void {
     try{
-        if(!in_array($stage,['settings','connection','trigger','reference','analysis','script','budget','video','poll','voice','download','delivery','storage','studio'],true)
+        if(!in_array($stage,['settings','connection','trigger','reference','analysis','script','budget','video','avatar','poll','voice','download','delivery','storage','studio'],true)
             ||!in_array($level,['ok','warning','error','info'],true))return;
         $message=sf_runway_debug_message($message);
         $context=$GLOBALS['sf_runway_trace']??['scope'=>'Studio','ref'=>''];
@@ -97,6 +97,7 @@ function sf_runway_listener_status(int $uid,array $checks,?array $s,array $balan
         !$checks['curl']||!$checks['storage']||!$checks['banners']=>['blocked','Check the server and reference banner in Connection.'],
         $s['today']>=$s['daily']=>['blocked','Daily render limit reached. Resets at midnight UTC.'],
         $left<$s['voiceCost']=>['blocked','The local credit budget cannot reserve fresh speech.'],
+        isset($s['portraitMode'])&&$left<$s['personalCost']=>['blocked','The local budget cannot reserve the avatar and voice.'],
         $api!==null&&$api<1=>['blocked','Runway has less than one API credit available.'],
         $connection&&$connection['level']==='error'&&in_array($connection['http'],[401,403],true)
             =>['blocked','Runway rejected the key. Check access in Connection.'],
@@ -135,7 +136,8 @@ function sf_runway_diagnostics(int $uid): array {
         foreach($sources as $source)if(isset($state['references'][$source['sha']]))$checks['analyzed']++;
         $format=sf_runway_format($state['settings']['format']);
         $settings=array_intersect_key($state['settings'],SF_RUNWAY_DEFAULTS)+sf_runway_counters($state)+
-            ['cost'=>SF_RUNWAY_COST,'personalCost'=>$format['cost'],'voiceCost'=>$format['voiceCost']];
+            ['cost'=>SF_RUNWAY_COST,'personalCost'=>sf_runway_listener_cost($state,$format),'voiceCost'=>$format['voiceCost']];
+        if(($state['quality']['mode']??'cinematic')!=='cinematic')$settings['portraitMode']=$state['quality']['mode'];
         if($checks['configured']&&$checks['enabled'])$balance=sf_runway_balance_report($state,sf_runway_balance_scope());
         if(!in_array($settings['voice'],SF_RUNWAY_VOICES,true))$settings['voice']='Custom voice';
         foreach(['jobs','tests','productions'] as $bucket)foreach($state[$bucket]??[] as $job){
@@ -143,8 +145,7 @@ function sf_runway_diagnostics(int $uid): array {
             if(isset($job['testOwner'])&&$job['testOwner']!==$uid)continue;
             if((isset($job['play'])||isset($job['testOwner']))&&time()-$job['created']>86400)continue;
             $released=$job['reservation']['released']??0;
-            $stages=sf_runway_production_stages($job);
-            if(isset($job['play']))$stages=array_map(static fn($s)=>str_starts_with($s,'Direction ·')?'Direction · Selected':$s,$stages);
+            $stages=sf_runway_production_stages($job,true);
             $jobs[]=['scope'=>sf_runway_job_scope($job),'stages'=>$stages,
                 'words'=>empty($job['line'])?0:count(preg_split('/\s+/u',trim($job['line'])))+
                     (int)(isset($job['play'])||isset($job['testOwner'])),
@@ -160,6 +161,8 @@ function sf_runway_diagnostics(int $uid): array {
         usort($jobs,static fn($a,$b)=>$b['created']<=>$a['created']);
     }catch(Throwable){$checks['index']=false;}
     $listener=sf_runway_listener_status($uid,$checks,$settings,$balance,$events,(int)($state['heroUpdated']??0));
+    if(isset($settings['portraitMode']))foreach($listener['formats'] as $index=>$spec)
+        $listener['formats'][$index]['portraitCost']=$spec['voiceCost']+sf_runway_avatar_limit($spec);
     $listener+=['options'=>sf_runway_direction_options(),'direction'=>sf_runway_preferences($state['direction']??[])];
     return ['time'=>time(),'checks'=>$checks,'balance'=>$balance,'settings'=>$settings,'listener'=>$listener,
         'jobs'=>array_slice($jobs,0,16),'events'=>$events];

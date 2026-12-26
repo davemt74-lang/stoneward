@@ -1,0 +1,73 @@
+/* The topmost dialog is the only scroll container. Keep the framing preview
+   independent of the width of the device used to review it. */
+#runwayQualityStudio [hidden]{display:none!important}
+#runwayDebug :is(.rq-bar,.rq-tools,.rq-spread,.rq-transport){display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+#runwayDebug :is(.rq-bar,.rq-spread){justify-content:space-between;gap:12px}
+#runwayDebug .rq-bar{margin:16px 0;border:1px solid var(--line2);padding:14px 18px}
+#runwayDebug .rq-bar small{margin-top:4px}
+#runwayDebug #rqStart{color:var(--accent)}
+#runwayDebug #rqDialog{width:min(1100px,calc(100vw - 30px));padding:clamp(12px,2.5vw,26px);box-sizing:border-box}
+#rqDialog .rq-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-bottom:18px}
+#rqDialog .rq-nav button{background:none;border-color:transparent;border-radius:4px}
+#rqDialog .rq-nav button[aria-pressed=true]{color:var(--accent);background:var(--panel);border-color:var(--line2)}
+#rqDialog :is(h3,p){margin:0}
+#rqDialog h3{font:400 1.3rem/1.3 Georgia,serif;letter-spacing:-.02em}
+#rqDialog :is(.rq-panel,#rqScenes)>p{margin:9px 0 14px;color:var(--muted);font-size:.86rem}
+#rqDialog #rqNote:not(:empty){display:block;font-size:.84rem;padding:9px 12px;border-left:2px solid currentColor;background:var(--panel);margin-bottom:12px}
+#rqDialog #rqNote:not(.is-error){color:var(--accent)}
+#rqDialog .rq-panel{padding:clamp(12px,1.8vw,20px);background:var(--panel);border:1px solid var(--line2);border-radius:8px;min-width:0}
+#rqDialog label{margin:13px 0 6px;font:550 .82rem/1.35 system-ui,sans-serif;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+#runwayDebug #rqDialog label :is(input,select){color:var(--ink);background:var(--bg);border:1px solid var(--line2);font:400 .88rem/1.4 system-ui;min-width:0;width:100%;max-width:100%;border-radius:5px;padding:9px;min-height:41px;box-sizing:border-box;text-overflow:ellipsis}
+#rqDialog label.rq-option{display:flex;align-items:center;gap:10px;cursor:pointer}
+#runwayDebug #rqDialog label input[type=checkbox]{appearance:auto;width:17px;height:17px;min-height:0;flex:none;accent-color:var(--accent);margin:0}
+#rqDialog a{color:var(--accent);text-decoration:underline}
+#rqDialog :where(.rq-columns,.rq-checks,#rqLibrary){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#rqDialog .rq-checks{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,2fr);margin-bottom:5px}
+#rqDialog .rq-bottom,#rqDialog #rqReviewBody .rq-panel{margin-top:16px}
+#rqDialog :is(#rqSave,#rqGenerate){width:100%;min-height:43px}
+#rqDialog .rq-voice{margin:12px 0;background:var(--bg);padding:15px;border-radius:6px}
+#rqDialog #rqLine{font:400 1.14rem/1.4 Georgia,serif}
+#rqDialog #rqAudio{display:block;width:100%;margin-top:14px;height:40px;min-width:0}
+#rqDialog .rq-job{display:grid;gap:6px;border-top:1px solid var(--line2);margin-top:15px;padding-top:15px}
+#rqDialog progress{display:block;min-width:0;width:100%;height:8px;accent-color:var(--accent)}
+#rqDialog #rqFrames.rq-solo{grid-template-columns:minmax(0,1fr);max-width:640px;margin:auto}
+#rqFrames .rq-frame{width:100%;position:relative;aspect-ratio:1584/672;background:#030507;overflow:hidden;border-radius:6px}
+#rqFrames .rq-frame video{width:100%;height:100%;display:block;object-fit:cover;object-position:80% center}
+#rqFrames.rq-mobile .rq-frame{width:min(100%,280px);aspect-ratio:390/414;margin-inline:auto}
+#rqFrames.rq-mobile .rq-frame video{object-position:84% center}
+#rqFrames .rq-frame.rq-portrait video:first-child{object-position:center}
+#rqFrames .rq-transport{margin-top:10px;gap:6px;font-size:.9rem}
+#rqFrames .rq-transport button{font-size:.8rem;min-height:36px;padding:7px 10px}
+#rqFrames .rq-transport .runway-line{width:100%;order:3;line-height:1.4;padding-top:3px;color:var(--muted)}
+#rqDialog :is(#rqReject,.rq-danger){color:var(--bad)}
+#rqDialog #rqLibrary{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+#rqDialog .rq-scene{display:grid;grid-template-columns:28% minmax(0,1fr);gap:12px;align-items:center;padding:13px;background:var(--panel);border:1px solid var(--line2);border-radius:7px}
+#rqDialog .rq-scene video{display:block;aspect-ratio:1584/672;width:100%;object-fit:cover}
+#rqDialog .rq-scene .rq-tools{grid-column:1/-1}
+#rqDialog .rq-answer{display:grid;align-items:center;gap:12px;grid-template-columns:minmax(80px,25%) minmax(0,1fr) max-content;padding:9px 0}
+#rqDialog .rq-answer span:first-letter{text-transform:uppercase}
+#rqDialog #rqChoices{margin:8px 0 16px}
+@media(max-width:720px){
+  #runwayDebug #rqDialog{width:calc(100vw - 14px);max-height:calc(100dvh - 18px)}
+  #runwayDebug #rqDialog .rd-popup-head{margin-bottom:12px;gap:6px}
+  #runwayDebug #rqDialog .rd-popup-head h2{font-size:1.24rem}
+  #runwayDebug #rqDialog .rq-nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin-bottom:12px}
+  #runwayDebug #rqDialog .rq-nav button{padding:6px 2px;font-size:.78rem}
+  #rqDialog .rq-columns{grid-template-columns:minmax(0,1fr);gap:10px}
+  #rqDialog .rq-checks{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px}
+  #rqDialog .rq-checks label{align-content:end}
+  #rqDialog .rq-checks label:last-child{grid-column:1/-1}
+  #runwayDebug #rqDialog label :is(input,select){font-size:16px}
+  #runwayDebug .rq-bar{padding:12px}
+  #runwayDebug #runwayQualityStudio :is(.rq-tools,.rc-tabs){width:100%;gap:6px}
+  #runwayDebug #runwayQualityStudio :is(.rq-tools,.rc-tabs,.rq-transport) button{flex:auto;min-height:41px;padding-inline:6px;font-size:.78rem}
+  #runwayDebug #runwayQualityStudio .rc-tabs{gap:0}
+  #runwayDebug #rqStats .rd-metric strong{font-size:.98rem}
+  #runwayDebug #rqStats .rd-metric{padding:11px}
+}
+
+#runwayDebug #runwayCatalogIdeas[hidden],#runwayDebug #runwayCatalogUndo[hidden]{display:none}
+#runwayCatalogForm .rq-ideas{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+#runwayDebug #runwayCatalogForm #runwayCatalogIdea{flex:1 1 175px;width:auto}
+#runwayDebug #runwayCatalogForm .rq-ideas button{flex:auto}
+#rqModeInfo+small{margin-top:4px}
