@@ -22,9 +22,16 @@
           </div>
         </div>
       </div>
+      <p id="runwayCatalogStageHint" class="rc-muted" hidden>Test a song ending with a saved video and voice. No Runway credits are used.</p>
       <div id="runwayCatalogMessage" role="status"></div>
       <div id="runwayDebugCatalog"></div>
       <button id="runwayCatalogNext" type="button" hidden>More videos</button>
+      <dialog id="runwayCatalogStage" aria-label="Test song ending">
+        <div id="runwayCatalogStageLoading">
+          <span id="runwayCatalogStageStatus" role="status">Opening preview…</span>
+          <button type="button" id="runwayCatalogStageClose" aria-label="Close song ending test">Close &nbsp; ×</button>
+        </div>
+      </dialog>
       <dialog class="rd-popup" id="runwayCatalogPlayer" aria-labelledby="runwayCatalogPlayerTitle">
         <div class="rd-popup-head"><h2 id="runwayCatalogPlayerTitle"></h2>
           <button id="runwayCatalogPlayerClose" aria-label="Close preview">Close &nbsp; ×</button></div>
@@ -48,7 +55,8 @@
         </form>
       </dialog>`;
     const recent=byId('DebugRecent'),library=byId('DebugCatalog');
-    const editor=$('Editor'),player=$('Player');
+    const editor=$('Editor'),player=$('Player'),stage=$('Stage');
+    let stageFrame,stageId,stageTimeout;
     let studio,playback,edit,signature,generation=0,revision=0,busy=false,reading=false,polling=false,timer,lastRead;
     let archived=false,showAll=false,limit=8;
     const nextPoll=new Map();
@@ -115,13 +123,16 @@
       if(stored){
         if(item.archived)actions.append(button('restore','Restore'));
         else{
-          const remix=button('remix','Remix','rc-primary');
+          const test=button('stage-test','Test song ending','rc-primary');
+          test.setAttribute('aria-describedby','runwayCatalogStageHint');
+          test.setAttribute('aria-haspopup','dialog');
+          const remix=button('remix','Remix');
           if(!item.canRemix||!studio.enabled){
             remix.dataset.unavailable='true';
             const why=item.canRemix?'Enable Runway to remix.':'The original banner is unavailable.';
             info.append(el('small',why));
           }
-          actions.append(remix,button('rename','Rename'),button('archive','Archive'));
+          actions.append(test,remix,button('rename','Rename'),button('archive','Archive'));
         }
         actions.append(button('delete','Delete','rc-delete'));
       }else if(playable){
@@ -147,6 +158,7 @@
       $('Archived').textContent='Archived · '+count;
       $('Active').textContent='Active · '+(studio.catalog.length-count);
       $('Search').hidden=!studio.catalog.length;
+      $('StageHint').hidden=archived||!matches.length;
       const empty=query?'No videos match this title.':archived?'No archived videos.':'Use Save to catalog on a completed render to keep a private copy here.';
       library.replaceChildren(...(matches.length?matches.slice(0,limit).map(item=>renderCard(item,true)):[el('p',empty,'rc-empty')]));
       $('Next').hidden=matches.length<=limit;
@@ -253,6 +265,50 @@
         if(current(token)){polling=false;schedule();}
       }
     }
+    // The frame resolves the saved clip on the server. Neither its script nor its media URLs cross the message channel.
+    function stageMessage(event){
+      if(!stage.open||!stageFrame||event.origin!==location.origin||event.source!==stageFrame.contentWindow)return;
+      if(event.data?.type==='stoneward-stage-close')closeStage();
+      if(event.data?.type==='stoneward-stage-ready'){
+        clearTimeout(stageTimeout);
+        $('StageLoading').hidden=true;
+        if(document.activeElement!==stageFrame)stageFrame.focus({preventScroll:true});
+      }
+    }
+    function openStage(item){
+      if(stage.open||item.archived)return;
+      stageId=item.id;
+      $('StageStatus').textContent='Opening preview…';
+      $('StageLoading').hidden=false;
+      stageFrame=document.createElement('iframe');
+      stageFrame.id='runwayCatalogStageFrame';
+      stageFrame.title='Song ending preview';
+      stageFrame.allow='autoplay';
+      stageFrame.referrerPolicy='no-referrer';
+      stageFrame.src='runway-stage-test.php?id='+encodeURIComponent(item.id);
+      window.addEventListener('message',stageMessage);
+      stage.showModal();
+      stage.append(stageFrame);
+      // An HTTP error or sign-in redirect can also fire iframe.load. Keep the exit available until the child confirms readiness.
+      stageTimeout=setTimeout(()=>{$('StageStatus').textContent='Preview not ready. Close and try again.';},12000);
+    }
+    function closeStage(restore=true){
+      if(!stageFrame)return;
+      clearTimeout(stageTimeout);
+      window.removeEventListener('message',stageMessage);
+      stageFrame.remove();
+      stageFrame=null;
+      stage.close();
+      // Live catalog updates may have replaced the original button.
+      if(restore&&root.open){
+        const card=Array.from(library.children).find(node=>node.dataset.id===stageId);
+        (card?.querySelector('[data-rc="stage-test"]')||$('Active')).focus({preventScroll:true});
+      }
+      stageId=null;
+    }
+    stage.addEventListener('cancel',event=>{event.preventDefault();closeStage();});
+    stage.addEventListener('close',()=>{if(!stage.open)closeStage();});
+    $('StageClose').onclick=()=>closeStage();
     function preview(item){
       if(!media(item.video)||item.audio&&!media(item.audio))return;
       $('PlayerTitle').textContent=title(item);
@@ -379,6 +435,7 @@
       const item=(event.currentTarget===recent?studio.renders:studio.catalog).find(i=>i.id===id);
       if(!item)return;
       if(action==='preview'){preview(item);return;}
+      if(action==='stage-test'&&event.currentTarget===library){openStage(item);return;}
       if(action==='save'){await change({action,id},$('Notice'));return;}
       if(['rename','remix'].includes(action)){openEditor(action,item);return;}
       const messages={
@@ -404,6 +461,8 @@
       generation++;revision++;clearTimeout(timer);nextPoll.clear();
       reading=polling=busy=showAll=archived=false;
       studio=signature=lastRead=null;limit=8;
+      closeStage(false);
+      $('StageHint').hidden=true;
       if(player.open)player.close();
       if(editor.open)editor.close();
       clearPlayer();clearEditor();

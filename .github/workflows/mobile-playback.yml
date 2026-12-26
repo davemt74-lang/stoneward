@@ -80,6 +80,7 @@ jobs:
         run: |
           python3 tests/runway-debug.py
           python3 tests/runway-catalog-ui.py
+          python3 tests/runway-stage-test.py
       - name: Runway presets and private custom voice controls
         run: |
           python3 tests/runway-voices.py

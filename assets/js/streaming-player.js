@@ -1,7 +1,7 @@
 /* One queue and one media element for browsing, playlist dialogs and the lock screen. */
 (() => {
   'use strict';
-  function create({audio, catalog, preview:needsPreview, update, tick, notify, signIn, reportHalfway, afterSong}) {
+  function create({audio, catalog, preview:needsPreview, update, tick, notify, signIn, reportHalfway, afterSong,localInterlude}) {
     const lifecycle = window.StonefellowPlaybackLifecycle.create();
     const provider = window.SFVP3Music;
     let order = [...catalog], original = [...catalog], index = 0;
@@ -47,7 +47,7 @@
       return {track:track(), order, index, station, shuffled, repeat, locked, waiting, playing:!audio.paused && !audio.ended && !locked,
         preview:preview(), restricted:preview() && external(), position:position(), duration:duration()};
     }
-    const sync = window.StonefellowPlaybackLifecycle.bindMediaSession({
+    const sync = localInterlude?()=>{}:window.StonefellowPlaybackLifecycle.bindMediaSession({
       audio, getTrack:track, getActions:() => ({
         play:() => play(), pause, seekto:d => seek(d.seekTime),
         seekbackward:d => seek(position() - (d.seekOffset || 10)),
@@ -342,9 +342,11 @@
       completedPlay='';
       if (!audio.ended || locked || !track() || !lifecycle.claimEnded(lifecycle.token())) return;
       if (preview() && (audio.currentTime>=59.8 || (track().duration>60 && audio.currentTime>=59))) { cutoff(); return; }
-      if(playId&&afterSong&&!preview()&&!track().teaser){
+      // A private rehearsal can supply a local interlude without creating a listening receipt.
+      const show=playId&&afterSong?signal=>afterSong(playId,signal):localInterlude;
+      if(show&&!preview()&&!track().teaser){
         wantsPlay=false;waiting=false;
-        hold(signal=>afterSong(playId,signal),continueQueue);
+        hold(show,continueQueue);
       }else continueQueue();
     });
     audio.addEventListener('playing',()=>{
@@ -353,7 +355,7 @@
       wantsPlay=true;waiting=false;publish();
     });
     for (const event of ['pause','loadedmetadata','durationchange','seeked']) audio.addEventListener(event,publish);
-    return {state,select,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,
+    return {state,select,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,pause,
       toggle:()=>audio.paused && !waiting ? play() : pause()};
   }
   window.StonefellowStreamingPlayer={create};

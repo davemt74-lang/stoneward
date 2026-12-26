@@ -115,6 +115,10 @@
       if(!request||turn||!view.available())return null;
       return begin(request,signal);
     }
+    function playSaved(job,signal){
+      if(turn||signal.aborted||!view.available())return null;
+      return begin(null,signal,job);
+    }
     function schedule(request,delay){
       clearTimeout(request.timer);
       request.timer=setTimeout(()=>advance(request),delay);
@@ -243,7 +247,7 @@
     }
     document.addEventListener('visibilitychange',()=>{if(document.hidden){active?.player?.stop();finish(turn,!turn?.node);}});
     window.addEventListener('pagehide',reset);
-    return {update,visit,listen,present,reset,close,afterSong,showing:()=>!!turn?.node,skip:()=>finish(turn)};
+    return {update,visit,listen,present,reset,close,afterSong,playSaved,showing:()=>!!turn?.node,skip:()=>finish(turn)};
   }
   window.SFRunwayStage={create};
 })();

@@ -9,6 +9,14 @@ Press **D** three times in Admin outside a text field or open **Video production
 - **Remix** lets you edit the title, motion prompt, voice and script. Confirming starts a separate render from the same published banner with the original shot length and loop setting. The estimate updates as you edit the script. A new version is saved on completion. The banner must still be published and unchanged. You can still play a saved copy after replacing the banner.
 - Rename, archive and restore take effect without generation. Deleting a catalog entry permanently removes its private copy. Other versions and the original render cache are independent. Archiving keeps the files and does not reclaim space.
 
+## Test a song ending without rendering
+
+Under **Video catalog → Active**, select **Test song ending** on a saved video. This opens the listener player in a private preview even when automatic listener messages are off. It uses the saved video, voice and banner. It spends no credits and records no listening history.
+
+The preview plays the last four seconds of a published local song, opens the hero, plays the message with its voice, closes the hero and plays five seconds of the next song. A library with just one local song replays it. **Skip video** advances early. **Replay test** repeats the sequence. **Exit test** or Escape returns to the catalog.
+
+If the browser blocks sound, tap **Start test**, **Play with voice** or **Play next** when prompted. This checks playback with an existing video. It skips the halfway request, script generation and rendering.
+
 ## Choose and test the listener format
 
 Open **Admin → Video production** by typing **DDD**. Under **Listener messages**, choose **Message format**. The word totals include the account’s first name.

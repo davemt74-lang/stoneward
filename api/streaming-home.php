@@ -3,21 +3,30 @@ declare(strict_types=1);
 if(!defined('SF_BUILD'))exit;
 require_once __DIR__.'/streaming-catalog.php';
 $music=['tracks'=>[],'releases'=>[],'artist'=>[]];
-try{$music=sf_streaming_catalog();}
+try{$music=sf_streaming_catalog(!isset($stageTest));}
 catch(Throwable $e){$music['unavailable']=true;error_log('Streaming catalog: '.get_class($e));}
 $music['previews']=$siteSettings['guest_song_previews'];
 $music['viewer']=$currentUser?['id'=>$currentUser['id'],'display_name'=>$currentUser['display_name'],'agentAccess'=>$agentAvailable]:null;
-$music['csrf']=sf_user_csrf();
+$music['csrf']=isset($stageTest)?null:sf_user_csrf();
 $music['route']=$initialRoute;
 $music['serverTime']=time();
-require_once __DIR__.'/streaming-banners.php';
-try{$music['banners']=sf_stream_banners($music['tracks']);}
-catch(Throwable $e){$music['banners']=[];error_log('Streaming banners unavailable: '.get_class($e));}
-try{
-    require_once __DIR__.'/runway-hero.php';
-    $music+=sf_runway_stream_flags();
-}catch(Throwable){$music['heroVideo']=$music['songMessages']=false;}
-$music['upcoming']=sf_stream_announcements();
+if(isset($stageTest)){
+    $music['stageTest']=$stageTest;
+    $music['tracks']=array_values(array_filter($music['tracks'],static fn($track)=>
+        empty($track['audio_source'])&&preg_match('~^/?api/(?:media|streaming-file)\.php\?~D',$track['audio'])));
+    $music['heroVideo']=$music['songMessages']=false;
+    $music['banners']=['images'=>[['url'=>$stageTest['poster'],'focus'=>50]],'scores'=>(object)[],'seconds'=>0];
+    $music['upcoming']=[];
+}else{
+    require_once __DIR__.'/streaming-banners.php';
+    try{$music['banners']=sf_stream_banners($music['tracks']);}
+    catch(Throwable $e){$music['banners']=[];error_log('Streaming banners unavailable: '.get_class($e));}
+    try{
+        require_once __DIR__.'/runway-hero.php';
+        $music+=sf_runway_stream_flags();
+    }catch(Throwable){$music['heroVideo']=$music['songMessages']=false;}
+    $music['upcoming']=sf_stream_announcements();
+}
 $pins=sf_stream_spotlight();
 $music['featured']=[
     'track'=>in_array($pins['track'],array_column($music['tracks'],'id'),true)?$pins['track']:'',
@@ -68,12 +77,21 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
   </script>
   <link rel="stylesheet" href="assets/css/pwa-shell.css?v=<?=SF_BUILD?>">
   <link rel="stylesheet" href="assets/css/streaming.css?v=<?=SF_BUILD?>">
+  <?php if(isset($stageTest)): ?><link rel="stylesheet" href="admin/assets/runway-stage-test.css?v=<?=SF_BUILD?>"><?php endif; ?>
   <?php if(!$music['banners']): ?><link rel="preload" as="image" href="assets/images/streaming-sunset.webp"><?php endif; ?>
 </head>
 <body>
   <a class="skip" href="#music">Skip to music</a>
   <?php if($showLaunch)require __DIR__.'/launch-dialog.php'; ?>
   <header class="mast">
+    <?php if(isset($stageTest)): ?>
+    <div class="test-summary">
+      <span>Private test · 0 credits</span>
+      <strong id="stageTestStatus" role="status">Preparing song ending…</strong>
+    </div>
+    <button type="button" id="stageTestStart" hidden>Start test</button>
+    <button type="button" id="stageTestClose">Exit test</button>
+    <?php else: ?>
     <button class="brand" data-go="home" aria-label="Stonefellow home">
       <?php if(!empty($siteSettings['media_logo'])): ?>
         <img src="<?=sf_h($siteSettings['media_logo'])?>" alt="Stonefellow" fetchpriority="high">
@@ -85,6 +103,7 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
       <button id="profile" data-action="account"></button>
       <button data-action="menu" aria-label="Open navigation" class="mobile" data-icon="menu"></button>
     </div>
+    <?php endif; ?>
   </header>
   <aside id="rail" aria-label="Library"></aside>
   <main id="music" tabindex="-1">
@@ -115,7 +134,12 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
   <div id="notice" role="status" aria-live="polite"></div>
   <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
   <script type="application/json" id="library"><?=json_encode($music,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS|JSON_INVALID_UTF8_SUBSTITUTE)?></script>
-  <?php foreach(['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-radio','streaming-banners','runway-video','streaming-stage','streaming-plans','streaming'] as $script): ?>
+  <?php
+  $scripts=isset($stageTest)
+      ?['player-playback-lifecycle','vp3-music-player','streaming-player','streaming-banners','runway-video','streaming-stage','streaming']
+      :['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-radio','streaming-banners','runway-video','streaming-stage','streaming-plans','streaming'];
+  if(isset($stageTest)): ?><script defer src="admin/assets/runway-stage-test.js?v=<?=SF_BUILD?>"></script><?php endif; ?>
+  <?php foreach($scripts as $script): ?>
   <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>"></script>
   <?php endforeach; ?>
 </body>
