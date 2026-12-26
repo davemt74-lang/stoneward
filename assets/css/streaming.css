@@ -807,6 +807,11 @@ body:has(#sheet[open]){overflow:hidden}
 #hero .stage-media-tools{top:clamp(22px,2.4vw,40px);right:max(4.4%,calc(12px + var(--right)))}
 .stage-media-tools button{width:44px;height:40px;border-radius:22px;gap:0;font-size:0}
 .stage-media-tools button:hover{color:white;background:#ffffff30}
+.stage-media-tools button.stage-resume{
+  width:auto;min-width:44px;padding-inline:10px;color:#141414;background:white;
+  font:600 12px/1.2 system-ui,sans-serif;white-space:nowrap
+}
+.stage-media-tools .stage-resume .i{display:none}
 .stage-media-tools .i{width:18px;height:18px}
 .stage-media-tools .i-next{width:15px;height:15px}
 .stage-chat .stage-mute .i,.stage-film-controls .stage-mute .i{display:none}

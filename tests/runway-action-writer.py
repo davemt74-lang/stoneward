@@ -77,6 +77,31 @@ def verify(site, base):
     assert not hero['calls'](site)
     check(True, 'named targets win in spoken order and malformed or contradictory button plans fail safely')
 
+    album = [pick('Westbound','Go west'), pick('The Last Light','Follow the light')]
+    for question in ['which track from this record would you play for a friend?',
+                     'what would you play from Happier Than Hay after hearing this one?']:
+        offered = write([question], [album])
+        assert [row['label'] for row in offered['actions']] == ['Go west', 'Follow the light'], offered
+        assert [row['track'] for row in offered['actions']] == ['song-8', 'song-6']
+    check(True,'valid album choices keep the writer’s own labels and order')
+
+    stable = json.loads(cli(site, """
+        require_once SF_ROOT.'/api/runway-hero.php';
+        $tracks=array_column(sf_streaming_catalog(false)['tracks'],null,'id');
+        $line='What would you play from this album next?';
+        $matches=[];
+        for($i=0;$i<24;$i++){
+            $seed="album-$i";
+            $archived=sf_runway_stage_actions(['play'=>$seed,'line'=>$line],'song-0',$tracks);
+            $matches[]=count($archived)===2
+                &&$archived===sf_runway_action_fallback($line,$tracks,'song-0',$seed,'Westbound')
+                &&$archived===sf_runway_action_fallback($line,$tracks,'song-0',$seed,'The Last Light');
+        }
+        echo json_encode($matches);
+    """))
+    assert len(stable)==24 and all(stable), stable
+    check(True,'reconstructed album choices keep the same order without the original listening context')
+
     data = json.loads(cli(site, """
         require_once SF_ROOT.'/api/runway-hero.php';
         $tracks=array_column(sf_streaming_catalog(false)['tracks'],null,'id');

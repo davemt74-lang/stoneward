@@ -191,7 +191,7 @@ function sf_runway_receipt(array &$state,array $job,string $event,string $key,?s
             $state['journeys'][$key]=$row;
         }
     }
-    if(!isset($job['bridgeOf'])&&($state['quality']['interactions']??true)&&($state['quality']['adaptive']??true)){
+    if(!empty($job['interactive'])&&!isset($job['bridgeOf'])&&($state['quality']['interactions']??true)&&($state['quality']['adaptive']??true)){
         $outcome=!empty($receipt['answered'])?'answered':($receipt['outcome']??'');
         if($outcome!=='')sf_runway_cadence_add($state,$key,$id,$outcome);
     }

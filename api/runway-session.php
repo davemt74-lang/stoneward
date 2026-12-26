@@ -236,7 +236,8 @@ function sf_runway_journey_step(array &$state,array $job,string $key,string $eve
             $state['journeys'][$key]=$row;
         }
     }
-    if(!empty($row['memory'])&&!isset($job['bridgeOf'])&&($state['quality']['adaptive']??true)){
+    if(!empty($row['memory'])&&!empty($job['interactive'])&&!isset($job['bridgeOf'])
+        &&($state['quality']['adaptive']??true)&&($state['quality']['interactions']??true)){
         if($event==='skipped'&&!empty($receipt['outcome'])){
             $prior=array_slice(array_values($state['cadence'][$key]['events']??[]),-1);
             if($prior===['skipped'])$state['journeys'][$key]['shorter']=true;

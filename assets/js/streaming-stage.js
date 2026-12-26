@@ -117,21 +117,24 @@
     // Allow the full recording, including natural pauses or a slower speaking voice.
     // A stalled soundtrack cannot keep the queue on a repeating silent shot.
     function watchPlayback(session,node){
-      let driver,position,deadline,recovered=false;
+      let driver,position,deadline,attempt,waiting,recovered=false;
       function tick(){
-        if(session!==turn||session.node!==node)return;
+        if(session!==turn||session.node!==node||!session.player)return;
         const media=session.player.driver();
+        const ticket=session.player.attempt?.(),needsTap=session.player.waiting?.();
         const now=performance.now(),at=media.currentTime;
-        if(media!==driver||at!==position){
-          driver=media;position=at;
+        // Give an explicit retry a fresh startup window, even at the same timecode.
+        if(media!==driver||at!==position||attempt!==ticket||waiting!==needsTap){
+          if(attempt!==ticket)recovered=false;
+          driver=media;position=at;attempt=ticket;waiting=needsTap;
           const left=(media.duration-at)/(media.playbackRate||1);
-          const grace=at>0&&Number.isFinite(left)?Math.min(10,Math.max(0,left)+4):12;
+          const grace=!waiting&&at>0&&Number.isFinite(left)?Math.min(10,Math.max(0,left)+4):12;
           deadline=now+grace*1000;
         }
         // WebKit can stop a fully buffered silent picture after the shorter voice ends.
         // The player hands control to the picture only once audible speech has finished.
         // Recover that picture once, without seeking the song or the narration.
-        else if(media.tagName==='VIDEO'&&!media.loop&&at>0&&!media.seeking){
+        else if(!waiting&&media.tagName==='VIDEO'&&!media.loop&&at>0&&!media.seeking){
           if(media.ended){ended(session,node,'completed');return;}
           if(!recovered&&!document.hidden&&media.readyState>=2&&Number.isFinite(media.duration)){
             recovered=true;
@@ -238,7 +241,7 @@
           // The queue hold owns the handoff. This promotes the song once without
           // restarting the old track or dropping the rest of the listener's queue.
           if(!view.discover(song.id,0,session.signal)){view.notify('That song is unavailable.');return;}
-          if(!session.replay&&job.engagement){
+          if(!session.replay&&job.engagement&&job.interactive&&job.responses){
             session.owner=owner;
             session.reply=send({action:'engage',owner,id:job.id,event:'answered',cta:true,choice:choice.id,track:song.id})
               .then(result=>result.accepted?result.reply:null).catch(()=>null);
@@ -351,10 +354,11 @@
       watchPlayback(session,node);
       library?.watch(video,job);
       if(session.replay)video.addEventListener('error',()=>{
-        if(session!==turn||session.node!==node)return;
+        // A retryable startup failure is handled in place by the player.
+        if(session!==turn||session.node!==node||!video.currentTime||video.error?.code<=2)return;
         view.notify('This video is no longer available.');
         library.refresh();
-      },{capture:true,once:true});
+      },{capture:true});
     }
     function begin(request,signal,job,replay=false){
       clearReply();

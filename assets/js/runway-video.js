@@ -248,7 +248,7 @@
   function message(frame,controls,job,music,finish,played,icon){
     const video=document.createElement('video');
     video.className='runway-film';
-    video.playsInline=true;video.muted=true;video.setAttribute('aria-hidden','true');
+    video.playsInline=true;video.defaultMuted=!!job.audio;video.muted=true;video.setAttribute('aria-hidden','true');
     const voice=job.audio?new Audio():video;
     const line=document.createElement('span'),sound=document.createElement('button'),skip=document.createElement('button');
     line.className='runway-line';line.textContent=job.line;
@@ -259,64 +259,99 @@
     frame.append(video);
     const opening=portrait(frame,video,job);
     let removed=false,attempt=0,quiet=false,blocked=false,override=false;
-    const clock=timing(job,video,voice,finish,played);
+    let waiting=false,retried=false,started=false;
+    const beforeFrame=()=>!video.currentTime&&(!started||video.played?.length===0);
+    const clock=timing(job,video,voice,outcome=>{
+      if(removed||waiting)return;
+      // An aborted load can signal the end at time zero, even before the first frame.
+      if(beforeFrame()){recoverPicture();return;}
+      finish(outcome);
+    },played);
     const mix=window.SFRunwaySpeech?.attach(job,voice,line,clock);
     function volume(){
       const level=override?(music.volume||1):music.volume;
       if(mix)mix.volume(level);else voice.volume=level;
       voice.muted=quiet||blocked||(!override&&(music.muted||music.volume===0));
       clock.speech(!voice.muted);
-      sound.title=sound.textContent=blocked?'Play with voice':voice.muted?'Unmute voice':'Mute voice';
-      if(icon)sound.insertAdjacentHTML('beforeend',icon(voice.muted?'mute':'volume'));
+      sound.title=sound.textContent=waiting?'Play video':blocked?'Play with voice':voice.muted?'Unmute voice':'Mute voice';
+      if(blocked)sound.classList.add('stage-resume');
+      else sound.classList.remove('stage-resume');
+      if(icon&&!blocked)sound.insertAdjacentHTML('beforeend',icon(voice.muted?'mute':'volume'));
     }
     function followMusic(){override=false;volume();clock.complete();}
+    // Speech is optional. An interrupted or unavailable voice never closes a playable film.
     function fallback(){
-      if(removed)return;
+      if(removed||blocked)return;
       blocked=true;volume();
       if(voice!==video)voice.pause();
-      if(video.paused&&!video.ended){
-        video.muted=true;
-        video.play().catch(()=>{if(!removed)finish('failed');});
-      }
       clock.complete();
     }
-    async function start(){
-      const ticket=++attempt;
-      blocked=false;quiet=false;
+    // Browser policy can also reject a muted picture. Keep the same stage, controls
+    // and queue hold available for a real tap, bounded by the stage stall watchdog.
+    function recoverPicture(retry=true){
+      if(removed||waiting)return;
+      // A bad source at startup is worth a manual reload, not an automatic loop.
+      if(!retry&&!beforeFrame()){finish('failed');return;}
+      ++attempt;
+      waiting=!retry||retried;
+      retried=true;blocked=true;
+      volume();
+      if(voice!==video)voice.pause();
+      if(waiting)video.pause();
+      else void play(video,attempt);
+    }
+    async function play(media,ticket){
       try{
-        volume();
-        if(video.currentTime)video.currentTime=0;
-        if(voice!==video&&voice.currentTime)voice.currentTime=0;
-        const plays=[video.play()];
-        if(voice!==video)plays.push(voice.play());
-        await Promise.all(plays);
+        if(media.error)media.load();
+        if(media.currentTime||media.ended)media.currentTime=0;
+        await media.play();
       }catch(error){
-        if(removed||attempt!==ticket)return;
-        if(error.name==='NotAllowedError')fallback();
-        else finish('failed');
+        if(removed||attempt!==ticket||waiting)return;
+        if(media!==video){fallback();return;}
+        recoverPicture(media.error?media.error.code<=2:error?.name==='NotAllowedError'||error?.name==='AbortError');
       }
+    }
+    function start(){
+      const ticket=++attempt;
+      waiting=retried=started=blocked=quiet=false;
+      volume();
+      // Start both within this gesture. Handle their rejections independently so a
+      // rejected voice cannot cancel the picture or a stale attempt cancel a retry.
+      void play(video,ticket);
+      if(voice!==video&&ticket===attempt)void play(voice,ticket);
     }
     sound.onclick=()=>{
       // An explicit request for this line must not unmute the next track.
-      if((music.muted||music.volume===0)&&voice.muted)override=true;
-      if(blocked){void start();return;}
+      if(!waiting&&(music.muted||music.volume===0)&&voice.muted)override=true;
+      if(blocked){start();return;}
       quiet=!voice.muted;volume();clock.complete();
     };
     skip.onclick=()=>finish('skipped');
-    video.onplaying=()=>{video.classList.add('on');played?.();clock.prepare();};
+    video.onplaying=()=>{
+      if(removed||waiting)return;
+      started=true;video.classList.add('on');played?.();clock.prepare();
+    };
+    video.onpause=()=>{
+      if(beforeFrame()&&video.paused&&!video.ended&&!video.error)recoverPicture();
+    };
+    const advance=video.onended;
+    video.onended=event=>{
+      if(beforeFrame()){recoverPicture();return;}
+      advance(event);
+    };
     if(!mix)captions(line,job.line,video,voice,clock);
-    video.onerror=()=>finish('failed');
+    video.onerror=()=>recoverPicture(video.error?.code<=2);
     if(voice!==video){voice.onerror=fallback;voice.src=job.audio;}
     music.addEventListener('volumechange',followMusic);
     video.src=job.video;
-    void start();
+    start();
     // Native "ended" events handle normal completion. If one never arrives,
     // monitor the actual foreground stream, not the repeating silent visual.
-    return {driver:clock.driver,destroy(){
+    return {driver:clock.driver,waiting:()=>waiting,attempt:()=>attempt,destroy(){
       removed=true;attempt++;opening?.destroy();mix?.destroy();clock.reset();
       music.removeEventListener('volumechange',followMusic);
       for(const media of new Set([video,voice])){
-        media.onended=media.onerror=media.onplaying=media.ontimeupdate=null;
+        media.onended=media.onerror=media.onplaying=media.onpause=media.ontimeupdate=null;
         media.pause();media.removeAttribute('src');media.load();
       }
     }};

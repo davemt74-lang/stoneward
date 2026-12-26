@@ -25,6 +25,14 @@ def prepare(site):
     runtime.write_text(source.replace(anchor, """
     $keys=[];
     foreach($brief['song_options'] as $key=>$song)$keys[$song['title']]=$key;
+    if(is_file(SF_ROOT.'/album-only'))return $reply(json_encode([
+        'motion'=>'The artist gestures toward the horizon.',
+        'lines'=>['what would you play from Acoustic Demos after hearing this one?'],
+        'actions'=>[[
+            ['song'=>$keys['Earth Girl'],'cue'=>'play','label'=>'The first song'],
+            ['song'=>$keys['Two Hands Up'],'cue'=>'play','label'=>'The second song']
+        ]]
+    ]));
     if(is_file(SF_ROOT.'/play-only'))return $reply(json_encode([
         'motion'=>'The artist gestures toward the horizon.',
         'lines'=>['should we try Earth Girl or Two Hands Up next?'],
@@ -122,7 +130,9 @@ def exercise(site, base):
 
     # An older clip from a now-expired playback has a question but no stored choices.
     fixtures['settings'](admin, False)
-    assert not library(second)[0]['actions']
+    replay, = library(second)
+    assert replay['actions'] == expected
+    assert not {'interactive', 'responses', 'dialogue', 'engagement'}.intersection(replay)
     fixtures['settings'](admin, True)
     admin.json(studio, dict(f['settings'], mode='off'))
     data = json.loads(state.read_text())
@@ -160,6 +170,68 @@ def exercise(site, base):
     assert data['responseReceipts'][direct['id']]['suggested'] == 'song-1'
     assert [row['choice'] for row in data['answers'].values()] == ['rhythm']
     check(True, 'two direct play buttons remain distinct and preserve the prior approved musical preference')
+
+    # A primary automatic video always gets matching song links, even with replies off.
+    fixtures['settings'](admin, False)
+    releases = site/'data/releases.json'
+    albums = json.loads(releases.read_text())
+    albums[0]['title'] = 'Acoustic Demos'
+    releases.write_text(json.dumps(albums))
+    tracks = json.loads(saved)
+    tracks[8]['state'] = 'private'
+    catalog.write_text(json.dumps(tracks))
+    (site/'album-only').touch()
+    album = render(site, owner)
+    assert album['line'] == 'Dave, what would you play from Acoustic Demos after hearing this one?', album
+    brief = f['briefs'](site)[-1]
+    assert sum('same album' in s['tags'] for s in brief['song_options'].values()) == 2
+    assert not {'previous_choice', 'conversation_signals', 'response_options'}.intersection(brief)
+    assert not {'dialogue', 'interactive', 'responses'}.intersection(album)
+    pair = album['actions']
+    assert {a['track'] for a in pair} == {'song-6', 'song-7'}, pair
+    assert [a['label'] for a in pair] == ['Play', 'Play']
+    answer = dict(vote, id=album['id'], choice=pair[0]['id'], track=pair[0]['track'])
+    assert not owner.json(stage, answer)['accepted']
+    disabled = json.loads(state.read_text())
+    assert data['answers'] == disabled['answers']
+    assert data['engagement']['perChoice'] == disabled['engagement']['perChoice']
+    assert data.get('conversationMemory') == disabled.get('conversationMemory')
+    assert data.get('cadence') == disabled.get('cadence')
+    assert disabled['jobs'][album['id']]['actions'] == pair
+    check(True, 'replies off keeps prompt song choices while disabling replies and conversation learning')
+
+    def replay_actions():
+        return next(row['actions'] for row in library(second) if row['id'] == album['id'])
+
+    before = costs()
+    assert replay_actions() == pair
+    archived = disabled['jobs'][album['id']]
+    archived['created'] -= 172800
+    for field in ('actions', 'actionTrack', 'interactive'):
+        archived.pop(field, None)
+    state.write_text(json.dumps(disabled))
+    assert replay_actions() == pair
+    for legacy in ([], expected):
+        archived['actions'] = legacy
+        state.write_text(json.dumps(disabled))
+        assert replay_actions() == pair
+    archived['actions'] = [dict(pair[0], track=[]), dict(pair[1], id=[])]
+    state.write_text(json.dumps(disabled))
+    assert not replay_actions()
+    archived['actions'] = pair
+    state.write_text(json.dumps(disabled))
+    tracks[6]['state'] = 'private'
+    catalog.write_text(json.dumps(tracks))
+    assert [a['track'] for a in replay_actions()] == ['song-7']
+    tracks[7]['state'] = 'private'
+    catalog.write_text(json.dumps(tracks))
+    assert not replay_actions()
+    archived.pop('actions')
+    state.write_text(json.dumps(disabled))
+    assert not replay_actions() and costs() == before
+    fixtures['settings'](admin, True)
+    assert not owner.json(stage, answer)['accepted']
+    check(True, 'older missing, empty and mispaired plans resolve within the named album without paid calls')
     owner.json('api/privacy.php', dict(action='clear_history', confirmed=True))
     assert not library(second)
     check(True, 'legacy questions and named songs work on private replays without rendering or retaining revoked access')

@@ -110,7 +110,8 @@ function sf_runway_script(array $brief,array $source,array $play,string $trackId
     if($sources)sf_runway_log('script','info','Writing context includes '.implode(', ',$sources).'.');
     $connection='';
     $seed=$play['play_id']??$trackId;
-    $songs=$interactive?sf_runway_action_options($catalog,$trackId,$brief+$context,$seed):[];
+    // A song link is a playback control. Only chat, learning and answers require interactions.
+    $songs=isset($brief['transition'])?[]:sf_runway_action_options($catalog,$trackId,$brief+$context,$seed);
     $plans=[];
     $written=sf_runway_write($brief+$context,$unauthorized,$play['first'],$connection,$songs,$catalog[$trackId]??[],$plans);
     [$motion,,$writer,$original,$motionWriter]=$written;
@@ -288,12 +289,12 @@ function sf_runway_message(string $id,int $uid,string $token): array {
     $status['line']=sf_runway_narration($p['first'],$job['line']);
     $status['engagement']=true;
     if(isset($job['bridgeOf']))return $status+['bridge'=>true];
+    $status['actions']=sf_runway_stage_actions($job,$p['track_id']);
     if(!empty($job['interactive'])&&($state['quality']['interactions']??true)){
         try{$status['dialogue']=sf_runway_conversation_open($state,$job,$p);}
         catch(Throwable){sf_runway_log('delivery','warning','Conversation unavailable. Continuing playback.');}
         $status['interactive']=true;
         if(empty($state['responseReceipts'][$id]['answered'])){
-            $status['actions']=sf_runway_stage_actions($job,$p['track_id']);
             $status['responses']=sf_runway_responses($job,$p,$status['actions']);
         }
     }

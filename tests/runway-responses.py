@@ -94,7 +94,12 @@ def api(site,base):
     assert not other.json(stage,vote)['accepted']
     none=render(other)
     assert not {'interactive','responses'}.intersection(none) and 'previous_choice' not in briefs(site)[-1]
+    assert none['actions'] and 'dialogue' not in none
+    option=none['actions'][0]
+    disabled=dict(vote,id=none['id'],cta=True,choice=option['id'],track=option['track'])
+    assert not other.json(stage,disabled)['accepted']
     settings(admin,True)
+    assert not other.json(stage,disabled)['accepted']
     other.json('api/privacy.php',dict(action='clear_history',confirmed=True))
     assert not other.json(stage,dict(target,event='shown'))['accepted']
     reset=render(other)
@@ -102,7 +107,7 @@ def api(site,base):
     cli(site, "sf_privacy_save_profile(2,['listening_history_enabled'=>true,'personalization_enabled'=>false]);")
     assert not other.json(stage,dict(answer,id=reset['id']))['accepted']
     cli(site, "sf_privacy_save_profile(2,['listening_history_enabled'=>true,'personalization_enabled'=>true]);")
-    check(True,'turning off interactions suppresses choices and context, privacy reset revokes earlier receipts and answers')
+    check(True,'turning off replies preserves playback links only, privacy reset revokes earlier receipts and answers')
     admin.json(studio,dict(action='listener_settings',enabled=True,confirmed=True,format='short',direction={'topic':'invitation','sourcing':'new'}))
     runtime.write_text(source)
 

@@ -102,7 +102,7 @@
               <label>Pronunciation of your first name<input id="rqName" type="text" maxlength="32" placeholder="Use account name"></label>
               <small id="rqNameInfo"></small>
               <label class="rq-option"><input id="rqInteractions" type="checkbox">Offer interactive replies</label>
-              <small>Listeners can choose an answer or type a reply. The Agent can use your configured AI provider to continue the conversation.</small>
+              <small>Let listeners answer or chat with the Agent using your configured AI provider. Song buttons stay available when replies are off.</small>
               <label class="rq-option"><input id="rqVideoReplies" type="checkbox">Generate a follow-up video</label>
               <small>After enough new detail, one extra video per conversation can introduce the next song. This can spend Runway credits within your daily and credit limits.</small>
               <label class="rq-option"><input id="rqAdaptive" type="checkbox">Space messages based on listener activity</label>
