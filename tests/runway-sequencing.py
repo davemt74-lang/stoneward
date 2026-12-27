@@ -36,9 +36,20 @@ def verify(site, browser, base):
         // Each actual start emits play followed by playing. Buffer recovery
         // emits another playing without a new play. Count first decoded frames
         // while still failing on a real restart of the same shot.
-        const starting=new WeakSet();
-        document.addEventListener('play',event=>{
-            if(event.target.tagName==='VIDEO')starting.add(event.target);
+        const starting=new WeakSet(), openingHold=new WeakMap();
+        // A slow voice may hold the first decoded picture. A resume at the
+        // same position continues that shot. A seek or rewind is a new start.
+        document.addEventListener('pause',({target:v})=>{
+            if(v.tagName==='VIDEO'&&!v.ended&&seen.length===1&&v.currentTime<.35&&
+               window.voice&&voice.currentTime===0)openingHold.set(v,v.currentTime);
+        },true);
+        document.addEventListener('seeking',({target:v})=>openingHold.delete(v),true);
+        document.addEventListener('play',({target:v})=>{
+            if(v.tagName!=='VIDEO')return;
+            const heldAt=openingHold.get(v);
+            openingHold.delete(v);
+            if(heldAt!==undefined&&!v.seeking&&v.currentTime>=heldAt&&v.currentTime-heldAt<.1)return;
+            starting.add(v);
         },true);
         document.addEventListener('playing',event=>{
             if(starting.delete(event.target))seen.push(event.target.getAttribute('src'));

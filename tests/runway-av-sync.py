@@ -153,7 +153,7 @@ def verify(browser, engine, base, requested, release, scenario):
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as tmp:
         site=Path(tmp)
-        for name in ['assets/js/runway-video.js','assets/css/streaming.css']:
+        for name in ['assets/js/runway-video.js','assets/css/streaming.css','assets/images/streaming-sunset.webp']:
             (site/name).parent.mkdir(exist_ok=True,parents=True)
             (site/name).write_bytes((fixture['ROOT']/name).read_bytes())
         subprocess.run('ffmpeg -loglevel error -f lavfi -i testsrc2=s=640x272:r=24:d=4 -c:v libx264 -threads 2 -pix_fmt yuv420p -movflags +faststart'.split()+[str(site/'picture.mp4')],check=True)
