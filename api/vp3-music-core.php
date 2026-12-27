@@ -137,9 +137,15 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
         if($ok===false)sf_vp3_music_fail('provider_unreachable','VP3 could not be reached. Check the server connection and try again.',503,true);
         if($publishing&&$status===413)sf_vp3_music_fail('upload_too_large','The recording exceeds the VP3 server upload limit.',413);
         if($publishing&&$status===404)sf_vp3_music_fail('upgrade_required','Update VP3 Cloud and run Database Upgrade to enable VP3 Connect.',409);
-        if(trim(explode(';',$contentType)[0])!=='application/json')sf_vp3_music_fail('provider_response_invalid','VP3 returned an unsupported response.',502);
-        try{$decoded=json_decode($bytes,true,64,JSON_THROW_ON_ERROR);}catch(Throwable){$decoded=null;}
-        $response=['status'=>$status,'body'=>$decoded];
+        if($status!==406&&trim(explode(';',$contentType)[0])!=='application/json')
+            sf_vp3_music_fail('provider_response_invalid','VP3 returned an unsupported response.',502);
+        $response=['status'=>$status,'body'=>$status===406?null:json_decode($bytes,true,64)];
+    }
+    if(is_array($response)&&($response['status']??null)===406){
+        // A host may reject a request with an HTML page before VP3 runs.
+        // Never include its response, the credential or request data in the UI.
+        $endpoint=$publishing?'music-provider-publish-v1.php':'music-provider-v1.php';
+        sf_vp3_music_fail('provider_http_406','VP3 hosting rejected '.$method.' /api/'.$endpoint.' (HTTP 406). Check the hosting security log at '.gmdate('Y-m-d H:i:s').' UTC.',502);
     }
     if(!is_array($response)||!is_int($response['status']??null)||!is_array($response['body']??null)
         ||strlen(sf_vp3_music_json($response['body']))>2097152)

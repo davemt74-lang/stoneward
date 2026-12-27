@@ -5,7 +5,7 @@ import runpy
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from playwright.sync_api import expect, sync_playwright
@@ -53,7 +53,7 @@ def check(browser, base, width):
                     message='VP3 could not identify its HTTPS address. Install the VP3 Connect Cloud update.'))
             nonce = str(actions.count(action))*64
             pairing = ('ab%02d' % actions.count(action))*16
-            approval = provider+'/music-site-connect.php?origin='+quote(origin, safe='')+'&request='+nonce
+            approval = provider+'/music-site-connect.php?site='+urlsplit(origin).hostname+'&request='+nonce
             return route.fulfill(json=dict(ok=True, approval_url=approval, pair_id=pairing, code=pairing[:8].upper(),
                                            expires_at=int(time.time())+600, origin=origin))
         if action in ('pair_poll', 'pair_cancel'):

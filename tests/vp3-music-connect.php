@@ -52,11 +52,13 @@ $transport=static function(string $url,string $method,?array $body,?string $bear
     &$remote,&$site,$api,$siteId,$recording,$grant,$install,$origin,$path,$key
 ): array {
     $reply=static fn(array $result,int $status=200)=>['status'=>$status,'body'=>['protocol'=>SF_VP3_PROVIDER_PROTOCOL]+$result];
+    if($remote['fault']==='hosting_406')return ['status'=>406,'body'=>'<html>PRIVATE-DETAIL</html>'];
     if($method==='GET'){
         requireConnect($url===$api&&$bearer===null&&$body===null&&$upload===null,'anonymous canonical discovery');
         if($remote['fault'])return $reply(['ok'=>false,'code'=>$remote['fault'],'message'=>'PRIVATE-DETAIL'],503);
         return $reply(['ok'=>true,'installation_id'=>$install,'api_url'=>$remote['url']??$api,
-            'connection_profile'=>$remote['profile'],'connection_ready'=>$remote['ready']??true]);
+            'connection_profile'=>$remote['profile'],'connection_ready'=>$remote['ready']??true,
+            'connection_site_format'=>$remote['site_format']??null]);
     }
     requireConnect($url==='https://vp3.me/api/music-provider-publish-v1.php'&&$method==='POST','fixed publication URL');
     requireConnect($bearer!==null&&hash_equals($remote['hash'],hash('sha256',$bearer)),'server-only scoped credential');
@@ -97,7 +99,8 @@ $run=static function(string $action,int $revision,array $input=[],int $actor=9,?
 };
 rejectConnect(fn()=>$run('pair_start',0,[],0),'forbidden');
 rejectConnect(fn()=>$run('pair_start',0,['provider_url'=>'https://other.example.com']),'invalid_request');
-foreach(['provider_unconfigured'=>'HTTPS address','schema_unavailable'=>'Database Upgrade','temporarily_unavailable'=>'Try again'] as $code=>$message){
+foreach(['provider_unconfigured'=>'HTTPS address','schema_unavailable'=>'Database Upgrade','temporarily_unavailable'=>'Try again',
+    'hosting_406'=>'GET /api/music-provider-v1.php (HTTP 406)'] as $code=>$message){
     $remote['fault']=$code;
     try{$run('pair_start',0);throw new RuntimeException('Discovery failure was ignored');}
     catch(SfVp3MusicException $e){
@@ -114,18 +117,22 @@ $remote['profile']='old';
 rejectConnect(fn()=>$run('pair_start',0),'upgrade_required');
 requireConnect(sf_vp3_music_read_state()===sf_vp3_music_empty_state(),'invalid discovery left no connection');
 $remote['profile']='stoneward_connect_v1';
+rejectConnect(fn()=>$run('pair_start',0),'upgrade_required');
+requireConnect(!isset(sf_vp3_music_read_state()['pairing']),'older VP3 update never starts a broken pairing');
+$remote['site_format']='hostname';
 $start=$run('pair_start',0);
 $pair=['pair_id'=>$start['pair_id']];
 parse_str(parse_url($start['approval_url'],PHP_URL_QUERY),$query);
 $pending=sf_vp3_music_read_state()['pairing'];
 $proof=$pending['proof'];
 $secret=sf_ai_decrypt($pending['credential_payload']);
-requireConnect(str_starts_with($start['approval_url'],'https://vp3.me/music-site-connect.php?')&&$query['origin']===$origin
-    &&array_keys($query)===['origin','request']&&$proof['request_hash']===hash('sha256',$query['request'])
+requireConnect($start['approval_url']==='https://vp3.me/music-site-connect.php?site=artist.example.com&request='.$query['request']
+    &&'https://'.$query['site']===$origin&&preg_match('/^[0-9a-f]{64}$/D',$query['request'])
+    &&array_keys($query)===['site','request']&&$proof['request_hash']===hash('sha256',$query['request'])
     &&$start['code']===strtoupper(substr($proof['request_hash'],0,8))&&$start['pair_id']===$proof['request_hash']
     &&$proof['origin']===$origin&&$proof['provider_url']===$api&&$proof['protocol']==='vp3_music_pair_v1'
     &&$proof['credential_hash']===hash('sha256',$secret)&&$proof['expires_at']>time()&&$proof['expires_at']<=time()+600,
-    'approval URL, proof binding, code and expiry');
+    'hostname-only approval URL, proof binding, code and expiry');
 requireConnect(preg_match('/^vmp1_[a-f0-9]{64}$/D',$secret)===1
     &&!str_contains(file_get_contents(sf_vp3_music_state_path()),$secret)&&!str_contains(sf_vp3_music_json($pending),$query['request'])
     &&!str_contains(sf_vp3_music_json([$start,sf_vp3_music_status()]),$secret),'encrypted server-only credential');
@@ -133,6 +140,9 @@ $remote['hash']=$proof['credential_hash'];
 rejectConnect(fn()=>$run('pair_poll',0,$pair,7),'expired');
 rejectConnect(fn()=>$run('pair_cancel',0,['pair_id'=>str_repeat('0',64)]),'expired');
 rejectConnect(fn()=>$run('pair_poll',0,$pair,9,'https://elsewhere.example.com'),'origin_changed');
+$remote['fault']='hosting_406';
+rejectConnect(fn()=>$run('pair_poll',0,$pair),'provider_http_406');
+$remote['fault']=null;
 requireConnect($run('pair_poll',0,$pair)['waiting']===true&&!sf_vp3_music_status()['connection']['configured'],'wait for actual consent');
 $run('pair_cancel',0,$pair);
 rejectConnect(fn()=>$run('pair_poll',0,$pair),'expired');

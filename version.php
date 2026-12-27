@@ -3,8 +3,8 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 echo json_encode([
-  'stonefellow'=>'1.3.390',
-  'vp3_connect'=>'Direct VP3 sign-in, automatic workspace selection and connection recovery',
+  'stonefellow'=>'1.3.391',
+  'vp3_connect'=>'Hostname-only VP3 Connect links and automatic return after VP3 sign-in',
   'listener_tabs'=>'Upcoming tickets, merchandise and private saved videos with per-clip settings',
   'runway_sync'=>'Hero replays, song endings and previews wait for visible video before starting the voice',
   'video_interval'=>'Intelligent or every 1–5 songs with sponsored-only funding and artist-led partnership scenes',

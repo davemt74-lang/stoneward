@@ -120,10 +120,12 @@
         pair = await post(connection,'pair_start');
         if (!active()) { cancelRequest(); dismissPopup(); return; }
         const url = new URL(pair.approval_url);
+        const site = url.searchParams.get('site') || '';
         if (url.origin !== 'https://vp3.me' || url.pathname !== '/music-site-connect.php' ||
-            url.username || url.password || url.hash || url.searchParams.get('origin') !== pair.origin ||
+            url.username || url.password || url.hash || !/^[a-z0-9.-]{1,253}$/.test(site) ||
+            'https://' + site !== pair.origin ||
             !/^[a-f0-9]{64}$/.test(url.searchParams.get('request') || '') ||
-            [...url.searchParams.keys()].sort().join() !== 'origin,request')
+            [...url.searchParams.keys()].sort().join() !== 'request,site')
           throw new Error('VP3 returned an unexpected sign-in address.');
         title.textContent = 'Approve the connection';
         code.innerHTML = '<small>Verification code</small><strong>'+esc(pair.code)+'</strong><small>'+esc(pair.origin)+'</small>';

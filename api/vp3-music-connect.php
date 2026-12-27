@@ -20,6 +20,8 @@ function sf_vp3_connect_start(array $input,int $actor,array $ctx,int $revision,s
         sf_vp3_music_fail('schema_unavailable','Run Database Upgrade on VP3 Cloud to finish installing VP3 Connect.',409);
     if(($discovery['connection_profile']??null)!=='stoneward_connect_v1')
         sf_vp3_music_fail('upgrade_required','Install the VP3 Connect update on VP3 and run Database Upgrade before signing in.',409);
+    if(($discovery['connection_site_format']??null)!=='hostname')
+        sf_vp3_music_fail('upgrade_required','Install the latest VP3 Cloud Connect update on VP3 before signing in. This update changes the sign-in link.',409);
     $installation=sf_vp3_music_uuid($discovery['installation_id']??null);
     $request=bin2hex(random_bytes(32));$secret='vmp1_'.bin2hex(random_bytes(32));
     $proof=['ok'=>true,'protocol'=>'vp3_music_pair_v1','provider_url'=>$url,'origin'=>$origin,
@@ -31,7 +33,9 @@ function sf_vp3_connect_start(array $input,int $actor,array $ctx,int $revision,s
         if($state['pending'])sf_vp3_music_fail('import_pending','Finish the saved import before connecting.',409);
         $state['pairing']=['actor'=>$actor,'revision'=>$revision,'proof'=>$proof,'credential_payload'=>$encrypted,'installation_id'=>$installation];
     });
-    return ['ok'=>true,'approval_url'=>'https://vp3.me/music-site-connect.php?origin='.rawurlencode($origin).'&request='.$request,
+    // The server-validated domain is enough to identify the site. The full
+    // HTTPS origin stays bound to the verification proof and credential.
+    return ['ok'=>true,'approval_url'=>'https://vp3.me/music-site-connect.php?site='.rawurlencode(parse_url($origin,PHP_URL_HOST)).'&request='.$request,
         'pair_id'=>$proof['request_hash'],'code'=>strtoupper(substr($proof['request_hash'],0,8)),'expires_at'=>$proof['expires_at'],'origin'=>$origin];
 }
 

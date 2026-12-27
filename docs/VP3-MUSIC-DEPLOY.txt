@@ -1,4 +1,4 @@
-STONEWARD 1.3.390 — VP3 CONNECT
+STONEWARD 1.3.391 — VP3 CONNECT
 
 This update supports both directions. The existing VP3 Music Provider import
 still works. Sign-in, publishing and connection statistics require the matching
@@ -12,7 +12,8 @@ Stoneward adds no database migration for this feature.
    host. For other hosts set the canonical HTTPS address explicitly.
    Stoneward must be at its own HTTPS domain root. Its /api/vp3-music-pair.php
    returns 404 unless an admin is connecting. Both servers need outbound
-   HTTPS and PHP cURL.
+   HTTPS and PHP cURL. The VP3 endpoint /api/music-provider-v1.php should
+   report connection_ready as true and connection_site_format as hostname.
 2. In Stoneward Admin choose Settings → VP3 Connect → Log in with VP3.
    VP3 opens automatically and uses your existing session. If your browser
    blocks the window, use Open VP3. Sign in on VP3 only if prompted.
@@ -22,6 +23,10 @@ Stoneward adds no database migration for this feature.
    code before approving. Enable song publishing only for a trusted site.
    Leave Stoneward open. It detects approval automatically. If the request
    expires after 10 minutes, start again from VP3 Connect.
+   After an update, close any old sign-in window and reload Settings before
+   starting a fresh connection. If the new window shows a hosting error,
+   record the time, time zone, domain and path for the host's security log.
+   Omit the query string and verification code. Leave ModSecurity enabled.
 3. To publish, choose Publish songs, select full public MP3 or WAV listening
    copies and review the credits. Confirm you have permission. Each song
    is published publicly in the approved workspace. The site sends no
