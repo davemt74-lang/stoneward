@@ -1,4 +1,4 @@
-STONEWARD 1.3.389 — VP3 CONNECT
+STONEWARD 1.3.390 — VP3 CONNECT
 
 This update supports both directions. The existing VP3 Music Provider import
 still works. Sign-in, publishing and connection statistics require the matching
@@ -6,16 +6,22 @@ VP3 Cloud Connect update and Database Upgrade on VP3 first. Back up both sites
 before installing. Keep configuration, app secrets, audio and private storage.
 Stoneward adds no database migration for this feature.
 
-1. Check VP3 uses https://vp3.me as the canonical site URL. Stoneward must
-   be reachable at its own HTTPS domain root, including /api/vp3-music-pair.php.
-   This endpoint returns 404 unless an admin is actively connecting. Both
-   servers need outbound HTTPS and PHP cURL.
+1. Install the VP3 Cloud Connect update on VP3 first. If you completed
+   Database Upgrade for the previous Connect release, no new upgrade is
+   required. VP3 recognizes https://vp3.me automatically on the official
+   host. For other hosts set the canonical HTTPS address explicitly.
+   Stoneward must be at its own HTTPS domain root. Its /api/vp3-music-pair.php
+   returns 404 unless an admin is connecting. Both servers need outbound
+   HTTPS and PHP cURL.
 2. In Stoneward Admin choose Settings → VP3 Connect → Log in with VP3.
-   Continue on VP3, sign in as a music workspace manager and check the
-   site address and eight-character code. Choose a workspace and approve.
-   Turn on Allow song publishing only for sites trusted to publish public
-   songs. Existing registrations must use the original manager. Return to
-   the open Stoneward tab within 10 minutes.
+   VP3 opens automatically and uses your existing session. If your browser
+   blocks the window, use Open VP3. Sign in on VP3 only if prompted.
+   VP3 selects the workspace for this site when it can. If more than one
+   workspace could apply, confirm the correct one. Existing registrations
+   require the original manager. Check the site address and eight-character
+   code before approving. Enable song publishing only for a trusted site.
+   Leave Stoneward open. It detects approval automatically. If the request
+   expires after 10 minutes, start again from VP3 Connect.
 3. To publish, choose Publish songs, select full public MP3 or WAV listening
    copies and review the credits. Confirm you have permission. Each song
    is published publicly in the approved workspace. The site sends no

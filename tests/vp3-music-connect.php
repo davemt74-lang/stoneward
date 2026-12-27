@@ -54,7 +54,9 @@ $transport=static function(string $url,string $method,?array $body,?string $bear
     $reply=static fn(array $result,int $status=200)=>['status'=>$status,'body'=>['protocol'=>SF_VP3_PROVIDER_PROTOCOL]+$result];
     if($method==='GET'){
         requireConnect($url===$api&&$bearer===null&&$body===null&&$upload===null,'anonymous canonical discovery');
-        return $reply(['ok'=>true,'installation_id'=>$install,'api_url'=>$api,'connection_profile'=>$remote['profile']]);
+        if($remote['fault'])return $reply(['ok'=>false,'code'=>$remote['fault'],'message'=>'PRIVATE-DETAIL'],503);
+        return $reply(['ok'=>true,'installation_id'=>$install,'api_url'=>$remote['url']??$api,
+            'connection_profile'=>$remote['profile'],'connection_ready'=>$remote['ready']??true]);
     }
     requireConnect($url==='https://vp3.me/api/music-provider-publish-v1.php'&&$method==='POST','fixed publication URL');
     requireConnect($bearer!==null&&hash_equals($remote['hash'],hash('sha256',$bearer)),'server-only scoped credential');
@@ -95,6 +97,19 @@ $run=static function(string $action,int $revision,array $input=[],int $actor=9,?
 };
 rejectConnect(fn()=>$run('pair_start',0,[],0),'forbidden');
 rejectConnect(fn()=>$run('pair_start',0,['provider_url'=>'https://other.example.com']),'invalid_request');
+foreach(['provider_unconfigured'=>'HTTPS address','schema_unavailable'=>'Database Upgrade','temporarily_unavailable'=>'Try again'] as $code=>$message){
+    $remote['fault']=$code;
+    try{$run('pair_start',0);throw new RuntimeException('Discovery failure was ignored');}
+    catch(SfVp3MusicException $e){
+        requireConnect(str_contains($e->getMessage(),$message)&&!str_contains($e->getMessage(),'PRIVATE-DETAIL')
+            &&!str_contains($e->getMessage(),'saved request'),'discovery failure was actionable and did not echo provider text');
+    }
+}
+$remote['fault']=null;$remote['ready']=false;
+rejectConnect(fn()=>$run('pair_start',0),'schema_unavailable');
+$remote['ready']=true;$remote['url']='https://unexpected.example.com/api/music-provider-v1.php';
+rejectConnect(fn()=>$run('pair_start',0),'provider_origin_mismatch');
+unset($remote['url']);
 $remote['profile']='old';
 rejectConnect(fn()=>$run('pair_start',0),'upgrade_required');
 requireConnect(sf_vp3_music_read_state()===sf_vp3_music_empty_state(),'invalid discovery left no connection');

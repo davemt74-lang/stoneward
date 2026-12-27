@@ -14,77 +14,158 @@
       return '<a class="'+(primary?'primary':'secondary')+'" target="_blank" rel="noopener noreferrer" href="'+esc(u.href)+'">'+title+' <span aria-hidden="true">↗</span></a>';
     } catch { return ''; }
   }
+  // Open synchronously while the Login click is still a browser gesture.
+  // Detach the opener before navigating to the fixed VP3 approval page.
+  function signInWindow() {
+    let child;
+    try {
+      child = window.open('about:blank','_blank','popup=yes,width=540,height=760,resizable=yes,scrollbars=yes');
+      if (!child) return null;
+      child.opener = null;
+      if (child.opener) throw new Error('Cannot isolate VP3 sign-in.');
+      const page = child.document;
+      page.title = 'Connecting to VP3';
+      const policy = page.createElement('meta');
+      policy.name = 'referrer';
+      policy.content = 'no-referrer';
+      page.head.append(policy);
+      page.body.style.cssText = 'margin:0;min-height:100vh;background:#091323;color:#eef6ff;display:grid;place-content:center;font:16px system-ui;text-align:center';
+      page.body.innerHTML = '<strong style="color:#89d5ff;font-size:28px">VP3</strong><p>Opening secure sign-in…</p>';
+      return child;
+    } catch {
+      child?.close();
+      return null;
+    }
+  }
   function login(panel, connection) {
+    if (panel.querySelector('dialog[open]')) return;
     const dialog = document.createElement('dialog');
     dialog.className = 'vpc vpc-dialog';
     dialog.setAttribute('aria-labelledby','vpc-title');
-    dialog.innerHTML = '<header>'+mark+'<span class="eyebrow">API connection</span><button type="button" aria-label="Close">×</button></header>'+
-      '<h2 id="vpc-title">Connect your music workspace</h2>'+
-      '<p>Sign in at <strong>vp3.me</strong> and choose the workspace for this site. Your password stays with VP3.</p>'+
-      '<ul><li>Link selected recordings and report playback.</li><li>Allow publishing only if you want to send songs to VP3.</li></ul>'+
-      (connection.configured?'<p>Approval replaces the current connection.</p>':'')+
-      '<div class="vpc-code"></div><p role="status">Preparing a secure sign-in…</p>'+
-      '<footer><button class="secondary" type="button">Cancel</button></footer>';
+    dialog.innerHTML = '<header>'+mark+'<span class="eyebrow">VP3 Connect</span><button type="button" aria-label="Close">×</button></header>'+
+      '<h2 id="vpc-title">Connecting to VP3</h2><p role="status" aria-live="polite">Opening secure sign-in…</p>'+
+      '<div class="vpc-code"></div><footer><button class="secondary" type="button">Cancel</button></footer>';
     panel.append(dialog);
+    const title = dialog.querySelector('h2');
     const status = dialog.querySelector('[role=status]');
+    const code = dialog.querySelector('.vpc-code');
     const footer = dialog.querySelector('footer');
-    const close = () => dialog.close();
-    let pair, timer, busy = false, started = false, done = false;
-    const cancel = () => {
-      if (!done && pair) post(connection,'pair_cancel',{ pair_id:pair.pair_id }).catch(()=>{});
+    const cancel = footer.querySelector('button');
+    let pair, popup, timer, busy = false, finished = false, launched = false, failures = 0;
+    const active = () => dialog.open && dialog.isConnected && !finished;
+    const cancelRequest = () => {
+      if (!finished && pair) post(connection,'pair_cancel',{pair_id:pair.pair_id}).catch(()=>{});
     };
-    const poll = async () => {
-      if (!dialog.open || !dialog.isConnected || busy || !pair || done) return;
+    const close = () => dialog.close();
+    const dismissPopup = () => {
+      try { popup?.close(); } catch {}
+      popup = null;
+    };
+    const restart = message => {
+      launched = false;
       clearTimeout(timer);
-      started = true;
+      dismissPopup();
+      title.textContent = 'VP3 couldn’t connect';
+      status.textContent = message;
+      code.replaceChildren();
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'primary';
+      retry.textContent = 'Try again';
+      retry.onclick = start;
+      footer.replaceChildren(retry,cancel);
+      retry.focus();
+    };
+    const schedule = delay => {
+      clearTimeout(timer);
+      timer = setTimeout(poll, delay);
+    };
+    async function poll() {
+      if (!active() || !launched || busy || !pair) return;
+      clearTimeout(timer);
       if (pair.expires_at*1000 <= Date.now()) {
-        status.textContent = 'Sign-in expired. Close this window and start again.';
-        footer.querySelector('a')?.remove();
+        restart('The sign-in window expired. Start a new request.');
         return;
       }
       busy = true;
       try {
-        const data = await post(connection,'pair_poll',{ pair_id:pair.pair_id });
-        if (!dialog.open || !dialog.isConnected) return;
-        if (data.waiting === true) {
-          status.textContent = 'Waiting for approval on VP3…';
-          timer = setTimeout(poll, 4000);
-        } else if (data.connection?.configured) {
-          done = true;
+        const result = await post(connection,'pair_poll',{pair_id:pair.pair_id});
+        if (!active()) return;
+        if (result.connection?.configured && result.waiting === false) {
+          finished = true;
           close();
           await mount(panel);
-        } else throw new Error('Check your connection and try again.');
+        } else if (result.waiting === true) {
+          failures = 0;
+          status.textContent = 'Waiting for approval in the VP3 window. This page will update automatically.';
+          schedule(3500);
+        } else throw new Error('VP3 did not confirm the connection. Check again.');
       } catch (error) {
+        if (!active()) return;
+        if (error.payload?.code === 'expired') { restart(error.message); return; }
         status.textContent = error.message;
+        if ((error.payload?.retryable || !error.status) && ++failures <= 3) schedule(4000*failures);
       } finally { busy = false; }
-    };
-    const focus = () => { if (started) void poll(); };
-    dialog.querySelectorAll('button').forEach(b => b.onclick = close);
+    }
+    const focus = () => { if (launched && !document.hidden) void poll(); };
+    async function start() {
+      if (busy || !active()) return;
+      busy = true;
+      popup = signInWindow();
+      pair = null;
+      title.textContent = 'Connecting to VP3';
+      status.textContent = 'Opening secure sign-in…';
+      footer.replaceChildren(cancel);
+      try {
+        pair = await post(connection,'pair_start');
+        if (!active()) { cancelRequest(); dismissPopup(); return; }
+        const url = new URL(pair.approval_url);
+        if (url.origin !== 'https://vp3.me' || url.pathname !== '/music-site-connect.php' ||
+            url.username || url.password || url.hash || url.searchParams.get('origin') !== pair.origin ||
+            !/^[a-f0-9]{64}$/.test(url.searchParams.get('request') || '') ||
+            [...url.searchParams.keys()].sort().join() !== 'origin,request')
+          throw new Error('VP3 returned an unexpected sign-in address.');
+        title.textContent = 'Approve the connection';
+        code.innerHTML = '<small>Verification code</small><strong>'+esc(pair.code)+'</strong><small>'+esc(pair.origin)+'</small>';
+        footer.insertAdjacentHTML('afterbegin',link(url.href,'https://vp3.me','Open VP3',true)+'<button type="button" class="secondary">Check now</button>');
+        const open = footer.querySelector('a');
+        open.onclick = () => {
+          launched = true;
+          status.textContent = 'Waiting for approval on VP3…';
+          schedule(1800);
+        };
+        footer.querySelector('button').onclick = () => { launched = true; void poll(); };
+        if (popup && !popup.closed) {
+          url.searchParams.set('popup','1');
+          try {
+            popup.location.replace(url.href);
+            launched = true;
+            title.textContent = 'VP3 Connect';
+            status.textContent = 'VP3 opened in a separate window. Approve the connection there and this page will update automatically.';
+            open.firstChild.textContent = 'Reopen VP3 ';
+            schedule(1800);
+          } catch { dismissPopup(); }
+        }
+        if (!launched) status.textContent = 'The sign-in window didn’t open. Use Open VP3 to continue in a new tab.';
+      } catch (error) {
+        if (active()) restart(error.message);
+        else dismissPopup();
+      } finally { busy = false; }
+    }
+    dialog.querySelector('header button').onclick = cancel.onclick = close;
     dialog.addEventListener('close', () => {
       window.removeEventListener('focus',focus);
+      document.removeEventListener('visibilitychange',focus);
       clearTimeout(timer);
-      cancel();
+      dismissPopup();
+      cancelRequest();
       dialog.remove();
-      if (busy && !done && panel.isConnected) void mount(panel);
-    }, { once:true });
+      if (busy && pair && !finished && panel.isConnected) void mount(panel);
+    }, {once:true});
     dialog.showModal();
-    post(connection,'pair_start').then(data => {
-      pair = data;
-      if (!dialog.open || !dialog.isConnected) { cancel(); return; }
-      const href = new URL(pair.approval_url);
-      if (href.pathname !== '/music-site-connect.php' || href.origin !== 'https://vp3.me' || href.username || href.password)
-        throw new Error('Unexpected VP3 sign-in address.');
-      dialog.querySelector('.vpc-code').innerHTML = '<small>Match this code on VP3</small><strong>'+esc(pair.code)+'</strong><small>'+esc(pair.origin)+'</small>';
-      status.textContent = 'Return here after approval. This code expires in 10 minutes.';
-      footer.insertAdjacentHTML('afterbegin',link(href.href,'https://vp3.me','Continue to VP3',true)+'<button type="button" class="secondary">Check now</button>');
-      footer.querySelector('a').onclick = () => {
-        started = true;
-        clearTimeout(timer);
-        timer = setTimeout(poll, 2500);
-      };
-      footer.querySelector('button').onclick = poll;
-      window.addEventListener('focus',focus);
-    }).catch(error => { status.textContent = error.message; });
+    window.addEventListener('focus',focus);
+    document.addEventListener('visibilitychange',focus);
+    void start();
   }
   function dashboard(data) {
     const { connection:c, stats:s } = data;
@@ -95,7 +176,7 @@
       ['Stream starts',s.starts,'on this site'],
       ['Minutes played',Math.floor(s.played_ms/60000),'accepted by VP3']
     ];
-    return '<div class="vpc-header">'+mark+'<div><div class="eyebrow">Workspace '+esc(data.workspace_id)+'</div><h2>'+esc(data.label || c.origin)+'</h2></div>'+
+    return '<div class="vpc-header">'+mark+'<div><div class="eyebrow">Workspace '+esc(data.workspace_id)+'</div><h2>'+esc(data.workspace_name || data.label || c.origin)+'</h2></div>'+
       '<span class="vpc-state">Connected</span></div>'+
       '<div class="vpc-metrics">'+metrics.map(([name,n,desc])=>'<div>'+esc(name)+'<strong>'+Number(n).toLocaleString()+'</strong><small>'+esc(desc)+'</small></div>').join('')+'</div>'+
       '<div class="vpc-facts"><div>Streaming<strong>'+(s.linked ? (s.ready === undefined || s.ready === s.linked ? 'Ready for playback' : s.ready+' of '+s.linked+' ready') : 'No linked songs')+'</strong></div>'+

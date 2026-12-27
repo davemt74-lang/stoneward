@@ -134,7 +134,7 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
         $ok=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
         $contentType=strtolower((string)curl_getinfo($ch,CURLINFO_CONTENT_TYPE));curl_close($ch);
         if($tooLarge)sf_vp3_music_fail('provider_response_invalid','VP3 returned an oversized response.',502);
-        if($ok===false)sf_vp3_music_fail('provider_unreachable','VP3 could not be reached. Retry the saved request.',503,true);
+        if($ok===false)sf_vp3_music_fail('provider_unreachable','VP3 could not be reached. Check the server connection and try again.',503,true);
         if($publishing&&$status===413)sf_vp3_music_fail('upload_too_large','The recording exceeds the VP3 server upload limit.',413);
         if($publishing&&$status===404)sf_vp3_music_fail('upgrade_required','Update VP3 Cloud and run Database Upgrade to enable VP3 Connect.',409);
         if(trim(explode(';',$contentType)[0])!=='application/json')sf_vp3_music_fail('provider_response_invalid','VP3 returned an unsupported response.',502);
@@ -149,9 +149,14 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
         sf_vp3_music_fail('provider_protocol_mismatch','This VP3 installation does not support the music provider protocol.',502);
     if($status!==200||($result['ok']??null)!==true){
         $code=is_string($result['code']??null)?$result['code']:'';
+        // Discovery happens before any request is saved. Only surface known
+        // operator actions, never a provider-supplied message or stack trace.
+        if($code==='provider_unconfigured')
+            sf_vp3_music_fail($code,'VP3 could not identify its HTTPS address. Install the VP3 Connect Cloud update or set the canonical site URL in VP3.',409);
+        if($code==='schema_unavailable')
+            sf_vp3_music_fail($code,'Run Database Upgrade on VP3 Cloud to finish installing VP3 Connect.',409);
         if($publishing){
             $explanation=match($code){
-                'schema_unavailable'=>'Run Database Upgrade on VP3 to enable publishing.',
                 'publishing_disabled'=>'Enable publishing in Sites & streaming for this site in VP3.',
                 'duplicate_audio'=>'The same recording already exists in this VP3 workspace.',
                 'duplicate_isrc'=>'A song with this ISRC already exists in this VP3 workspace.',
@@ -164,7 +169,8 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
         }
         if(in_array($status,[401,403],true))sf_vp3_music_fail('connection_unavailable','Verify this site in VP3 or reconnect with a current music-site credential.',$status);
         if($status===409)sf_vp3_music_fail('provider_conflict','The VP3 selection changed. Refresh and review it before importing.',409);
-        if($status>=500||$status===429)sf_vp3_music_fail('provider_unreachable','VP3 is temporarily unavailable. Retry the saved request.',503,true);
+        if($status===429)sf_vp3_music_fail('provider_unreachable','VP3 has received too many requests. Try again in a minute.',503,true);
+        if($status>=500)sf_vp3_music_fail('provider_unreachable','VP3 is temporarily unavailable. Try again shortly.',503,true);
         if($status===404||$code==='unavailable')sf_vp3_music_fail('recording_unavailable','A selected recording is no longer available. Refresh the selection.',409);
         sf_vp3_music_fail('provider_response_invalid','VP3 did not accept this music request.',502);
     }

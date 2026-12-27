@@ -14,7 +14,11 @@ function sf_vp3_connect_start(array $input,int $actor,array $ctx,int $revision,s
     // Login always goes to VP3, never a browser-provided host. Manual connections remain available separately.
     $url=sf_vp3_music_provider_url('https://vp3.me');
     $discovery=sf_vp3_music_transport($url,'GET',null,null,$ctx);
-    if(($discovery['api_url']??null)!==$url||($discovery['connection_profile']??null)!=='stoneward_connect_v1')
+    if(($discovery['api_url']??null)!==$url)
+        sf_vp3_music_fail('provider_origin_mismatch','The VP3 music service is configured for a different address. Check the VP3 Cloud site URL.',409);
+    if(($discovery['connection_ready']??true)===false)
+        sf_vp3_music_fail('schema_unavailable','Run Database Upgrade on VP3 Cloud to finish installing VP3 Connect.',409);
+    if(($discovery['connection_profile']??null)!=='stoneward_connect_v1')
         sf_vp3_music_fail('upgrade_required','Install the VP3 Connect update on VP3 and run Database Upgrade before signing in.',409);
     $installation=sf_vp3_music_uuid($discovery['installation_id']??null);
     $request=bin2hex(random_bytes(32));$secret='vmp1_'.bin2hex(random_bytes(32));
@@ -122,6 +126,7 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
             if(isset($available[$id]))$stats['ready']++;
         }
         return ['ok'=>true,'connection'=>$connection,'workspace_id'=>$site['workspace_id'],'label'=>sf_vp3_music_text($site['label']??''),
+            'workspace_name'=>sf_vp3_music_text($data['workspace_name']??''),
             'expires_ms'=>sf_vp3_music_int($site['credential_expires_ms']??null),'enabled'=>($data['enabled']??false)===true,
             'stats'=>$stats]+sf_vp3_connect_links($c,$site['workspace_id']);
     }

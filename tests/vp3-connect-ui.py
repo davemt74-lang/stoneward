@@ -31,6 +31,10 @@ def check(browser, base, width):
     page.context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(base + '/') else route.abort())
     page.route('**/admin/api/ai-providers.php?coding_catalog=*', lambda r: r.fulfill(json=dict(ok=True, models=[])))
     connection, approved, enabled, pairing, approval = off, False, False, '', ''
+    # Intercept first navigation of a new tab in the context, including on WebKit.
+    page.context.route('https://vp3.me/music-site-connect.php*', lambda r: r.fulfill(
+        content_type='text/html', body='<title>VP3</title><h1>VP3 approval</h1>'))
+
 
     def endpoint(route):
         nonlocal connection, pairing, approval
@@ -44,6 +48,9 @@ def check(browser, base, width):
         allowed = dict(action=action, expected_revision=connection['revision'])
         if action == 'pair_start':
             assert data == allowed
+            if actions.count(action) == 1:
+                return route.fulfill(status=409, json=dict(ok=False, code='provider_unconfigured',
+                    message='VP3 could not identify its HTTPS address. Install the VP3 Connect Cloud update.'))
             nonce = str(actions.count(action))*64
             pairing = ('ab%02d' % actions.count(action))*16
             approval = provider+'/music-site-connect.php?origin='+quote(origin, safe='')+'&request='+nonce
@@ -93,28 +100,38 @@ def check(browser, base, width):
     layout('login', panel)
     dialog = page.get_by_role('dialog')
     sign_in.click()
-    expect(dialog).to_contain_text('Continue to VP3')
+    expect(dialog).to_contain_text('VP3 could not identify its HTTPS address')
+    expect(dialog.locator('a')).to_have_count(0)
+    expect(dialog).not_to_contain_text('choose the workspace')
+    layout('failure', dialog)
+    # Simulate the browser denying popup permission. The safe same-request link remains usable.
+    page.evaluate("window.originalOpen = window.open; window.open = () => null")
+    dialog.get_by_role('button',name='Try again').click()
+    expect(dialog).to_contain_text('Open VP3')
     expect(dialog).to_contain_text(pairing[:8].upper())
     expect(dialog.locator('a')).to_have_attribute('href', approval)
     expect(dialog.locator('a')).to_have_attribute('rel', re.compile('noopener'))
-    layout('pair', dialog)
+    layout('blocked',dialog)
+    page.evaluate("window.open = window.originalOpen")
     with page.expect_response(lambda response: response.url.endswith('/vp3-music.php') and
                               response.request.post_data_json.get('action') == 'pair_cancel'):
         dialog.get_by_role('button', name=re.compile('^Cancel', re.I)).click()
     expect(sign_in).to_be_enabled()
     assert 'pair_cancel' in actions and 'dashboard' not in actions
 
-    sign_in.click()
-    expect(dialog).to_contain_text('Continue to VP3')
+    with page.context.expect_page() as opened:
+        sign_in.click()
+    popup = opened.value
+    expect(popup.get_by_role('heading')).to_have_text('VP3 approval')
+    assert popup.url == approval+'&popup=1', 'Only the official VP3 approval URL should auto-open'
+    assert popup.evaluate("window.opener === null")
+    expect(dialog).to_contain_text('VP3 opened in a separate window')
     expect(dialog).to_contain_text(pairing[:8].upper())
-    poll = dialog.get_by_role('button', name=re.compile('Check now', re.I))
-    poll.click()
-    expect(dialog).to_contain_text('Waiting for approval')
+    layout('pair',dialog)
+    expect(dialog).to_contain_text('Waiting for approval', timeout=7000)
     assert actions[-1] == 'pair_poll' and not connection['configured']
     approved = True
-    if not mobile:
-        poll.click()
-    # Mobile waits for the automatic check after the initial waiting response.
+    popup.close()
     expect(dialog).to_have_count(0, timeout=9000)
     expect(panel).to_contain_text('872')
     expect(panel).to_contain_text('Studio <img src=x>')
@@ -149,7 +166,7 @@ def check(browser, base, width):
     expect(sign_in).to_be_enabled()
     assert not errors and actions.count('disconnect') == 1 and connection['revision'] == 2, (errors, actions)
     page.close()
-    print('PASS', width, 'Settings VP3 Connect, cancel, wait, approve, dashboard, publishing, import, disconnect')
+    print('PASS', width, 'Settings VP3 Connect, failure retry, blocked window, cancel, direct login, automatic approval polling, dashboard, publishing, import, disconnect')
 
 
 if __name__ == '__main__':
