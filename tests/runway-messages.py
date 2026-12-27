@@ -284,8 +284,7 @@ def browser_test(site,base,browser,mobile,*,late=False,enable_midplay=None):
     expect(toggle).to_have_attribute('aria-expanded','false')
     expect(page.locator('.song-message,.song-message-progress')).to_have_count(0)
     sequence=page.evaluate('sequence')
-    assert sequence.index('music-ended')<sequence.index('voice')<sequence.index('video-ended'),sequence
-    assert sequence.index('music-ended')<sequence.index('video-playing')<sequence.index('video-ended'),sequence
+    assert sequence.index('music-ended')<sequence.index('video-playing')<sequence.index('voice')<sequence.index('video-ended'),sequence
     assert sequence[sequence.index('music-ended')+1:].count('music-playing')==(2 if late else 1) and sequence[-1]=='music-playing',sequence
     assert events.count('start')==2 and events.count('complete')==1,events
     assert not errors,errors
@@ -334,7 +333,7 @@ def media_controls(base,browser):
         check(True,'a blocked voice gets an explicit play control and skip stops both media elements')
         page.evaluate("document.getElementById('persistentAudio').muted=true; mount()")
         expect(panel.get_by_text('Unmute voice')).to_be_visible()
-        assert page.evaluate('voice.muted')
+        page.wait_for_function('voice.muted && !voice.paused')
         panel.get_by_text('Unmute voice').click()
         assert page.evaluate("!voice.muted && document.getElementById('persistentAudio').muted")
         panel.get_by_text('Mute voice').click()

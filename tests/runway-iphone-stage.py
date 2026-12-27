@@ -125,7 +125,8 @@ def scenario(site, base, browser, admin, mobile):
         expect(page.locator('#hero .runway-line')).to_have_text('Dave, '+question)
         page.wait_for_function("""()=>!document.querySelector('#hero').getAnimations({subtree:true})
             .some(a=>a.playState==='running' && a.effect.getTiming().iterations!==Infinity)""", timeout=3500)
-        assert set(page.evaluate('denied'))=={'VIDEO','AUDIO'}
+        # A rejected picture must never attempt narration, even on automatic retry.
+        assert set(page.evaluate('denied'))=={'VIDEO'}
         assert 'played' not in actions
         ui['capture'](page, 'tap-to-play')
         resume.tap()

@@ -176,6 +176,61 @@
       video.removeEventListener('timeupdate',cut);
     }};
   }
+  // A short voice file can be ready before the first byte of the movie. Preload
+  // both, but only let the voice clock run once the playing picture is visible.
+  function soundtrack(video,voice,onError){
+    if(!voice||voice===video)return;
+    let frame,paint,revision=0,held=false;
+    function stop(){
+      ++revision;
+      video.removeEventListener('waiting',buffer);
+      if(frame!=null)video.cancelVideoFrameCallback?.(frame);
+      cancelAnimationFrame(paint);
+      frame=paint=null;
+      held=false;
+      voice.pause();
+    }
+    function buffer(){
+      if(held||voice.paused||voice.ended||video.ended)return;
+      // WebKit can continue after a seek without another 'playing' event.
+      // Wait for the picture again without rewinding the current line.
+      stop();
+      start();
+    }
+    function start(){
+      const ticket=++revision;
+      const initial=video.currentTime;
+      let presented=false;
+      if(video.requestVideoFrameCallback){
+        frame=video.requestVideoFrameCallback(()=>{presented=true;});
+      }
+      function check(){
+        if(ticket!==revision||video.paused||video.ended||voice.ended)return;
+        // Some browsers already submitted frame zero before play() resolved.
+        // A decoded, advancing picture after a paint also covers those browsers.
+        if(!video.classList.contains('on')||video.seeking||video.readyState<2||!video.videoWidth||
+          (!presented&&video.currentTime<=initial)){
+          paint=requestAnimationFrame(check);
+          return;
+        }
+        if(frame!=null)video.cancelVideoFrameCallback?.(frame);
+        frame=null;
+        // Conversely, keep the opening shot if the audio is still downloading.
+        held=voice.readyState<2&&!voice.muted;
+        if(held)video.pause();
+        video.addEventListener('waiting',buffer);
+        voice.play().catch(error=>{
+          if(ticket===revision)onError(error);
+        }).finally(()=>{
+          if(ticket!==revision||!held)return;
+          held=false;
+          video.play().catch(error=>{if(ticket===revision)onError(error);});
+        });
+      }
+      paint=requestAnimationFrame(()=>{paint=requestAnimationFrame(check);});
+    }
+    return {start,stop};
+  }
   function player(frame,controls,job){
     const video=document.createElement('video'),voice=job.audio?new Audio():null;
     video.className='runway-film';video.playsInline=true;video.muted=true;video.preload='metadata';
@@ -192,9 +247,10 @@
     let run=0,removed=false,active=false,speaking=false;
     const clock=timing(job,video,voice,stop);
     const mix=window.SFRunwaySpeech?.attach(job,voice||video,line,clock);
+    const track=soundtrack(video,voice,e=>e.name==='NotAllowedError'?play(false):error());
     function stop(){
-      run++;active=speaking=false;clock.reset();opening?.reset();
-      video.pause();voice?.pause();
+      run++;active=speaking=false;track?.stop();clock.reset();opening?.reset();
+      video.pause();
       video.classList.remove('on');
       replay.textContent='Replay';
       listen.textContent='Play with voice';
@@ -211,15 +267,13 @@
         active=true;clock.speech(sound);
         video.muted=!sound||!!voice;
         video.currentTime=0;
-        if(voice)voice.currentTime=0;
-        const promises=[video.play()];
-        if(sound&&voice)promises.push(voice.play());
-        await Promise.all(promises);
+        if(sound&&voice){voice.preload='auto';voice.currentTime=0;}
+        await video.play();
         if(removed||ticket!==run)return;
         speaking=sound;
         video.classList.add('on');clock.prepare();
         replay.textContent='Stop';
-        if(sound)listen.textContent='Mute voice';
+        if(sound){listen.textContent='Mute voice';track?.start();}
       }catch(e){
         if(removed||ticket!==run)return;
         if(sound&&e.name==='NotAllowedError')return play(false);
@@ -231,7 +285,9 @@
     listen.onclick=()=>{
       if(speaking){
         speaking=false;clock.speech(false);
-        video.muted=true;voice?.pause();listen.textContent='Play with voice';
+        video.muted=true;track?.stop();listen.textContent='Play with voice';
+        const ticket=run;
+        if(video.paused&&!video.ended)video.play().catch(()=>{if(ticket===run)error();});
         clock.complete();
       }else void play(true);
     };
@@ -269,6 +325,7 @@
       finish(outcome);
     },played);
     const mix=window.SFRunwaySpeech?.attach(job,voice,line,clock);
+    const track=soundtrack(video,voice,fallback);
     function volume(){
       const level=override?(music.volume||1):music.volume;
       if(mix)mix.volume(level);else voice.volume=level;
@@ -302,31 +359,35 @@
       if(waiting)note?.('waiting');
       retried=true;blocked=true;
       volume();
-      if(voice!==video)voice.pause();
+      track?.stop();
       if(waiting)video.pause();
-      else void play(video,attempt);
+      else void play(attempt);
     }
-    async function play(media,ticket){
+    async function play(ticket){
       try{
-        if(media.error)media.load();
-        if(media.currentTime||media.ended)media.currentTime=0;
-        await media.play();
+        if(video.error)video.load();
+        if(video.currentTime||video.ended)video.currentTime=0;
+        await video.play();
+        if(!removed&&attempt===ticket&&!waiting&&!blocked)track?.start();
       }catch(error){
         if(removed||attempt!==ticket||waiting)return;
-        if(media!==video){fallback(error);return;}
         const denied=error?.name==='NotAllowedError';
-        recoverPicture(media.error?media.error.code<=2:denied||error?.name==='AbortError',
+        recoverPicture(video.error?video.error.code<=2:denied||error?.name==='AbortError',
           denied?'blocked':error?.name==='AbortError'?'interrupted':'videoError');
       }
     }
     function start(){
       const ticket=++attempt;
+      track?.stop();
+      if(track){
+        // On a manual retry, request media access inside the tap itself.
+        // Loading here never starts the voice clock ahead of the picture.
+        if(blocked||voice.error)voice.load();
+        if(voice.currentTime||voice.ended)voice.currentTime=0;
+      }
       waiting=retried=started=blocked=quiet=false;
       volume();
-      // Start both within this gesture. Handle their rejections independently so a
-      // rejected voice cannot cancel the picture or a stale attempt cancel a retry.
-      void play(video,ticket);
-      if(voice!==video&&ticket===attempt)void play(voice,ticket);
+      void play(ticket);
     }
     sound.onclick=()=>{
       // An explicit request for this line must not unmute the next track.
@@ -336,7 +397,7 @@
     };
     skip.onclick=()=>finish('skipped');
     video.onplaying=()=>{
-      if(removed||waiting)return;
+      if(removed||waiting||started)return;
       started=true;video.classList.add('on');
       note?.('frame');
       if(interrupted)note?.('recovered');
@@ -356,7 +417,7 @@
     if(voice!==video){
       voice.onerror=fallback;
       voice.onplaying=()=>{if(!removed&&!voice.muted)note?.('voice');};
-      voice.src=job.audio;
+      voice.preload='auto';voice.src=job.audio;
     }
     music.addEventListener('volumechange',followMusic);
     video.src=job.video;
@@ -364,7 +425,7 @@
     // Native "ended" events handle normal completion. If one never arrives,
     // monitor the actual foreground stream, not the repeating silent visual.
     return {driver:clock.driver,waiting:()=>waiting,attempt:()=>attempt,destroy(){
-      removed=true;attempt++;tools?.destroy();opening?.destroy();mix?.destroy();clock.reset();
+      removed=true;attempt++;track?.stop();tools?.destroy();opening?.destroy();mix?.destroy();clock.reset();
       music.removeEventListener('volumechange',followMusic);
       for(const media of new Set([video,voice])){
         media.onended=media.onerror=media.onplaying=media.onpause=media.ontimeupdate=null;
