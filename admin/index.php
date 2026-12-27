@@ -6,7 +6,7 @@ require_once __DIR__.'/api/bootstrap.php';
 if(!sf_installed()){http_response_code(503);exit('Stonefellow database configuration is unavailable.');}
 $adminUser=sf_current_user();
 if(!$adminUser||($adminUser['role']??'')!=='admin'){header('Location: login.php');exit;}
-define('SF_ADMIN_BUILD','1.3.388');
+define('SF_ADMIN_BUILD','1.3.389');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
 ?>
@@ -69,6 +69,7 @@ header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
   <link rel="stylesheet" href="assets/theme.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
   <link rel="stylesheet" href="assets/agent-mesh-theme.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
   <link rel="stylesheet" href="assets/vp3-music.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
+  <link rel="stylesheet" href="assets/vp3-connect.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
   <link rel="stylesheet" href="assets/ai-providers.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
 </head>
 <body>
@@ -89,7 +90,7 @@ header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
           <summary class="admin-nav-summary"><span>Music &amp; Media</span><span class="admin-nav-chevron" aria-hidden="true"></span></summary>
           <div class="admin-nav-items">
             <button type="button" data-view="catalog"><span>02</span>Catalog</button>
-            <button type="button" data-view="vp3-music"><span>02A</span>Import Music from VP3</button>
+            <button type="button" data-view="vp3-music"><span>02A</span>VP3 Music</button>
             <button type="button" data-view="media"><span>03</span>Media Library</button>
             <button type="button" data-view="uploads"><span>04</span>Folder Scan & Upload</button>
             <button type="button" data-view="templates"><span>05</span>Metadata Templates</button>
@@ -274,6 +275,7 @@ header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
   <script src="assets/runway-debug.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>" data-build="<?=SF_ADMIN_BUILD?>"></script>
   <script src="assets/admin.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>&amp;e5=1"></script>
   <script src="assets/vp3-music.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
+  <script src="assets/vp3-connect.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/song-moment-preview.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/song-moments.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/agent-particle-orb.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>

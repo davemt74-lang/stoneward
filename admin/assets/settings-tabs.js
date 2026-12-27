@@ -4,6 +4,7 @@
   // unfinished forms are not silently erased. Heavy editors load on demand.
   const sections=[
     ['site','Public Site'],
+    ['vp3','VP3 Connect'],
     ['banners','Streaming Banners'],
     ['theme','Visual Theme'],
     ['homepage','Artist Homepage'],
@@ -56,6 +57,7 @@
       if(loaded.has(key))return;
       if(loading.has(key))return loading.get(key);
       const task=(async()=>{
+        if(key==='vp3')await window.SFVP3Connect.mount(byKey.get(key));
         if(key==='banners')await window.SFStreamingBannersAdmin.mount(byKey.get(key));
         if(key==='theme')await window.SFThemeAdmin?.renderInto?.('themePanel');
         if(key==='homepage')await window.SFArtistHomeAdmin?.renderInto?.('artistHomepagePanel');

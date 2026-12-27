@@ -37,6 +37,14 @@ function sf_streaming_catalog(bool $includePlaylists=true): array {
             'featured'=>(string)($row['featured_track_id']??''),'ids'=>array_map('strval',(array)($row['track_ids']??[]))];
         foreach($published[$id]['ids'] as $member)$memberships[$member][]=$id;
     }
+    $linked=[];
+    if(defined('SF_ROOT')&&is_file(SF_ROOT.'/storage/vp3-music/state.json')){
+        require_once __DIR__.'/vp3-music-core.php';
+        try{
+            if(!function_exists('sf_guest_preview_required')||!sf_guest_preview_required())
+                $linked=sf_vp3_music_local_links(sf_vp3_music_read_state());
+        }catch(Throwable){$linked=[];} // A provider outage must not take the local library offline.
+    }
     foreach(sf_public_catalog() as $track){
         $id=(string)($track['id']??'');
         if($id===''||isset($ids[$id])||!sf_track_has_playable_source($track))continue;
@@ -68,6 +76,9 @@ function sf_streaming_catalog(bool $includePlaylists=true): array {
         $t['moods']=sf_stream_tags($track['mood']??[]);
         if(count($owners)>1)$t['songArtwork']=sf_stream_art($track['artwork']??'');
         if(sf_track_is_vp3_source($track))$t['audio_source']=$track['audio_source'];
+        elseif(isset($linked[$id])&&($source=sf_vp3_music_linked_source($track,$linked))){
+            $t['audio']='';$t['audio_source']=$source;
+        }
         $tracks[]=$t;$ids[$id]=true;
         if($rid!=='')$published[$rid]['ids'][]=$id;
     }

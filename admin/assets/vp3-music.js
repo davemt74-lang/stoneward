@@ -8,8 +8,10 @@
     catalogHash: '', items: [], selected: new Set(), savedSelection: new Set(),
     selectionRevision: null, nextOffset: null, query: '', loaded: false, needsReload: false,
     pending: null, lastImport: null, retry: null, busy: false, review: false,
-    showConnection: false, error: '', notice: '', epoch: 0
+    showConnection: false, error: '', notice: '', epoch: 0, publishing: false
   };
+  // Separate unsent local songs from the site's imported recording selection.
+  let outgoing = null;
   const $ = (selector) => canvas.querySelector(selector);
   const active = (epoch) => epoch === state.epoch && ctx.app.view === 'vp3-music';
   const isReady = (item) => item.availability === 'ready';
@@ -35,6 +37,7 @@
       const old = state.connection;
       const next = result.connection;
       if (old.revision !== next.revision || old.installation_id !== next.installation_id || old.site_id !== next.site_id) {
+        outgoing = null;
         state.loaded = false; state.items = []; state.selected = new Set();
         state.savedSelection = new Set(); state.selectionRevision = null;
         state.review = false; state.nextOffset = null; state.query = ''; state.needsReload = false;
@@ -43,6 +46,7 @@
     }
     if (typeof result.catalog_hash === 'string') state.catalogHash = result.catalog_hash;
     if (Object.hasOwn(result, 'pending')) state.pending = result.pending;
+    if (state.pending) state.publishing = false;
     if (Object.hasOwn(result, 'last_import')) state.lastImport = result.last_import;
   }
   function safeHref(raw, providerOnly = false) {
@@ -67,7 +71,11 @@
   function connectionForm() {
     const connected = state.connection.configured;
     if (connected && !state.showConnection) return '';
-    return '<section class="panel vp3-connection-form"><h2>' + (connected ? 'Replace connection' : 'Connect this artist site') + '</h2>' +
+    const intro = connected ? '<h2>Replace connection</h2>' :
+      '<div class="panel-title"><h2>Connect this artist site</h2><button type="button" id="vp3Settings" class="primary">Open VP3 Connect</button></div>' +
+      '<p>Start in Settings → VP3 Connect to link your artist workspace.</p>';
+    return '<section class="panel vp3-connection-form">' + intro +
+      '<details class="vp3-manual"' + (connected || !state.publishing ? ' open' : '') + '><summary>Advanced · Manual connection</summary>' +
       '<ol class="vp3-setup-steps"><li>In VP3, open Music Workspace → Sites &amp; streaming and register this website.</li>' +
       '<li>Copy the site verification JSON and the one-time music connection credential into the fields below.</li>' +
       '<li>Save here, choose Verify site in VP3, then return and check the connection.</li></ol>' +
@@ -79,7 +87,7 @@
       '<label class="field vp3-full-row">Site verification JSON<textarea name="verification" rows="5" maxlength="4096" required spellcheck="false" placeholder="Paste the verification response from VP3"></textarea></label>' +
       '</div><div class="actions"><button class="primary" type="submit">Save connection</button>' +
       (connected ? '<button class="secondary" id="vp3CancelConnection" type="button">Cancel</button>' : '') +
-      '</div></form></section>';
+      '</div></form></details></section>';
   }
   function connectionPanel() {
     const c = state.connection;
@@ -168,15 +176,216 @@
       '<div class="actions"><button class="primary" id="vp3Import" type="button">Import selected songs</button>' +
       '<button class="secondary" id="vp3CancelReview" type="button">Keep choosing</button></div></section>';
   }
+  function destination(url, label) {
+    const href = safeHref(url, true);
+    return href ? '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + label + ' ↗</a>' : '';
+  }
+  const songCount = count => count + (count === 1 ? ' song' : ' songs');
+  function publishSong(track) {
+    const details = [track.artist, track.release, track.isrc && 'ISRC ' + track.isrc].filter(Boolean);
+    const seconds = Math.round(Number(track.duration));
+    const audio = [String(track.extension || '').toUpperCase(), (Number(track.size) / 1048576).toFixed(1) + ' MB'];
+    if (seconds > 0) audio.push(Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'));
+    const status = track.published?.status;
+    const input = '<input type="checkbox" data-vp3-song="' + esc(track.track_id) + '" aria-label="' +
+      esc(track.title) + '"' + (outgoing.ids.has(track.track_id) ? ' checked' : '') + '>';
+    const creditLabels = { genres:'Genres', words_by:'Words', music_by:'Music', performing_artist:'Performer', publisher:'Publisher',
+      label:'Label', language:'Language', composition_copyright:'Composition', master_copyright:'Master',
+      explicit:'Explicit content', release_date:'Release date' };
+    const credits = Object.entries(creditLabels).map(([key, label]) => {
+      const value = key === 'genres' ? track.genres?.join(', ') : track.metadata?.[key];
+      return value == null || value === '' ? '' : '<div><dt>' + label + '</dt><dd>' + esc(value) + '</dd></div>';
+    }).join('');
+    const result = status === 'published' ? 'Published · VP3 #' + track.published.catalog_track_id :
+      status === 'changed' ? 'Changed since publication · Review in VP3' : 'Unavailable · Review in VP3';
+    const tag = status || outgoing.review ? 'div' : 'label';
+    return '<' + tag + ' class="vp3-outgoing">' + (tag === 'label' ? input : '') +
+      '<div class="vp3-track-text"><strong>' + esc(track.title) + '</strong><span>' + esc(details.join(' · ')) +
+      '</span><small>' + esc(audio.join(' · ')) + '</small></div>' +
+      (status ? '<span class="vp3-publication ' + (status === 'published' ? 'published' : '') + '">' + esc(result) + '</span>' : '') +
+      (outgoing.review && credits ? '<dl class="vp3-credits">' + credits + '</dl>' : '') + '</' + tag + '>';
+  }
+  function publishPanel() {
+    if (state.pending || state.showConnection || !state.connection.configured) return '';
+    if (state.connection.state !== 'ready') return '<p class="notice">Verify and check this connection before publishing songs.</p>';
+    const data = outgoing?.data;
+    const refresh = '<button type="button" id="vp3PublishRefresh" class="secondary">Refresh songs</button>';
+    if (!data) return state.busy ? '<p role="status">Checking publishing access…</p>' : refresh;
+    const workspace = 'VP3 workspace #' + Number(data.workspace_id);
+    const settings = destination(data.site_url, 'Sites &amp; streaming');
+    if (!data.enabled) return '<section class="panel vp3-outbound"><div class="panel-title"><h2>Enable publishing in VP3</h2>' + refresh +
+      '</div><p>In ' + workspace + ', open Sites &amp; streaming → Site settings for <strong>' + esc(state.connection.origin) +
+      '</strong>. Allow song publishing there, then refresh songs here.</p>' + settings + '</section>';
+    const { ids, review, progress, report } = outgoing;
+    const songs = progress?.tracks || (review ? data.tracks.filter(track => ids.has(track.track_id)) : data.tracks);
+    const result = report ? '<p role="status" class="notice">' + esc(report) + '</p>' +
+      (outgoing.recent.size ? '<p>Use these recordings for streaming and listening reports on this site. Your local song IDs and store settings stay in place.</p><button type="button" id="vp3UsePublished" class="primary">Review for site playback</button>' : '') : '';
+    const links = '<div class="vp3-destinations">' + destination(data.catalog_url, 'VP3 catalog') +
+      destination(data.analytics_url, 'Listening analytics') + destination(data.earnings_url, 'Earnings') +
+      destination(data.ads_url, 'Ad partnerships') + settings + '</div>';
+    const back = '<button class="secondary" type="button" id="vp3PublishBack">Keep choosing</button>';
+    const summary = review ? '<p>Publish ' + songCount(songs.length) + ' with full audio and credits publicly to <strong>' + esc(providerBase()) +
+      '</strong> in ' + workspace + '. Stoneward keeps its original recordings, playback and store settings.</p>' :
+      '<p>Send full listening copies to ' + workspace + ' for public streaming. Your masters stay in Stoneward.</p>';
+    const pick = '<label class="field">Find local songs<input type="search" id="vp3PublishSearch" placeholder="Title, artist, release or ISRC"></label>' +
+      '<div class="vp3-selection-summary"><strong id="vp3PublishCount">' + ids.size + ' selected</strong>' +
+      '<button type="button" id="vp3PublishReview" class="primary"' + (!ids.size ? ' disabled' : '') + '>Review selection</button></div>';
+    const authorize = '<div class="vp3-authorize"><label><input type="checkbox" id="vp3PublishRights">' +
+      '<span>I have permission to publish the selected recordings and credits publicly on VP3.</span></label>' +
+      '<p>Ad partnerships and royalty payments require separate arrangements.</p>' +
+      '<button class="primary" id="vp3PublishConfirm" type="button" disabled>Publish ' + songCount(songs.length) + '</button></div>';
+    return '<section id="vp3PublishPane" class="panel vp3-outbound"><div class="panel-title"><h2 tabindex="-1" id="vp3PublishHeading">' +
+      (progress ? 'Publishing songs' : review ? 'Review songs' : 'Stoneward songs') + '</h2>' + (review ? back : refresh) + '</div>' + summary +
+      (review ? '' : links) + result +
+      (progress ? '<div class="vp3-progress" role="status"><strong>' + esc(progress.label) + '</strong>' +
+        '<progress aria-label="Songs published" max="' + progress.total + '" value="' + progress.done + '"></progress></div>' : '') +
+      (!review && songs.length ? '<div class="vp3-outgoing-tools">' + pick + '</div>' : '') +
+      '<div class="vp3-outgoing-list">' + songs.map(publishSong).join('') + '</div>' +
+      (songs.length ? '<p id="vp3PublishNoMatch" hidden>No songs match your search.</p>' :
+        '<p class="empty">No eligible songs yet. Publish a full listening copy in your local catalog first.</p>') +
+      (review && !progress ? authorize : '') + '</section>';
+  }
+  function publishFocus() {
+    const heading = $('#vp3PublishHeading');
+    heading?.focus({ preventScroll:true });
+    $('.vp3-modes')?.scrollIntoView({block:'start'});
+  }
+  async function loadPublish() {
+    if (!state.publishing || state.busy || state.pending || state.retry || state.connection.state !== 'ready') return;
+    const epoch = state.epoch;
+    state.busy = true; state.error = ''; state.notice = ''; outgoing = null; paint();
+    try {
+      const data = await api('vp3-music.php', { action:'publish_catalog', expected_revision:state.connection.revision });
+      if (!active(epoch)) return;
+      if (!Array.isArray(data.tracks) || typeof data.enabled !== 'boolean') throw new Error('Check the VP3 publishing service.');
+      outgoing = { data, ids:new Set(), recent:new Map(), review:false, report:'', progress:null };
+    } catch (error) {
+      if (active(epoch)) state.error = error.message || 'Could not load songs for publishing.';
+    } finally {
+      if (active(epoch)) { state.busy = false; paint(); }
+    }
+  }
+  async function publishSelected() {
+    if (state.busy || !outgoing?.review || !outgoing.data.enabled || !$('#vp3PublishRights')?.checked) return;
+    const epoch = state.epoch;
+    const {data, ids} = outgoing;
+    const tracks = data.tracks.filter(t => !t.published && ids.has(t.track_id));
+    if (!tracks.length) return;
+    const progress = outgoing.progress = {done:0, total:tracks.length, tracks, label:''};
+    state.busy = true; state.error = ''; outgoing.report = '';
+    // One request per recording. Acknowledged songs drop out of every retry.
+    try {
+      for (const track of tracks) {
+        progress.label = 'Publishing ' + (progress.done + 1) + ' of ' + progress.total + ' · ' + track.title;
+        paint();
+        if (!progress.done) publishFocus();
+        const reply = await api('vp3-music.php', { action:'publish', expected_revision:state.connection.revision,
+          track_id:track.track_id, revision:track.revision, confirmed:true });
+        if (!active(epoch)) return;
+        if (reply.published?.status !== 'published') throw new Error('Refresh songs to check the publication in VP3.');
+        track.published = reply.published;
+        outgoing.recent.set(track.published.recording_id, track.title);
+        if (state.loaded) { state.needsReload = true; state.review = false; }
+        ids.delete(track.track_id); progress.done++;
+      }
+    } catch (error) {
+      if (active(epoch)) state.error = tracks[progress.done].title + ' · ' + (error.message || 'Check the VP3 result before retrying.');
+    } finally {
+      if (active(epoch)) {
+        state.busy = false; outgoing.progress = null; outgoing.review = false;
+        outgoing.report = progress.done + ' of ' + progress.total + ' confirmed on VP3.' +
+          (ids.size ? ' Review the remaining selection to retry, or refresh for current status.' : '');
+        paint(); publishFocus();
+      }
+    }
+  }
+  function bindPublish(bind) {
+    bind('#vp3PublishRefresh', loadPublish);
+    bind('#vp3UsePublished', async () => {
+      if (state.busy || !outgoing?.recent.size) return;
+      const batch = outgoing, epoch = state.epoch;
+      if (JSON.stringify(selectedIds()) !== JSON.stringify(Array.from(state.savedSelection).sort()) &&
+          !await confirm({title:'Reload the VP3 selection?', description:'Start from your saved site selection and add these songs. Unsaved selection edits will be lost.',actionLabel:'Review playback'})) return;
+      if (!active(epoch) || batch !== outgoing) return;
+      state.publishing = false;
+      state.query = '';
+      await loadCatalog(0, true);
+      if (!active(epoch) || batch !== outgoing || state.error || !state.loaded || state.needsReload || state.pending) return;
+      const ids = new Set([...state.savedSelection,...batch.recent.keys()]);
+      if (ids.size > 500) {
+        state.error = 'Choose up to 500 songs for this site. Remove other selections first.';
+        paint(); return;
+      }
+      state.selected = ids;
+      state.review = true;
+      paint();
+      const heading = $('#vp3ReviewTitle');
+      if (heading) {
+        const names = document.createElement('p');
+        names.textContent = 'Published songs included in this selection · ' + [...batch.recent.values()].join(', ');
+        heading.after(names);
+        heading.focus({preventScroll:true});
+        heading.scrollIntoView({block:'center'});
+      }
+    });
+    bind('#vp3PublishReview', () => {
+      if (!outgoing.ids.size) return;
+      outgoing.review = true; outgoing.report = ''; state.error = ''; paint(); publishFocus();
+    });
+    bind('#vp3PublishBack', () => { outgoing.review = false; paint(); publishFocus(); });
+    bind('#vp3PublishConfirm', publishSelected);
+    const rights = $('#vp3PublishRights'), search = $('#vp3PublishSearch');
+    if (rights) rights.onchange = () => { $('#vp3PublishConfirm').disabled = !rights.checked; };
+    if (search) search.oninput = () => {
+      const query = search.value.trim().toLowerCase();
+      const rows = canvas.querySelectorAll('.vp3-outgoing');
+      rows.forEach(row => { row.hidden = !row.textContent.toLowerCase().includes(query); });
+      $('#vp3PublishNoMatch').hidden = Array.from(rows).some(row => !row.hidden);
+    };
+    canvas.querySelectorAll('[data-vp3-song]').forEach(input => {
+      input.onchange = () => {
+        if (input.checked) outgoing.ids.add(input.dataset.vp3Song);
+        else outgoing.ids.delete(input.dataset.vp3Song);
+        $('#vp3PublishCount').textContent = outgoing.ids.size + ' selected';
+        $('#vp3PublishReview').disabled = !outgoing.ids.size;
+      };
+    });
+  }
   function paint() {
     if (ctx.app.view !== 'vp3-music') return;
-    canvas.innerHTML = head('CONNECTED MUSIC', 'Import Music from VP3',
-      'Choose your catalog here. VP3 hosts the audio and receives playback reports.',
+    const mode = '<div class="vp3-modes" role="group" aria-label="Music transfer direction">' +
+      '<button type="button" id="vp3ImportMode" aria-pressed="' + !state.publishing + '">Import from VP3</button>' +
+      '<button type="button" id="vp3PublishMode" aria-pressed="' + state.publishing + '">Publish to VP3</button></div>';
+    const connected = state.connection.state === 'ready' && !state.showConnection;
+    canvas.innerHTML = head('CONNECTED MUSIC', 'VP3 Music',
+      state.publishing ? 'Choose which Stoneward recordings to release on VP3.' :
+        'Choose your catalog here. VP3 hosts the audio and receives playback reports.',
       '<button class="secondary" id="vp3BackCatalog" type="button">Back to Catalog</button>') +
-      '<div class="vp3-music" aria-busy="' + state.busy + '">' + messages() + connectionPanel() + recoveryPanel() + catalogPanel() + '</div>';
+      '<div class="vp3-music" aria-busy="' + state.busy + '">' + mode + messages() +
+      (state.publishing && connected ? '' : connectionPanel()) + recoveryPanel() +
+      (state.publishing ? publishPanel() : catalogPanel()) + '</div>';
+    $('#vp3BackCatalog').disabled = !!outgoing?.progress;
     $('#vp3BackCatalog').onclick = () => ctx.openView('catalog');
     const bind = (selector, handler) => { const el = $(selector); if (el) el.onclick = handler; };
-    bind('#vp3Check', reloadCatalog);
+    bind('#vp3ImportMode', () => {
+      if (!state.publishing) return;
+      state.publishing = false; state.error = '';
+      state.notice = state.needsReload ? 'Reload the VP3 catalog to see the latest recordings.' : '';
+      paint(); $('#vp3ImportMode').focus();
+    });
+    bind('#vp3PublishMode', () => {
+      if (state.publishing) return;
+      state.publishing = true; state.showConnection = false; state.error = ''; state.notice = ''; paint();
+      if (!outgoing) void loadPublish();
+      else $('#vp3PublishMode').focus();
+    });
+    bind('#vp3Settings', () => window.SFVP3Connect?.open());
+    bindPublish(bind);
+    bind('#vp3Check', async () => {
+      const epoch = state.epoch;
+      await reloadCatalog();
+      if (state.publishing && active(epoch) && !state.error) await loadPublish();
+    });
     bind('#vp3Reload', reloadCatalog);
     bind('#vp3Replace', () => { state.showConnection = true; state.review = false; paint(); });
     bind('#vp3CancelConnection', () => { state.showConnection = false; paint(); });
@@ -228,7 +437,7 @@
     else if (state.retry) canvas.querySelectorAll('.vp3-music button,.vp3-music input,.vp3-music textarea').forEach(el => {
       if (el.id !== 'vp3Retry') el.disabled = true;
     });
-    else if (state.pending) canvas.querySelectorAll('#vp3Check,#vp3Replace,#vp3Disconnect,#vp3Reload,#vp3LoadMore,#vp3SearchForm button,#vp3SearchForm input').forEach(el => { el.disabled = true; });
+    else if (state.pending) canvas.querySelectorAll('#vp3PublishMode,#vp3Check,#vp3Replace,#vp3Disconnect,#vp3Reload,#vp3LoadMore,#vp3SearchForm button,#vp3SearchForm input').forEach(el => { el.disabled = true; });
   }
   async function confirm(options) {
     if (window.SFAdminConfirm?.ask) return window.SFAdminConfirm.ask(options);
@@ -346,9 +555,12 @@
       if (frozen.credential && (!active(epoch) || !state.retry)) frozen.credential = '';
     }
   }
-  async function render() {
+  async function render(section) {
+    if (outgoing?.progress && $('.vp3-progress')) return;
     const epoch = ++state.epoch;
-    state.busy = true; state.error = ''; state.review = false; state.showConnection = false;
+    outgoing = null;
+    state.publishing = section === 'publish' && !state.retry;
+    state.busy = true; state.error = ''; state.notice = ''; state.review = false; state.showConnection = false;
     paint();
     try {
       const result = await api('vp3-music.php?action=status');
@@ -356,10 +568,12 @@
       updateStatus(result);
     } catch (error) { if (active(epoch)) state.error = error.message || 'Connection status could not be loaded.'; }
     finally { if (active(epoch)) { state.busy = false; paint(); } }
+    if (active(epoch) && state.publishing && !state.error) await loadPublish();
   }
   function leave() {
     state.epoch++; state.busy = false; state.review = false;
+    outgoing = null;
     if (state.retry?.body?.credential) { state.retry.body.credential = ''; state.retry = null; }
   }
-  window.SFVP3MusicAdmin = Object.freeze({ render, leave });
+  window.SFVP3MusicAdmin = Object.freeze({ render, leave, openPublish:() => ctx.openView('vp3-music', 'publish') });
 })();

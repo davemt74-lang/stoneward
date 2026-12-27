@@ -1,0 +1,37 @@
+.vpc {--vc-line:#31425c;--vc-blue:#89d5ff;color:#eef5ff;overflow-wrap:anywhere}
+.vpc p,.vpc small,.vpc li {color:#b8c9df;line-height:1.55}
+.vpc p {margin:.55rem 0}
+.vpc h2,.vpc h3 {margin:0}
+.vpc .vpc-mark {display:inline-flex;align-items:center;gap:12px;color:white;font:750 27px/1 system-ui;letter-spacing:-.05em;white-space:nowrap;padding-right:.1em}
+.vpc .vpc-mark i {display:grid;grid-template:repeat(2,8px)/repeat(2,8px);gap:3px;transform:rotate(45deg);margin:0 3px;color:var(--vc-blue)}
+.vpc .vpc-mark b {background:currentColor;border-radius:1px}
+.vpc .vpc-start,.vpc .vpc-header,.vpc footer,.vpc header {display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.vpc .vpc-start,.vpc .vpc-header {padding:clamp(8px,2.3vw,30px) 8px}
+.vpc .vpc-start>div,.vpc .vpc-header>div {flex:1 1 240px}
+.vpc .vpc-start p {margin-bottom:0}
+.vpc .vpc-state {color:#93f3d5;display:flex;align-items:center;gap:9px}
+.vpc .vpc-state:before {content:"";width:8px;height:8px;background:currentColor;border-radius:50%;box-shadow:0 0 14px #75f3d588}
+.vpc .vpc-metrics,.vpc .vpc-facts,.vpc .vpc-menu {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--vc-line);border:1px solid var(--vc-line)}
+.vpc .vpc-metrics div,.vpc .vpc-facts div,.vpc .vpc-menu>div {background:#0e1a2d;padding:clamp(12px,1.5vw,24px);color:#b8cee6;font-size:13px}
+.vpc .vpc-metrics strong,.vpc .vpc-facts strong {display:block;margin-top:6px;color:#f6f9ff}
+.vpc .vpc-metrics strong {font-size:30px;font-weight:500;margin:6px 0}
+.vpc .vpc-facts,.vpc .vpc-facts div {background:transparent;border:0}
+.vpc .vpc-menu {grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0}
+.vpc .vpc-menu>div {display:flex;flex-direction:column;gap:8px;background:#0a1323}
+.vpc .vpc-menu h3 {font-size:18px;color:white;margin-bottom:8px}
+.vpc .vpc-menu :is(button,a) {justify-content:space-between;text-align:left}
+.vpc a {display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+.vpc footer {gap:10px;margin-top:20px}
+dialog.vpc-dialog {color-scheme:dark;width:min(470px,calc(100vw - 32px));max-height:90dvh;margin:auto;padding:clamp(20px,3vw,30px);border:1px solid #436487;border-radius:16px;background:radial-gradient(ellipse at top right,#183961,transparent 56%),#0a1322;color:#f6faff;box-shadow:0 30px 100px #0009}
+.vpc-dialog::backdrop {background:#030812ca;backdrop-filter:blur(5px)}
+.vpc-dialog header {padding-bottom:20px;border-bottom:1px solid var(--vc-line);margin-bottom:24px;gap:10px}
+.vpc-dialog header button {margin-left:auto;background:none;border:0;color:white;font-size:24px;cursor:pointer}
+.vpc-dialog h2 {font-size:25px;line-height:1.18}
+.vpc-dialog ul {padding-left:20px}
+.vpc-dialog li::marker {color:var(--vc-blue)}
+.vpc-code:not(:empty) {margin:20px 0 12px;padding:16px;text-align:center;border:1px solid #344d71;background:#091120;border-radius:8px}
+.vpc-code strong {display:block;color:var(--vc-blue);font:600 26px/1.6 monospace;letter-spacing:.12em}
+.vpc-dialog [role=status] {font-size:13px}
+.vpc-dialog footer a {flex:1 1 100%;justify-content:center;min-height:46px}
+.vpc-dialog footer button {flex:1}
+@media(max-width:960px){.vpc .vpc-metrics,.vpc .vpc-facts {grid-template-columns:repeat(2,minmax(0,1fr))}.vpc .vpc-menu {grid-template-columns:1fr}}

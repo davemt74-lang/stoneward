@@ -36,6 +36,7 @@ rm -f "$stage/site/AUDIT-REPORT.md" "$stage/site/RELEASE-NOTES.md" \
 for file in index.php upgrade.php admin/index.php api/bootstrap.php config/store.default.php \
   api/vp3-music-core.php api/vp3-music-reference.php api/vp3-music-source.php api/vp3-music-site.php \
   admin/api/vp3-music.php admin/assets/vp3-music.js admin/assets/vp3-music.css assets/js/vp3-music-player.js \
+  api/vp3-music-connect.php api/vp3-music-pair.php api/vp3-music-export-source.php admin/assets/vp3-connect.js admin/assets/vp3-connect.css \
   docs/VP3-MUSIC-DEPLOY.txt \
   api/canvas-data.php api/canvas-geography-core.php api/canvas-map-core.php api/canvas-earthquakes-core.php \
   api/canvas-libraries.php api/canvas-library-core.php api/media-artwork-palette.php \
