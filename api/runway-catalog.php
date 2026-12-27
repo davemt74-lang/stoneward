@@ -96,6 +96,10 @@ function sf_runway_catalog_save(int $uid,array $job,string $title): array {
             sf_runway_catalog_job($current,$uid,$stored);
             // A manual save and automatic capture can race. Only the first copy is retained.
             if($other=sf_runway_catalog_existing($current,$uid,$stored['id']))return $other;
+            if(isset($current['savedVideos'][$stored['id']])&&$current['savedVideos'][$stored['id']]===sf_runway_library_owner_key($uid)){
+                $current['savedVideos'][$record['id']]=$current['savedVideos'][$stored['id']];
+                unset($current['savedVideos'][$stored['id']]);
+            }
             return $current['catalog'][$record['id']]=$record;
         });
         $committed=$saved['id']===$record['id'];
@@ -123,7 +127,7 @@ function sf_runway_catalog_change(int $uid,string $id,string $action,string $tit
                 foreach(['tests','productions'] as $bucket){
                     if(isset($state[$bucket][$record['job']]))$state[$bucket][$record['job']]['libraryHidden']=true;
                 }
-                unset($state['catalog'][$id]);
+                unset($state['catalog'][$id],$state['savedVideos'][$id]);
                 return $record;
             default:throw new SfRunwayError('Unknown video catalog action.');
         }

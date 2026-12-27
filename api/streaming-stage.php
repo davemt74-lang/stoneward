@@ -23,7 +23,7 @@ if(($body['action']??'')==='pronunciation'){
     }catch(SfRunwayError $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage()],422);}
     catch(Throwable){sf_json_response(['ok'=>false,'message'=>'Your pronunciation setting is unavailable. Try again.'],503);}
 }
-$library=in_array($body['action']??'',['library','played','delete'],true);
+$library=in_array($body['action']??'',['library','played','delete','save_video'],true);
 try{
     if(in_array($body['action']??null,['experience','story_choice','schedule','collection'],true)){
         if(!$uid)sf_json_response(['ok'=>false],401);
@@ -74,6 +74,12 @@ try{
     }
     if($library){
         if($body['action']==='played')sf_runway_remember($user,$body['id']??null,$body['shot']??null);
+        if($body['action']==='save_video'){
+            if(!$uid)sf_json_response(['ok'=>false],401);
+            if(!is_bool($body['saved']??null))sf_json_response(['ok'=>false,'message'=>'Choose whether to save this video.'],422);
+            if(!is_string($body['id']??null)||!sf_runway_library_save_video($user,$body['id'],$body['saved']))
+                sf_json_response(['ok'=>false,'message'=>'This video is unavailable.'],404);
+        }
         if($body['action']==='delete'){
             if(!$uid)sf_json_response(['ok'=>false],401);
             if(($body['confirmed']??false)!==true)sf_json_response(['ok'=>false,'message'=>'Confirm video deletion.'],422);

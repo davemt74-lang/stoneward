@@ -8,6 +8,9 @@
   const icons={
     portrait:'M3 8V4a1 1 0 0 1 1-1h4m8 0h4a1 1 0 0 1 1 1v4m0 8v4a1 1 0 0 1-1 1h-4M8 21H4a1 1 0 0 1-1-1v-4M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0M6.5 18c1.5-5 9.5-5 11 0',
     inbox:'M2 13 6 4h12l4 9v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-6h6l1.5 3h5l1.5-3h6',
+    bag:'M4 7h16l1 14H3L4 7Zm4 2V6a4 4 0 1 1 8 0v3',
+    videos:'M3 5h18v14H3zM10 9l5 3-5 3z',
+    launch:'M14 4h6v6m0-6L9 15M10 5H4v15h15v-6',
     ticket:'M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4V5ZM15 5v2m0 4v2m0 4v2',
     sessions:'M3 7h18v14H3zM3 7V3h18v4M8 3l-2 4M14 3l-2 4M20 3l-2 4M10 11l5 3-5 3z',
     radio:'M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M7.4 7.4a6.5 6.5 0 0 0 0 9.2M16.6 7.4a6.5 6.5 0 0 1 0 9.2M4.5 4.5a10.6 10.6 0 0 0 0 15M19.5 4.5a10.6 10.6 0 0 1 0 15',
@@ -166,6 +169,7 @@
       const revalidateVideos=!book||eligibleListener();
       data.csrf=r.csrf;book=r;
       if(revalidateVideos&&!eligibleListener()){films?.reset();journey?.reset();listener?.clearCollection();}
+      if(!older)listener?.setFilms(r.film===true);
       if(page==='sessions'&&eligibleListener()!==revalidateVideos)void journey?.load();
       if(lineup.length&&JSON.stringify(priorTaste)!==JSON.stringify(radioTaste()))lineup=[];
       if(priorTaste&&!radioTaste()&&player.state().station)player.clearRadioHistory();
@@ -507,8 +511,10 @@
     if(!data.csrf)await request();
     if(!owner()||owner()!==body.owner)throw new Error('Account changed');
     const result=await json('api/streaming-stage.php',body);
-    if((body.action==='played'||body.action==='delete')&&owner()===body.owner&&listener?.inboxOpen())
+    if((body.action==='played'||body.action==='delete')&&owner()===body.owner&&listener?.videosOpen()){
+      if(body.action==='played')films?.updateVideos(result.items);
       void listener.refreshCollection();
+    }
     return result;
   }
   const journey=window.SFListeningJourney?.create({owner,send:sendStage,player,esc,art,icon,time,byId,openSheet,sheet,notify,
@@ -565,6 +571,47 @@
       return card;
     },
     canReplay:job=>job.personal===true&&owner()&&stageOpen&&!document.hidden&&!sheet.open,
+    openReplay(){
+      if(!listener?.videosOpen()||sheet.open||document.hidden)return false;
+      if(films.showing()&&!films.replaying()){notify('Finish the current video first.');return false;}
+      showStage();
+      return true;
+    },
+    clipSettings(job,poster,edit){
+      const title=job.title||'Personal video';
+      openSheet('clip-settings','Video settings',`
+        <div class="clip-options">
+          <div class="clip-detail">
+            <img alt="" src="${esc(poster)}">
+            <div><strong>${esc(title)}</strong><small>Only you${job.saved?' · SAVED':''}</small></div>
+          </div>
+          <button type="button" data-save-clip="${esc(job.id)}" aria-pressed="${!!job.saved}">
+            ${icon('heart')}${job.saved?'Unsave video':'Save video'}
+          </button>
+          <p class="note">${job.saved?'Unsaving keeps the video on your stage.':
+            $('#videos-tab')?'Add this video to My Videos.':'Turn on “Make my music films” in Video preferences to see your saved videos in My Videos.'}</p>
+          <button type="button" data-delete-clip="${esc(job.id)}" aria-label="Delete video · ${esc(title)}">${icon('trash')}Delete video</button>
+          <p role="alert"></p>
+        </div>`);
+      const box=sheet.querySelector('.clip-options');
+      const respond=message=>{
+        if(!box.isConnected||!sheet.open)return false;
+        if(!message){sheet.close();return true;}
+        box.querySelector('[role=alert]').textContent=message;
+      };
+      async function change(action){
+        const buttons=box.querySelectorAll('button');
+        for(const button of buttons)button.disabled=true;
+        box.setAttribute('aria-busy','true');
+        try{await edit(action,respond);}
+        finally{
+          box.removeAttribute('aria-busy');
+          for(const button of buttons)button.disabled=false;
+        }
+      }
+      box.querySelector('[data-save-clip]').onclick=()=>change('save_video');
+      box.querySelector('[data-delete-clip]').onclick=()=>change('delete');
+    },
     available:()=>(!!rehearsal||songMessages())&&!document.hidden&&!sheet.open,
     expand(){
       if(!$('#hero'))return;
@@ -588,7 +635,9 @@
   const listener=window.SFStreamingListener?.create({
     owner,csrf:()=>data.csrf,byId,icon,esc,json,notify,openSheet,sheet,content,
     sendStage,player,audio,time,art,changed:()=>films?.refreshLibrary(),
+    mountVideos:node=>films?.mountVideos(node),showStage,
     preferencesChanged:settings=>{
+      ++reading; // A library request started before this save has an older film preference.
       videosPaused=settings.frequency==='off';
       if(videosPaused)films?.cancelAutomatic();
       films?.refreshLibrary();
@@ -621,8 +670,14 @@
     lastStageY=0;
     setStage(false);
   }
+  function showStage(){
+    if(!$('#hero'))go('home');
+    stageManual=true;
+    setStage(true);
+    window.scrollTo(0,0);
+  }
   function autoStage(){
-    return !rehearsal&&!listener?.inboxOpen()&&page==='home'&&!films?.showing()&&!stageManual&&desktop.matches&&!touchPointer.matches&&!reduceMotion.matches&&!sheet.open;
+    return !rehearsal&&!listener?.otherTabOpen()&&page==='home'&&!films?.showing()&&!stageManual&&desktop.matches&&!touchPointer.matches&&!reduceMotion.matches&&!sheet.open;
   }
   function stageWheel(e){
     if(!autoStage()||scrollY>1||e.defaultPrevented||!e.cancelable||e.ctrlKey||e.metaKey||e.shiftKey||
@@ -644,7 +699,10 @@
     const small=e.deltaMode===0&&e.deltaY<=280;
     if(!stageOpen)openingGesture=small?{first:now,last:now}:null;
     else{
-      const continuing=small&&openingGesture&&arrival-openingGesture.last<=220&&arrival-openingGesture.first<=850;
+      // WebKit can space consecutive ticks of a single swipe more than
+      // 300 ms apart while scaling the artwork. Always release a new large
+      // movement after the transition, and bound even continuous momentum.
+      const continuing=small&&openingGesture&&arrival-openingGesture.last<=400&&arrival-openingGesture.first<=1100;
       const changing=hero.getAnimations?.().some(a=>a.transitionProperty==='min-height'&&a.playState==='running');
       if(!changing&&!continuing){openingGesture=null;return;}
       if(openingGesture)openingGesture.last=now;
@@ -825,8 +883,13 @@
     const playlistView=page==='list'||page==='playlists';
     if(playlistView&&markup===playlistMarkup)paintLikes();
     else{
+      // A history refresh can rebuild the music panel while a listener is
+      // using the tab row or browsing a show. Keep their keyboard position.
+      const focused=document.activeElement;
       content.innerHTML=markup;
       listener?.mount();
+      if(focused?.isConnected&&content.contains(focused)&&focused!==document.activeElement)
+        focused.focus({preventScroll:true});
     }
     playlistMarkup=playlistView?markup:null;
     if(page==='sessions'&&owner())void journey?.load();
@@ -850,7 +913,7 @@
     if(page==='search')search.focus();else $('#music').focus({preventScroll:true});
   }
   function openSheet(kind,title,body){
-    if(films?.showing()&&!(films.chatting()&&['lyrics','playlist','story'].includes(kind)))films.skip();
+    if(kind!=='clip-settings'&&films?.showing()&&!(films.chatting()&&['lyrics','playlist','story'].includes(kind)))films.skip();
     modal=kind;
     sheet.dataset.kind=kind;
     sheet.innerHTML=`<div class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2>${button('close','close','Close')}</div>${body}`;

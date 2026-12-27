@@ -1,4 +1,4 @@
-/* Signed-in listening canvas. No photos, voucher codes or inbox contents in browser storage. */
+/* Streaming tabs and private listener panels. No photos, voucher codes or inbox contents in browser storage. */
 (() => {
   'use strict';
 
@@ -27,67 +27,125 @@
     }finally{URL.revokeObjectURL(url);}
   }
 
-  function create({owner,csrf,byId,icon,esc,json,notify,openSheet,sheet,content,changed,sendStage,preferencesChanged,player,audio,time,art}){
+  function create({owner,csrf,byId,icon,esc,json,notify,openSheet,sheet,content,changed,sendStage,preferencesChanged,player,audio,time,art,mountVideos,showStage}){
     const photoAPI='api/streaming-likeness.php',inboxAPI='api/streaming-vouchers.php';
-    const tabs=document.createElement('div'),panel=document.createElement('section');
+    const tabs=document.createElement('div'),panels={};
     tabs.className='listener-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Listener');
-    tabs.innerHTML=`
-      <button id="library-tab" type="button" role="tab" aria-controls="library-panel">${icon('list')}Streaming library</button>
-      <button id="inbox-tab" type="button" role="tab" aria-controls="voucher-inbox">${icon('inbox')}Inbox<span class="listener-count" hidden></span></button>`;
-    const [libraryTab,inboxTab]=tabs.querySelectorAll('button');
-    const badge=tabs.querySelector('.listener-count');
-    panel.id='voucher-inbox';panel.setAttribute('role','tabpanel');
-    panel.setAttribute('aria-labelledby',inboxTab.id);panel.tabIndex=0;
-    let uid=0,revision=0,ticket=0,selected=false,libraryPanel,items=null,problem='';
-    const inboxOpen=()=>!!owner()&&owner()===uid&&selected;
+    function tab(id,glyph,label,controls=id+'-panel'){
+      const button=document.createElement('button');
+      button.type='button';button.id=id+'-tab';button.dataset.tab=id;
+      button.setAttribute('role','tab');button.setAttribute('aria-controls',controls);
+      button.innerHTML=icon(glyph)+'<span>'+label+'</span>';
+      button.onclick=()=>change(id);
+      if(id!=='library'){
+        const node=panels[id]=document.createElement('section');
+        node.id=controls;node.hidden=true;node.tabIndex=0;
+        node.setAttribute('role','tabpanel');node.setAttribute('aria-labelledby',button.id);
+      }
+      return button;
+    }
+    const libraryTab=tab('library','list','<span class="tab-prefix">Streaming </span>Library');
+    libraryTab.setAttribute('aria-label','Streaming library');
+    const inboxTab=tab('inbox','inbox','Inbox','voucher-inbox');
+    const ticketsTab=tab('tickets','ticket','Tickets'),merchTab=tab('merch','bag','Merch');
+    const videosTab=tab('videos','videos','My Videos');
+    const badge=document.createElement('span');
+    badge.className='listener-count';badge.hidden=true;inboxTab.append(badge);
+    const panel=panels.inbox,videos=panels.videos;
+    videos.innerHTML=`
+      <div class="section-title"><h2>My Videos</h2>
+        <div class="video-tools">
+          <button type="button" class="collection-settings" data-action="experience" title="Video preferences" aria-label="Video preferences">${icon('settings')}<span>Video preferences</span></button>
+          <button type="button" class="videos-refresh">Refresh</button>
+        </div>
+      </div>
+      <div class="saved-heading"><h3>Saved videos</h3><button type="button" class="browse-stage">${icon('openStage')}Open stage</button></div>
+      <div class="saved-videos"></div><section class="my-collection"></section>`;
+    const grid=videos.querySelector('.saved-videos');
+    videos.querySelector('.videos-refresh').onclick=loadVideos;
+    videos.querySelector('.browse-stage').onclick=showStage;
+    const shop=window.SFStreamingShop.create({panels,json,esc,icon});
+    let uid=null,revision=0,ticket=0,selected='library',items=null,problem='',film=false;
+    const inboxOpen=()=>!!uid&&owner()===uid&&selected==='inbox';
+    const videosOpen=()=>!!uid&&owner()===uid&&film&&selected==='videos';
+    function loadVideos(){
+      if(!videosOpen())return;
+      mountVideos(grid);
+      void refreshCollection();
+    }
     function reset(){
-      clearCollection();++revision;++ticket;uid=0;items=null;problem='';selected=false;
-      libraryPanel=null;panel.replaceChildren();badge.hidden=true;badge.textContent='';
+      mountVideos(null);clearCollection();shop.reset();++revision;++ticket;
+      uid=null;items=null;problem='';selected='library';film=false;
+      panel.replaceChildren();badge.hidden=true;badge.textContent='';
       inboxTab.removeAttribute('aria-label');
       if(document.querySelector('#notice .open-inbox'))notify('');
-      tabs.remove();panel.remove();
+      tabs.remove();tabs.replaceChildren();
+      for(const key of ['inbox','videos','tickets','merch'])panels[key].remove();
+      delete panels.library;
     }
-    function select(inbox,focus=false){
-      selected=inbox;
-      for(const tab of [libraryTab,inboxTab]){
-        const on=(tab===inboxTab)===inbox;
-        tab.tabIndex=on?0:-1;tab.setAttribute('aria-selected',String(on));
+    function select(id,focus=false){
+      if(selected==='videos'&&id!=='videos'){
+        mountVideos(null);
+        clearCollection();
       }
-      if(libraryPanel)libraryPanel.hidden=inbox;
-      panel.hidden=!inbox;
-      if(focus)(inbox?inboxTab:libraryTab).focus({preventScroll:true});
+      selected=id;
+      for(const button of tabs.children){
+        const on=button.dataset.tab===id;
+        button.tabIndex=on?0:-1;button.setAttribute('aria-selected',String(on));
+        panels[button.dataset.tab].hidden=!on;
+        if(on&&focus)button.focus({preventScroll:true});
+      }
     }
-    function change(inbox){
-      if(!uid||uid!==owner())return;
-      select(inbox,true);
-      if(inbox)void refresh();
+    function change(id){
+      if(uid!==owner()||!tabs.querySelector('[data-tab="'+id+'"]'))return;
+      select(id,true);
+      if(id==='inbox')void refresh();
+      if(id==='videos')loadVideos();
+      if(id==='tickets'||id==='merch')void shop.show(id);
     }
-    libraryTab.onclick=()=>change(false);
-    inboxTab.onclick=()=>change(true);
+    function setFilms(enabled){
+      if(!uid||uid!==owner()||enabled===film)return;
+      film=enabled;
+      if(film){
+        tabs.append(videosTab);panels.merch.after(videos);
+        select(selected);
+      }else{
+        if(selected==='videos')select('library',!sheet.open);
+        videosTab.remove();videos.remove();
+      }
+    }
     tabs.onkeydown=e=>{
       if(!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;
       e.preventDefault();
-      change(e.key==='Home'?false:e.key==='End'?true:!selected);
+      const order=Array.from(tabs.children,b=>b.dataset.tab);
+      const index=order.indexOf(selected)+(e.key==='ArrowRight'?1:-1);
+      change(e.key==='Home'?order[0]:e.key==='End'?order.at(-1):order[(index+order.length)%order.length]);
     };
 
     function mount(){
-      if(!owner())return;
       const first=owner()!==uid;
-      if(first){reset();uid=owner();}
-      // The stage and player remain mounted as the panels switch.
-      libraryPanel=content.querySelector(':scope > .pad');
+      if(first){
+        reset();uid=owner();
+        tabs.append(libraryTab);
+        if(uid)tabs.append(inboxTab);
+        tabs.append(ticketsTab,merchTab);
+      }
+      // Keep the hero and the persistent audio element outside all tab panels.
+      let libraryPanel=content.querySelector(':scope > .pad');
       if(!libraryPanel){
         libraryPanel=document.createElement('div');
         for(const el of [...content.childNodes])if(el.id!=='hero')libraryPanel.append(el);
         content.append(libraryPanel);
       }
+      panels.library=libraryPanel;
       libraryPanel.id='library-panel';libraryPanel.tabIndex=0;
       libraryPanel.setAttribute('role','tabpanel');libraryPanel.setAttribute('aria-labelledby',libraryTab.id);
-      libraryPanel.before(tabs);libraryPanel.after(panel);
+      libraryPanel.before(tabs);
+      for(const b of Array.from(tabs.children).slice(1))content.append(panels[b.dataset.tab]);
       select(selected);
-      if(first){draw();void refresh();}
+      if(first&&uid){draw();void refresh();}
     }
-    const library=()=>select(false);
+    const library=()=>select('library');
     const date=(value,utc=false)=>{
       const d=new Date(utc?value+'T00:00:00Z':value);
       return Number.isFinite(d.getTime())?d.toLocaleDateString(undefined,{
@@ -127,11 +185,10 @@
           items&&!problem?`<div class="inbox-empty">${icon('ticket')}<strong>No vouchers yet</strong>
             <p>When a partner gives you a reward in a video, your voucher will appear here.</p>
             <button class="outline" type="button">Back to music</button></div>`:''}
-        <section class="my-collection"></section>`;
-      drawCollection();
+      `;
       panel.querySelector('.inbox-refresh').onclick=()=>refresh();
       const back=panel.querySelector('.inbox-empty button');
-      if(back)back.onclick=()=>change(false);
+      if(back)back.onclick=()=>change('library');
       for(const button of panel.querySelectorAll('[data-voucher]')){
         button.onclick=()=>details(items.find(t=>t.id===button.dataset.voucher));
         if(focus?.dataset.voucher===button.dataset.voucher)button.focus({preventScroll:true});
@@ -140,7 +197,7 @@
     }
     async function refresh(read='',delivery=''){
       if(!uid||owner()!==uid)return;
-      if(inboxOpen()&&!read)void refreshCollection();
+      if(videosOpen()&&!read&&!delivery)loadVideos();
       const task=++ticket;
       panel.setAttribute('aria-busy','true');
       try{
@@ -157,7 +214,7 @@
             const button=document.createElement('button');
             button.className='open-inbox';button.textContent='View';
             button.onclick=()=>{
-              change(true);tabs.scrollIntoView({block:'start'});notify('');
+              change('inbox');tabs.scrollIntoView({block:'start'});notify('');
             };
             document.querySelector('#notice').append(button);
           }
@@ -165,7 +222,7 @@
       }catch(error){
         if(task!==ticket||owner()!==uid)return;
         if([401,403,409].includes(error.status)){
-          clearCollection();items=null;
+          setFilms(false);clearCollection();items=null;
           if(sheet.dataset.kind==='voucher')sheet.close();
         }
         problem='Could not refresh your vouchers. Try again.';draw();
@@ -219,7 +276,7 @@
       if(item.unread)void refresh(item.id);
     }
 
-    // A collection is fetched only when the Inbox is open. The server checks
+    // A collection is fetched only when My Videos is open. The server checks
     // owner, privacy, the original completed listen and current media access.
     let collection=null,collectionTicket=0,collectError='',stopViewer=null;
     const ink=['#cf9767','#9fc7af','#a6bad2','#e2b76d','#cf8f94'];
@@ -230,7 +287,7 @@
     }
     function clearCollection(){
       ++collectionTicket;collection=null;collectError='';
-      dismissViewer();panel.classList.remove('has-collection');panel.querySelector('.my-collection')?.replaceChildren();
+      dismissViewer();videos.querySelector('.my-collection')?.replaceChildren();
     }
     function filmCard(item){
       const song=byId.get(item.track);
@@ -267,7 +324,7 @@
       </button>`;
     }
     function drawCollection(){
-      const host=panel.querySelector('.my-collection');
+      const host=videos.querySelector('.my-collection');
       if(!host)return;
       const focused=document.activeElement?.dataset||{};
       if(!collection){
@@ -276,13 +333,10 @@
       }
       const {films,keepsakes}=collection;
       const cards=films.map(filmCard).join('');
-      panel.classList.toggle('has-collection',!!(cards||keepsakes.length));
       host.innerHTML=`
-        <h2>My collection</h2>
         <h3>Music films</h3>
         ${cards?`<div class="listener-films">${cards}</div>`:''}
         <p class="collection-note">${filmHint(collection,!!cards)}</p>
-        <button type="button" class="collection-settings" data-action="experience">${icon('settings')}Video preferences</button>
         <h3>Story keepsakes${keepsakes.length?' · '+keepsakes.length:''}</h3>
         ${keepsakes.length?`<div class="keepsake-grid">${keepsakes.map(keepsakeCard).join('')}</div>`:
           '<p class="collection-note">Watch a new personal chapter to collect your first illustrated print.</p>'}
@@ -297,12 +351,13 @@
       }
     }
     async function refreshCollection(remove=''){
-      if(!inboxOpen())return false;
+      if(!videosOpen())return false;
       const task=++collectionTicket,account=uid;
       try{
         const result=await sendStage({owner:account,action:'collection',...(remove?{remove,confirmed:true}:{})});
         if(owner()!==uid||account!==uid||task!==collectionTicket)return false;
         if(result.owner!==uid||!Array.isArray(result.keepsakes)||!Array.isArray(result.films))throw Error();
+        if(result.film===false){setFilms(false);return false;}
         const {films,keepsakes,film,filmsEnabled,filmAvailable}=result;
         const active=sheet.querySelector('[data-print-id],[data-film-id]')?.dataset;
         if(active?.printId){
@@ -314,7 +369,7 @@
         return true;
       }catch{
         if(task===collectionTicket){
-          clearCollection();collectError='Collection unavailable. Refresh your inbox to try again.';drawCollection();
+          clearCollection();collectError='Collection unavailable. Refresh My Videos to try again.';drawCollection();
         }
         return false;
       }
@@ -334,7 +389,7 @@
     // A downloadable illustrated print is composed locally. A scene photograph
     // uses one frame from this private video. Other editions use album artwork.
     function openKeepsake(item){
-      if(!item||!inboxOpen())return;
+      if(!item||!videosOpen())return;
       const bonus=earnedBonus(item);
       openSheet('keepsake',collectionTitle(item),`
         <div class="keepsake-detail" data-print-id="${esc(item.id)}">
@@ -363,13 +418,13 @@
         const stop=()=>recording.pause();
         const signal=controller.signal;
         playBonus.onclick=()=>{
-          if(!inboxOpen()||!sheet.open||signal.aborted)return;
+          if(!videosOpen()||!sheet.open||signal.aborted)return;
           player.pause();
           recording.src=bonus.url;recording.hidden=false;playBonus.hidden=true;
           recording.play().catch(()=>{}); // Native controls remain available to retry.
         };
         recording.addEventListener('play',()=>{
-          if(!inboxOpen()||!sheet.open||signal.aborted){stop();return;}
+          if(!videosOpen()||!sheet.open||signal.aborted){stop();return;}
           player.pause();
         },{signal});
         recording.addEventListener('error',()=>{
@@ -392,7 +447,7 @@
         if(!confirm(prompt+' Your saved video and vouchers will stay available.'))return;
         remove.disabled=true;
         if(await refreshCollection(item.id))notify('Print removed');
-        else if(remove.isConnected){remove.disabled=false;msg.textContent='Refresh your inbox to confirm this change.';}
+        else if(remove.isConnected){remove.disabled=false;msg.textContent='Refresh My Videos to confirm this change.';}
       };
       function paint(image){
         if(finished||!container.isConnected)return;
@@ -458,7 +513,7 @@
     // Only the existing authorized player provides sound. A scene is a silent
     // visual loop aligned to a section of the song, never a new media purchase.
     function openFilm(item){
-      if(!inboxOpen()||!item?.scenes?.length)return;
+      if(!videosOpen()||!item?.scenes?.length)return;
       const song=byId.get(item.track);
       if(!song||song.teaser||!item.scenes.every(scene=>
         /^[a-f0-9]{32}$/.test(scene.id)&&scene.video==='api/runway-media.php?library=1&id='+scene.id))return;
@@ -494,7 +549,7 @@
       });
       function sync(){
         if(signal.aborted||done||!sheet.open)return;
-        if(!inboxOpen()||player.state().track?.id!==item.track||audio.ended){
+        if(!videosOpen()||player.state().track?.id!==item.track||audio.ended){
           dismissViewer();return;
         }
         const length=duration(),t=player.state().position;
@@ -632,7 +687,7 @@
             !profile.filmsEnabled?'New scenes are paused across the site. You can still save your preference.':
             !canSave?'Turn on Remember my story to unlock scenes.':
             control('frequency').value==='off'?'Allow videos after songs to unlock scenes.':
-            'Eligible listens can add scenes to your private films in the Inbox.';
+            'Eligible listens can add scenes to your private films in My Videos.';
           fields.querySelector('.birthday-fields').hidden=!canSave||!control('surprises').checked;
         }
         for(const key of ['enabled','surprises','film','frequency'])control(key).onchange=updateControls;
@@ -673,10 +728,11 @@
         try{
           const result=await sendStage({owner:account,action:'experience',...options});
           if(!result.experience)throw new Error('Unable to load video preferences.');
+          if(current===revision&&owner()===account)setFilms(result.experience.film===true);
           if(write&&current===revision&&owner()===account){
             preferencesChanged(result.experience);
             if(options.reset||!result.experience.enabled)clearCollection();
-            if(inboxOpen())void refreshCollection();
+            if(videosOpen())loadVideos();
           }
           if(!connected())return;
           drawSettings(result.experience);
@@ -771,7 +827,7 @@
             try{result=await response.json();}catch{/* The host may reject oversized uploads before PHP. */}
             if(!response.ok||!result?.ok)throw new Error(result?.message||
                 (response.status===413?'The server upload limit is too small for this photo. Try a smaller image.':'Unable to save your changes.'));
-            if(current===revision&&owner()===account&&result.owner===account){changed();clearCollection();if(inboxOpen())void refreshCollection();}
+            if(current===revision&&owner()===account&&result.owner===account){changed();clearCollection();if(videosOpen())loadVideos();}
           }
           if(!connected()||result.owner!==account)return;
           profile=result.profile;show();
@@ -783,7 +839,7 @@
       }
       void update();
     }
-    return {mount,library,reset,photos,experience,refresh,details,inboxOpen,clearCollection,refreshCollection};
+    return {mount,library,reset,photos,experience,refresh,details,setFilms,videosOpen,otherTabOpen:()=>selected!=='library',clearCollection,refreshCollection};
   }
   window.SFStreamingListener={create};
 })();

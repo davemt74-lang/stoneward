@@ -79,8 +79,8 @@ def tile(page, job):
     return page.locator(tiles+'[data-clip-id="'+job['id']+'"]')
 
 
-def select(page, job, mobile=False):
-    button = tile(page, job)
+def select(page, job, mobile=False, *, from_grid=False):
+    button = saved_tile(page, job) if from_grid else tile(page, job)
     if mobile:
         button.tap()
     else:
@@ -146,7 +146,7 @@ def open_library(page, mobile=False):
     assert all(item['personal'] for item in items)
     expect(page.locator(tiles)).to_have_count(len(items))
     if items:
-        expect(page.get_by_role('region', name='My videos')).to_be_visible()
+        expect(page.locator('#hero').get_by_role('region', name='My videos')).to_be_visible()
     else:
         expect(page.locator('.stage-library-empty')).to_be_visible()
     return {item['id']: item for item in items}
@@ -226,8 +226,73 @@ def mobile(browser, base, saved, private, test):
     check(True, 'switching from embedded audio to separate speech and skipping avoids duplicate music starts')
 
 
+def saved_tile(page, job):
+    return page.locator('#videos-panel [data-clip-id="'+job['id']+'"]')
+
+
+def clip_settings(page, job, source):
+    gear = page.locator(source+' [data-clip-settings="'+job['id']+'"]')
+    expect(gear).to_have_accessible_name('Video settings · '+job['title'])
+    gear.tap()
+    dialog = page.locator('dialog[data-kind=clip-settings]')
+    expect(dialog).to_be_visible()
+    expect(dialog).to_contain_text(job['title'])
+    return dialog
+
+
+def bookmark(page, job, saved):
+    dialog = clip_settings(page, job, '#hero' if saved else '#videos-panel')
+    button = dialog.locator('[data-save-clip="'+job['id']+'"]')
+    expect(button).to_have_accessible_name('Save video' if saved else 'Unsave video')
+    expect(button).to_have_attribute('aria-pressed', 'false' if saved else 'true')
+    if saved:
+        capture(page, 'save-dialog')
+    with page.expect_response(lambda r: r.url.endswith('/'+stage) and r.request.method == 'POST' and
+                              r.request.post_data_json.get('action') == 'save_video') as response:
+        button.tap()
+    assert response.value.request.post_data_json == dict(action='save_video', owner=2, id=job['id'], saved=saved)
+    assert response.value.ok and response.value.json()['items'][0].get('saved', False) is saved
+    expect(dialog).not_to_be_visible()
+    expect(tile(page, job)).to_be_visible()
+    tag = tile(page, job).locator('.video-saved')
+    if saved:
+        expect(tag).to_have_text('SAVED')
+        expect(tag).to_be_visible()
+    else:
+        expect(tag).to_have_count(0)
+        expect(saved_tile(page, job)).to_have_count(0)
+        expect(page.locator('#videos-panel .saved-videos [role=status]')).to_be_visible()
+
+
+def saved_replay(page, job, actions):
+    bookmark(page, job, True)
+    page.reload()
+    assert open_library(page, True)[job['id']]['saved'] is True
+    expect(tile(page, job).locator('.video-saved')).to_be_visible()
+    toggle = page.locator('#hero [data-action=stage]')
+    toggle.tap()
+    expect(toggle).to_have_attribute('aria-expanded', 'false')
+    page.get_by_role('tab', name='My Videos').tap()
+    button = saved_tile(page, job)
+    expect(button).to_have_accessible_name('Play video · '+job['title']+' · Only you · Saved')
+    expect(button.locator('.video-saved')).to_be_visible()
+    expect(page.locator('#videos-panel .my-collection h3').first).to_be_visible()
+    expect(toggle).to_have_attribute('aria-expanded', 'false')
+    capture(page, 'saved-page')
+    select(page, job, True, from_grid=True)
+    expect(toggle).to_have_attribute('aria-expanded', 'true')
+    expect(tile(page, job)).to_have_attribute('aria-pressed', 'true')
+    check(True, 'a stage save survives reload and My Videos opens the stage for picture and voice replay')
+    bookmark(page, job, False)
+    bookmark(page, job, True)
+    expect(button).to_be_visible()
+    assert actions.count('save_video') == 3
+    check(True, 'unsaving removes only the saved card and saving on stage restores it')
+
+
 def archive(page, job, actions):
-    remove = page.locator('[data-delete-clip="'+job['id']+'"]')
+    dialog = clip_settings(page, job, '#videos-panel')
+    remove = dialog.locator('[data-delete-clip="'+job['id']+'"]')
     expect(remove).to_have_accessible_name('Delete video · '+job['title'])
     dialogs = []
 
@@ -240,6 +305,8 @@ def archive(page, job, actions):
 
     page.on('dialog', respond)
     remove.tap()
+    expect(dialog).to_be_visible()
+    expect(saved_tile(page, job)).to_be_visible()
     expect(tile(page, job)).to_be_visible()
     assert len(dialogs) == 1 and 'archiv' in dialogs[0].lower() and 'delete' not in actions, (dialogs, actions)
     with page.expect_response(lambda r: r.url.endswith('/'+stage) and r.request.method == 'POST' and
@@ -248,7 +315,9 @@ def archive(page, job, actions):
     request = response.value.request.post_data_json
     assert len(dialogs) == 2 and request['confirmed'] is True and request['id'] == job['id']
     assert response.value.ok and response.value.json()['items'] == []
-    expect(page.locator('.stage-library-empty')).to_be_visible()
+    expect(dialog).not_to_be_visible()
+    expect(saved_tile(page, job)).to_have_count(0)
+    expect(page.locator('#hero .stage-library-empty')).to_be_visible()
     expect(page.locator(tiles)).to_have_count(0)
     page.reload()
     assert not open_library(page, True)
@@ -324,6 +393,7 @@ def listener(site, browser, base):
     select(page, job, True)
     expect(page.locator(replay+' .stage-story')).to_have_count(0)
     check(True,'a story choice in the library persists across sessions and retires the answered prompt')
+    saved_replay(page, job, actions)
     archive(page, job, actions)
     assert costs(site) == before and not errors, errors
     page.close()

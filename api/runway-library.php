@@ -93,6 +93,29 @@ function sf_runway_library_title(array $row): string {
     return sf_runway_production_title($row['record']);
 }
 
+function sf_runway_library_owner_key(int $uid): string {
+    return hash('sha256','private-video|'.$uid);
+}
+
+/** A bookmark belongs to one account's private clip, never to its reusable
+ * picture. Keep it outside render records used for playback and story checks. */
+function sf_runway_library_save_video(array $user,string $id,bool $saved): bool {
+    $state=sf_runway_read();
+    $row=sf_runway_library_records($state,$user,$id)[$id]??null;
+    if(!$row)return false;
+    $uid=(int)$user['id'];
+    $key=sf_runway_library_owner_key($uid);
+    if((($state['savedVideos'][$id]??null)===$key)===$saved)return true;
+    return sf_runway_update(static function(&$state)use($row,$id,$uid,$key,$saved){
+        if(($state[$row['bucket']][$id]??null)!==$row['record'])return false;
+        // A catalog copy can supersede an Admin test while the request is in flight.
+        if(in_array($row['bucket'],['tests','productions'],true)&&sf_runway_catalog_existing($state,$uid,$id))return false;
+        if($saved)$state['savedVideos'][$id]=$key;
+        else unset($state['savedVideos'][$id]);
+        return true;
+    });
+}
+
 function sf_runway_library(?array $user): array {
     if(!$user)return [];
     $state=sf_runway_read();
@@ -102,6 +125,7 @@ function sf_runway_library(?array $user): array {
     // Replays only need the authorized recording and today's playable catalog.
     // Never resume the old live session or reserve another render.
     $tracks=array_column(sf_streaming_catalog(false)['tracks'],null,'id');
+    $key=sf_runway_library_owner_key((int)$user['id']);
     $items=[];
     foreach($rows as $id=>$row){
         $record=$row['record'];
@@ -109,7 +133,8 @@ function sf_runway_library(?array $user): array {
         $track=$row['track']??$record['actionTrack']??$record['track']??'';
         $actions=$tracks?sf_runway_stage_actions($record,$track,$tracks):[];
         $story=sf_story_view($state,$record);
-        $items[]=($story?['story'=>$story]:[])+(sf_partner_reward_now($record['experience']['offer']??null)?['gift'=>true]:[])+['id'=>$id,'personal'=>true,'created'=>$record['created'],'line'=>$row['line'],
+        $saved=($state['savedVideos'][$id]??null)===$key;
+        $items[]=($saved?['saved'=>true]:[])+($story?['story'=>$story]:[])+(sf_partner_reward_now($record['experience']['offer']??null)?['gift'=>true]:[])+['id'=>$id,'personal'=>true,'created'=>$record['created'],'line'=>$row['line'],
             'actions'=>$actions,
             'title'=>sf_runway_library_title($row),'video'=>$url,'audio'=>$record['audio']!==''?$url.'&part=audio':'',
             'poster'=>$row['bucket']==='catalog'?$url.'&part=poster':sf_runway_library_poster($record,$banners)
@@ -130,6 +155,7 @@ function sf_runway_library_archive(array $user,string $id): bool {
         $bucket=$row['bucket'];
         $record=$state[$bucket][$id]??null;
         if($record!==$row['record'])return false;
+        unset($state['savedVideos'][$id]);
         if($bucket==='catalog'){
             $state['catalog'][$id]['archived']=true;
             $state['catalog'][$id]['shared']=false;
@@ -143,6 +169,7 @@ function sf_runway_library_archive(array $user,string $id): bool {
         }
         // A concurrent automatic catalog save may have committed since the initial lookup.
         if($saved=sf_runway_catalog_existing($state,$uid,$id)){
+            unset($state['savedVideos'][$saved['id']]);
             $state['catalog'][$saved['id']]['archived']=true;
             $state['catalog'][$saved['id']]['shared']=false;
             return true;

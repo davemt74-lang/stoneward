@@ -665,6 +665,7 @@
     });
     window.addEventListener('pagehide',reset);
     return {visit,listen,present,mount,reset,refreshLibrary,cancelAutomatic,afterSong,playSaved,
+      mountVideos:node=>library?.mountGrid(node),updateVideos:items=>library?.updateGrid(items),
       chatting:()=>!!turn?.chat,resumeChat:()=>turn?.chat?.cue(),
       showing:()=>!!turn?.node,replaying:()=>!!turn?.replay,skip:()=>finish(turn)};
   }

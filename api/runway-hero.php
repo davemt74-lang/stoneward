@@ -593,7 +593,7 @@ function sf_runway_remove(string $id,int $testOwner=0): void {
     $lock=fopen($base.'.lock','c');
     if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))throw new SfRunwayError('This clip is being processed. Try again shortly.');
     try{
-        sf_runway_update(static function(&$state)use($id,$bucket){unset($state[$bucket][$id]);});
+        sf_runway_update(static function(&$state)use($id,$bucket){unset($state[$bucket][$id],$state['savedVideos'][$id]);});
         sf_runway_delete_files($job);
     }finally{fclose($lock);}
 }

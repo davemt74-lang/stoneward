@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             page.goto(base)
             page.locator('#hero [data-action=toggle]').click()
             page.wait_for_function('!document.querySelector("#persistentAudio").paused')
-            page.locator('#inbox-tab').click()
+            page.locator('#videos-tab').click()
             page.locator('[data-keepsake]').first.click()
             expect(page.locator('.bonus-detail [download]')).to_have_attribute('href','api/runway-media.php?bonus=1&id='+'1'*32)
             page.wait_for_function('document.querySelector(".bonus-detail img").naturalWidth>0')

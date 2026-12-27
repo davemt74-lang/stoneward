@@ -1,4 +1,4 @@
-"""Real listener preferences, Inbox and the site music-film switch without provider calls."""
+"""Real listener preferences, My Videos and the site music-film switch without provider calls."""
 import runpy
 import tempfile
 from pathlib import Path
@@ -17,7 +17,7 @@ def verify(site, base, browser, engine):
     page, actions, errors = ui['session'](browser, base, account='listener', mobile=engine == 'webkit')
     page.set_default_timeout(12000)
     page.goto(base)
-    inbox = page.locator('#inbox-tab')
+    videos = page.locator('#videos-tab')
     notes = page.locator('.my-collection .collection-note').first
     prefs = page.locator('#sheet[data-kind=experience]')
     films = prefs.get_by_role('checkbox', name='Make my music films')
@@ -31,7 +31,7 @@ def verify(site, base, browser, engine):
         expect(prefs.locator('[role=status]')).to_contain_text('Preferences saved')
         prefs.locator('[data-action=close]').click()
 
-    inbox.click()
+    videos.click()
     expect(notes).to_contain_text('paused across the site')
     page.locator('.collection-settings').click()
     expect(films).to_be_checked()
@@ -43,7 +43,8 @@ def verify(site, base, browser, engine):
     ui['capture'](page, engine+'-film-preferences')
     films.uncheck()
     save()
-    expect(notes).to_contain_text('off in your Video preferences')
+    expect(videos).to_have_count(0)
+    expect(page.locator('#library-tab')).to_have_attribute('aria-selected', 'true')
     switch(True)
     page.reload()
     page.locator('#profile').click()
@@ -59,10 +60,10 @@ def verify(site, base, browser, engine):
     expect(status).to_contain_text('Allow videos')
     prefs.locator('[name=frequency]').select_option('auto')
     save()
-    inbox.click()
+    videos.click()
     expect(notes).to_contain_text('eligible listen')
     switch(False)
-    page.locator('.inbox-refresh').click()
+    page.locator('.videos-refresh').click()
     expect(notes).to_contain_text('paused across the site')
     page.locator('.collection-settings').click()
     expect(films).to_be_checked()

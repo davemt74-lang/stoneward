@@ -107,7 +107,7 @@ function sf_likeness_retire_media(string $revision,bool $deferred=false): void {
                 }
                 sf_film_forget_clip($state,$job);
                 sf_runway_delete_files($job);
-                unset($state['jobs'][$id],$state['visuals'][$id],$state['listenerArchive'][$id]);
+                unset($state['jobs'][$id],$state['visuals'][$id],$state['listenerArchive'][$id],$state['savedVideos'][$id]);
             }
         });
     }catch(Throwable){
