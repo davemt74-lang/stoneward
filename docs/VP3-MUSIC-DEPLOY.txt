@@ -1,6 +1,6 @@
 STONEWARD 1.3.393 — VP3 CONNECT
 
-Use this build with VP3 Cloud 308cca74cf49d7b2d5fef0e91b996bdc3d447a2c.
+Use this build with VP3 Cloud 6110268dcdddf2807c4709d0d662c1fece0f7ce2.
 For personal history and playback, follow docs/VP3-LISTENER.txt.
 Artist sign-in never authorizes a personal account. Resume an interrupted
 import from Settings before replacing the selection or disconnecting.
