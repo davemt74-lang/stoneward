@@ -38,10 +38,17 @@ def check(browser, base, width):
             requests.append(body['action'])
             assert req.headers.get('x-csrf-token') and body['expected_version'] == status['version']
             if body['action'] == 'configure':
-                assert body['scopes'] == ['health', 'vinyl'] and body['confirmed']
-                status.update(enabled=True, access='pending', version=1, scopes=body['scopes'])
+                assert body['confirmed'] and body['vinyl_threshold'] == 12
+                if status['access'] == 'disabled':
+                    assert body['scopes'] == ['health', 'vinyl']
+                    status.update(enabled=True, access='pending', version=1, scopes=body['scopes'])
+                else:
+                    assert body['scopes'] == ['health', 'store', 'vinyl']
+                    status.update(requested_scopes=body['scopes'], version=2)
+                status.update(vinyl_threshold=body['vinyl_threshold'])
             elif body['action'] == 'sync':
-                status.update(access='active', pending=2, incomplete=['vinyl'], last_sent=1798494913)
+                status.update(access='active', pending=2, pending_by_scope={'vinyl': 2}, origin_ready=False, since=1,
+                              incomplete=['vinyl'], last_sent=1798494913, last_manual=1798494913)
             elif body['action'] == 'disable':
                 status.update(enabled=False, access='disabled', version=2)
         route.fulfill(json=status)
@@ -58,15 +65,27 @@ def check(browser, base, width):
     expect(box.locator('input[type=checkbox]')).to_have_count(5)
     for scope in ('health', 'vinyl'):
         box.locator(f'input[value="{scope}"]').check()
+    threshold = box.get_by_role('spinbutton')
+    threshold.fill('1000001')
+    expect(ask).to_be_disabled()
+    threshold.fill('12')
     ask.click()
     expect(box).to_contain_text('Waiting for the workspace owner')
     box.get_by_role('button', name='Sync now').click()
     expect(box).to_contain_text('Incomplete sources')
-    expect(box).to_contain_text('vinyl')
+    expect(box).to_contain_text('vinyl 2')
+    expect(box).to_contain_text('No successful automatic report')
+    expect(box).to_contain_text('matching HTTPS Public Base URL')
+    expect(box).to_contain_text('Last manual attempt')
+    expect(threshold).to_have_value('12')
+    box.locator('input[value="store"]').check()
+    box.get_by_role('button', name='Save report settings').click()
+    expect(box).to_contain_text('Approval pending · health, store, vinyl')
+    expect(box).to_contain_text('Currently sharing · health, vinyl')
     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1')
     box.get_by_role('button', name='Stop sharing').click()
     expect(box).to_contain_text('Reporting is off')
-    assert requests == ['get', 'configure', 'sync', 'disable'] and not errors, (requests, errors)
+    assert requests == ['get', 'configure', 'sync', 'configure', 'disable'] and not errors, (requests, errors)
     print('PASS', width, 'Site reports, authentication, CSRF, lazy status, consent, sync, incomplete, disable')
     page.close()
 

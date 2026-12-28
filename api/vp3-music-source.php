@@ -19,13 +19,22 @@ try{
     $state=sf_vp3_music_read_state();
     $source=is_array($track)?sf_vp3_music_source_for_track($track,$state):null;
     if(!$source)sf_json_response(['ok'=>false,'code'=>'source_unavailable','message'=>'This VP3 song is unavailable.'],404);
+    $extra=[];
     if($hosted){
-        $source=sf_vp3_hosted_playback_source($track,$state,$source,$preview,siteTest:$siteTest);
+        $measure=!$siteTest&&($_SERVER['HTTP_X_STREAM_QUALITY']??'')==='1'
+            &&($_SERVER['HTTP_SEC_FETCH_SITE']??'same-origin')==='same-origin'&&is_file(__DIR__.'/vp3-stream-quality.php');
+        if($measure)require_once __DIR__.'/vp3-stream-quality.php';
+        try{$source=sf_vp3_hosted_playback_source($track,$state,$source,$preview,siteTest:$siteTest);}
+        catch(Throwable $error){
+            if($measure)sf_vp3_stream_quality_issue($state,true);
+            throw $error;
+        }
+        if($measure&&($receipt=sf_vp3_stream_quality_issue($state)))$extra['quality_receipt']=$receipt;
     }else{
         $digest=sf_vp3_recovery_digest($state,$source,$id);
         if($digest)$source['recovery_sha256']=$digest;
     }
-    sf_json_response(['ok'=>true,'protocol'=>SF_VP3_MUSIC_PROTOCOL,'source'=>$source]);
+    sf_json_response(['ok'=>true,'protocol'=>SF_VP3_MUSIC_PROTOCOL,'source'=>$source]+$extra);
 }catch(SfVp3MusicException $e){
     // Forward only a bounded category, status and retry interval. The provider
     // diagnostics, site binding and failure details belong to the admin.

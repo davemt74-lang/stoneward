@@ -9,7 +9,7 @@ if(!defined('SF_ROOT'))exit;
  */
 const SF_VP3_OPS_DATASETS=['health','music','audience','store','vinyl'];
 const SF_VP3_OPS_TYPES=[
-    'audience'=>['signup','verified','trial','canceled'],
+    'audience'=>['signup','verified','trial','canceled','paid_activation','resumed'],
     'store'=>['purchase','refund','invoice','shipment','item_track','item_album','item_merch','item_license','item_cassette','item_other'],
     'vinyl'=>['vinyl_request','vinyl_withdrawn','vinyl_accepted','vinyl_converted','vinyl_album','vinyl_custom',
         'artwork_approved','in_production','quality_check','production_complete','vinyl_blocked']
@@ -41,12 +41,18 @@ function sf_vp3_ops_install():void {
     if(!$mysql)$pdo->exec('CREATE INDEX IF NOT EXISTS sw_vp3_ops_pending ON sw_vp3_ops_v1(grant_id,delivered,occurred,event_id)');
 }
 
+function sf_vp3_ops_public_label(array $release):?string {
+    if(($release['state']??'published')!=='published'||empty($release['public_visible']))return null;
+    $label=trim(preg_replace('/[\p{Cc}\p{Cf}<>]+/u',' ',(string)($release['title']??''))??'');
+    return $label!==''&&preg_match('/^.{1,120}$/uD',$label)?$label:null;
+}
+
 /** Source keys never cross the site boundary. Replaying a saved order or
  * checkpoint generates exactly the original event identity for this grant. */
 function sf_vp3_ops_record(array $s,string $type,string $source,int $at,?int $amount=null,?string $currency=null,?string $album=null):void {
     $scope=null;
     foreach(SF_VP3_OPS_TYPES as $key=>$types)if(in_array($type,$types,true))$scope=$key;
-    if(!$scope||!in_array($scope,$s['scopes'],true)||!$s['enabled']||$at<$s['since'])return;
+    if(!$scope||!in_array($scope,$s['scopes'],true)||!$s['enabled']||$at<($s['scope_since'][$scope]??$s['since']))return;
     if($source===''||$at>time()+300)throw new RuntimeException('Invalid source.');
     $ref=hash_hmac('sha256',$source,$s['key']);
     $id=hash('sha256',$s['grant'].'|'.$type.'|'.$ref);
@@ -58,9 +64,9 @@ function sf_vp3_ops_record(array $s,string $type,string $source,int $at,?int $am
     if($scope==='vinyl'&&$album!==null&&$album!==''&&function_exists('sf_release_rows')){
         // Never use order text, artwork URLs, custom titles or customer notes.
         foreach(sf_release_rows() as $r){
-            if(($r['id']??null)!==$album||($r['state']??'published')!=='published'||empty($r['public_visible']))continue;
-            $label=trim(preg_replace('/[\p{Cc}\p{Cf}<>]+/u',' ',(string)($r['title']??''))??'');
-            if($label!==''&&preg_match('/^.{1,120}$/uD',$label))$row['label']=$label;
+            if(($r['id']??null)!==$album)continue;
+            $label=sf_vp3_ops_public_label($r);
+            if($label!==null)$row['label']=$label;
             break;
         }
     }

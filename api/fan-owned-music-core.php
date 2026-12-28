@@ -47,15 +47,15 @@ function sf_fan_owned_project(int $uid,array $library,array $orders,
         $reference=$catalogRow['private_master_audio']??null;
         // Show an entitlement without inspecting archived media. Download checks the file on request.
         $hosted=sf_track_is_vp3_hosted($catalogRow);
-        $ready=sf_fan_owned_private_master($reference)
-            &&($hosted||($masterReady?$masterReady($reference):sf_fan_owned_media_ready($reference)));
+        $eligible=!empty($t['can_download'])&&sf_fan_owned_private_master($reference);
+        $ready=$eligible&&!$hosted&&($masterReady?$masterReady($reference):sf_fan_owned_media_ready($reference));
         $tracks[]=[
             'id'=>$id,'title'=>(string)$t['title'],
             'artist'=>'Stonefellow',
             'duration_seconds'=>(int)($t['duration_seconds']??0),
             'artwork'=>(string)($t['artwork']??''),
-            'can_play'=>$hosted?sf_track_has_playable_source($catalogRow)&&sf_track_is_public($catalogRow):!empty($t['can_stream']),
-            'download_ready'=>$ready && !empty($t['can_download']),
+            'can_play'=>$hosted?!empty($t['can_stream_vp3']):!empty($t['can_stream']),
+            'download_ready'=>$ready,'download_requires_check'=>$eligible&&$hosted,
             'vinyl_print_rights'=>(array)($t['vinyl_print_rights']??[]),
         ];
     }

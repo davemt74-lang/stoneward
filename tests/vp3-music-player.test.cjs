@@ -26,6 +26,7 @@ function fixture(options={}){
     asset_id:'44444444-4444-4444-8444-444444444444',identity:{provider_id:ids.installation_id},accepted_seq:p.seq,accepted_played_ms:p.played,...b};}
   const fetch=async(url,init)=>{
     const b=JSON.parse(init.body);calls.push({url,init,body:b});
+    if(b.receipt)throw new TypeError('quality reporting blocked');
     if(mode.hold&&b.action===mode.hold.action){
       const held=mode.hold;mode.hold=null;
       await (held.honorAbort?Promise.race([held.promise,new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(Object.assign(Error('aborted'),{name:'AbortError'})),{once:true}))]):held.promise);
@@ -335,11 +336,11 @@ test('a late fallback cannot replace a new song',async()=>{
 });
 
 const hostedTrack={...track,vp3_hosted:true};
-function hostedFixture(mode='full',changes={}){
+function hostedFixture(mode='full',changes={},quality=false){
   const source={...track.audio_source,provider_api:'https://vp3.example.test/api/music-provider-v1.php',
     hosted_grant:'mhg1.test.'+'b'.repeat(64),play_id:webcrypto.randomUUID(),asset_id:'44444444-4444-4444-8444-444444444444',
     mode,sha256:'a'.repeat(64),mime:'audio/mpeg',byte_size:12000,recovery_sha256:'a'.repeat(64),...changes};
-  const f=recoverable({resolveSource:async()=>({source})});
+  const f=recoverable({resolveSource:async()=>({source,...(quality?{quality_receipt:'c'.repeat(32)}:{})}),qualityEndpoint:'api/vp3-stream-observation.php'});
   f.mode.badReceipt={mode};
   return {...f,source};
 }
@@ -486,4 +487,68 @@ test('unresponsive grant resolver times out without begin or background playback
   await assert.rejects(intent,{code:'audio_source_timeout',retryable:true});
   assert.equal(signal.aborted,true);assert.equal(f.begins().length,0);assert.equal(f.audio.plays,0);
   f.controller.dispose();
+});
+
+test('hosted quality measures forward progress only and never sends personal or provider identifiers',async t=>{
+  global.document=Object.assign(new EventTarget(),{baseURI:'https://artist.example.test/'});
+  global.location={origin:'https://artist.example.test'};
+  t.after(()=>{delete global.document;delete global.location;});
+  const f=hostedFixture('full',{},true);
+  const reports=()=>f.calls.filter(c=>c.body.receipt);
+  await f.controller.play(hostedTrack);await tick();
+  f.audio.seek(18);f.advance(400,0);await tick();
+  assert.equal(f.controller.state().first_progress_ms,null);
+  assert.equal(reports().length,0,'playing and seeking alone are not proof of progress');
+  f.advance(250);f.advance(250);
+  f.audio.emit('waiting');f.audio.emit('stalled');f.audio.emit('playing');f.audio.emit('waiting');
+  await tick();
+  assert.equal(f.controller.state().first_progress_ms,650);
+  assert.deepEqual(reports().map(c=>c.body),[
+    {receipt:'c'.repeat(32),event:'progress',ms:650},{receipt:'c'.repeat(32),event:'stall',ms:0}
+  ]);
+  for(const row of reports()){
+    assert.equal(row.url,'https://artist.example.test/api/vp3-stream-observation.php');
+    assert.equal(row.init.mode,'same-origin');assert.equal(row.init.redirect,'error');
+    assert.equal(row.init.credentials,'omit');assert.equal(row.init.referrerPolicy,'no-referrer');
+    assert.deepEqual(Object.keys(row.init.headers),['Content-Type']);
+  }
+  assert.equal(JSON.stringify(f.controller.state()).includes('c'.repeat(32)),false);
+  assert.equal(f.audio.paused,false,'a report outage never controls audio');
+  f.controller.dispose();
+});
+
+test('hosted start failure is recorded once and cancellation or autoplay denial never reports failure',async t=>{
+  global.document=Object.assign(new EventTarget(),{baseURI:'https://artist.example.test/'});
+  global.location={origin:'https://artist.example.test'};
+  t.after(()=>{delete global.document;delete global.location;});
+  const f=hostedFixture('full',{},true);
+  f.mode.revoked=true;
+  await assert.rejects(f.controller.play(hostedTrack));await tick();
+  assert.deepEqual(f.calls.filter(c=>c.body.receipt).map(c=>c.body.event),['failed']);
+  f.controller.dispose();
+  const g=hostedFixture('full',{},true);
+  g.audio.blocked=true;
+  await assert.rejects(g.controller.play(hostedTrack),{name:'NotAllowedError'});await tick();
+  assert.equal(g.calls.filter(c=>c.body.receipt).length,0);g.controller.dispose();
+  const h=hostedFixture('full',{},true);
+  h.mode.hold={action:'playback.begin',promise:new Promise(()=>{}),honorAbort:true};
+  const attempt=h.controller.play(hostedTrack);await tick();h.controller.pause();
+  await assert.rejects(attempt,{name:'AbortError'});
+  assert.equal(h.calls.filter(c=>c.body.receipt).length,0);h.controller.dispose();
+});
+
+test('cancel during a provider retry delay removes the timer immediately and never resends',async()=>{
+  const f=fixture({retryDelayMs:3000});f.mode.opaque='playback.begin';
+  const attempt=f.controller.play(track);await tick();
+  assert.ok([...f.timers.values()].some(v=>v.ms===3000));
+  f.controller.pause();await assert.rejects(attempt,{name:'AbortError'});
+  assert.equal(f.timers.size,0);assert.equal(f.begins().length,1);assert.equal(f.audio.plays,0);f.controller.dispose();
+});
+
+test('the begin retry budget limits slow automatic retransmission and manual retry reuses the receipt',async()=>{
+  const f=fixture();f.mode.lose='playback.begin';f.mode.loseAdvance=14900;
+  await assert.rejects(f.controller.play(track),{retryable:true});await tick();
+  assert.equal(f.begins().length,1);assert.equal(f.audio.plays,0);
+  await f.controller.play(track);await tick();
+  assert.deepEqual(f.begins()[1].body,f.begins()[0].body);assert.equal(f.sessions.size,1);f.controller.dispose();
 });

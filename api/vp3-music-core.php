@@ -141,7 +141,9 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
             CURLOPT_CUSTOMREQUEST=>$method,CURLOPT_HTTPHEADER=>$headers,
             CURLOPT_FOLLOWLOCATION=>false,CURLOPT_MAXREDIRS=>0,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
             CURLOPT_REDIR_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
-            CURLOPT_PROXY=>'',CURLOPT_NETRC=>CURL_NETRC_IGNORED,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>$upload?110:20,
+            CURLOPT_PROXY=>'',CURLOPT_NETRC=>CURL_NETRC_IGNORED,CURLOPT_CONNECTTIMEOUT=>5,
+            // Let a public hosted grant resolve or fail before the player's 15 second deadline.
+            CURLOPT_TIMEOUT=>$upload?110:(($body['action']??null)==='hosted.grant'?12:20),
             CURLOPT_RESOLVE=>[$host.':443:'.(str_contains($ip,':')?'['.$ip.']':$ip)],
             CURLOPT_WRITEFUNCTION=>static function($unused,string $chunk)use(&$bytes,&$tooLarge):int{
                 if(strlen($bytes)+strlen($chunk)>2097152){$tooLarge=true;return 0;}$bytes.=$chunk;return strlen($chunk);
@@ -175,6 +177,11 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
         $code=is_string($result['code']??null)?$result['code']:'';
         // Discovery happens before any request is saved. Only surface known
         // operator actions, never a provider-supplied message or stack trace.
+        if(($body['action']??'')==='operations.sync'&&$status===409){
+            if($code==='stale_operations')sf_vp3_music_fail($code,'A newer report exists. Check the reporting worker.',409);
+            if($code==='event_conflict')sf_vp3_music_fail($code,'Review the event source and existing receipt.',409);
+            if($code==='connection_conflict')sf_vp3_music_fail($code,'Review the connected site and workspace.',409);
+        }
         if($code==='provider_unconfigured')
             sf_vp3_music_fail($code,'VP3 could not identify its HTTPS address. Install the VP3 Connect Cloud update or set the canonical site URL in VP3.',409);
         if($code==='schema_unavailable')

@@ -5,8 +5,18 @@ require_once __DIR__.'/vp3-music-reference.php';
 function sf_media_json(array $v): string {return json_encode($v,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)?:'{}';}
 function sf_media_decode(mixed $v,array $fallback=[]): array {$d=is_array($v)?$v:json_decode((string)$v,true);return is_array($d)?$d:$fallback;}
 function sf_media_uuid(): string {return 'M'.strtoupper(bin2hex(random_bytes(10)));}
-function sf_media_ensure_schema(): void {
+function sf_media_ensure_schema(bool $publicRead=false): void {
     static $done=false;if($done)return;$pdo=sf_db();$driver=(string)(sf_db_config()['driver']??'');
+    // Public cover and media reads should not acquire DDL metadata locks on
+    // both tables. A fresh installation still runs the normal initializer.
+    if($publicRead){
+        try{
+            $probe=$pdo->query('SELECT a.id,l.asset_id FROM media_assets a JOIN media_links l ON l.asset_id=a.id WHERE 1=0');
+            if($probe){$probe->closeCursor();$done=true;return;}
+        }catch(PDOException $error){
+            if($error->getCode()!=='42S02'&&($driver!=='sqlite'||!str_contains($error->getMessage(),'no such table')))throw $error;
+        }
+    }
     if($driver==='sqlite'){
         $pdo->exec("CREATE TABLE IF NOT EXISTS media_assets (id INTEGER PRIMARY KEY AUTOINCREMENT,uuid TEXT NOT NULL UNIQUE,category TEXT NOT NULL,mime_type TEXT NOT NULL,extension TEXT NOT NULL,original_name TEXT NOT NULL,stored_path TEXT NOT NULL,sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL DEFAULT 0,width INTEGER NOT NULL DEFAULT 0,height INTEGER NOT NULL DEFAULT 0,duration_seconds REAL NOT NULL DEFAULT 0,bitrate_bps INTEGER NOT NULL DEFAULT 0,sample_rate_hz INTEGER NOT NULL DEFAULT 0,channels INTEGER NOT NULL DEFAULT 0,bits_per_sample INTEGER NOT NULL DEFAULT 0,codec TEXT NOT NULL DEFAULT '',title TEXT NOT NULL DEFAULT '',caption TEXT NOT NULL DEFAULT '',alt_text TEXT NOT NULL DEFAULT '',credit TEXT NOT NULL DEFAULT '',copyright_text TEXT NOT NULL DEFAULT '',technical_json TEXT NOT NULL DEFAULT '{}',variants_json TEXT NOT NULL DEFAULT '{}',created_by INTEGER NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(sha256,size_bytes),FOREIGN KEY(created_by) REFERENCES users(id) ON DELETE SET NULL)");
         $pdo->exec("CREATE INDEX IF NOT EXISTS idx_media_assets_category_created ON media_assets(category,created_at)");

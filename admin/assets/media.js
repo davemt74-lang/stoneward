@@ -801,7 +801,16 @@
   }
   function renderTrackGroups(trackId){
     const pub=state.publication||{},status=$('#trackPublicationStatus',canvas);
-    if(status)status.innerHTML='<strong>Audio publishing</strong><span>Public preview: '+(pub.vp3_hosted?'VP3 hosted':pub.public_preview?'Published':'Missing')+'</span><span>Private original: '+(pub.private_master?'Assigned':'Missing')+'</span><span>Paid download: '+(pub.vp3_hosted&&pub.private_master?'Checked on request':pub.download_ready?'Ready':'Unavailable')+'</span><small>'+esc(pub.hint||'Upload or choose audio for this song.')+'</small>';
+    if(status){
+      const stream={vp3:'VP3 linked',review:'Review VP3 connection',local:'Local source assigned',missing:'Source missing',private:'Not public'};
+      const vinyl={disabled:'Not enabled',missing_master:'Production master required',check_on_order:'Master assigned, checked on order'};
+      status.innerHTML='<strong>Audio publishing</strong>'+
+        '<span>Streaming · '+esc(stream[pub.stream_status]||'Check catalog')+'</span>'+
+        '<span>Private original · '+(pub.private_master?'Assigned':'Missing')+'</span>'+
+        '<span>Paid download · '+(pub.download_requires_check?'Checked on request':pub.download_ready?'File present':'Unavailable')+'</span>'+
+        '<span>Vinyl · '+esc(vinyl[pub.manufacturing_status]||'Check settings')+'</span>'+
+        '<small>'+esc(pub.hint||'Upload or choose audio for this song.')+'</small>';
+    }
     const host=$('#trackMediaGroups',canvas);if(!host)return;const groups=[
       ['primary_audio','Primary audio'],['master_audio','Masters'],['preview_audio','Previews'],['download_audio','Downloads'],['alternate_audio','Alternate audio'],['audio_candidate','Audio candidates'],['artwork','Artwork'],['primary_artwork','Primary artwork'],['photo','Photos'],['video','Video'],['document','Documents'],['archive','Archive']
     ];const seen=new Set();host.innerHTML=groups.map(([role,label])=>{const rows=state.trackLinks.filter(x=>x.role===role);if(!rows.length)return'';seen.add(role);return '<section class="track-media-group" data-media-role-group="'+role+'"><div class="panel-title"><h4>'+label+'</h4><span>'+rows.length+'</span></div><div class="track-media-list">'+rows.map(linkCard).join('')+'</div></section>'}).join('')||'<div class="empty compact">No media attached yet. Upload a file or choose one from the Media Library.</div>';

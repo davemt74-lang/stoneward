@@ -54,6 +54,11 @@ $custom=['type'=>'custom_media','format'=>'vinyl','builder'=>$builder];
 $pack=['type'=>'album_vinyl_license_pack','licenses'=>1,'release_id'=>'a','track_ids'=>['t']];
 $digital=['type'=>'release','release_id'=>'a','track_ids'=>['t']];
 $cass=['type'=>'custom_media','format'=>'cassette'];
+$privateOnly=['t'=>['id'=>'t','audio_publishing_mode'=>'preview_master_split','vp3_hosted'=>['hosted'=>true],
+    'private_master_audio'=>$refs['audio'],'podEligible'=>true]];
+verify_vinyl(sf_vinyl_production_references_match($album,$privateOnly),'private manufacturing master independent of streaming URL');
+unset($privateOnly['t']['private_master_audio']);
+verify_vinyl(!sf_vinyl_production_references_match($album,$privateOnly),'missing split master blocks production without opening media');
 $quote=['items'=>[$digital,$album,$cass,$pack,$custom],'physical'=>true,'ok'=>true,'total_cents'=>5500,'currency'=>'USD'];
 $public=sf_vinyl_public_quote($quote);
 verify_vinyl(count($public['items'])===5&&$public['total_cents']===5500,'preserves public cart');

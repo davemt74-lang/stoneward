@@ -31,61 +31,115 @@ function sf_vp3_ops_binding(array $state,array $ctx):string {
         $c['origin'],$c['site_revision'],$c['workspace_id']]));
 }
 
-function sf_vp3_ops_pending(string $grant):int {
-    $q=sf_db()->prepare('SELECT COUNT(*) FROM sw_vp3_ops_v1 WHERE grant_id=? AND delivered=0');
-    $q->execute([$grant]);
-    return (int)$q->fetchColumn();
+function sf_vp3_ops_queue(array $s):array {
+    $pending=[];
+    $q=sf_db()->prepare('SELECT dataset,COUNT(*) AS n FROM sw_vp3_ops_v1 WHERE grant_id=? AND delivered=0 GROUP BY dataset');
+    $q->execute([$s['grant']]);
+    foreach($q as $row)if(in_array($row['dataset'],$s['scopes'],true))$pending[$row['dataset']]=(int)$row['n'];
+    return $pending;
 }
 
 function sf_vp3_ops_status():array {
     $s=sf_vp3_ops_read();
     $state=sf_vp3_music_read_state();
-    $pending=0;
+    $pending=[];$configured=false;
     if(!empty($s['enabled'])){
-        try{$pending=sf_vp3_ops_pending($s['grant']);}catch(Throwable){$pending=null;}
+        try{$pending=sf_vp3_ops_queue($s);}catch(Throwable){$pending=null;}
+        try{
+            $url=sf_ai_meta_get('site.base_url','');
+            $configured=$url!==''&&sf_vp3_music_origin($url)===($state['connection']['origin']??'');
+        }catch(Throwable){}
     }
     return ['ok'=>true,'revision'=>$state['revision'],'workspace'=>$state['connection']['workspace_id']??null,
-        'pending'=>$pending,'version'=>$s['version']??0,'enabled'=>$s['enabled']??false,
+        'pending'=>$pending===null?null:array_sum($pending),'pending_by_scope'=>$pending,'origin_ready'=>$configured,
+        'version'=>$s['version']??0,'enabled'=>$s['enabled']??false,'vinyl_threshold'=>$s['vinyl_threshold']??0,
         'access'=>$s['access']??'disabled','scopes'=>$s['scopes']??[]]+array_intersect_key($s??[],array_flip([
-        'since','last_attempt','last_worker','last_sent','incomplete','issue','paused','next','sent','retry_after'
+        'since','last_attempt','last_worker','last_manual','last_worker_sent','last_sent','incomplete','issue','paused',
+        'next','sent','retry_after','requested_scopes','change_result','ops_version','http'
     ]));
 }
 
-/** Only observations from the current approved grant can leave the site.
- * Hold a bounded batch and leave room for the provider envelope. */
-function sf_vp3_ops_batch(array $s):array {
-    $q=sf_db()->prepare('SELECT event_id,dataset,occurred,observation FROM sw_vp3_ops_v1
-        WHERE grant_id=? AND delivered=0 ORDER BY occurred,event_id LIMIT 51');
-    $q->execute([$s['grant']]);
-    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
-    $events=[];$size=0;$oldest=0;
-    foreach($rows as $row){
-        $size+=strlen($row['observation']);
-        if(count($events)>=50||$size>27500){$oldest=(int)$row['occurred'];break;}
-        $e=json_decode($row['observation'],true,8,JSON_THROW_ON_ERROR);
-        if(!is_array($e)||$row['event_id']!==($e['id']??null)||!in_array($row['dataset'],$s['scopes'],true)
-            ||!in_array($e['type']??null,SF_VP3_OPS_TYPES[$row['dataset']]??[],true)
-            ||array_diff(array_keys($e),['id','at','type','ref','amount','currency','label']))
-            throw new RuntimeException('Queue needs review.');
-        $events[]=$e;
+/** Interleave oldest-first queues. A large audience import cannot starve a
+ * pressing problem or sale. Reserve space for the public demand summary. */
+function sf_vp3_ops_batch(array $s,int $budget):array {
+    $pending=sf_vp3_ops_queue($s);
+    $q=sf_db()->prepare('SELECT event_id,occurred,observation FROM sw_vp3_ops_v1
+        WHERE grant_id=? AND dataset=? AND delivered=0 ORDER BY occurred,event_id LIMIT 51');
+    $queues=[];
+    foreach(array_keys(SF_VP3_OPS_TYPES) as $scope){
+        if(empty($pending[$scope]))continue;
+        $q->execute([$s['grant'],$scope]);
+        $queues[$scope]=$q->fetchAll(PDO::FETCH_ASSOC);
+        $pending[$scope]=max($pending[$scope],count($queues[$scope]));
     }
-    $pending=$oldest?max(1,sf_vp3_ops_pending($s['grant'])-count($events)):0;
-    return [$events,$pending,$oldest];
+    $events=[];$oldest=0;
+    for($n=0;$n<=50;$n++){
+        foreach($queues as $scope=>$rows){
+            if(!isset($rows[$n]))continue;
+            $row=$rows[$n];
+            $size=strlen($row['observation'])+1;
+            if($size>2048)throw new RuntimeException('Queue needs review.');
+            if(count($events)>=50||$size>$budget){
+                $oldest=$oldest?min($oldest,(int)$row['occurred']):(int)$row['occurred'];
+                unset($queues[$scope]);
+                continue;
+            }
+            $e=json_decode($row['observation'],true,8,JSON_THROW_ON_ERROR);
+            if(!is_array($e)||$row['event_id']!==($e['id']??null)||($e['at']??null)!==(int)$row['occurred']
+                ||!in_array($e['type']??null,SF_VP3_OPS_TYPES[$scope],true)
+                ||array_diff(array_keys($e),['id','at','type','ref','amount','currency','label']))
+                throw new RuntimeException('Queue needs review.');
+            $events[]=$e;
+            $budget-=$size;
+            $pending[$scope]--;
+        }
+    }
+    return [$events,array_filter($pending),$oldest];
+}
+
+function sf_vp3_ops_reset_quality():void {
+    try{
+        require_once __DIR__.'/vp3-stream-quality.php';
+        sf_vp3_stream_quality_reset();
+    }catch(Throwable){error_log('Stoneward music measurement cleanup pending.');}
 }
 
 function sf_vp3_ops_purge():void {
-    // Retired grants can never be resumed, including after a scope reduction.
+    sf_vp3_ops_reset_quality();
+    // Retired grants can never be resumed.
     // Delete only this optional integration's outbox, never underlying records.
     try{sf_db()->exec('DELETE FROM sw_vp3_ops_v1');}catch(Throwable){error_log('Stoneward operations cleanup pending.');}
 }
 
-function sf_vp3_ops_exchange(array &$s,array $state,array $ctx):void {
+/** Removed datasets are blocked before any network attempt. Retain receipts
+ * and the original grant for scopes that still have both parties' consent. */
+function sf_vp3_ops_restrict(array &$s,array $scopes):void {
+    $dropMusic=in_array('music',$s['scopes'],true)&&!in_array('music',$scopes,true);
+    if(array_intersect(['store','vinyl'],$scopes)!==array_intersect(['store','vinyl'],$s['scopes']))
+        unset($s['files'],$s['file_totals'],$s['releases']);
+    $s['scopes']=$scopes;
+    $s['incomplete']=array_values(array_intersect($s['incomplete']??[],$scopes));
+    if(!in_array('audience',$scopes,true))
+        foreach(['signup','trial','verified','canceled','cancel_log','activation','resumed'] as $name)unset($s['cursor'][$name],$s['window'][$name]);
+    if(!in_array('store',$scopes,true))unset($s['cursor']['invoice']);
+    sf_vp3_ops_write($s);
+    if($dropMusic)sf_vp3_ops_reset_quality();
+    $q=sf_db()->prepare('DELETE FROM sw_vp3_ops_v1 WHERE grant_id=? AND dataset=? AND delivered=0');
+    foreach(array_diff(SF_VP3_OPS_DATASETS,$scopes) as $scope)$q->execute([$s['grant'],$scope]);
+}
+
+function sf_vp3_ops_exchange(array &$s,array $state,array $ctx,string $source,?array &$snapshot):bool {
     $c=$state['connection'];
-    $metrics=$events=$incomplete=[];$pending=$oldest=0;
-    $send=$s['enabled']&&$s['access']==='active';
+    $metrics=$events=$incomplete=$pendingByScope=$releases=[];$pending=$oldest=0;
+    $v2=($s['ops_version']??1)===2;
+    $probe=!$v2&&!empty($s['request_unacked']);
+    $send=$s['enabled']&&$s['access']==='active'&&!$probe&&$s['scopes'];
     if($send){
-        [$metrics,$incomplete]=sf_vp3_ops_snapshot($s,$state);
-        [$events,$pending,$oldest]=sf_vp3_ops_batch($s);
+        $snapshot??=sf_vp3_ops_snapshot($s,$state);
+        [$metrics,$incomplete]=$snapshot;
+        if($v2&&in_array('vinyl',$s['scopes'],true))$releases=$s['releases']??[];
+        [$events,$pendingByScope,$oldest]=sf_vp3_ops_batch($s,27500-strlen(sf_vp3_music_json($releases)));
+        $pending=array_sum($pendingByScope);
     }
     $s['seq']++;
     $s['last_attempt']=time();
@@ -94,9 +148,15 @@ function sf_vp3_ops_exchange(array &$s,array $state,array $ctx):void {
         sf_vp3_music_fail('connection_conflict','Refresh the VP3 connection and approve a new grant.',409);
     $request=['action'=>'operations.sync','installation_id'=>$c['installation_id'],'origin'=>$c['origin'],
         'expected_site_revision'=>$c['site_revision'],'expected_workspace_id'=>$c['workspace_id'],
-        'instance'=>$s['instance'],'grant'=>$s['grant'],'enabled'=>$s['enabled'],'scopes'=>$s['scopes'],
+        'instance'=>$s['instance'],'grant'=>$s['grant'],'enabled'=>$s['enabled'],'scopes'=>$s['wire_scopes']??$s['scopes'],
         'seq'=>$s['seq'],'through'=>time(),'metrics'=>$metrics,'events'=>$events,'pending'=>$pending,
         'oldest'=>$oldest,'incomplete'=>$incomplete];
+    if($v2){
+        $request+=['ops_version'=>2,'run_source'=>$source,'pending_by_scope'=>$pendingByScope];
+        if($send&&in_array('vinyl',$s['scopes'],true))$request['releases']=$releases;
+        if($s['enabled']&&!empty($s['request_unacked']))
+            $request+=['requested_scopes'=>$s['requested_scopes'],'request_seq'=>$s['request_seq']];
+    }
     $result=sf_vp3_music_backend($c,$request,$ctx);
     $site=sf_vp3_music_validate_site($result,$c);
     $accepted=$result['accepted']??null;$access=$result['access']??null;
@@ -110,6 +170,37 @@ function sf_vp3_ops_exchange(array &$s,array $state,array $ctx):void {
     $sentIds=array_column($events,'id');
     foreach($accepted as $id)if(!in_array($id,$sentIds,true))
         sf_vp3_music_fail('receipt_invalid','VP3 sent an invalid receipt.',409);
+    $changed=false;
+    if(($result['ops_version']??1)===2){
+        $s['ops_version']=2;
+        if($access==='active'&&!$probe&&$v2){
+            $effective=$result['effective_scopes']??null;
+            $waiting=$result['pending_scopes']??null;
+            $allowed=$s['requested_scopes']??$s['scopes'];
+            if(!is_array($effective)||!array_is_list($effective)||!is_array($waiting)||!array_is_list($waiting)
+                ||array_filter([...$effective,...$waiting],static fn($scope)=>!in_array($scope,$allowed,true))
+                ||count(array_unique($effective))!==count($effective)
+                ||($waiting&&(!isset($s['requested_scopes'])||count($waiting)!==count($allowed)
+                ||array_diff($allowed,$waiting))))
+                sf_vp3_music_fail('receipt_invalid','Check report permissions in VP3.',409);
+            // An earlier expansion can be approved between two local edits.
+            // Keep the local intersection until the newest request is decided.
+            if($waiting)$effective=array_values(array_intersect($s['scopes'],$effective));
+            unset($s['request_unacked']);
+            if(isset($s['requested_scopes'])&&!$waiting){
+                $s['change_result']=array_diff($allowed,$effective)?'declined':'approved';
+                unset($s['requested_scopes']);
+                $s['version']++;
+            }
+            if(!$waiting)$s['wire_scopes']=$effective;
+            if(array_diff($effective,$s['scopes'])||array_diff($s['scopes'],$effective)){
+                $changed=true;
+                sf_vp3_ops_restrict($s,$effective);
+            }
+        }
+    }elseif(($probe||$v2)&&$s['enabled']){
+        sf_vp3_music_fail('upgrade_required','Update VP3 before changing these site reports.',409);
+    }
     $accepted=array_values(array_unique($accepted));
     if($accepted){
         // A compact receipt prevents rescans from re-emitting old transitions.
@@ -120,19 +211,23 @@ function sf_vp3_ops_exchange(array &$s,array $state,array $ctx):void {
     $s['access']=$access;
     if(in_array($access,['disabled','revoked'],true)){
         $s['enabled']=false;$s['version']++;
+        unset($s['files'],$s['file_totals'],$s['releases'],$s['requested_scopes'],$s['request_unacked']);
         sf_vp3_ops_write($s);
         sf_vp3_ops_purge();
     }elseif($send&&$access==='active'){
         $s['sent']=($s['sent']??0)+count($accepted);
-        $s['incomplete']=$incomplete;
+        $s['incomplete']=array_values(array_intersect($incomplete,$s['scopes']));
         if(count($accepted)!==count($events))
             sf_vp3_music_fail('receipt_partial','Some events still need receipts.',503,true);
         $s['last_sent']=time();
+        if($source==='worker')$s['last_worker_sent']=$s['last_sent'];
     }
-    $s['next']=time()+($pending?60:300);
+    $s['next']=time()+(($pending||$changed||$incomplete)?60:300);
     $s['failures']=0;
-    unset($s['issue'],$s['paused'],$s['retry_after']);
+    unset($s['issue'],$s['paused'],$s['retry_after'],$s['failed_expiry'],$s['http']);
     sf_vp3_ops_write($s);
+    if($changed||$probe)$snapshot=null;
+    return $access==='active'&&($pending>0||$changed||$probe||!$send&&$s['scopes']);
 }
 
 /** CLI and the authenticated admin both use a separate nonblocking worker
@@ -155,22 +250,32 @@ function sf_vp3_ops_run(array $input=[],array $ctx=[]):array {
             $current=sf_vp3_music_read_state();
             if(!$current['connection']&&$current['revision']===$input['expected_revision']&&$s){
                 $s['enabled']=false;$s['access']='disabled';$s['version']++;
+                unset($s['files'],$s['file_totals'],$s['releases'],$s['requested_scopes'],$s['request_unacked']);
                 sf_vp3_ops_write($s);
                 sf_vp3_ops_purge();
             }
             return ['outcome'=>'idle'];
         }
         if($action==='worker'){
-            if(!$s||(!$s['enabled']&&$s['access']!=='disabling')||!empty($s['paused'])||($s['next']??0)>time())
-                return ['outcome'=>'idle'];
+            if(!$s||(!$s['enabled']&&$s['access']!=='disabling'))return ['outcome'=>'idle'];
+            if(!empty($s['paused'])){
+                // Only an observable repair can resume a paused worker. Never
+                // hammer an origin challenge or a rejected credential.
+                $current=sf_vp3_music_read_state();
+                try{$binding=sf_vp3_ops_binding($current,$ctx);}catch(Throwable){return ['outcome'=>'paused'];}
+                if($binding!==$s['binding']||($s['issue']!=='origin_changed'&&
+                    !($s['issue']==='connection_unavailable'&&isset($s['failed_expiry'])&&
+                      ($current['connection']['expires_ms']??0)>$s['failed_expiry'])))return ['outcome'=>'paused'];
+            }elseif(($s['next']??0)>time())return ['outcome'=>'idle'];
             $s['last_worker']=time();
         }else{
-            sf_vp3_music_fields($input,['action','expected_revision','expected_version','scopes','confirmed']);
+            sf_vp3_music_fields($input,['action','expected_revision','expected_version','scopes','confirmed','vinyl_threshold']);
             if(($input['expected_version']??null)!==($s['version']??0))
                 sf_vp3_music_fail('version_conflict','The report settings changed. Refresh first.',409);
             if($action==='disable'&&$s){
                 // Stop capture immediately, even when disconnected or VP3 is unavailable.
                 $s['enabled']=false;$s['access']='disabling';$s['version']++;
+                unset($s['files'],$s['file_totals'],$s['releases'],$s['requested_scopes'],$s['request_unacked']);
                 sf_vp3_ops_write($s);
                 sf_vp3_ops_purge();
             }elseif($action==='configure'){
@@ -182,13 +287,33 @@ function sf_vp3_ops_run(array $input=[],array $ctx=[]):array {
                     ||array_filter($scopes,static fn($k)=>!in_array($k,SF_VP3_OPS_DATASETS,true))
                     ||count(array_unique($scopes))!==count($scopes))
                     sf_vp3_music_fail('approval_required','Choose the site details you want to share.',422);
+                $threshold=$input['vinyl_threshold']??($s['vinyl_threshold']??0);
+                if(!is_int($threshold)||$threshold<0||$threshold>1000000)
+                    sf_vp3_music_fail('invalid_request','Choose a vinyl threshold from 0 to 1,000,000.',422);
                 sf_vp3_ops_install();
-                $s=['enabled'=>true,'scopes'=>$scopes,'binding'=>$binding,'version'=>($s['version']??0)+1,
-                    'instance'=>$s['instance']??bin2hex(random_bytes(16)),'grant'=>bin2hex(random_bytes(16)),
-                    'key'=>bin2hex(random_bytes(32)),'seq'=>0,'since'=>time(),'access'=>'pending'];
-                sf_vp3_ops_write($s);
-                sf_db()->prepare('DELETE FROM sw_vp3_ops_v1 WHERE grant_id<>?')->execute([$s['grant']]);
-                if(is_file(sf_vp3_ops_path().'.gap'))@unlink(sf_vp3_ops_path().'.gap');
+                if(!empty($s['enabled'])&&$s['binding']===$binding&&$s['access']==='active'){
+                    $s['version']++;
+                    $s['vinyl_threshold']=$threshold;
+                    if(array_diff($scopes,$s['scopes'])||array_diff($s['scopes'],$scopes)||isset($s['requested_scopes'])){
+                        $s['wire_scopes']??=$s['scopes'];
+                        $s['requested_scopes']=$scopes;
+                        $s['request_seq']=($s['request_seq']??0)+1;
+                        $s['request_unacked']=true;
+                        unset($s['change_result']);
+                        foreach(array_diff($scopes,$s['scopes']) as $scope)$s['scope_since'][$scope]=time();
+                        sf_vp3_ops_restrict($s,array_values(array_intersect($s['scopes'],$scopes)));
+                    }
+                    sf_vp3_ops_write($s);
+                }else{
+                    if(!empty($s['enabled'])&&$s['binding']===$binding)
+                        sf_vp3_music_fail('approval_pending','Wait for the first approval or stop sharing before starting again.',409);
+                    $s=['enabled'=>true,'scopes'=>$scopes,'binding'=>$binding,'version'=>($s['version']??0)+1,
+                        'instance'=>$s['instance']??bin2hex(random_bytes(16)),'grant'=>bin2hex(random_bytes(16)),
+                        'key'=>bin2hex(random_bytes(32)),'seq'=>0,'since'=>time(),'access'=>'pending','vinyl_threshold'=>$threshold];
+                    sf_vp3_ops_write($s);
+                    sf_db()->prepare('DELETE FROM sw_vp3_ops_v1 WHERE grant_id<>?')->execute([$s['grant']]);
+                    if(is_file(sf_vp3_ops_path().'.gap'))@unlink(sf_vp3_ops_path().'.gap');
+                }
             }elseif($action!=='sync'||!$s||(!$s['enabled']&&$s['access']!=='disabling'))
                 sf_vp3_music_fail('approval_required','Enable site reports first.',409);
         }
@@ -197,15 +322,29 @@ function sf_vp3_ops_run(array $input=[],array $ctx=[]):array {
             if($s['binding']!==sf_vp3_ops_binding($state,$ctx))
                 sf_vp3_music_fail('connection_conflict','The site changed. Reapprove report permissions.',409);
             if(($s['retry_after']??0)>time())return ['outcome'=>'waiting'];
-            $pending=$s['access']==='pending';
-            sf_vp3_ops_exchange($s,$state,$ctx);
-            if($pending&&$s['access']==='active')sf_vp3_ops_exchange($s,$state,$ctx);
+            $source=$action==='worker'?'worker':'manual';
+            if($source==='manual')$s['last_manual']=time();
+            $snapshot=null;$deadline=microtime(true)+6;
+            $refreshed=false;
+            for($i=0;$i<4;$i++){
+                try{
+                    if(!sf_vp3_ops_exchange($s,$state,$ctx,$source,$snapshot)||microtime(true)>$deadline)break;
+                }catch(SfVp3MusicException $e){
+                    // Only a recognized sequence collision merits one fresh
+                    // snapshot. Never retry a different event or identity.
+                    if($e->publicCode!=='stale_operations'||$i===3||$refreshed||microtime(true)>$deadline)throw $e;
+                    $refreshed=true;
+                    $snapshot=null;
+                }
+            }
             return ['outcome'=>$s['access']];
         }catch(Throwable $error){
             $s['failures']=min(8,($s['failures']??0)+1);
             $e=$error instanceof SfVp3MusicException?$error:null;
             $s['issue']=$e?->publicCode??'storage_unavailable';
             $s['paused']=$e&&!$e->retryable;
+            $s['http']=array_intersect_key($e?->provider??[],array_flip(['status','utc','ray_id','challenge']));
+            if($s['issue']==='connection_unavailable')$s['failed_expiry']=$state['connection']['expires_ms']??0;
             $s['retry_after']=time()+(int)($e?->provider['retry_after']??0);
             $s['next']=max($s['retry_after'],time()+min(21600,60*(2**($s['failures']-1))));
             sf_vp3_ops_write($s);

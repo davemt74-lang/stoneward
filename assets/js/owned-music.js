@@ -16,14 +16,15 @@ function render(c,owned,query=''){
     const track=c.trackById(id);
     const canPlay=track?.vp3_hosted ? window.SFVP3Music?.supports(track) : track?.audio;
     const play=canPlay&&t.can_play?`<button class="buy-primary compact" type="button" data-owned-play="${esc(id)}">Play</button>`:'';
-    const download=t.download_ready?`<a class="text-control compact" href="api/fan-owned-download.php?id=${esc(encodeURIComponent(id))}" download>Download master</a>`:'<small class="library-owned-unavailable">Original master not published</small>';
+    const onDemand=t.download_requires_check===true;
+    const download=t.download_ready||onDemand?`<a class="text-control compact" href="api/fan-owned-download.php?id=${esc(encodeURIComponent(id))}" download>${onDemand?'Check and download master':'Download master'}</a>`:'<small class="library-owned-unavailable">Original master not published</small>';
     const art=t.artwork?`<img src="${esc(t.artwork)}" alt="">`:'<span>SF</span>';
     return `<article class="my-library-card library-owned-card">
       <button class="my-library-art" type="button" data-library-open="track" data-library-key="${esc(id)}">${art}</button>
       <div class="my-library-card-main">
         <span class="my-library-card-kind">PURCHASED DIGITAL MUSIC</span>
         <button class="my-library-title" type="button" data-library-open="track" data-library-key="${esc(id)}">${esc(t.title||'Purchased song')}</button>
-        <small>Owned streaming access · ${t.download_ready?'Private master published':'Private master pending'}</small>
+        <small>Purchased · ${onDemand?'Original checked on download':t.download_ready?'Private master published':'Private master pending'}</small>
         <div class="library-owned-rights"><strong>${available} vinyl print license${available===1?'':'s'} available</strong><span>${granted} granted · ${reserved} reserved/used</span></div>
         <small>One print license per song per record. Streaming and downloads never consume licenses.</small>
       </div>

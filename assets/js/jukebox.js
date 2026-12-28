@@ -98,9 +98,7 @@
   }
   async function resolveStreamSource(item, signal) {
     const response = await fetch(endpoint('stream', {item}), {signal, credentials: 'same-origin', cache: 'no-store'});
-    const result = await response.json();
-    if (!response.ok || !result.ok) throw Object.assign(new Error('This VP3 recording is unavailable.'), {retryable: response.status >= 500});
-    return result;
+    return window.SFVP3Music.readResponse(response);
   }
   // Apply cooldowns to each repeating operation separately. A busy catalog
   // should not interrupt a healthy transport clock, and a denied state read

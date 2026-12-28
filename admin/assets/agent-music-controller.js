@@ -27,9 +27,8 @@
     const streamPlayer=()=>provider||(provider=window.SFVP3Music.create({audio,sourceSurface:'agent',isActive:()=>isProvider(current),onError:publish,
       resolveSource:async(track,signal)=>{
         const endpoint=new URL('../api/vp3-music-source.php',baseUrl);endpoint.searchParams.set('track_id',String(track.id));
-        const response=await fetch(endpoint.href,{signal,credentials:'same-origin',cache:'no-store'}),result=await response.json();
-        if(!response.ok||!result.ok)throw Object.assign(new Error('This VP3 song is unavailable.'),{retryable:response.status>=500});
-        return result;
+        const response=await fetch(endpoint.href,{signal,credentials:'same-origin',cache:'no-store'});
+        return window.SFVP3Music.readResponse(response);
       }
     }));
     const play=async track=>{

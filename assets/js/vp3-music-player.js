@@ -139,13 +139,28 @@
       return p ? { kind: p.local?'local':'vp3', track_id: p.trackId, play_id: p.playId, session_id: p.sessionId || null,
         recording_id: p.reference.recording_id, asset_id: p.assetId || null, state: p.failed ? 'unavailable' : p.confirmationRequired ? 'confirmation_required' : p.state,
         duration_ms: p.durationMs || null, accepted_seq: p.acceptedSeq, accepted_played_ms: p.acceptedMs, reported_played_ms: milliseconds(p.played),
-        source_ms: p.sourceMs, begin_ms: p.beginMs ?? null, first_play_ms: p.firstPlayMs ?? null, stall_resumes:p.stallResumes || 0,
+        source_ms: p.sourceMs, begin_ms: p.beginMs ?? null, first_play_ms: p.firstPlayMs ?? null, first_progress_ms:p.firstProgressMs ?? null, stall_resumes:p.stallResumes || 0,
         pending_events: queue.filter(entry => entry.play === p).length, renewing: renewing || mediaChanges > 0,
         confirmation_required: !!p.confirmationRequired, terminal: !!p.failed } : null;
     }
     function publish() { try { options.onStatus?.(safeState()); } catch (_) {} }
+    // Optional first-party measurements. Never include a playback ticket, URL,
+    // listener or song identifier. A blocked report cannot delay or retry play.
+    function observe(p,event,ms=0) {
+      if (!p?.observation || !options.qualityEndpoint || p.local || p.closed) return;
+      if (event==='stall' ? p.stallObserved : p.outcomeObserved) return;
+      if (event==='stall') p.stallObserved=true; else p.outcomeObserved=true;
+      try {
+        const target=new URL(options.qualityEndpoint,root.document.baseURI);
+        if(target.origin!==root.location.origin || target.search || target.hash) return;
+        void fetcher(target.href,{method:'POST',mode:'same-origin',credentials:'omit',cache:'no-store',
+          redirect:'error',referrerPolicy:'no-referrer',keepalive:true,headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({receipt:p.observation,event,ms})}).catch(()=>{});
+      }catch(_){}
+    }
     function terminal(p, error) {
       if (p.failed) return;
+      if(current===p && !p.firstProgressMs)observe(p,'failed');
       p.failed = error || failure();
       for (let i = queue.length - 1; i >= 0; i--) if (queue[i].play === p) queue.splice(i, 1);
       if (current === p) {
@@ -176,13 +191,16 @@
     async function post(p, body, signal) {
       const endpoint = new URL(p.source.provider_api); endpoint.searchParams.set('site_id', p.source.site_id);
       const serialized = JSON.stringify(body);
+      // One budget for all begin attempts. A manual retry retains the frozen
+      // play identity. Renewal and analytics keep their independent policies.
+      const deadline=body.action==='playback.begin' ? clock()+15000 : Infinity;
       let outage=true, last = failure('audio_network_error', true);
       for (let attempt = 0; attempt < 3; attempt++) {
         if (signal?.aborted) throw interrupted();
         checkBackoff();
         const request = new AbortController(), abort = () => request.abort();
         signal?.addEventListener('abort', abort, { once: true });
-        const timeout = schedule(abort, options.requestTimeoutMs ?? 12000);
+        const timeout = schedule(abort, Math.min(options.requestTimeoutMs ?? 12000,Math.max(1,deadline-clock())));
         try {
           const response = await fetcher(endpoint.href, { method: 'POST', mode: 'cors', credentials: 'omit',
             cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer', keepalive: true,
@@ -198,7 +216,14 @@
           if (!last.retryable || last.retryAt) throw last;
           if (!last.outage) outage=false;
         } finally { unschedule(timeout); signal?.removeEventListener('abort', abort); }
-        if (attempt < 2) await new Promise(resolve => schedule(resolve, options.retryDelayMs ?? 300 * (attempt + 1)));
+        const delay = options.retryDelayMs ?? 300 * (attempt + 1);
+        if(clock()+delay>=deadline)break;
+        if(attempt<2)await new Promise((resolve,reject)=>{
+          const done=()=>{signal?.removeEventListener('abort',cancel);resolve();};
+          const cancel=()=>{unschedule(id);reject(interrupted());};
+          const id=schedule(done,delay);
+          signal?.addEventListener('abort',cancel,{once:true});
+        });
       }
       last.outage=outage; throw last;
     }
@@ -329,7 +354,13 @@
           playing(); return;
         }
       }
+      const heard=p.played;
       sample(p);
+      if(!p.firstProgressMs && !p.local && p.played>heard && wantsAudio && !audio.error){
+        p.firstProgressMs=Math.max(1,milliseconds(clock()-p.requested));
+        observe(p,'progress',Math.min(60000,p.firstProgressMs));
+        publish();
+      }
       if (p.state === 'playing' && clock() - p.lastReport >= 10000) enqueue(p, 'heartbeat', 'playing');
     }
     function paused() {
@@ -339,7 +370,13 @@
       if (mediaChanges > 0 || audio.error) { if (p.state !== 'buffering') enqueue(p, 'waiting', 'buffering'); }
       else { wantsAudio = false; clearRenew(); if (p.state !== 'paused') enqueue(p, 'pause', 'paused'); }
     }
-    function buffer() { const p = current; if (p?.started && !p.failed && !p.closed && p.state === 'playing') { sample(p); enqueue(p, 'waiting', 'buffering'); } }
+    function buffer(event) {
+      const p=current;
+      if (!p?.started || p.failed || p.closed || p.state!=='playing') return;
+      if(['waiting','stalled'].includes(event?.type) && wantsAudio && !audio.seeking && !audio.paused && !renewing && !mediaChanges)
+        observe(p,'stall');
+      sample(p); enqueue(p,'waiting','buffering');
+    }
     function seeking() {
       const p = current;
       if (!p?.started || p.failed || p.closed || p.confirmationRequired) return;
@@ -494,6 +531,7 @@
       const playId = source.play_id || uuid(), playbackKey = key();
       const surface = ['player', 'agent', 'embed', 'canvas'].includes(settings.sourceSurface || options.sourceSurface) ? settings.sourceSurface || options.sourceSurface : 'player';
       return { track, trackId: String(track.id ?? track.track_id), reference: expected, source, playId, key: playbackKey,
+        observation:source.hosted_grant && /^[a-f0-9]{32}$/.test(result?.quality_receipt) ? result.quality_receipt : null,
         requested, sourceMs:milliseconds(clock()-requested), created: clock(), started: false, state: 'pending', closed: false, failed: null, played: 0, seq: 0,
         acceptedSeq: 0, acceptedMs: 0, lastElapsed: 0, lastClock: clock(), lastPosition: milliseconds(at * 1000), lastRate: rate(), lastReport: clock(), partial: false,
         beginBody: Object.freeze({ protocol, action: 'playback.begin', site_id: source.site_id, recording_id: source.recording_id,
@@ -555,7 +593,10 @@
         await applyMedia(p, at, context.valid, context.signal, true);
         scheduleRenew(); publish(); return safeState();
       } catch (error) {
-        if (error?.name !== 'AbortError' && error?.name !== 'NotAllowedError' && error?.retryable === false && current) terminal(current, error);
+        if(context.valid() && error?.name !== 'AbortError' && error?.name !== 'NotAllowedError' && current) {
+          if(!current.firstProgressMs)observe(current,'failed');
+          if(error?.retryable===false)terminal(current,error);
+        }
         throw error;
       } finally { context.close(); }
     }

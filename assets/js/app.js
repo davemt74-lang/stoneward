@@ -5253,6 +5253,8 @@
       catalog_seconds:seconds(t.editorial_duration_seconds??t.duration),measured_public_seconds:seconds(t.public_stream_seconds),decoded_seconds:seconds(audio.duration),position_seconds:seconds(audio.currentTime),
       checkpoint_seconds:seconds(playbackLifecycle.position(playbackLifecycle.token())),media_error:audio.error?.code||null,
       ready_state:audio.readyState,network_state:audio.networkState,paused:audio.paused,ended:audio.ended,
+      provider_timing:provider&&p?.track_id===String(t.id)?{source_ms:p.source_ms,begin_ms:p.begin_ms,first_play_ms:p.first_play_ms,
+        first_progress_ms:p.first_progress_ms,stall_resumes:p.stall_resumes}:null,
       provider_state:provider?p?.state:null,provider_duration_seconds:provider&&p?.duration_ms?p.duration_ms/1000:null,
       playlist_index:st.playlistPlayback.index,events:playbackLifecycle.events()},null,2);
   }
@@ -5339,8 +5341,9 @@
     if(vp3Main)return vp3Main;
     if(!window.SFVP3Music)throw new Error('The VP3 music player is unavailable.');
     vp3Main=window.SFVP3Music.create({audio,
+      qualityEndpoint:(cfg.apiBase||'api')+'/vp3-stream-observation.php',
       resolveSource:async(track,signal)=>window.SFVP3Music.readResponse(await fetch((cfg.apiBase||'api')+'/vp3-music-source.php?'+
-        new URLSearchParams({track_id:String(track.id)}),{credentials:'same-origin',signal,cache:'no-store'})),
+        new URLSearchParams({track_id:String(track.id)}),{credentials:'same-origin',signal,cache:'no-store',headers:track.vp3_hosted?{'X-Stream-Quality':'1'}:{}})),
       recoveryUrl:(track_id,digest,recording)=>new URL((cfg.apiBase||'api')+'/vp3-recovery.php?'+new URLSearchParams({track_id,digest,recording}),document.baseURI).href,
       isActive:()=>!!st.track&&window.SFVP3Music.supports(st.track),
       canComplete:()=>!playbackEndedEarly(),

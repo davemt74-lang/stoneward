@@ -3,13 +3,16 @@ declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 require_once __DIR__.'/vp3-operations.php';
 require_once __DIR__.'/migrations.php';
+require_once __DIR__.'/vinyl-lines.php';
 
 /** Cursor scans advance only with persisted observations, and overlap retries
  * safely through the event identity. No scan is run on a listener request. */
 function sf_vp3_ops_sql_scan(array &$s,string $name,string $sql,callable $project):bool {
     $id=$s['cursor'][$name]??0;
     $q=sf_db()->prepare($sql.' LIMIT 201');
-    $q->execute([$id,gmdate('c',$s['since'])]);
+    $scope=$name==='invoice'?'store':'audience';
+    $since=max($s['scope_since'][$scope]??$s['since'],$s['window'][$name]['from']??0);
+    $q->execute([$id,gmdate('c',$since)]);
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);
     foreach(array_slice($rows,0,200) as $row){
         $project($row);
@@ -29,6 +32,41 @@ function sf_vp3_ops_audience(array &$s,array &$metrics):bool {
         if((json_decode($r['metadata_json'],true)['entry']??null)==='self')
             sf_vp3_ops_record($s,'signup','account:'.$r['user_id'],(int)strtotime($r['created_at']));
     });
+    // An account may already have rejoined before the next cron run.
+    // Keep the original cancellation identity so replay and the mutable
+    // subscription scan collapse to one confirmed transition.
+    $log=sf_vp3_ops_sql_scan($s,'cancel_log',"SELECT id,user_id,details_json FROM billing_audit_log
+        WHERE id>? AND created_at>=? AND provider='stripe' AND user_id IS NOT NULL
+        AND action IN ('customer.subscription.deleted','customer.subscription.updated') ORDER BY id",
+        static function($r)use($s){
+            $detail=json_decode($r['details_json'],true);
+            if(($detail['status']??'')!=='canceled'||($detail['livemode']??false)!==true)return;
+            $t=(int)strtotime((string)($detail['canceled_at']??''));
+            if($t>0)sf_vp3_ops_record($s,'canceled','account:'.$r['user_id'].':'.$t,$t);
+        });
+    $done=$done&&$log;
+    if(($s['ops_version']??1)===2){
+        // Only a verified positive recurring invoice can count as a paid
+        // activation. Zero-value trials, renewals and replayed webhook names
+        // must never masquerade as a new subscriber.
+        $activated=sf_vp3_ops_sql_scan($s,'activation',"SELECT a.id,a.details_json,i.provider_subscription_id,i.paid_at
+            FROM billing_audit_log a JOIN billing_invoices i ON i.provider_invoice_id=a.reference_id AND i.user_id=a.user_id
+            WHERE a.id>? AND a.created_at>=? AND a.action='invoice_paid' AND a.provider='stripe'
+            AND i.provider_subscription_id<>'' AND i.status='paid' AND i.amount_paid_cents>0 AND NOT EXISTS
+                (SELECT 1 FROM billing_invoices p WHERE p.user_id=i.user_id AND p.provider_subscription_id=i.provider_subscription_id
+                AND p.id<i.id AND p.status='paid' AND p.amount_paid_cents>0) ORDER BY a.id",
+            static function($r)use($s){
+                $d=json_decode($r['details_json'],true);
+                if(($d['livemode']??null)===true&&($d['new_invoice']??null)===true&&($d['period_eligible']??null)===true)
+                    sf_vp3_ops_record($s,'paid_activation','subscription:'.$r['provider_subscription_id'],(int)strtotime($r['paid_at']));
+            });
+        $resumed=sf_vp3_ops_sql_scan($s,'resumed',"SELECT id,created_at FROM billing_audit_log
+            WHERE id>? AND created_at>=? AND action='resume' AND provider IN ('stripe','local') AND user_id IS NOT NULL ORDER BY id",
+            static function($r)use($s){
+                sf_vp3_ops_record($s,'resumed','resume:'.$r['id'],(int)strtotime($r['created_at']));
+            });
+        $done=$done&&$activated&&$resumed;
+    }
     // Unlike inserts, verification and cancellation can touch older rows.
     // Cycle over changed rows on bounded passes, retaining event receipts.
     foreach([
@@ -39,12 +77,17 @@ function sf_vp3_ops_audience(array &$s,array &$metrics):bool {
         'canceled'=>["SELECT id,user_id,canceled_at AS at_time FROM user_subscriptions
             WHERE id>? AND canceled_at>=? AND status='canceled' ORDER BY id",true]
     ] as $type=>[$sql,$many]){
+        // Fence a complete pass, then overlap one minute to cover writes
+        // racing it. Old verified/trial rows should never consume every pass.
+        if(!$many)$s['window'][$type]['started']??=time();
         $complete=sf_vp3_ops_sql_scan($s,$type,$sql,static function($r)use($s,$type,$many){
             $t=(int)strtotime($r['at_time']);
             sf_vp3_ops_record($s,$type,'account:'.$r['user_id'].($many?':'.$t:''),$t);
         });
-        if($complete)$s['cursor'][$type]=0;
-        else $done=false;
+        if($complete){
+            $s['cursor'][$type]=0;
+            if(!$many)$s['window'][$type]=['from'=>$s['window'][$type]['started']-60];
+        }else $done=false;
     }
     return $done;
 }
@@ -80,8 +123,13 @@ function sf_vp3_ops_vinyl_snapshot(array &$s,array &$metrics):array {
     $dir=SF_ROOT.'/storage/fulfillment/';
     $requests=sf_vp3_ops_read_rows($dir.'vinyl-requests.json');
     $open=0;
+    $s['demand']=[];
     foreach($requests as $id=>$item){
-        if(in_array($item['status']??'',['requested','accepted'],true))$open++;
+        if(in_array($item['status']??'',['requested','accepted'],true)){
+            $open++;
+            $ref=sf_vp3_ops_release_ref($s,$item);
+            if($ref!==null)$s['demand'][$ref]=($s['demand'][$ref]??0)+1;
+        }
         foreach($item['events']??[] as $e)
             sf_vp3_ops_vinyl_record($s,'request',(string)$id,$e['status'],(string)$e['revision'],$e['at'],null,$item['release_id']??null);
     }
@@ -89,40 +137,104 @@ function sf_vp3_ops_vinyl_snapshot(array &$s,array &$metrics):array {
     return sf_vp3_ops_read_rows($dir.'vinyl-production.json');
 }
 
+function sf_vp3_ops_release_ref(array $s,array $item):?string {
+    $id=$item['release_id']??null;
+    return is_string($id)&&$id!==''?hash_hmac('sha256','release:'.$id,$s['key']):null;
+}
+
+/** Count per release, never by title or order. Keep private titles out of
+ * the wire even when a release was publicly visible at purchase time. */
+function sf_vp3_ops_releases(array &$s,array &$metrics):void {
+    $rows=$s['file_totals']['groups']??[];
+    foreach($s['demand']??[] as $ref=>$open)$rows[$ref]['open']=$open;
+    $labels=[];
+    foreach(sf_release_rows() as $release){
+        $label=sf_vp3_ops_public_label($release);
+        if($label!==null&&isset($release['id']))
+            $labels[hash_hmac('sha256','release:'.$release['id'],$s['key'])]=$label;
+    }
+    foreach($rows as $ref=>&$row){
+        $row+=['ref'=>$ref,'open'=>0,'paid'=>0,'blocked'=>0];
+        if(isset($labels[$ref]))$row['label']=$labels[$ref];
+    }
+    unset($row);
+    usort($rows,static fn($a,$b)=>[$b['blocked'],$b['open'],$b['paid'],$a['ref']]<=>[$a['blocked'],$a['open'],$a['paid'],$b['ref']]);
+    $metrics['vinyl_threshold']=$s['vinyl_threshold']??0;
+    $metrics['releases_omitted']=max(0,count($rows)-32);
+    $s['releases']=array_slice($rows,0,32);
+}
+
 /** A second, bounded pass recovers successful file writes interrupted before
  * capture. Replaying this scan cannot grant access to any order detail. */
 function sf_vp3_ops_reconcile_files(array &$s,array &$metrics,array $records):bool {
     $store=in_array('store',$s['scopes'],true);
     $vinyl=in_array('vinyl',$s['scopes'],true);
+    $automatic=false;$catalog=null;
+    if($vinyl){
+        require_once __DIR__.'/vinyl-checkout.php';
+        $automatic=sf_vinyl_automatic(sf_store_config());
+    }
     $dir=SF_ROOT.'/storage/orders';
     if(!file_exists($dir)){
         if(!is_readable(dirname($dir)))return false;
-        if($store)$metrics['open_orders']=0;
-        if($vinyl)$metrics['production_open']=0;
+        unset($s['files']);
+        $s['file_totals']=['open'=>0,'pressing'=>0,'items'=>0,'vinyl'=>0,'blocked'=>0,'groups'=>[]];
         return true;
     }
     if(is_link($dir)||!is_dir($dir)||!is_readable($dir))return false;
     $archive=new DirectoryIterator($dir);
-    $cursor=$s['files']??['offset'=>0,'open'=>0,'pressing'=>0];
+    $cursor=isset($s['files']['groups'])?$s['files']:
+        ['offset'=>0,'open'=>0,'pressing'=>0,'items'=>0,'vinyl'=>0,'blocked'=>0,'groups'=>[]];
     $archive->seek($cursor['offset']);
     $stop=microtime(true)+1.5;
     for($i=0;$archive->valid()&&$i<300&&microtime(true)<$stop;$archive->next(),$i++){
         $cursor['offset']++;
         $name=$archive->getFilename();
         if(!preg_match('/^SF-[A-Z0-9-]+\.json$/D',$name))continue;
-        $order=sf_vp3_ops_read_rows($dir.'/'.$name);
-        if(($order['id']??'').'.json'!==$name)throw new RuntimeException('Invalid order.');
+        try{
+            $order=sf_vp3_ops_read_rows($dir.'/'.$name);
+            if(($order['id']??'').'.json'!==$name)throw new RuntimeException('Invalid order.');
+        }catch(Throwable){
+            // One unreadable order cannot starve newer receipts. Discard the
+            // unfinished totals at the end and retry on the next full pass.
+            $cursor['gap']=true;
+            continue;
+        }
         if(!sf_vp3_ops_order($s,$order))continue;
         $id=$order['id'];
-        $open=$order['payment']['status']!=='refunded'&&!empty($order['quote']['physical'])&&
-            !in_array($order['fulfillment']['status']??'',['shipped','delivered','canceled','returned'],true);
-        if($store&&$open)$cursor['open']++;
-        if(!$vinyl)continue;
-        $record=$records[$id]??[];
-        foreach($order['quote']['items']??[] as $n=>$item){
-            if(!in_array($item['type']??'',['custom_media','album_vinyl'],true)||($item['format']??'vinyl')!=='vinyl')continue;
-            $line=$record['lines'][$n]??((int)($record['item_index']??-1)===$n?$record:[]);
-            if($open&&($line['status']??'')!=='production_complete')$cursor['pressing']++;
+        $items=$order['quote']['items']??[];
+        $pressings=sf_vinyl_lines($items);
+        $open=$order['payment']['status']!=='refunded'&&$order['status']!=='refunded'
+            &&(!empty($order['quote']['physical'])||$pressings)
+            &&!in_array($order['fulfillment']['status']??'',['shipped','delivered','canceled','cancelled','returned'],true);
+        if($store){
+            if($open)$cursor['open']++;
+            foreach($items as $item)$cursor['items']+=max(1,(int)($item['quantity']??1));
+        }
+        if(!$vinyl||!$pressings)continue;
+        // Use the same whole-design legacy fallback as Production. This is
+        // read-only and never opens media, proof files or third-party jobs.
+        $lines=sf_vinyl_production_rows($records[$id]??[],$pressings,$id);
+        $paymentHold=sf_vinyl_payment_override($order)!=='';
+        foreach($pressings as $n=>$item){
+            $line=$lines[$n];
+            $units=max(1,(int)($item['quantity']??1));
+            $cursor['vinyl']+=$units;
+            $outstanding=$open&&$line['status']!=='production_complete';
+            $blocked=$outstanding&&($paymentHold||!empty($line['blocker'])||$line['status']==='paid_production_blocked');
+            if($automatic&&$outstanding&&!$blocked){
+                $catalog??=sf_track_map();
+                $blocked=empty($order['user_id'])||!sf_kunaki_live_purchase_confirmed($order,true)
+                    ||!sf_vinyl_production_references_match($item,$catalog);
+            }
+            if($outstanding)$cursor['pressing']++;
+            if($blocked)$cursor['blocked']++;
+            $ref=$item['type']==='album_vinyl'?sf_vp3_ops_release_ref($s,$item):null;
+            if($ref!==null){
+                $cursor['groups'][$ref]??=['paid'=>0,'blocked'=>0];
+                $cursor['groups'][$ref]['paid']+=$units;
+                if($blocked)$cursor['groups'][$ref]['blocked']++;
+            }
             foreach($line['events']??[] as $e){
                 if(isset($e['item_index'])&&(int)$e['item_index']!==$n)continue;
                 sf_vp3_ops_vinyl_record($s,'production',$id,$e['to'],(string)($e['revision']??0),$e['at'],$n,$item['release_id']??null);
@@ -134,17 +246,19 @@ function sf_vp3_ops_reconcile_files(array &$s,array &$metrics,array $records):bo
         return false;
     }
     unset($s['files']);
-    if($store)$metrics['open_orders']=$cursor['open'];
-    if($vinyl)$metrics['production_open']=$cursor['pressing'];
+    if(!empty($cursor['gap']))return false;
+    $s['file_totals']=$cursor;
     return true;
 }
 
 function sf_vp3_ops_snapshot(array &$s,array $state):array {
     $metrics=[];$incomplete=[];$records=[];
+    $v2=($s['ops_version']??1)===2;
+    unset($s['releases'],$s['demand']);
     foreach($s['scopes'] as $scope){
         try{
             if($scope==='health'){
-                $metrics['worker_at']=time();
+                $metrics['worker_at']=$s['last_worker']??0;
                 $metrics['credential_expires']=intdiv((int)($state['connection']['expires_ms']??0),1000);
                 $metrics['storage_ok']=(int)(is_writable(SF_ROOT.'/storage')&&is_writable(dirname(sf_vp3_ops_path())));
                 $space=@disk_free_space(SF_ROOT.'/storage');
@@ -163,6 +277,10 @@ function sf_vp3_ops_snapshot(array &$s,array $state):array {
             }elseif($scope==='music'){
                 require_once __DIR__.'/vp3-hosting.php';
                 $counts=sf_vp3_hosting_counts($state);
+                if($v2){
+                    require_once __DIR__.'/vp3-stream-quality.php';
+                    $metrics+=sf_vp3_stream_quality_snapshot($s['grant']);
+                }
                 $metrics+=['published'=>count(array_filter(sf_catalog(),'sf_track_is_public')),
                     'selected'=>count($state['connection']['recording_ids']??[]),'linked'=>count(sf_vp3_music_local_links($state,true)),
                     'hosted'=>$counts['current'],'hosting_pending'=>$counts['pending'],
@@ -178,6 +296,23 @@ function sf_vp3_ops_snapshot(array &$s,array $state):array {
     if($sales){
         try{$done=sf_vp3_ops_reconcile_files($s,$metrics,$records);}catch(Throwable){$done=false;}
         if(!$done)$incomplete=array_merge($incomplete,$sales);
+        // While a bounded rescan is incomplete show the last completed
+        // counts with coverage warnings. Never publish a partial subtotal.
+        $totals=$s['file_totals']??null;
+        if($totals&&in_array('store',$sales,true)){
+            $metrics['open_orders']=$totals['open'];
+            if($v2)$metrics['item_units']=$totals['items'];
+        }
+        if(in_array('vinyl',$sales,true)){
+            if($totals){
+                $metrics['production_open']=$totals['pressing'];
+                if($v2)$metrics+=['vinyl_units'=>$totals['vinyl'],'paid_blocked'=>$totals['blocked']];
+            }
+            if($v2&&isset($metrics['requests_open'])){
+                try{sf_vp3_ops_releases($s,$metrics);}catch(Throwable){$incomplete[]='vinyl';}
+            }
+        }
+        unset($s['demand']);
     }
     $gap=sf_vp3_ops_path().'.gap';
     if(is_file($gap)){

@@ -166,8 +166,9 @@
     function vp3Player() {
       return vp3 ||= provider.create({
         audio, isActive:() => provider.supports(track()) && (!preview() || hosted()),
+        qualityEndpoint:'api/vp3-stream-observation.php',
         resolveSource:async (song,signal) => {
-          const response = await fetch('api/vp3-music-source.php?'+new URLSearchParams({track_id:song.id}),{signal,cache:'no-store'});
+          const response = await fetch('api/vp3-music-source.php?'+new URLSearchParams({track_id:song.id}),{signal,cache:'no-store',headers:song.vp3_hosted?{'X-Stream-Quality':'1'}:{}});
           const result = await provider.readResponse(response);
           if (song.vp3_hosted && result.source?.mode !== (preview() ? 'preview' : 'full'))
             throw new Error('Playback permission changed');

@@ -118,18 +118,29 @@ function sf_vinyl_reserve_checkout(int $uid,array $quote,string $orderId):void {
         return [true,false];
     });
 }
+/** Metadata only. A paid pressing must still refer to the selected
+ * production master. Reporting never opens or validates the actual files. */
+function sf_vinyl_production_references_match(array $line,array $catalog):bool {
+    $builder=$line['builder']??[];
+    if(empty($builder['coverFront'])||empty($builder['coverBack']))return false;
+    $found=false;
+    foreach(['A','B'] as $side)foreach($builder['sides'][$side]['tracks']??[] as $track){
+        $r=$catalog[$track['id']??'']??null;
+        if(!is_array($r)||empty($track['audio_master'])||$track['audio_master']!==sf_kunaki_production_master($r))return false;
+        $found=true;
+    }
+    return $found;
+}
+
 function sf_vinyl_validate_production_assets(array $lines):void {
     try{
         // Metadata, type, size and availability checks only. The worker still
         // verifies the exact physical media independently at production time.
         $catalog=sf_track_map();
         foreach($lines as $line){
+            if(!sf_vinyl_production_references_match($line,$catalog))throw new RuntimeException('Unavailable');
             $builder=$line['builder'];$size=0;
             foreach(['A','B'] as $side)foreach($builder['sides'][$side]['tracks']??[] as $track){
-                $r=$catalog[$track['id']]??[];
-                if(!$r||sf_track_is_vp3_source($r)||empty($r['podEligible'])||empty($r['audio'])||($r['audio_publishing_mode']??'')==='preview_only'
-                    ||empty($track['audio_master'])||$track['audio_master']!==($r['private_master_audio']??$r['audio']))
-                    throw new RuntimeException('Unavailable');
                 $size+=sf_kunaki_media_descriptor($track['audio_master'],'audio')['size_bytes'];
             }
             foreach(['front'=>'coverFront','back'=>'coverBack'] as $role=>$key)

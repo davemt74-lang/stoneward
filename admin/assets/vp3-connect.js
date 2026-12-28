@@ -402,10 +402,10 @@
   function siteReports(panel) {
     const groups = [
       ['health','Installation','Build, database, storage, errors and worker health'],
-      ['music','Music','Published, connected and hosted recording counts'],
-      ['audience','Audience','Account totals, signups, verification, trials and cancellations'],
+      ['music','Music','Published and hosted counts, playback starts, failures, stalls and startup time'],
+      ['audience','Audience','Accounts, signups, verification, trials, paid activations, cancellations and resumptions'],
       ['store','Store','Verified purchases, invoices, refunds, sales amounts, shipping and stock counts'],
-      ['vinyl','Vinyl','Requests, orders, production stages and public album titles']
+      ['vinyl','Vinyl','Requests by release, paid units, production stages, blocked lines and public album titles']
     ];
     const box=document.createElement('details');
     box.className='vpc-security';
@@ -430,8 +430,13 @@
         };
         const workspace=Number(state.workspace);
         const warnings={
+          upgrade_required:'Update VP3, then sync again. Your existing approval is retained.',
           schema_unavailable:'Run Database Upgrade on VP3, then sync again.',
           connection_conflict:'The site or workspace changed. Refresh the connection and request approval again.',
+          stale_operations:'A newer report already exists. Check for another worker or a restored backup before syncing.',
+          event_conflict:'An event differs from its saved receipt. Review the source event before syncing.',
+          provider_http_403:'Hosting refused a report. Check your provider’s request log, then sync again.',
+          provider_rate_limited:'VP3 limited the reporting rate. Waiting before retrying.',
           connection_required:'Refresh your production VP3 connection before sharing.',
           origin_changed:'Set the Public Base URL in Customer Lifecycle to your site’s HTTPS address.',
           storage_unavailable:'Check database access and writable storage on Stoneward.',
@@ -439,27 +444,47 @@
         };
         const warning=state.issue ? (warnings[state.issue]||'Check Connection health and confirm both sites are up to date.') : '';
         const retry=state.paused?' Automatic sync paused.':state.issue?' Next attempt after '+stamp(state.next)+'.':'';
+        const trace=state.http?.utc?' · '+esc(state.http.utc)+' UTC'+(state.http.ray_id?' · Ray '+esc(state.http.ray_id):''):'';
         const hasSync=state.enabled||state.access==='disabling';
+        const active=state.access==='active';
+        const queue=Object.entries(state.pending_by_scope||{}).map(([scope,count])=>scope+' '+count).join(' · ');
+        const chosen=state.requested_scopes||state.scopes;
+        const workerOverdue=active&&state.since&&Date.now()/1000-(state.last_worker_sent||state.since)>2700;
         body.innerHTML='<h3>Site reports'+(workspace?' · VP3 workspace #'+workspace:'')+'</h3>'+
           '<p role="status">'+guidance[state.access]+'</p>'+
-          (warning?'<p class="vc-warning" role="alert">'+warning+retry+' ('+esc(state.issue)+')</p>':'')+
-          (hasSync?'<div class="vc-grid"><div>Last worker run<strong>'+stamp(state.last_worker)+'</strong></div>'+
-            '<div>Last attempt<strong>'+stamp(state.last_attempt)+'</strong></div>'+
+          (warning?'<p class="vc-warning" role="alert">'+warning+retry+' ('+esc(state.issue)+')'+trace+'</p>':'')+
+          (active?'<p>Currently sharing · '+esc(state.scopes.join(', ')||'No datasets')+'</p>':'')+
+          (active&&state.requested_scopes?'<p role="status">Approval pending · '+esc(chosen.join(', '))+'. Only currently approved selections are shared.</p>':'')+
+          (active&&state.change_result==='declined'?'<p class="vc-warning">The workspace owner declined the requested change. Removed datasets remain off.</p>':'')+
+          (state.enabled&&state.origin_ready===false?'<p class="vc-warning">Automatic reports need a matching HTTPS Public Base URL in Customer Lifecycle.</p>':'')+
+          (workerOverdue?'<p class="vc-warning">No successful automatic report in 45 minutes. Check the cron schedule. Manual sync does not confirm cron is running.</p>':'')+
+          (hasSync?'<div class="vc-grid"><div>Last worker attempt<strong>'+stamp(state.last_worker)+'</strong></div>'+
+            '<div>Last automatic report<strong>'+stamp(state.last_worker_sent)+'</strong></div>'+
+            '<div>Last manual attempt<strong>'+stamp(state.last_manual)+'</strong></div>'+
             '<div>Last report sent<strong>'+stamp(state.last_sent)+'</strong></div>'+
-            '<div>Queued events<strong>'+esc(String(state.pending??'Unknown'))+'</strong></div></div>':'')+
+            '<div>Queued events<strong>'+esc(String(state.pending??'Unknown'))+'</strong>'+esc(queue)+'</div>'+
+            '<div>Next eligible sync<strong>'+(state.paused?'Paused':stamp(state.next))+'</strong></div></div>':'')+
           (state.enabled&&state.incomplete?.length?'<p class="vc-warning">Incomplete sources · '+esc(state.incomplete.join(', '))+'. Check storage and database access. Large catalogs may need another run.</p>':'')+
           '<div class="vc-preview">'+groups.map(([id,title,desc])=>'<label><input type="checkbox" value="'+id+'" '+
-            (state.enabled&&state.scopes.includes(id)?'checked':'')+'><span><b>'+title+'</b><small>'+desc+'</small></span></label>').join('')+'</div>'+
+            (state.enabled&&chosen.includes(id)?'checked':'')+'><span><b>'+title+'</b><small>'+desc+'</small></span></label>').join('')+'</div>'+
+          '<label data-report-threshold>Open requests per release to flag in VP3 (0 turns this off) '+
+            '<input type="number" min="0" max="1000000" step="1" value="'+Number(state.vinyl_threshold||0)+'"></label>'+
           '<p>Read-only reports include totals and new activity from the time of your request. Events use private references. Names, emails, addresses, payment credentials and audio stay on Stoneward.</p>'+
           '<p>For automatic updates, set the Public Base URL in Customer Lifecycle and run <code>php cron-vp3-catalog.php</code> at an interval your host supports (for example, every 15 minutes). This also works with manual catalog sync.</p>'+
-          '<footer><button type="button" class="primary" data-report="configure">'+(state.enabled?'Request new approval':'Request approval')+'</button>'+
+          '<footer><button type="button" class="primary" data-report="configure">'+(active?'Save report settings':'Request approval')+'</button>'+
           (workspace?link('https://vp3.me/chat.php','https://vp3.me','Open VP3 Chat'):'')+
           (hasSync?'<button type="button" class="secondary" data-report="sync">Sync now</button>':'')+
           '<button type="button" class="secondary" data-report="refresh">Refresh status</button>'+
           (state.enabled?'<button type="button" class="danger" data-report="disable">Stop sharing</button>':'')+'</footer>';
         const configure=body.querySelector('[data-report="configure"]');
         const selected=()=>Array.from(body.querySelectorAll('input:checked'),el=>el.value);
-        body.onchange=()=>{configure.disabled=!selected().length||!workspace;};
+        const threshold=body.querySelector('[data-report-threshold] input');
+        body.onchange=()=>{
+          threshold.parentElement.hidden=!selected().includes('vinyl');
+          configure.disabled=!selected().length||!workspace||state.access==='pending'||
+            (!threshold.parentElement.hidden&&!threshold.validity.valid);
+        };
+        threshold.oninput=body.onchange;
         body.onchange();
         body.onclick=event=>{
           const action=event.target.closest('button')?.dataset.report;
@@ -468,9 +493,10 @@
           const request={action,expected_version:state.version,expected_revision:state.revision};
           if(action==='configure'){
             if(!confirm('Request read-only sharing with VP3 workspace #'+workspace+'? '+
-              (state.enabled?'This replaces the previous approval and clears queued events. ':'')+
-              'The workspace owner must approve before receiving any reports.'))return;
+              (active?'Removing a dataset stops its sharing immediately and clears its pending events. Other approved queues continue. New datasets need owner approval.':
+                'The workspace owner must approve before receiving any reports.')))return;
             Object.assign(request,{scopes:selected(),confirmed:true});
+            if(selected().includes('vinyl'))request.vinyl_threshold=Number(threshold.value);
           }else if(action==='disable'&&!confirm('Stop sharing and clear pending report events? Your site records and music stay intact.'))return;
           refresh(request);
         };
