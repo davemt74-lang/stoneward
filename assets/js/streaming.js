@@ -1109,13 +1109,42 @@
     sheet.dataset.track=t.id;paintPlayer(player.state());
   }
   async function request(body) {
+    // Only a missing or explicitly expired token requires a preparatory read.
+    // A failed attempt never resubmits credentials automatically.
+    if(body&&!data.csrf){
+      const current=await request();
+      if(Number(current.user?.id||0)!==owner()){
+        data.csrf=null;
+        throw new Error('Your account changed in another tab. Reload before trying again.');
+      }
+    }
+    const viewerEpoch=epoch;
     const response=await fetch('api/auth.php',body?{
       method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-Token':data.csrf},
       body:JSON.stringify(body)
     }:{cache:'no-store'});
-    const result=await response.json();
+    const result=await response.json().catch(()=>null);
+    if(!body&&viewerEpoch!==epoch)throw new Error('Account changed. Please try again.');
+    if(typeof result?.ok!=='boolean'){
+      // A request reference can help the site owner locate a denied request.
+      // Never log credentials, form fields, the response body or session data.
+      if(response.status===403){
+        const ray=response.headers.get('cf-ray')||'';
+        const trace=/^[a-f0-9]{12,32}(-[a-z]{3})?$/i.test(ray)?' · Ray ID '+ray:'';
+        console.warn('Stoneward · '+(body?'POST':'GET')+' /api/auth.php · HTTP 403 · '+new Date().toISOString()+trace);
+      }
+      throw new Error(response.status===403
+        ?'The server denied this account request (HTTP 403). Please try again.'
+        :'The account service is unavailable. Please try again.');
+    }
+    if(!response.ok||!result.ok){
+      if(result.error==='csrf_failed'&&viewerEpoch===epoch)data.csrf=null;
+      throw new Error(result.message||'Please try again.');
+    }
+    if(!body&&(!result.csrf||typeof result.authenticated!=='boolean'||result.authenticated!==!!result.user?.id)){
+      throw new Error('Could not verify the account. Please try again.');
+    }
     if(result.csrf)data.csrf=result.csrf;
-    if(!response.ok||!result.ok)throw new Error(result.message||'Please try again.');
     return result;
   }
   function setViewer(user){
@@ -1161,15 +1190,13 @@
       if(submit.disabled)return;
       submit.disabled=true;
       try{
-        if(!data.csrf)await request();
         const entry=plan&&register?{entry:'streaming_plans',plan_id:plan.id,monthly_price_cents:plan.monthly_price_cents}:{entry:'live_streaming'};
         const result=await request({...entry,action:reset?'request_password_reset':mode,...Object.fromEntries(new FormData(form))});
         if(reset){form.querySelector('[role="alert"]').textContent=result.message;return;}
         if(plan&&register)pricing.delivery(result.user.id,result.verification_status);
         setViewer(result.user);notify(register?'Account created':'Signed in');
       }catch(error){
-        form.querySelector('[role="alert"]').textContent=error instanceof SyntaxError?'Sign in unavailable. Please try again.':error.message;
-        data.csrf=null;
+        form.querySelector('[role="alert"]').textContent=error.message;
       }finally{submit.disabled=false;}
     };
   }
@@ -1473,8 +1500,11 @@
     go(initial[data.route.view]||'home',data.route.id,false);
   }
   window.addEventListener('popstate',e=>route(e.state));
+  let checkingViewer=false;
   async function refreshViewer(){
-    if(document.hidden)return;
+    // A restored tab can emit pageshow and visibilitychange together.
+    if(document.hidden||checkingViewer)return;
+    checkingViewer=true;
     try{
       const update=window.SFVP3Music?.refreshHosted?.(data.tracks);
       if(update)void update.then(changed=>player.hostingChanged(changed)).catch(()=>{});
@@ -1487,6 +1517,7 @@
       if(page==='list'&&shared)void fetchShared(detail);
       if(stageOpen)updateFilm();
     }catch{/* Browsing and playback do not depend on an account refresh. */}
+    finally{checkingViewer=false;}
   }
   document.addEventListener('visibilitychange',refreshViewer);
   window.addEventListener('pageshow',e=>{if(e.persisted)refreshViewer();});

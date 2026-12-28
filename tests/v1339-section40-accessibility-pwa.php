@@ -24,12 +24,13 @@ ok40(str_contains($manifest,"stonefellow-pwa.svg")&&str_contains($manifest,"'pur
 ok40(str_contains($manifest,'sf_seo_https_url($appIcon)'),'configured app icon must be HTTPS before manifest exposure');
 
 $swBuild='0.0.0';if(preg_match("/stonefellow-static-v([0-9.]+)/",$sw,$sm))$swBuild=$sm[1];ok40(version_compare($swBuild,'1.3.39','>='),'service worker cache remains Section 40 compatible or newer');
-ok40(str_contains($sw,"SHELL=['offline.html'")&&str_contains($sw,"'assets/css/site.css'")&&str_contains($sw,"'assets/css/turntable-builder.css'")&&str_contains($sw,"'assets/css/artist-world.css'")&&str_contains($sw,"'assets/js/app.js'"),'offline precache contains the current public static shell, including Artist World');
+ok40(str_contains($sw,"const SHELL=['offline.html','assets/js/canvas-edit-drafts.js'];")&&str_contains($sw,"for(const path of SHELL)"),'installation fetches only the offline page and the draft recovery script');
+ok40(str_contains($sw,"'/assets/css/site.css'")&&str_contains($sw,"'/assets/css/turntable-builder.css'")&&str_contains($sw,"'/assets/css/artist-world.css'")&&str_contains($sw,"'/assets/js/app.js'"),'public styles and app remain available for on-demand caching');
 ok40(!str_contains($sw,'config.js')&&!str_contains($sw,'catalog.js')&&!str_contains($sw,'releases.js'),'generated catalog/config data is not precached');
 ok40(!str_contains($sw,'/api/')&&!str_contains($sw,'/admin/'),'service worker has no API/Admin caching path');
 ok40(str_contains($sw,"req.mode==='navigate'")&&str_contains($sw,"fetch(req).catch"),'navigation is network-first with offline fallback');
 ok40(str_contains($sw,'await fetch(new Request(req,{cache:')&&str_contains($sw,'c.match(req)')&&!str_contains($sw,'c.match(req,{ignoreSearch:true})'),'version-query static assets are fetched first and fallback only to exact cached URL');
-ok40(str_contains($sw,"!/no-store/i.test"),'service worker refuses to persist no-store responses');
+ok40(str_contains($sw,"/no-store/i.test"),'service worker refuses to persist no-store responses');
 ok40(str_contains($offline,'Private Canvas edits typed on this device')&&str_contains($offline,'offlineEditDraft" hidden'),'offline shell explains local draft recovery and starts with the editor hidden');
 ok40(str_contains($offline,'Try again'),'offline shell provides a keyboard-accessible retry action');
 

@@ -11,7 +11,7 @@ $checks=[
 'Apache build header matches'=>str_contains($read('.htaccess'),'X-Stonefellow-Build "'.$build.'"'),
 'New Artist World public Apache route'=>str_contains($read('.htaccess'),'world|music|releases'),
 'PWA cache invalidated'=>str_contains($sw,"stonefellow-static-v".$build)&&str_contains($sw,"const BUILD='".$build."'"),
-'Artist World CSS precached and treated as static'=>str_contains($sw,"'assets/css/artist-world.css'")
+'Artist World CSS is cached on demand'=>!str_contains($sw,"'assets/css/artist-world.css'")
  &&str_contains($sw,"'/assets/css/artist-world.css'"),
 'World CSS loaded with exact build version'=>str_contains($html,'artist-world.css?v=<?=rawurlencode(SF_BUILD)?>'),
 'Public app and Builder styles share version'=>str_contains($js,$build)&&str_contains($read('assets/css/turntable-builder.css'),$build),
