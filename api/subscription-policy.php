@@ -140,6 +140,13 @@ function sf_subscription_apply_paid_invoice(array $invoice,bool $verifiedLive=fa
         sf_billing_log($uid,'invoice_paid','stripe',$invoiceId,['livemode'=>$verifiedLive,'new_invoice'=>$isNew,'period_eligible'=>$current,'billing_reason'=>$invoice['billing_reason']??'']);
         $pdo->commit();
     } catch(Throwable $e) {if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+    if($verifiedLive&&$isNew&&($invoice['amount_paid']??0)>0&&defined('SF_ROOT')
+        &&is_file(SF_ROOT.'/storage/vp3-music/operations.json')){
+        require_once __DIR__.'/vp3-operations.php';
+        sf_vp3_ops_capture(static fn($ops)=>sf_vp3_ops_record($ops,'invoice','invoice:'.$invoiceId,
+            (int)($invoice['status_transitions']['paid_at']??time()),(int)$invoice['amount_paid'],
+            strtoupper((string)($invoice['currency']??''))));
+    }
     if(function_exists('sf_membership_sync_crm'))sf_membership_sync_crm($uid);
     if($isNew)sf_billing_notify($uid,'Stonefellow subscription payment received','Your payment was recorded. Open My Account to review your invoice and current membership.','subscription_payment');
 }

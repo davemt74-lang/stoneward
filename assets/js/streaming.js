@@ -797,6 +797,7 @@
       <div class="hero-actions">${items.length?`<button class="accent" data-action="all">${icon('play')}Play all</button>`:''}
       ${canEdit&&item.canEdit!==false?`<button class="outline" data-action="edit" data-id="${esc(item.id)}">Edit playlist</button>`:''}
       ${album&&data.releases.includes(item)?button('like-album','heart','Like '+item.title,item.id,`aria-pressed="${likedAlbums.includes(item.id)}"`):''}
+      ${album&&data.releases.includes(item)&&item.type==='album'&&!String(item.id).startsWith('vp3-album-')?`<button class="outline" type="button" data-action="vinyl-request" data-id="${esc(item.id)}">Vinyl request</button>`:''}
       ${!privateList?shareButton(album?'release':'playlist',item.id):''}
       ${canEdit&&owner()?`<button class="outline" data-action="visibility">${privateList?'Make public':'Make private'}</button>`:''}
       ${album?'':playlistMenu(item)}</div></div></div>${rows(items)}`;
@@ -1424,6 +1425,28 @@
         btn.innerHTML=icon(audio.muted?'mute':'volume');
         btn.setAttribute('aria-label',audio.muted?'Unmute':'Mute');
         break;
+      case 'vinyl-request': {
+        const album=data.releases.find(a=>a.id===id&&a.type==='album');
+        if(!album)return;
+        const viewer=owner();
+        if(!viewer){auth('login','Sign in to request an album on vinyl.');break;}
+        if(!data.csrf&&Number((await request()).user?.id)!==viewer)throw new Error('Your account changed. Please reload.');
+        const {request:entry,new_id}=await json('api/vinyl-requests.php',{action:'review',release_id:id});
+        if(viewer!==owner())return;
+        openSheet('vinyl-request',album.title,`<p>${entry?(entry.status==='accepted'?'You are on the vinyl waitlist.':'Your vinyl request is pending review.'):'Let the artist know you want this album on vinyl.'} No order, payment or pressing is reserved.</p><button type="button" class="primary" id="vinylRequestConfirm">${entry?'Withdraw request':'Request vinyl'}</button>`);
+        const submit=sheet.querySelector('#vinylRequestConfirm');
+        submit.onclick=async()=>{
+          if(submit.disabled||!submit.isConnected||viewer!==owner())return;
+          submit.disabled=true;
+          try{
+            await json('api/vinyl-requests.php',{action:entry?'withdraw':'request',release_id:id,id:entry?.id||new_id,revision:entry?.revision||0,confirmed:true});
+            if(viewer!==owner())return;
+            if(submit.isConnected)sheet.close();
+            notify(entry?'Vinyl request withdrawn.':'Vinyl request saved.');
+          }catch(error){submit.disabled=false;notify(error.message);}
+        };
+        break;
+      }
       case 'like-album':
         if(!data.releases.some(a=>a.id===id)||pending)return;
         if(owner())await mutate({action:'favorite',type:'release',id,favorite:!likedAlbums.includes(id)});

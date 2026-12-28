@@ -628,6 +628,13 @@ function sf_vp3_music_manifest(array $c,array $selection,array $context): array 
     return array_values($items);
 }
 
+// Canonical, already allow-listed provider projection. No media tickets enter the journal.
+function sf_vp3_music_manifest_hash(array $items): string {
+    $byId=array_column($items,null,'recording_id');
+    ksort($byId,SORT_STRING);
+    return hash('sha256',sf_vp3_music_json($byId));
+}
+
 function sf_vp3_music_continue_import(string $request,int $revision,array $context): array {
     $state=sf_vp3_music_read_state();
     if($done=sf_vp3_music_import_receipt($state,$request))return $done;
@@ -638,10 +645,38 @@ function sf_vp3_music_continue_import(string $request,int $revision,array $conte
     }
     if($p['connection_revision']!==$revision)sf_vp3_music_fail('connection_conflict','The connection changed. Discard and review the import again.',409);
     $c=sf_vp3_music_active_connection($state);
-    if($p['phase']==='staged'&&array_filter($p['stage']['catalog']??[],static fn($row)=>isset($row['vp3_hosted']))){
-        // A crashed writer can resume after remote selection or visibility changed.
+    if(in_array($p['phase'],['selected','staged'],true)){
+        // Earlier Standard imports dropped the explicit false when saving the validated receipt.
+        // Repair only this private journal copy. Every fresh provider page still needs the flag.
         $selection=$p['selection'];
+        if(($c['security']??null)==='standard'&&($selection['installation_id']??null)===$c['installation_id']
+            &&is_array($selection['site']??null)&&!array_key_exists('domain_verified',$selection['site'])
+            &&array_key_exists('verified_ms',$selection['site'])&&$selection['site']['verified_ms']===null){
+            $selection['site']['domain_verified']=false;
+        }
+    }
+    if($p['phase']==='staged'){
+        // No second selection.update. Compare the approved IDs, site, selection
+        // version and every song, including imported and unhosted recordings.
         $fresh=sf_vp3_music_manifest($c,$selection,$context);
+        $stage=$p['stage'];
+        $conflict=static fn()=>sf_vp3_music_fail('provider_conflict','VP3 recordings changed. Discard the interrupted import and review the current selection.',409);
+        if(isset($stage['manifest_hash'])){
+            if(!hash_equals($stage['manifest_hash'],sf_vp3_music_manifest_hash($fresh)))$conflict();
+        }else{
+            // Older journals retained only the verified import revisions.
+            $prior=array_column($stage['result']['tracks'],'status','recording_id');
+            foreach($fresh as $item){
+                $rid=$item['recording_id'];
+                $record=$stage['imports'][$c['installation_id'].':'.$rid]??[];
+                if($item['availability']!=='ready'){
+                    if(($prior[$rid]??null)!=='unavailable')$conflict();
+                }elseif(!empty($record['local_stream'])){
+                    if($record['asset_id']!==$item['asset_id']||$record['audio_sha256']!==($item['origin_sha256']??null))$conflict();
+                }else foreach(['metadata_revision','work_revision','catalog_revision'] as $field)
+                    if(($record[$field]??null)!==$item[$field])$conflict();
+            }
+        }
         $ready=[];
         foreach($fresh as $item)if($item['availability']==='ready')$ready[$item['recording_id']]=$item;
         foreach($p['stage']['catalog'] as $row){
@@ -675,14 +710,6 @@ function sf_vp3_music_continue_import(string $request,int $revision,array $conte
         }
     }
     if($p['phase']==='selected'){
-        // Earlier Standard imports dropped the explicit false when saving the validated receipt.
-        // Repair only this private journal copy. Every fresh provider page still needs the flag.
-        $selection=$p['selection'];
-        if(($c['security']??null)==='standard'&&($selection['installation_id']??null)===$c['installation_id']
-            &&is_array($selection['site']??null)&&!array_key_exists('domain_verified',$selection['site'])
-            &&array_key_exists('verified_ms',$selection['site'])&&$selection['site']['verified_ms']===null){
-            $selection['site']['domain_verified']=false;
-        }
         $items=sf_vp3_music_manifest($c,$selection,$context);
         $done=sf_vp3_music_mutate(function(array &$latest)use($request,$revision,$items,$c):?array{
             if($receipt=sf_vp3_music_import_receipt($latest,$request))return $receipt;
@@ -692,6 +719,7 @@ function sf_vp3_music_continue_import(string $request,int $revision,array $conte
             $snapshot=sf_vp3_music_catalog_snapshot();
             if(!hash_equals($pending['input']['catalog_hash'],$snapshot['hash']))sf_vp3_music_fail('catalog_conflict','The local catalog changed. Discard this pending import, then refresh and review again.',409);
             $stage=sf_vp3_music_stage($snapshot['rows'],$latest['imports'],$items,$c,$pending['input']['recording_ids']);
+            $stage['manifest_hash']=sf_vp3_music_manifest_hash($items);
             $stage['source_hash']=$snapshot['hash'];$stage['target_hash']=hash('sha256',sf_vp3_music_catalog_bytes($stage['catalog']));
             $stage['public_hash']=hash('sha256',sf_vp3_music_public_catalog_bytes($stage['catalog']));
             $pending['stage']=$stage;$pending['phase']='staged';return null;
@@ -790,6 +818,12 @@ function sf_vp3_music_action(array $input,int $actorId,array $context=[]): array
                 'remote_revoked'=>false,'message'=>'Disconnected on this site. Revoke its registration in VP3 to stop all existing remote grants.'];
             $state['receipts'][$id]=['hash'=>$hash,'actor_id'=>$actorId,'result'=>$result];return $result;
         });
+        if(is_file(SF_ROOT.'/storage/vp3-music/operations.json')){
+            try{
+                require_once __DIR__.'/vp3-operations-worker.php';
+                sf_vp3_ops_run(['action'=>'detach','expected_revision'=>$result['connection']['revision']]);
+            }catch(Throwable){error_log('Stoneward report cleanup pending.');}
+        }
         if($priorState!==null){
             if(isset($priorState['pairing']))sf_vp3_v2_cancel($priorState,$priorState['pairing'],$context);
             if(sf_vp3_v2_revoke($priorState,$context)){

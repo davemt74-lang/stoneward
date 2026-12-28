@@ -26,12 +26,14 @@ function sf_agent_canvas_purchase_rows(array $user): array {
             'payment_status'=>$payment['status']??'',
             'fulfillment_status'=>$fulfillment['status']??(!empty($quote['physical'])?'pending':'not_required'),
         ];
-        $items=array_values(array_filter((array)($quote['items']??[]),'is_array'));
-        foreach(array_slice($items?:[[]],0,100) as $index=>$item){
+        $items=array_filter((array)($quote['items']??[]),'is_array');
+        foreach(array_slice($items?:[[]],0,100,true) as $index=>$item){
             $type=$item['type']??'';
-            $isCustomVinyl=$type==='custom_media'&&($item['format']??'vinyl')==='vinyl';
-            if($isCustomVinyl&&$vinylByOrder===null){
-                $vinylByOrder=array_column(sf_vinyl_customer_status($userId,'',25),'status','order_id');
+            $isVinyl=(bool)sf_vinyl_lines([$item]);
+            if($isVinyl&&$vinylByOrder===null){
+                $vinylByOrder=[];
+                foreach(sf_vinyl_customer_status($userId,'',25) as $status)
+                    $vinylByOrder[$status['order_id']]=array_column($status['lines'],'status','item_index');
             }
             $rows[]=$orderFields+[
                 'purchase_id'=>$id.'-line-'.($index+1),
@@ -43,7 +45,7 @@ function sf_agent_canvas_purchase_rows(array $user): array {
                 'release_id'=>$item['release_id']??'',
                 'quantity'=>$item['quantity']??($item?1:null),
                 'item_total_cents'=>$item['price_cents']??null,
-                'vinyl_status'=>$isCustomVinyl?($vinylByOrder[$id]??''):'',
+                'vinyl_status'=>$isVinyl?($vinylByOrder[$id][$index]??''):'',
             ];
         }
     }

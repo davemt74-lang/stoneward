@@ -46,10 +46,12 @@
       const n=data.items.filter(planned).length;
       field('actions').innerHTML='<label>Publication mode<select data-mode '+(preview?'disabled':'')+'>'+
         Object.entries(modes).map(([k,v])=>'<option value="'+k+'" '+(k===mode?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'+
+        (data.revisit&&!preview?button('revisit','Preview previous settings',!canWrite()):'')+
         (preview?'':button('preview','Preview changes',!canWrite()||mode==='manual'))+
-        (data.mode==='manual'?'':button('stop','Stop automatic publishing')+button('run','Run one now',!canWrite()||hasEdits()||!!preview,true));
-      field('proposal').innerHTML=(mode==='new'?'<p>Existing public tracks stay manual. Only tracks first made public after enabling this policy can be sent.</p>':'')+
-        (mode!=='manual'||data.mode!=='manual'?'<p>Schedule <code>php cron-vp3-catalog.php</code> in the site folder for unattended publishing. Each pass handles one recording.</p>':'')+
+        (data.mode==='manual'?'':button('stop','Stop automatic publishing')+button('run','Run a pass now',!canWrite()||hasEdits()||!!preview,true));
+      field('proposal').innerHTML=(data.revisit?'<p>Reconnected to the same site. Publishing is manual until you review and confirm a new policy.</p>':'')+
+        (mode==='new'?'<p>Existing public tracks stay manual. Only tracks first made public after enabling this policy can be sent.</p>':'')+
+        (mode!=='manual'||data.mode!=='manual'?'<p>Schedule <code>php cron-vp3-catalog.php</code> in the site folder for unattended publishing. A pass can start up to four recordings. It stops adding work after 12 seconds or 24 MiB.</p>':'')+
         (!canWrite()&&!data.stale?'<p>Enable site publishing in VP3 before sending a song.</p>':'')+
         (preview?'<div class="vpsync-preview"><b>Preview · '+n+' eligible now · '+excluded.size+' excluded</b>'+
           '<p>Future eligible public songs will be published to this artist workspace. Existing recordings stay intact. Selection for streaming is separate.</p>'+
@@ -57,7 +59,7 @@
           '<div class="vpsync-head">'+button('cancel','Cancel')+button('save','Enable automatic publishing',true,true)+'</div></div>':'');
     }
     function activity(row){
-      if(!row.last)return row.ready?'Ready':'No streams';
+      if(!row.last)return 'No confirmed VP3 play';
       const active=Date.now()-row.last;
       return (row.ready&&active>=0&&active<90000?'Recent VP3 play':'Last VP3 play')+' · '+time(row.last);
     }
@@ -78,7 +80,8 @@
         (m.artist?'<small>'+esc(m.artist)+'</small>':'')+
         (local?'<small>Stoneward · '+esc(local)+'</small>':'')+
         (remote?'<small>VP3 · '+esc(remote)+'</small>':'')+
-        (m.changed?'<small class="vpsync-warn">Review changes in Publish to VP3</small>':'')+
+        (row.metadata_conflict?'<small class="vpsync-warn">Review VP3 edits before updating credits or artwork.</small>':
+          m.changed?'<small class="vpsync-warn">Review changes in Publish to VP3</small>':'')+
         '<small>'+esc(row.status)+'</small>'+
         (row.error?'<small class="vpsync-warn">'+esc(row.error)+'</small>':'')+
         (row.job?'<small>Queue · '+esc(row.job)+'</small>':'')+'</div>'+
@@ -94,8 +97,8 @@
     }
     function render(){
       area.innerHTML='<div class="vpsync-brief"><strong>'+modes[data.mode]+'</strong>'+
-        '<span>'+data.ready+' ready · '+data.selected+' selected · '+data.pending+' pending · '+data.failed+' failed</span>'+
-        '<small>Last pass '+esc(time(data.last_run))+'</small></div><div class="vpsync-head" data-actions></div><div data-proposal></div>'+
+        '<span>'+data.ready+' ready · '+data.selected+' selected · '+Math.max(0,500-data.selected)+' of 500 remaining · '+data.pending+' pending · '+data.failed+' failed</span>'+
+        '<small>Last job claimed '+esc(time(data.last_run))+'</small></div><div class="vpsync-head" data-actions></div><div data-proposal></div>'+
         '<div class="vpsync-head" role="group" aria-label="Catalog views" data-views></div>'+
         '<div class="vpsync-head"><input type="search" data-search placeholder="Songs, albums or artists" aria-label="Search songs, albums or artists">'+
         '<select data-filter aria-label="Filter catalog"><option value="">All songs</option><option value="selected">Selected</option>'+
@@ -140,7 +143,7 @@
           if(filter==='planned')filter='';
         }
         status.classList.toggle('vpsync-warn',!!data.stale);
-        status.textContent=(data.stale||({done:'Recording published or attached.',retry:'Delivery uncertain. The next pass checks the receipt first.',failed:'Review the failed item.',idle:'No recordings due.',stopped:'Automatic publishing stopped.'})[data.outcome]||'Catalog reviewed.')+' · '+time(data.time);
+        status.textContent=(data.stale||({done:(data.processed>1?data.processed+' recordings published.':'Recording published or attached.'),retry:'Delivery uncertain. The next pass checks the receipt first.',failed:'Review the failed item.',idle:'No recordings due.',stopped:'Automatic publishing stopped.'})[data.outcome]||'Catalog reviewed.')+' · '+time(data.time);
         render();
       }catch(e){status.textContent=e.message;status.classList.add('vpsync-warn');}
       finally{busy=false;area.inert=false;root.removeAttribute('aria-busy');}
@@ -167,6 +170,11 @@
         byAlbum=key==='albums';page=0;table();field('views').querySelector('[data-sync='+key+']').focus({preventScroll:true});return;
       }
       if(key==='refresh')return post('sync_inventory');
+      if(key==='revisit'&&data.revisit){
+        mode=data.revisit.mode;
+        excluded=new Set(data.revisit.excluded);
+        return post('sync_preview',{mode,excluded:[...excluded]});
+      }
       if(key==='preview')return post('sync_preview',{mode,excluded:[...excluded]});
       if(key==='cancel'){preview='';if(filter==='planned')filter='';render();return;}
       if(key==='save')return post('sync_configure',{mode,excluded:[...excluded],confirmed:true,review:preview});

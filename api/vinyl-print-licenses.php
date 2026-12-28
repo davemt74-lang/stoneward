@@ -219,6 +219,8 @@ function sf_kunaki_job_enqueue_licensed(array $job):array {
                 $orders[$sourceId]=sf_read_order($sourceId);
         }
         $balances=sf_vinyl_license_balances($owner,$library,$orders,$jobs);
+        require_once __DIR__.'/vinyl-checkout.php';
+        $balances=sf_vinyl_with_holds($balances,sf_vinyl_active_holds($owner,$jobs),(string)($job['order_id']??''),(int)($job['item_index']??-1));
         sf_vinyl_license_assert_available($ids,$balances);
         $job['license_reservation']='one_per_track_this_pressing';
         $job['license_reserved_at']=gmdate('c');

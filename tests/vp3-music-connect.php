@@ -236,6 +236,11 @@ $batch=['id'=>connectId(717),'position'=>1,'count'=>41,'workspace'=>7,'manifest'
 sf_vp3_batch_review($state,9,7,['action'=>'publish','batch'=>$batch,'track_id'=>$manifest[0][0],'revision'=>$manifest[0][1]]);
 $sampleRows=[];
 foreach($manifest as $i=>[$id,$rev])$sampleRows[]=['track_id'=>$id,'revision'=>$rev]+($i<7?['published'=>['status'=>'published']]:[]);
+$revisit=sf_vp3_revisit_catalog($state,$state['connection'],9);
+requireConnect(($revisit['catalog_revisit']['selection']['ids']??[])===array_column($manifest,0)&&
+    empty($revisit['credential_payload'])&&empty($revisit['grant'])&&empty($revisit['manual_reviews']),'Same site recovers only a draft');
+requireConnect(!sf_vp3_revisit_catalog($state,['workspace_id'=>8]+$state['connection'],9)&&
+    !sf_vp3_revisit_catalog($state,$state['connection'],10),'No suggested selection for another workspace or admin');
 $r=sf_vp3_batch_restore($state,9,7,$sampleRows);
 requireConnect($r['remaining'][0]['position']===8&&count($r['remaining'])===34&&$r['confirmed']===7,'receipt seven lost in transit');
 $sampleRows[7]['revision']=hash('sha256','new');

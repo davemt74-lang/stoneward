@@ -134,7 +134,7 @@ try{
         curl_setopt_array($ch,[CURLOPT_HTTPHEADER=>$headers,CURLOPT_RETURNTRANSFER=>true,CURLOPT_PROXY=>'',CURLOPT_TIMEOUT=>12]);
         $reply=curl_exec($ch);
         $status=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
-        if(!is_string($reply))throw new RuntimeException('Loopback transport failed');
+        if(!is_string($reply))throw new RuntimeException('Loopback transport failed '.curl_error($ch));
         if(str_starts_with($path,'/api/music-provider-media-v1.php?'))return ['status'=>$status,'body'=>$reply];
         $data=json_decode($reply,true,64,JSON_THROW_ON_ERROR);
         if($status!==200)throw new RuntimeException(($body['action']??'discovery').' returned HTTP '.$status.' '.($data['code']??''));
@@ -296,7 +296,12 @@ try{
         $reply=$post('publish',['track_id'=>$id,'revision'=>$shown[$id]['revision'],'confirmed'=>true,'full_copy_confirmed'=>true,'batch'=>$info]);
         if($index===6){
             // Simulate a tab that never received the acknowledgement for the seventh transfer.
+            $pdo->prepare('DELETE FROM music_hosting_batches_v1 WHERE batch_id=? AND slot_number=2')->execute([$reviewId]);
             $restore=$post('publish_catalog')['manual_batch'];
+            $repaired=$pdo->prepare('SELECT COUNT(*) FROM music_hosting_batches_v1 WHERE batch_id=?');
+            $repaired->execute([$reviewId]);
+            managedCheck((int)$repaired->fetchColumn()===7&&!$restore['activity_pending'],'Missing legacy slot is repaired from the reviewed order without another upload');
+            $repaired->closeCursor();
             managedCheck($restore['confirmed']===7&&$restore['remaining'][0]['position']===8&&count($restore['remaining'])===35&&$restore['id']===$reviewId,
                 'After a lost response, restore only unconfirmed songs in the original review');
         }

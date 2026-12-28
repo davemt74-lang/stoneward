@@ -25,6 +25,10 @@ verify($refresh()['eligible'],'Cleared local recording');
 sf_write_json(SF_ROOT.'/data/releases.json',[['id'=>'placed','title'=>'Placement','state'=>'published','track_ids'=>['new-public']]]);
 $license=sf_rights_save_license(['entity_type'=>'release','entity_id'=>'placed','status'=>'restricted'],1);
 verify(!$refresh()['eligible'],'Membership-only album restriction');
+$manual=array_column($post('publish_catalog')['tracks'],null,'track_id')['new-public'];
+verify(!empty($manual['mapping_block']),'Manual review shows the same release license conflict');
+try{$post('publish',['track_id'=>'new-public','confirmed'=>true,'revision'=>$manual['revision']]);throw new RuntimeException('Restricted song uploaded');}
+catch(SfVp3MusicException $e){verify($e->publicCode==='mapping_review_required','Manual permission never overrides a blocked license');}
 sf_rights_delete_license((int)$license['id']);
 sf_write_json(SF_ROOT.'/data/releases.json',[]);
 $save([$track,['release_date'=>'2999-01-01']+$secondTrack]);
@@ -51,7 +55,21 @@ $uncertain=sf_vp3_music_action(['action'=>'sync_run','version'=>$policy['version
 verify($uncertain['outcome']==='retry'&&$delivered===1,'Lost acknowledgment retained for verification');
 $recovered=$post('sync_run',['version'=>$uncertain['version']]);
 verify($recovered['outcome']==='idle'&&$recovered['pending']===0&&$post('dashboard')['stats']['published']===2,'Recovered provider receipt without a duplicate');
-$stop=$post('sync_configure',['version'=>$recovered['version'],'mode'=>'manual']);
+$candidates=[$track,$secondTrack];
+for($n=2;$n<=6;$n++){
+    $sid='bounded-'.$n;
+    $db->exec("INSERT INTO rights_works (id,track_id,title,created_at,updated_at) VALUES ($n,'$sid','Song $n','2026','2026')");
+    foreach(['composition','master'] as $type)$db->exec("INSERT INTO rights_splits (work_id,party_id,split_type,percent_bp,created_at,updated_at) VALUES ($n,1,'$type',10000,'2026','2026')");
+    $local='assets/audio/'.$sid.'.wav';
+    file_put_contents(SF_ROOT.'/'.$local,substr($body,0,-1).chr($n+3));
+    $candidates[]=['id'=>$sid,'title'=>'Song '.$n,'audio'=>$local]+$secondTrack;
+}
+$save($candidates);
+$burst=$post('sync_run',['version'=>$recovered['version']]);
+verify($burst['processed']===4&&$burst['pending']===1,'One bounded pass publishes four distinct reviewed songs');
+$end=$post('sync_run',['version'=>$burst['version']]);
+verify($end['processed']===1&&$end['pending']===0,'Next pass resumes exactly once');
+$stop=$post('sync_configure',['version'=>$end['version'],'mode'=>'manual']);
 verify($stop['mode']==='manual','Disable sync');
 $catalog=[$track];
 for($k=0;$k<250;$k++)$catalog[]=['id'=>'song-'.$k]+$secondTrack;

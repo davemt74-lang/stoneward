@@ -726,7 +726,9 @@ function sf_agent_policy(string $route,string $message,array $client=[],?int $us
                 $owned=sf_vinyl_customer_status($userId,(string)($q->fetchColumn()?:''),3);
                 if($owned){
                     $latest=$owned[0];
-                    $text='Your custom vinyl order '.(string)$latest['order_id'].' is currently '.str_replace('_',' ',(string)$latest['status']).'. '
+                    $details=[];
+                    foreach($latest['lines'] as $line)$details[]='Item '.($line['item_index']+1).' ('.($line['type']==='album_vinyl'?'album':'custom').') is '.str_replace('_',' ',$line['status']);
+                    $text='Your vinyl order '.(string)$latest['order_id'].'. '.implode('. ',$details).'. '
                         .'Shipping is '.str_replace('_',' ',(string)$latest['shipping_status']).'. '
                         .'I can open My Account for more information.';
                 }else{$text='I could not find a vinyl production update associated with your account. You can check My Account for order details.';}

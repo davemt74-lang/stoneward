@@ -139,6 +139,7 @@
       return p ? { kind: p.local?'local':'vp3', track_id: p.trackId, play_id: p.playId, session_id: p.sessionId || null,
         recording_id: p.reference.recording_id, asset_id: p.assetId || null, state: p.failed ? 'unavailable' : p.confirmationRequired ? 'confirmation_required' : p.state,
         duration_ms: p.durationMs || null, accepted_seq: p.acceptedSeq, accepted_played_ms: p.acceptedMs, reported_played_ms: milliseconds(p.played),
+        source_ms: p.sourceMs, begin_ms: p.beginMs ?? null, first_play_ms: p.firstPlayMs ?? null, stall_resumes:p.stallResumes || 0,
         pending_events: queue.filter(entry => entry.play === p).length, renewing: renewing || mediaChanges > 0,
         confirmation_required: !!p.confirmationRequired, terminal: !!p.failed } : null;
     }
@@ -264,7 +265,7 @@
       const valid=()=>active()&&p===current&&operation===epoch&&!p.closed&&!p.failed&&wantsAudio;
       clearRenew();
       p.switching=(async()=>{
-        const fresh=await options.resolveSource(p.track);
+        const fresh=await resolveBounded(p.track);
         const source=sourceDescriptor(fresh?.source||fresh,p.reference);
         if(!valid()||source.provider_api!==p.source.provider_api||digest!==source.recovery_sha256)return false;
         const local=options.recoveryUrl(p.trackId,digest,p.reference.recording_id);
@@ -312,12 +313,22 @@
       if(p.local){p.state='playing';publish();return;}
       if (!active() || p.failed || p.closed || !wantsAudio || p.confirmationRequired) { if (!audio.paused) audio.pause(); return; }
       if (audio.paused || audio.seeking) return;
-      if (!p.started) { p.started = true; p.played = 0; p.lastClock = clock(); p.lastPosition = position(); p.lastRate = rate(); enqueue(p, 'resume', 'playing'); }
+      if (!p.started) { p.firstPlayMs=milliseconds(clock()-p.requested); p.started = true; p.played = 0; p.lastClock = clock(); p.lastPosition = position(); p.lastRate = rate(); enqueue(p, 'resume', 'playing'); }
       else if (p.state !== 'playing') { sample(p); p.lastClock = clock(); p.lastPosition = position(); enqueue(p, 'resume', 'playing'); }
       scheduleRenew();
     }
     function progress() {
       const p = current; if (!active() || !p?.started || p.failed || p.closed || p.confirmationRequired || audio.seeking) return;
+      // WebKit can resume decoding after a stall without firing playing.
+      // Re-anchor only on real forward progress. Never bill the stalled gap.
+      if (p.state === 'buffering' && !p.local && !renewing && !mediaChanges && !p.switching &&
+          wantsAudio && !audio.error && !audio.paused && !audio.ended && audio.readyState >= 2) {
+        const elapsed = clock()-p.lastClock, delta = position()-p.lastPosition;
+        if (elapsed > 0 && delta > 0 && delta <= elapsed*Math.max(rate(),p.lastRate)+500) {
+          p.stallResumes = (p.stallResumes || 0)+1;
+          playing(); return;
+        }
+      }
       sample(p);
       if (p.state === 'playing' && clock() - p.lastReport >= 10000) enqueue(p, 'heartbeat', 'playing');
     }
@@ -454,11 +465,28 @@
         mediaChanges--;
       }
     }
+    async function resolveBounded(track, signal) {
+      const request = new AbortController();
+      if (signal?.aborted) throw interrupted();
+      let timer, abort;
+      try {
+        const limit = new Promise((_, reject) => {
+          abort = () => { reject(interrupted()); request.abort(); };
+          signal?.addEventListener('abort', abort, {once:true});
+          timer = schedule(() => { reject(failure('audio_source_timeout',true)); request.abort(); }, 15000);
+        });
+        return await Promise.race([options.resolveSource(track, request.signal), limit]);
+      } finally {
+        unschedule(timer);
+        signal?.removeEventListener('abort', abort);
+      }
+    }
     async function prepare(track, settings, context, at) {
       checkBackoff();
       const expected = reference(track);
+      const requested=clock();
       let result;
-      try { result = await options.resolveSource(track, context.signal); }
+      try { result = await resolveBounded(track, context.signal); }
       catch (error) { rememberBackoff(error); throw error; }
       if (!context.valid()) throw interrupted();
       const source = sourceDescriptor(result?.source || result, expected);
@@ -466,7 +494,7 @@
       const playId = source.play_id || uuid(), playbackKey = key();
       const surface = ['player', 'agent', 'embed', 'canvas'].includes(settings.sourceSurface || options.sourceSurface) ? settings.sourceSurface || options.sourceSurface : 'player';
       return { track, trackId: String(track.id ?? track.track_id), reference: expected, source, playId, key: playbackKey,
-        created: clock(), started: false, state: 'pending', closed: false, failed: null, played: 0, seq: 0,
+        requested, sourceMs:milliseconds(clock()-requested), created: clock(), started: false, state: 'pending', closed: false, failed: null, played: 0, seq: 0,
         acceptedSeq: 0, acceptedMs: 0, lastElapsed: 0, lastClock: clock(), lastPosition: milliseconds(at * 1000), lastRate: rate(), lastReport: clock(), partial: false,
         beginBody: Object.freeze({ protocol, action: 'playback.begin', site_id: source.site_id, recording_id: source.recording_id,
           ...(source.hosted_grant ? {hosted_grant:source.hosted_grant} : {}),
@@ -515,7 +543,9 @@
           current = await prepare(track, settings, context, at);
         }
         const p = current; if (p.failed) throw p.failed;
+        const beginAt = clock();
         await ensureBegin(p, context.signal);
+        p.beginMs ??= milliseconds(clock()-beginAt);
         if (!context.valid() || current !== p) throw interrupted();
         if (!p.local && (p.confirmationRequired || p.media.ticket_expires_ms <= wallClock() + 15000)) {
           try { await fetchRenewal(p, context.signal); }
@@ -594,10 +624,21 @@
       emptied: buffer };
     for (const [name, handler] of Object.entries(handlers)) audio.addEventListener(name, handler);
     const flush = () => { const p = current; if (p?.started && !p.failed && !p.closed && !p.confirmationRequired) { sample(p); enqueue(p, 'heartbeat', audio.paused ? 'paused' : p.state === 'playing' ? 'playing' : 'buffering'); } };
+    function foreground() {
+      if(root.document?.hidden || !active() || !wantsAudio || audio.paused || renewing || mediaChanges) return;
+      const p=current;
+      if(!p?.started || p.local || p.failed || p.closed || p.confirmationRequired || !p.media) return;
+      if(p.media.ticket_expires_ms <= wallClock()+15000) {clearRenew();void renew(null,true).catch(()=>{});}
+      else scheduleRenew();
+    }
+    root.document?.addEventListener('visibilitychange',foreground);
+    root.addEventListener?.('pageshow',foreground);
     root.addEventListener?.('pagehide', flush);
     return Object.freeze({ play, pause, stop, renew, recover, inspect, cancelPending, state: safeState, matches: track => same(current, track),
       isRenewing: () => renewing || mediaChanges > 0, flush,
       dispose() { if (disposed) return; stop(); disposed = true; clearRenew();
+        root.document?.removeEventListener('visibilitychange',foreground);
+        root.removeEventListener?.('pageshow',foreground);
         root.removeEventListener?.('pagehide', flush); for (const [name, handler] of Object.entries(handlers)) audio.removeEventListener(name, handler); }
     });
   }

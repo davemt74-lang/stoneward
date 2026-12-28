@@ -26,7 +26,7 @@ function sf_87d_verified_conversion_report(array $orders,int $days=30,?int $now=
       'verified_live_refund_cents'=>0,'verified_live_net_cents'=>0,
       'live_fully_refunded_orders'=>0,'live_partially_refunded_orders'=>0,
       'stripe_test_or_simulated_orders'=>0,'pending_or_unverified_orders'=>0];
-    $cats=['track'=>0,'release'=>0,'custom_media'=>0,'album_vinyl'=>0,'vinyl_license_pack'=>0,'album_vinyl_license_pack'=>0,'other'=>0];
+    $cats=['track'=>0,'release'=>0,'custom_media'=>0,'cassette'=>0,'album_vinyl'=>0,'vinyl_license_pack'=>0,'album_vinyl_license_pack'=>0,'other'=>0];
     $seen=[];$invalid=0;
     foreach(array_slice($orders,0,20000) as $o){
         if(!is_array($o))continue;$id=(string)($o['id']??'');
@@ -45,6 +45,8 @@ function sf_87d_verified_conversion_report(array $orders,int $days=30,?int $now=
         if($class==='live_partially_refunded')$sum['live_partially_refunded_orders']++;
         $types=[];foreach((array)($o['quote']['items']??[]) as $item){
             if(!is_array($item))continue;$type=(string)($item['type']??'other');
+            if($type==='custom_media'&&($item['format']??'vinyl')!=='vinyl')
+                $type=($item['format']??'')==='cassette'?'cassette':'other';
             $types[isset($cats[$type])?$type:'other']=true;
         }
         foreach(array_keys($types) as $type)$cats[$type]++;

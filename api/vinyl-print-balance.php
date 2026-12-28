@@ -15,8 +15,11 @@ try{
         $id=(string)($entry['source_order_id']??'');
         if($id!==''&&!array_key_exists($id,$sourceOrders))$sourceOrders[$id]=sf_read_order($id);
     }
-    $balances=sf_vinyl_license_balances($uid,$library,$sourceOrders,
-        sf_kunaki_jobs_for_owner($uid));
+    require_once __DIR__.'/vinyl-checkout.php';
+    $balances=sf_kunaki_queue_operation(static function(&$jobs)use($uid,$library,$sourceOrders){
+        $counts=sf_vinyl_license_balances($uid,$library,$sourceOrders,$jobs);
+        return [sf_vinyl_with_holds($counts,sf_vinyl_active_holds($uid,$jobs)),false];
+    });
     sf_json_response(['ok'=>true,'per_song'=>$balances,
         'rules'=>['digital_track_includes'=>1,'digital_album_includes_per_song'=>1,
             'printing_cost_per_song_per_record'=>1,

@@ -127,5 +127,9 @@ function sf_store_refund_webhook_event(array $refund,string $eventType,bool $ver
             'label'=>'Stripe refund '.$status,'created_at'=>gmdate('c')];
         // Never release physical stock or revoke entitlements automatically on a refund.
         sf_write_json(SF_ROOT.'/storage/orders/'.$orderId.'.json',$order);
+        if(defined('SF_ROOT')&&is_file(SF_ROOT.'/storage/vp3-music/operations.json')){
+            require_once __DIR__.'/vp3-operations.php';
+            sf_vp3_ops_capture(static fn($ops)=>sf_vp3_ops_order($ops,$order));
+        }
     });
 }

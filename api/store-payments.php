@@ -116,6 +116,11 @@ function sf_store_stripe_create_order(?array $user,array $customer,array $quote,
     if(!preg_match('/^[A-Za-z0-9._:-]{16,128}$/',$requestKey))
         throw new InvalidArgumentException('A checkout request identifier is required for payment safety.');
     $uid=$user?(int)$user['id']:null;
+    if(($quote['physical']??false)){
+        require_once __DIR__.'/vinyl-checkout.php';
+        if(sf_vinyl_automatic(sf_store_config()))
+            sf_vinyl_reserve_checkout((int)$uid,$quote,sf_store_stripe_order_id_for_request($requestKey));
+    }
     $claim=sf_order_request_claim($requestKey,$uid);
     if(($claim['state']??'')==='existing'){
         $old=sf_read_order((string)$claim['order_id']);
@@ -212,6 +217,15 @@ function sf_store_stripe_webhook_event(array $session,string $eventType): void {
                 if(!empty($order['payment']['postpayment_done'][$name]))continue;
                 try{$work();$order['payment']['postpayment_done'][$name]=true;sf_write_json($file,$order);}
                 catch(Throwable $e){$failed[]=$name;error_log('Stonefellow postpayment '.$name.' '.$id.' '.get_class($e));}
+            }
+            if(defined('SF_ROOT')&&is_file(SF_ROOT.'/storage/vp3-music/operations.json')){
+                require_once __DIR__.'/vp3-operations.php';
+                sf_vp3_ops_capture(static fn($ops)=>sf_vp3_ops_order($ops,$order));
+            }
+            if(!empty($order['payment']['postpayment_done']['library'])&&!empty($order['payment']['postpayment_done']['pod'])
+                &&is_file(__DIR__.'/vinyl-request-core.php')){
+                require_once __DIR__.'/vinyl-request-core.php';
+                sf_vinyl_requests_convert($order);
             }
             if($failed)throw new RuntimeException('Verified paid order requires post-payment reconciliation: '.implode(',',$failed));
         }elseif(in_array($eventType,['checkout.session.expired','checkout.session.async_payment_failed'],true)){

@@ -10,7 +10,7 @@ require_once __DIR__.'/vinyl-print-licenses.php';
 require_once __DIR__.'/vinyl-production-gates.php';
 const SF_KUNAKI_MEDIA_MAX_BYTES = 268435456; // 256 MiB/file
 const SF_KUNAKI_MEDIA_MAX_TOTAL = 1073741824; // 1 GiB/job
-function sf_kunaki_media_resolve(string $reference,string $role,?callable $lookup=null):array {
+function sf_kunaki_media_descriptor(string $reference,string $role,?callable $lookup=null):array {
     if(!in_array($role,['audio','front','back'],true))
         throw new RuntimeException('Unrecognized manufacturing asset role.');
     // The publishing pathway of Stonefellow's Media Library saves
@@ -47,13 +47,19 @@ function sf_kunaki_media_resolve(string $reference,string $role,?callable $looku
     $bytes=filesize($file);
     if($bytes===false||$bytes<1||$bytes>SF_KUNAKI_MEDIA_MAX_BYTES)
         throw new RuntimeException('Production master size is invalid.');
+    return ['uuid'=>$id,'role'=>$role,'extension'=>$ext,'size_bytes'=>$bytes,
+        'expected_sha256'=>$asset['sha256']??null,'local_path'=>$file];
+}
+function sf_kunaki_media_resolve(string $reference,string $role,?callable $lookup=null):array {
+    $descriptor=sf_kunaki_media_descriptor($reference,$role,$lookup);
+    $file=$descriptor['local_path'];
     $sha=hash_file('sha256',$file);
     if(!is_string($sha)||!preg_match('/^[a-f0-9]{64}$/D',$sha))
         throw new RuntimeException('Cannot hash the original media.');
-    if(!empty($asset['sha256'])&&!hash_equals(strtolower((string)$asset['sha256']),$sha))
+    if(!empty($descriptor['expected_sha256'])&&!hash_equals(strtolower((string)$descriptor['expected_sha256']),$sha))
         throw new RuntimeException('Media asset was altered after catalog publication.');
-    return ['uuid'=>$id,'role'=>$role,'extension'=>$ext,'size_bytes'=>$bytes,
-        'sha256'=>$sha,'local_path'=>$file];
+    unset($descriptor['expected_sha256']);
+    return $descriptor+['sha256'=>$sha];
 }
 function sf_kunaki_media_job_assets(array $job,array $order,array $catalog,
     ?callable $lookup=null):array {

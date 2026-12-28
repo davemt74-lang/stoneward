@@ -125,9 +125,23 @@ if(PHP_SAPI!=='cli'||!defined('SF_ROOT')||!str_starts_with(SF_ROOT,sys_get_temp_
     $q->execute(['Native edit',$a['published']['catalog_track_id']]);
     try{
         $conflict=$read()[$first];
+        $edited=array_column($post('sync_inventory')['items'],null,'id')[$first];
+        managedCheck($edited['metadata_conflict']&&$edited['mapping']['changed']&&$edited['hosting_verified']&&$edited['ready'],
+            'A native title edit requires metadata review without reducing verified playback readiness');
         managedCheck(!$conflict['can_refresh']&&$conflict['published']['metadata_state']==='native_changed'
             &&$conflict['published']['audio_status']==='published'&&in_array(['Song','Native edit',$a['title']],$conflict['differences'],true),
             'Published audio stays distinct from a native metadata conflict and Admin shows both values');
+        $badProof=['transport'=>static function($url,$method,$body,$bearer,$upload)use($ctx,$batch,$first){
+            $response=$ctx['transport']($url,$method,$body,$bearer,$upload);
+            if($body['action']==='publish.inventory'){
+                foreach($response['body']['items'] as &$row)if($row['id']===$batch[$first])$row['hosting_proof']=null;
+                unset($row);
+            }
+            return $response;
+        }]+$ctx;
+        $sync=sf_vp3_music_action(['action'=>'sync_inventory','expected_revision'=>sf_vp3_music_read_state()['revision']],1,$badProof);
+        $missing=array_column($sync['items'],null,'id')[$first];
+        managedCheck(!$missing['hosting_verified']&&!$missing['ready'],'A lost VP3 hosting proof immediately removes readiness even with a valid cached marker');
         managedReject(fn()=>$refresh($conflict,['mapping_review'=>str_repeat('0',64)]),'publication_conflict');
     }finally{$q->execute([$a['title'],$a['published']['catalog_track_id']]);}
 })();

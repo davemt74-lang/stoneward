@@ -17,7 +17,7 @@ foreach(glob(SF_ROOT.'/storage/orders/*.json')?:[] as $p){
         // Paid library grants belong to checkout and payment reconciliation.
         // Reuse the already scoped records for vinyl production status.
         foreach((array)($o['quote']['items']??[]) as $item){
-            if(is_array($item)&&($item['type']??'')==='custom_media'){
+            if(is_array($item)&&in_array($item['type']??'',['custom_media','album_vinyl'],true)){
                 $vinylOrders[]=$o;
                 break;
             }

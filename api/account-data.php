@@ -311,7 +311,7 @@ function sf_account_library(int $userId): array {
     sf_account_data_ensure_schema();
     $q=sf_db()->prepare('SELECT id,item_type,item_key,label,source_order_id,metadata_json,acquired_at FROM user_library WHERE user_id=? ORDER BY acquired_at DESC,id DESC');
     $q->execute([$userId]); $rows=[];
-    foreach($q->fetchAll() as $r){$m=json_decode((string)$r['metadata_json'],true);$rows[]=['id'=>(int)$r['id'],'item_type'=>(string)$r['item_type'],'item_key'=>(string)$r['item_key'],'label'=>(string)$r['label'],'source_order_id'=>(string)$r['source_order_id'],'metadata'=>is_array($m)?$m:[],'acquired_at'=>(string)$r['acquired_at']];}
+    foreach($q->fetchAll() as $r){$m=json_decode((string)$r['metadata_json'],true);if(is_array($m))unset($m['builder'],$m['audio_master']);$rows[]=['id'=>(int)$r['id'],'item_type'=>(string)$r['item_type'],'item_key'=>(string)$r['item_key'],'label'=>(string)$r['label'],'source_order_id'=>(string)$r['source_order_id'],'metadata'=>is_array($m)?$m:[],'acquired_at'=>(string)$r['acquired_at']];}
     return $rows;
 }
 

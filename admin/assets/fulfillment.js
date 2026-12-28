@@ -20,20 +20,49 @@
     const physical=state.orders.filter(o=>o.physical),needs=physical.filter(o=>!['delivered','canceled','returned'].includes(o.fulfillment_status));
     canvas.innerHTML=head('POST-PURCHASE OPERATIONS','Fulfillment + Care','Ship orders, manage returns/refunds, and resolve fan support cases from one governed workspace.','<button class="secondary" id="fulfillmentRefresh" type="button">Refresh</button>')+
       renderSummary()+
+      '<section class="panel"><div class="panel-title"><div><h2>Album vinyl requests</h2><p>Fan interest and waitlist entries. Acceptance does not start production or take payment.</p></div><button id="vinylRequestsOpen" type="button" class="secondary">Review requests</button></div><div id="vinylRequests" aria-live="polite"></div></section>'+
       '<section class="panel"><div class="panel-title"><div><h2>Fulfillment queue</h2><p>'+needs.length+' physical orders still need attention.</p></div></div>'+
       (needs.length?'<table class="data-table"><thead><tr><th>Order</th><th>Fan</th><th>Order</th><th>Fulfillment</th><th>Tracking</th><th></th></tr></thead><tbody>'+needs.map(o=>'<tr><td class="mono">'+esc(o.id)+'</td><td><strong>'+esc(o.customer_name||'Fan')+'</strong><div class="file-list">'+esc(o.customer_email||'')+'</div></td><td>'+badge(o.status)+'</td><td>'+badge(o.fulfillment_status)+'</td><td>'+esc(o.tracking_number||'—')+'</td><td><button class="secondary" type="button" data-fulfill-order="'+esc(o.id)+'">Open</button></td></tr>').join('')+'</tbody></table>':'<div class="empty">No fulfillment work is waiting.</div>')+'</section>'+
       '<section class="panel"><div class="panel-title"><div><h2>Fan care queue</h2><p>Order questions, shipping problems, damaged items and refund requests.</p></div></div>'+
       (state.cases.length?'<table class="data-table"><thead><tr><th>Case</th><th>Fan</th><th>Order</th><th>Issue</th><th>Priority</th><th>Status</th><th></th></tr></thead><tbody>'+state.cases.map(c=>'<tr><td><strong>'+esc(c.case_key)+'</strong><div class="file-list">'+esc(c.subject)+'</div></td><td>'+esc(c.email||'')+'</td><td class="mono">'+esc(c.order_id||'—')+'</td><td>'+esc(label(c.issue_type))+'</td><td>'+badge(c.priority)+'</td><td>'+badge(c.status)+'</td><td><button class="secondary" type="button" data-care-case="'+c.id+'">Open</button></td></tr>').join('')+'</tbody></table>':'<div class="empty">No support cases yet.</div>')+'</section>';
     $('#fulfillmentRefresh').onclick=renderFulfillment;
+    $('#vinylRequestsOpen').onclick=()=>showVinylRequests();
     $$('[data-fulfill-order]',canvas).forEach(b=>b.onclick=()=>openOrder(b.dataset.fulfillOrder));
     $$('[data-care-case]',canvas).forEach(b=>b.onclick=()=>openCase(Number(b.dataset.careCase)));
+  }
+  async function showVinylRequests(offset=0){
+    const list=$('#vinylRequests',canvas);
+    if(!list)return;
+    list.textContent='Loading requests…';
+    try{
+      const {items,counts,total}=await api('vinyl-requests.php?offset='+offset);
+      if(!list.isConnected)return;
+      list.innerHTML='<p>'+['requested','accepted','withdrawn','converted'].map(k=>Number(counts[k]||0)+' '+k).join(' · ')+'</p>'+
+        (items.length?'<table class="data-table"><thead><tr><th>Album</th><th>Status</th><th>Updated</th><th>Waitlist</th></tr></thead><tbody>'+
+          items.map((row,index)=>'<tr><td>'+esc(row.title)+'<br><small>'+esc(row.id)+'</small></td><td>'+badge(row.status)+'</td><td>'+esc(dt(row.updated_at))+'</td><td>'+
+            (row.status==='requested'?'<button type="button" class="secondary" data-vinyl-accept="'+index+'">Accept</button>':'—')+'</td></tr>').join('')+
+          '</tbody></table>':'<p>No vinyl requests on this page.</p>')+
+        '<div class="actions">'+(offset?'<button class="secondary" data-vinyl-page="'+Math.max(0,offset-25)+'">Previous</button>':'')+
+        (offset+items.length<total?'<button class="secondary" data-vinyl-page="'+(offset+25)+'">Next</button>':'')+'</div>';
+      $$('[data-vinyl-page]',list).forEach(b=>b.onclick=()=>showVinylRequests(Number(b.dataset.vinylPage)));
+      $$('[data-vinyl-accept]',list).forEach(b=>b.onclick=async()=>{
+        const row=items[Number(b.dataset.vinylAccept)];
+        if(!confirm('Accept this request for “'+row.title+'” onto the vinyl waitlist?'))return;
+        b.disabled=true;
+        try{
+          await api('vinyl-requests.php',{action:'accept',id:row.id,revision:row.revision,confirmed:true});
+          if(list.isConnected)await showVinylRequests(offset);
+        }catch(e){b.disabled=false;say(e.message);}
+      });
+    }catch(e){list.textContent=e.message;}
   }
   async function openOrder(id){
     try{const j=await api('fulfillment.php?order_id='+encodeURIComponent(id));state.order=j;renderOrder()}catch(e){say(e.message)}
   }
-  async function loadVinylProduction(orderId){
+  async function loadVinylProduction(orderId,selected=null){
     try{
-      const data=await api('vinyl-production.php?order_id='+encodeURIComponent(orderId));
+      const data=await api('vinyl-production.php?order_id='+encodeURIComponent(orderId)+(selected===null?'':'&item_index='+Number(selected)));
+      const line=Number(data.item_index),lines=data.lines||[];
       const box=$('#vinylProductionPanel',canvas);if(!box)return;
       const r=data.record||{},stages=data.stages||[],index=stages.indexOf(r.status),next=stages[index+1],events=r.events||[],proof=data.proof||{};
       const proofReady=!!proof.ready,proofLocked=!!r.proof_sha256,proofMatches=proofLocked&&r.proof_sha256===proof.fingerprint;
@@ -67,7 +96,10 @@
         }).join(''):'<p>No eligible vinyl items.</p>')+
         '<div class="notice">Product IDs are stored against the approved artwork fingerprint. Linking an ID does not verify Kunaki published it and does not submit a manufacturing order. XML/HTTP order submission remains disabled.</div>';
 
-      box.innerHTML='<div class="panel-title"><div><h2>Custom vinyl production</h2><p>Artwork approval, pressing and quality control. Shipping is managed separately.</p></div>'+badge(r.status)+'</div>'+
+      box.innerHTML='<div class="panel-title"><div><h2>Vinyl production</h2><p>Artwork approval, pressing and quality control. Shipping is managed separately.</p></div>'+badge(data.payment_state||r.status)+'</div>'+
+        (lines.length>1?'<label class="field">Vinyl item<select id="vinylLine">'+lines.map(x=>'<option value="'+Number(x.item_index)+'" '+(Number(x.item_index)===line?'selected':'')+'>Item '+(Number(x.item_index)+1)+' · '+esc(x.label)+' · '+esc(label(x.status))+'</option>').join('')+'</select></label>':'')+
+        '<p>'+(data.automatic?'Automatic fulfillment requires paid digital rights and one print credit per song.':'Manual fulfillment uses the protected production handoff.')+'</p>'+
+        (data.blocker?'<div class="notice" role="alert">Production blocked. '+esc(data.blocker)+'</div>':'')+
         '<p>Stage '+(index+1)+' of '+stages.length+' · revision '+Number(r.revision||0)+'</p>'+
         '<div class="notice"><strong>Purchased artwork &amp; POD proof</strong><p>'+(proofReady?(proofMatches?'Approved design is locked to this production record.':'Internal handoff matches the order; staff proof approval is required.'):'Approval blocked until the purchased vinyl design matches the protected production handoff.')+'</p>'+
         '<p>Matched vinyl items: '+Number((proof.items||[]).length)+' · fingerprint: <code>'+esc(proof.fingerprint?String(proof.fingerprint).slice(0,16)+'…':'Not ready')+'</code></p>'+
@@ -79,6 +111,8 @@
         '<div class="actions span3"><button class="primary" type="submit" '+(proofNeedsReview?'disabled':'')+'>Confirm '+esc(label(next))+'</button></div></form>':'<p>Production stages complete. Arrange shipment through Fulfillment.</p>')+
         kunakiPanel+publishingPanel+
         '<h3>Production history</h3>'+(events.length?'<ol>'+events.map(e=>'<li><strong>'+esc(label(e.to))+'</strong> · '+esc(dt(e.at))+' · '+esc(e.note||'No note')+'</li>').join('')+'</ol>':'<div class="empty">No production transitions yet.</div>');
+      const selector=$('#vinylLine',box);
+      if(selector)selector.onchange=()=>{const value=selector.value;box.textContent='Loading vinyl item…';void loadVinylProduction(orderId,value);};
       box.querySelectorAll('[data-kunaki-queue]').forEach(button=>{
         button.onclick=async()=>{
           const index=Number(button.dataset.kunakiQueue);
@@ -90,7 +124,7 @@
               order_id:orderId,item_index:index,revision:Number(r.revision),
               proof_sha256:proof.fingerprint,confirmed:true});
             say('Publishing job staged: '+(response.job?.job_id||'')+'. Vendor actions remain disabled.');
-            await loadVinylProduction(orderId);
+            await loadVinylProduction(orderId,line);
           }catch(err){alert(err.message);button.disabled=false;}
         };
       });
@@ -108,7 +142,7 @@
               revision:Number(r.revision),confirmed:true,proof_sha256:proof.fingerprint,
               item_index:itemIndex,product_id:productId});
             say('Kunaki product ID linked to this approved vinyl design. No vendor order was placed.');
-            await loadVinylProduction(orderId);
+            await loadVinylProduction(orderId,line);
           }catch(e){alert(e.message);submit.disabled=false;}
         };
       });
@@ -117,9 +151,9 @@
         if(!confirm('Verify that this existing production order matches its original internal POD proof? No vendor action is performed.'))return;
         legacy.disabled=true;
         try{
-          await api('vinyl-production.php',{action:'verify_existing_proof',order_id:orderId,
+          await api('vinyl-production.php',{action:'verify_existing_proof',order_id:orderId,item_index:line,
             revision:Number(r.revision),confirmed:true,proof_sha256:proof.fingerprint});
-          say('Existing artwork proof verified.');await loadVinylProduction(orderId);
+          say('Existing artwork proof verified.');await loadVinylProduction(orderId,line);
         }catch(e){alert(e.message);legacy.disabled=false;}
       };
       const form=$('#vinylAdvanceForm',box);
@@ -129,11 +163,11 @@
         const button=form.querySelector('button[type="submit"]');button.disabled=true;
         try{
           const formData=new FormData(form);
-          const updated=await api('vinyl-production.php',{action:'advance',order_id:orderId,
+          const updated=await api('vinyl-production.php',{action:'advance',order_id:orderId,item_index:line,
             status:next,revision:Number(r.revision),confirmed:true,proof_sha256:proof.fingerprint||'',
             note:formData.get('note')||'',qc_confirmed:formData.get('qc_confirmed')==='on'});
-          say('Vinyl production status saved.');await loadVinylProduction(orderId);
-        }catch(e){alert(e.message);button.disabled=false;}
+          say('Vinyl production status saved.');await loadVinylProduction(orderId,line);
+        }catch(e){alert(e.message);button.disabled=false;await loadVinylProduction(orderId,line);}
       };
     }catch(e){
       const box=$('#vinylProductionPanel',canvas);
@@ -142,9 +176,9 @@
   }
   function renderOrder(){
     const j=state.order,o=j.order||{},q=o.quote||{},f=o.fulfillment||{},ships=j.shipments||[],refunds=j.refunds||[],cases=j.cases||[];
-    const vinylItems=Array.isArray(q.items)?q.items.filter(item=>item.type==='custom_media'&&(item.format||'vinyl')==='vinyl'):[];
+    const vinylItems=Array.isArray(q.items)?q.items.map((item,item_index)=>({...item,item_index})).filter(item=>['custom_media','album_vinyl'].includes(item.type)&&(item.format||'vinyl')==='vinyl'):[];
     const sideReview=(build,side)=>{const tracks=build?.sides?.[side]?.tracks||[];return '<div class="fulfillment-vinyl-side"><strong>Side '+side+'</strong> · '+tracks.length+' songs · '+Math.round(Number(build?.sides?.[side]?.duration||0)/60)+' min<ol>'+tracks.map(t=>'<li>'+esc(t.title||t.id)+' <small>('+Math.round(Number(t.duration||0))+' sec)</small></li>').join('')+'</ol></div>';};
-    const vinylReview=vinylItems.map((item,i)=>{const b=item.builder||{};return '<div class="fulfillment-card"><div><div class="eyebrow">CUSTOM VINYL '+(i+1)+'</div><h3>'+esc(b.title||'Untitled edition')+'</h3><p><strong>Format:</strong> '+esc(item.format||'vinyl')+'</p><p><strong>Artwork:</strong> '+esc(b.theme||'')+' · Front '+esc(b.coverFront||'')+' · Back '+esc(b.coverBack||'')+'</p><p><strong>Personal dedication:</strong> '+esc(b.customNote||'None')+'</p>'+sideReview(b,'A')+sideReview(b,'B')+'</div></div>';}).join('');
+    const vinylReview=vinylItems.map((item,i)=>{const b=item.builder||{};return '<div class="fulfillment-card"><div><div class="eyebrow">'+(item.type==='album_vinyl'?'ALBUM VINYL':'CUSTOM VINYL')+' '+(item.item_index+1)+'</div><h3>'+esc(b.title||'Untitled edition')+'</h3><p><strong>Format:</strong> '+esc(item.format||'vinyl')+'</p><p><strong>Artwork:</strong> '+esc(b.theme||'')+' · Front '+esc(b.coverFront||'')+' · Back '+esc(b.coverBack||'')+'</p><p><strong>Personal dedication:</strong> '+esc(b.customNote||'None')+'</p>'+sideReview(b,'A')+sideReview(b,'B')+'</div></div>';}).join('');
     canvas.innerHTML=head('FULFILLMENT + CARE',o.id||'Order','Shipment, refund and customer-care history.','<button class="secondary" id="fulfillBack" type="button">Back</button><button class="secondary" id="openLegacyOrder" type="button">Open Orders record</button>')+
       '<div class="stats"><div class="stat"><strong>'+esc(o.status||'')+'</strong><span>Order state</span></div><div class="stat"><strong>'+esc(f.status||'pending')+'</strong><span>Fulfillment</span></div><div class="stat"><strong>'+money(q.total_cents||0)+'</strong><span>Total</span></div><div class="stat"><strong>'+ships.length+'</strong><span>Shipments</span></div></div>'+
       (vinylItems.length?'<section class="panel"><div class="panel-title"><div><h2>Vinyl design proof</h2><p>Review the actual submitted artwork selections, dedication, and master track order before approval.</p></div></div>'+vinylReview+'</section><section class="panel" id="vinylProductionPanel"><p>Loading production stages…</p></section>':'')+

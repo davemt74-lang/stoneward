@@ -1,5 +1,10 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../api/vinyl-lines.php';
+$vinylItems=sf_vinyl_lines([
+    ['type'=>'custom_media','format'=>'cassette'],['type'=>'merch'],
+    ['type'=>'custom_media','format'=>'vinyl'],['type'=>'album_vinyl','format'=>'vinyl']
+]);
 $css=file_get_contents(__DIR__.'/../assets/css/turntable-builder.css');
 $notification=file_get_contents(__DIR__.'/../api/notification-core.php');
 $endpoint=file_get_contents(__DIR__.'/../api/notifications.php');
@@ -13,8 +18,8 @@ $checks=[
 'Landscape deck sized to panel'=>str_contains($css,'aspect-ratio:1.45;transform:translateY(-50%) rotate(0deg)'),
 'Announcement offset preserved'=>str_contains($css,'has-announcement .builder-turntable-stage{top:108px!important;'),
 'Footer clearance preserved'=>str_contains($css,'padding-bottom:calc(190px + env(safe-area-inset-bottom,0px))'),
-'Admin production rejects historical cassettes'=>str_contains(file_get_contents(__DIR__.'/../admin/api/vinyl-production.php'),'$isVinyl=true;break;')&&str_contains(file_get_contents(__DIR__.'/../admin/api/vinyl-production.php'),"==='vinyl'"),
-'Admin design proof filters cassette lines'=>str_contains(file_get_contents(__DIR__.'/../admin/assets/fulfillment.js'),"item.type==='custom_media'&&(item.format||'vinyl')==='vinyl'"),
+'Admin production rejects historical cassettes'=>str_contains(file_get_contents(__DIR__.'/../admin/api/vinyl-production.php'),'sf_vinyl_lines(')&&array_keys($vinylItems)===[2,3],
+'Admin design proof filters cassette lines'=>str_contains(file_get_contents(__DIR__.'/../admin/assets/fulfillment.js'),"['custom_media','album_vinyl'].includes(item.type)&&(item.format||'vinyl')==='vinyl'"),
 'Entering builder resets prior document scroll'=>str_contains(file_get_contents(__DIR__.'/../assets/js/app.js'),'window.scrollTo(0,0);renderBuilder()'),
 'Mobile hides the desktop stage'=>str_contains($css,'@media(max-width:1023px)')&&str_contains($css,'.builder-turntable-stage{display:none!important}'),
 'Notification generator runs at baseline initialization'=>str_contains($notification,'sf_notification_seed_baseline($userId,$now);$vinylGenerated=sf_notification_generate_vinyl_updates($userId)'),

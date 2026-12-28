@@ -29,7 +29,7 @@ function sf_87d_intent_record(int $uid,string $stage,array $quote):bool {
     foreach($items as $item){
         if(!is_array($item))return false;$type=(string)($item['type']??'');
         if(in_array($type,['track','release'],true))$digital=true;
-        if(in_array($type,['custom_media','album_vinyl','vinyl_license_pack','album_vinyl_license_pack'],true))$vinyl=true;
+        if(in_array($type,['custom_media','album_vinyl'],true)&&($item['format']??'')==='vinyl')$vinyl=true;
         if($type===''||strlen($type)>50)return false;
         // Non-identifying, normalized item mix from server quote. Never store
         // customer fields, shipping, private masters, notes, or raw cart JSON.

@@ -38,6 +38,33 @@ function sf_vp3_release_blocker(array $t,array $albums,?array &$restricted=null)
     return '';
 }
 
+/** One policy snapshot per inventory or reviewed upload. No per-song party or contract records. */
+function sf_vp3_publication_rights(?string $wanted):array {
+    sf_rights_ensure_schema();
+    $query=sf_db()->prepare('SELECT w.track_id,w.territory,
+        SUM(CASE WHEN s.split_type=\'composition\' THEN s.percent_bp ELSE 0 END) AS composition_bp,
+        SUM(CASE WHEN s.split_type=\'master\' THEN s.percent_bp ELSE 0 END) AS master_bp
+        FROM rights_works w LEFT JOIN (rights_splits s JOIN rights_parties p ON p.id=s.party_id) ON s.work_id=w.id '.
+        ($wanted!==null?'WHERE w.track_id=? ':'').'GROUP BY w.id,w.track_id,w.territory');
+    $query->execute($wanted!==null?[$wanted]:[]);
+    $works=[];$blocked=[];$today=gmdate('Y-m-d');
+    foreach($query as $row){
+        $id=$row['track_id'];
+        $works[$id]=sf_rights_readiness_eval((int)$row['composition_bp'],(int)$row['master_bp'])['ready'];
+        if(strtolower(trim($row['territory']))!=='worldwide')$blocked['track'][$id]='Review composition and master territory';
+    }
+    $query=sf_db()->prepare("SELECT entity_type,entity_id,status,territory,starts_at,ends_at FROM rights_licenses
+        WHERE status<>'not_required' AND (entity_type='release' OR (entity_type='track'".($wanted!==null?' AND entity_id=?':'').'))');
+    $query->execute($wanted!==null?[$wanted]:[]);
+    foreach($query as $l){
+        if($l['status']!=='cleared'||strtolower(trim($l['territory']))!=='worldwide'
+            ||(!empty($l['starts_at'])&&substr($l['starts_at'],0,10)>$today)
+            ||(!empty($l['ends_at'])&&substr($l['ends_at'],0,10)<$today))
+            $blocked[$l['entity_type']][$l['entity_id']]='Review track and release licenses';
+    }
+    return [$works,$blocked];
+}
+
 /** A private original is never an alternative source, including across tracks. */
 function sf_vp3_music_private_media(array $catalog): array {
     $private=['id'=>[],'ref'=>[]];
@@ -119,6 +146,7 @@ function sf_vp3_music_export_entries(?string $wanted=null,?array &$excluded=null
     $mapping=sf_vp3_mapping_context($albums,$stream,$state);
     $links=$includeHosted?sf_vp3_music_local_links($state):[];
     $available=$mapping['songs'];
+    [$works,$blocked]=sf_vp3_publication_rights($wanted);
     foreach($catalog as $track){
         $id=(string)($track['id']??'');
         $hosted=isset($track['vp3_hosted']);
@@ -140,7 +168,7 @@ function sf_vp3_music_export_entries(?string $wanted=null,?array &$excluded=null
         if(isset($track['audio_source'])||isset($track['vp3_import'])||sf_track_is_vp3_source($track)){
             $reject('Already sourced from VP3. Manage it under Import from VP3.');continue;
         }
-        if($block=sf_vp3_release_blocker($track,$albums)){
+        if($block=sf_vp3_release_blocker($track,$albums,$restricted)){
             $reject($block.'. Review the song and its release in Catalog.');continue;
         }
         $kind=$track['public_stream_kind']??'';
@@ -208,6 +236,13 @@ function sf_vp3_music_export_entries(?string $wanted=null,?array &$excluded=null
         $review=array_diff_key($row,array_flip(['requires_full_confirmation','size','mime','extension','legacy_album']));
         $row['revision']=hash('sha256',sf_vp3_music_json([$review,$file['binding']]));
         $row['hosted']=$hosted;
+        // Keep rights separate from the metadata revision. Both publication paths
+        // enforce explicit restrictions. Only the reviewed path accepts missing splits.
+        foreach($restricted as [$kind,$entity])if(isset($blocked[$kind][$entity])){
+            $row['mapping_block']=$blocked[$kind][$entity];
+            break;
+        }
+        $row['rights_review']=empty($works[$id]);
         yield [$row,$file,$track];
     }
 }

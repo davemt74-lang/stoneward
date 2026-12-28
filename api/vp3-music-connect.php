@@ -62,6 +62,27 @@ function sf_vp3_connect_provider(array $c,array $body,array $ctx): array {
     return $data;
 }
 
+/** Carry presentation choices only across an exact site match. The new revision
+ * starts manually. No credentials, grants, approvals, jobs, leases or old batch IDs. */
+function sf_vp3_revisit_catalog(array $state,array $next,int $actor):array {
+    $old=$state['connection']??null;
+    foreach(['installation_id','site_id','workspace_id','origin','provider_url'] as $field)
+        if(!isset($old[$field])||$old[$field]!==($next[$field]??null))return [];
+    require_once __DIR__.'/vp3-catalog-sync.php';
+    $choices=array_intersect_key($old,array_flip(['catalog_primary','catalog_covers','catalog_legacy_keys']));
+    $revisit=sf_vp3_sync_file($state,static function($j)use($actor,$next){
+        $draft=[];
+        if($j['actor']===$actor&&in_array($j['mode'],['all','new'],true))
+            $draft['policy']=['mode'=>$j['mode'],'excluded'=>$j['excluded']];
+        $review=$j['manual_reviews'][$actor]??null;
+        if($review&&$review['workspace']===$next['workspace_id'])
+            $draft['selection']=['updating'=>$review['sync'],'ids'=>array_column($review['manifest'],0)];
+        return $draft;
+    });
+    if($choices||$revisit)$choices['catalog_revisit']=$revisit+['actor'=>$actor];
+    return $choices;
+}
+
 function sf_vp3_connect_pair(array $state,array $input,int $actor,array $ctx,bool $cancel): array {
     sf_vp3_music_fields($input,['action','expected_revision','pair_id']);
     $p=$state['pairing']??null;
@@ -103,6 +124,7 @@ function sf_vp3_connect_pair(array $state,array $input,int $actor,array $ctx,boo
             'selection_revision'=>$site['selection_revision'],'recording_ids'=>sf_vp3_music_ids($data['recording_ids']??null),
             'last_checked_at'=>gmdate('c'),'created_at'=>gmdate('c')];
         sf_vp3_hosting_snapshot($c,$data);
+        $c+=sf_vp3_revisit_catalog($state,$c,$actor);
     }
     if($cancel)sf_vp3_v2_cancel($state,$p,$ctx);
     return sf_vp3_music_mutate(function(&$latest)use($p,$cancel,$c){
@@ -243,7 +265,9 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
         }unset($row);
         sf_vp3_mapping_impact($tracks,$receipts,$inheritors);
         $workspace=$data['site']['workspace_id'];
-        return ['ok'=>true,'tracks'=>$tracks,'manual_batch'=>sf_vp3_batch_restore($state,$actor,$workspace,$tracks),'catalog_sync'=>$mapped?1:0,'hosting'=>sf_vp3_hosting_inventory($state),'excluded'=>$excluded,'enabled'=>$data['enabled']===true,'workspace_id'=>$workspace]+sf_vp3_connect_links($c,$workspace);
+        $revisit=($c['catalog_revisit']['actor']??null)===$actor&&($c['workspace_id']??null)===$workspace
+            ?($c['catalog_revisit']['selection']??null):null;
+        return ['ok'=>true,'tracks'=>$tracks,'revisit'=>$revisit,'manual_batch'=>sf_vp3_batch_restore($state,$actor,$workspace,$tracks,$data,$ctx),'catalog_sync'=>$mapped?1:0,'hosting'=>sf_vp3_hosting_inventory($state),'excluded'=>$excluded,'enabled'=>$data['enabled']===true,'workspace_id'=>$workspace]+sf_vp3_connect_links($c,$workspace);
     }
     $sync=$action==='refresh_mapping';
     sf_vp3_music_fields($input,['action','expected_revision','track_id','revision','confirmed','batch',$sync?'mapping_review':'full_copy_confirmed']);
@@ -266,7 +290,7 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
     $request=$scope+['action'=>$sync?'publish.sync':'publish.create',
         'grant_id'=>sf_vp3_music_uuid($grant['grant_id']),'confirmed'=>true];
     if(isset($input['batch'])){
-        $batch=sf_vp3_batch_review($state,$actor,sf_vp3_music_int($grant['site']['workspace_id'],1),$input);
+        $batch=sf_vp3_batch_review($state,$actor,sf_vp3_music_int($grant['site']['workspace_id'],1),$input,$request['grant_id']);
         if(($grant['batch_support']??0)===1)$request['batch']=$batch;
     }
     $prior=$grant['publications'][$key]??[];

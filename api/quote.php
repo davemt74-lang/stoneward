@@ -25,6 +25,8 @@ try{
     $cart=is_array($body['cart']??null)?$body['cart']:[];
     $userId=sf_quote_current_user_id();
     $quote=sf_quote($cart,sf_clean_text($body['campaign_code']??'',80),$userId);
+    require_once __DIR__.'/vinyl-checkout.php';
+    $quote=sf_vinyl_public_quote($quote);
     if(!$quote['ok'])sf_json_response($quote,422);
     sf_json_response($quote);
 }catch(Throwable $e){

@@ -376,7 +376,7 @@
       '<button class="secondary" id="vp3Reload" type="button">Reload catalog</button></div>' +
       '<form id="vp3SearchForm" class="vp3-search"><label class="field">Search song titles<input name="search" type="search" maxlength="100" value="' + esc(state.query) +
       '" placeholder="Find a song"></label><button class="secondary" type="submit">Search</button></form>' +
-      '<div class="vp3-selection-summary"><strong id="vp3SelectionCount">' + state.selected.size + ' selected</strong>' +
+      '<div class="vp3-selection-summary"><strong id="vp3SelectionCount">' + state.selected.size + ' selected · ' + (500 - state.selected.size) + ' of 500 remaining</strong>' +
       '<span>Up to 500 songs per site</span><button class="secondary" id="vp3ClearSelection" type="button">Clear selection</button></div>' +
       catalogTabs(state.importView,state.items.length,groups.size) +
       tabPanel(state.importView, groupsHtml || '<p class="empty">No matching public songs. Publish songs in VP3 or try another search.</p>') +
@@ -390,12 +390,15 @@
   }
   function reviewPanel() {
     const ids = selectedIds();
-    const removed = Array.from(state.savedSelection).filter(id => !state.selected.has(id)).length;
+    const lost = Array.from(state.savedSelection).filter(id => !state.selected.has(id));
+    const removed = lost.length;
     return '<section class="panel vp3-review" aria-labelledby="vp3ReviewTitle"><h2 id="vp3ReviewTitle" tabindex="-1">Review this import</h2>' +
       '<p><strong>' + ids.length + ' song' + (ids.length === 1 ? '' : 's') + '</strong> will be selected for this artist site. ' +
       (removed ? '<strong>' + removed + '</strong> previously selected recording' + (removed === 1 ? '' : 's') + ' will be removed from the site’s VP3 selection. ' : '') +
       'Previously imported tracks keep their Stoneward identities and local editorial changes.</p>' +
-      '<p>Saving a changed selection stops existing provider playback sessions for this site. New playback uses the saved selection.</p>' +
+      '<p>Playback continues for songs that stay selected. ' + (500 - ids.length) + ' of 500 spaces remain.</p>' +
+      (removed ? '<p>VP3 playback will stop for these recordings</p><ul>' + lost.map(id =>
+        '<li>' + esc(state.items.find(x => x.recording_id === id)?.metadata?.title || id) + '</li>').join('') + '</ul>' : '') +
       '<div class="actions"><button class="primary" id="vp3Import" type="button">Import selected songs</button>' +
       '<button class="secondary" id="vp3CancelReview" type="button">Keep choosing</button></div></section>';
   }
@@ -837,6 +840,8 @@
     const authorize = '<div class="vp3-authorize">' +
       (songs.some(needsFullCopyCheck) ? '<label><input type="checkbox" id="vp3PublishFullCopy">' +
         '<span>I checked that every recording marked “Confirm full recording” includes the complete song.</span></label>' : '') +
+      (songs.some(t => t.rights_review) ? '<p>Composition or master ownership records are incomplete for ' +
+        songs.filter(t => t.rights_review).map(t => esc(t.title)).join(', ') + '. Confirm permission before publishing. Automatic sync skips these songs.</p>' : '') +
       '<label><input type="checkbox" id="vp3PublishRights">' +
       '<span>I have permission to ' + (updating ? 'update the selected credits and artwork' : 'publish the selected recordings, credits and artwork') + ' publicly on VP3.</span></label>' +
       '<p>Ad partnerships and royalty payments require separate arrangements.</p>' +
@@ -887,13 +892,19 @@
       });
       outgoing = { data, ids:new Set(), recent, view:'songs', updating:!data.tracks.some(t => !t.published && !t.hosted) && data.tracks.some(refreshable), review:false, report:'', progress:null, query:'' };
       const review=data.manual_batch;
-      if(review?.remaining?.length || review?.changed) {
+      if(review?.remaining?.length || review?.changed || review?.activity_pending) {
         outgoing.batch=review;
         outgoing.updating=review.updating;
         outgoing.ids=new Set(review.remaining.map(item=>item.track_id));
         outgoing.report={updating:review.updating,stopped:true,message:review.confirmed+' of '+review.count+
           ' confirmed by VP3. '+review.remaining.length+' remaining. '+(review.changed?review.changed+' changed or unavailable. ':'')+
-          'Review the selection before continuing.'};
+          (review.activity_pending?'Playlist or Chat confirmation is pending. Refresh songs to retry without uploading again.':'Review the selection before continuing.')};
+      } else if(!saved && data.revisit?.ids?.length) {
+        const prior = new Set(data.revisit.ids);
+        outgoing.updating = !!data.revisit.updating;
+        outgoing.ids = new Set(data.tracks.filter(t => prior.has(t.track_id) && selectable(t)).map(t => t.track_id));
+        if(outgoing.ids.size) outgoing.report={updating:outgoing.updating,stopped:true,
+          message:'Reconnected to the same site. Review the current songs, albums and artwork before confirming a new transfer.'};
       } else if(saved && data.workspace_id===saved.data.workspace_id) {
         outgoing.retryHosting=saved.retryHosting;
         outgoing.ids=new Set(data.tracks.filter(t=>saved.ids.has(t.track_id)&&selectable(t)).map(t=>t.track_id));
@@ -1174,7 +1185,7 @@
           input.checked = false; state.error = 'Choose no more than 500 songs for this site.'; paint(); return;
         }
         if (input.checked) state.selected.add(id); else state.selected.delete(id);
-        state.review = false; $('#vp3SelectionCount').textContent = state.selected.size + ' selected';
+        state.review = false; $('#vp3SelectionCount').textContent = state.selected.size + ' selected · ' + (500 - state.selected.size) + ' of 500 remaining';
         canvas.querySelector('.vp3-review')?.remove();
         const group = input.closest('.vp3-album');
         const toggle = group?.querySelector('[data-vp3-album]');

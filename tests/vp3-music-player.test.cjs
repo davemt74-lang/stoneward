@@ -465,3 +465,25 @@ for(const action of ['resume','pause','next','scheduled']){
     f.controller.dispose();
   });
 }
+
+test('decoded progress after a stall resumes without crediting the outage or changing source', async()=>{
+  const f=fixture(); await f.controller.play(track); await tick();
+  f.advance(3000);f.audio.emit('waiting');f.advance(5500,0);
+  assert.equal(f.controller.state().state,'buffering');
+  f.advance(1000,45);assert.equal(f.controller.state().state,'buffering');
+  f.advance(1000,1);await tick();
+  const s=f.controller.state();
+  assert.equal(s.state,'playing');assert.equal(s.stall_resumes,1);assert.equal(s.reported_played_ms,3000);
+  assert.equal(f.begins().length,1);assert.equal(f.audio.plays,1);
+  assert.equal(s.first_play_ms,0);assert.equal(s.source_ms,0);assert.equal(s.begin_ms,0);
+  f.controller.dispose();
+});
+test('unresponsive grant resolver times out without begin or background playback', async()=>{
+  let signal;
+  const f=fixture({resolveSource:(_,s)=>{signal=s;return new Promise(()=>{});}});
+  const intent=f.controller.play(track);await tick();
+  [...f.timers.values()].find(t=>t.ms===15000).fn();
+  await assert.rejects(intent,{code:'audio_source_timeout',retryable:true});
+  assert.equal(signal.aborted,true);assert.equal(f.begins().length,0);assert.equal(f.audio.plays,0);
+  f.controller.dispose();
+});

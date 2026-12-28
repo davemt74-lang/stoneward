@@ -398,6 +398,89 @@
     cancel.onclick = () => request('pair_cancel');
     void request('pair_poll');
   }
+  // Local settings load only when opened. Background delivery belongs to cron.
+  function siteReports(panel) {
+    const groups = [
+      ['health','Installation','Build, database, storage, errors and worker health'],
+      ['music','Music','Published, connected and hosted recording counts'],
+      ['audience','Audience','Account totals, signups, verification, trials and cancellations'],
+      ['store','Store','Verified purchases, invoices, refunds, sales amounts, shipping and stock counts'],
+      ['vinyl','Vinyl','Requests, orders, production stages and public album titles']
+    ];
+    const box=document.createElement('details');
+    box.className='vpc-security';
+    box.innerHTML='<summary>Site reports</summary><div></div>';
+    panel.append(box);
+    const body=box.querySelector('div');
+    const stamp=value=>value ? esc(when(value*1000)) : '—';
+    let busy=false;
+    async function refresh(input) {
+      if(busy)return;
+      busy=true;
+      body.innerHTML='<p role="status">'+(input?'Updating site reports…':'Reading local settings…')+'</p>';
+      try {
+        const state=await api('vp3-operations.php',input);
+        if(!box.isConnected)return;
+        const guidance={
+          disabled:'Reporting is off. Select the information you want to share with the VP3 workspace owner.',
+          pending:'Waiting for the workspace owner to approve in VP3 Chat → Connected Sites. You can then sync now or wait for the worker.',
+          active:'The workspace owner can set a daily or weekly schedule and turn on activity cards in VP3.',
+          revoked:'VP3 revoked access. Send a new request to restart reporting.',
+          disabling:'Local reporting has stopped. VP3 has yet to confirm. Revoke access in VP3 Chat → Connected Sites if the connection is offline.'
+        };
+        const workspace=Number(state.workspace);
+        const warnings={
+          schema_unavailable:'Run Database Upgrade on VP3, then sync again.',
+          connection_conflict:'The site or workspace changed. Refresh the connection and request approval again.',
+          connection_required:'Refresh your production VP3 connection before sharing.',
+          origin_changed:'Set the Public Base URL in Customer Lifecycle to your site’s HTTPS address.',
+          storage_unavailable:'Check database access and writable storage on Stoneward.',
+          connection_unavailable:'Check VP3 approval and reconnect if your credential expired.'
+        };
+        const warning=state.issue ? (warnings[state.issue]||'Check Connection health and confirm both sites are up to date.') : '';
+        const retry=state.paused?' Automatic sync paused.':state.issue?' Next attempt after '+stamp(state.next)+'.':'';
+        const hasSync=state.enabled||state.access==='disabling';
+        body.innerHTML='<h3>Site reports'+(workspace?' · VP3 workspace #'+workspace:'')+'</h3>'+
+          '<p role="status">'+guidance[state.access]+'</p>'+
+          (warning?'<p class="vc-warning" role="alert">'+warning+retry+' ('+esc(state.issue)+')</p>':'')+
+          (hasSync?'<div class="vc-grid"><div>Last worker run<strong>'+stamp(state.last_worker)+'</strong></div>'+
+            '<div>Last attempt<strong>'+stamp(state.last_attempt)+'</strong></div>'+
+            '<div>Last report sent<strong>'+stamp(state.last_sent)+'</strong></div>'+
+            '<div>Queued events<strong>'+esc(String(state.pending??'Unknown'))+'</strong></div></div>':'')+
+          (state.enabled&&state.incomplete?.length?'<p class="vc-warning">Incomplete sources · '+esc(state.incomplete.join(', '))+'. Check storage and database access. Large catalogs may need another run.</p>':'')+
+          '<div class="vc-preview">'+groups.map(([id,title,desc])=>'<label><input type="checkbox" value="'+id+'" '+
+            (state.enabled&&state.scopes.includes(id)?'checked':'')+'><span><b>'+title+'</b><small>'+desc+'</small></span></label>').join('')+'</div>'+
+          '<p>Read-only reports include totals and new activity from the time of your request. Events use private references. Names, emails, addresses, payment credentials and audio stay on Stoneward.</p>'+
+          '<p>For automatic updates, set the Public Base URL in Customer Lifecycle and run <code>php cron-vp3-catalog.php</code> at an interval your host supports (for example, every 15 minutes). This also works with manual catalog sync.</p>'+
+          '<footer><button type="button" class="primary" data-report="configure">'+(state.enabled?'Request new approval':'Request approval')+'</button>'+
+          (workspace?link('https://vp3.me/chat.php','https://vp3.me','Open VP3 Chat'):'')+
+          (hasSync?'<button type="button" class="secondary" data-report="sync">Sync now</button>':'')+
+          '<button type="button" class="secondary" data-report="refresh">Refresh status</button>'+
+          (state.enabled?'<button type="button" class="danger" data-report="disable">Stop sharing</button>':'')+'</footer>';
+        const configure=body.querySelector('[data-report="configure"]');
+        const selected=()=>Array.from(body.querySelectorAll('input:checked'),el=>el.value);
+        body.onchange=()=>{configure.disabled=!selected().length||!workspace;};
+        body.onchange();
+        body.onclick=event=>{
+          const action=event.target.closest('button')?.dataset.report;
+          if(!action||busy)return;
+          if(action==='refresh')return refresh();
+          const request={action,expected_version:state.version,expected_revision:state.revision};
+          if(action==='configure'){
+            if(!confirm('Request read-only sharing with VP3 workspace #'+workspace+'? '+
+              (state.enabled?'This replaces the previous approval and clears queued events. ':'')+
+              'The workspace owner must approve before receiving any reports.'))return;
+            Object.assign(request,{scopes:selected(),confirmed:true});
+          }else if(action==='disable'&&!confirm('Stop sharing and clear pending report events? Your site records and music stay intact.'))return;
+          refresh(request);
+        };
+      } catch(error) {
+        body.innerHTML='<p role="alert">'+esc(error.message)+'</p><button class="secondary" type="button">Refresh status</button>';
+        body.onclick=event=>{if(event.target.closest('button'))refresh();};
+      } finally {busy=false;}
+    }
+    box.ontoggle=()=>{if(box.open&&!body.childElementCount)refresh();};
+  }
   async function mount(panel) {
     let c, managed = false;
     panel.onclick = null;
@@ -441,6 +524,7 @@
       (c?.security === 'standard' ? '' : '<button type="button" class="secondary" data-vp3-campaigns aria-haspopup="dialog">Campaign rehearsal</button>')+
       '<a class="secondary" href="../vp3-edition.html" target="_blank" rel="noopener noreferrer">Offline edition studio ↗</a>';
     panel.append(tools);
+    if(c?.configured)siteReports(panel);
     panel.onclick = async event => {
       const button = event.target.closest('[data-vpc]');
       if (!button || button.disabled) return;
