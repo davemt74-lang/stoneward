@@ -114,14 +114,32 @@ for(const action of ['finish','next','already paused']){
 }
 
 // Observe natural end order and play restrictions on both consumers of the shared video helper.
-async function clip(surface,format,{denied=false,muted=false,embedded=false}={}){
+async function clip(surface,format,{denied=false,muted=false,embedded=false,deferFrame=false}={}){
   let video,voice,done=0,result;
-  class Element {
+  // A browser paint can happen before the decoder has submitted a picture.
+  const paints=new Map(),pictures=new Map();
+  let id=0;
+  function runFrame(queue){
+    for(const [key,callback] of [...queue])if(queue.delete(key))callback();
+  }
+  function paint(){runFrame(paints);}
+  async function present(){
+    await flush();
+    runFrame(pictures);
+    paint();paint();
+    await flush();
+  }
+  class Element extends EventTarget {
     constructor(){
+      super();
       this.classList=new Set();
       this.classList.remove=this.classList.delete;
+      this.classList.contains=this.classList.has;
+      this.readyState=4;this.videoWidth=640;
       this.ended=false;this.paused=true;this.currentTime=0;this.plays=0;
     }
+    requestVideoFrameCallback(callback){pictures.set(++id,callback);return id;}
+    cancelVideoFrameCallback(key){pictures.delete(key);}
     setAttribute(){}
     removeAttribute(key){delete this[key];}
     load(){}
@@ -144,7 +162,11 @@ async function clip(surface,format,{denied=false,muted=false,embedded=false}={})
   const music=Object.assign(new EventTarget(),{volume:.6,muted});
   const document={createElement:()=>new Element()};
   class Audio extends Element {constructor(){super();voice=this;}}
-  vm.runInNewContext(readFileSync(join(__dirname,'../assets/js/runway-video.js'),'utf8'),{window,document,Audio});
+  vm.runInNewContext(readFileSync(join(__dirname,'../assets/js/runway-video.js'),'utf8'),{
+    window,document,Audio,
+    requestAnimationFrame(callback){paints.set(++id,callback);return id;},
+    cancelAnimationFrame(key){paints.delete(key);}
+  });
   const job={video:'silent.mp4',audio:embedded?'':'voice.mp3',line:'test line',format,loop:format==='loop',seconds:format==='long'?10:5};
   if(surface==='Listener'){
     result=window.SFRunwayVideo.message(frame,controls,job,music,()=>{++done;result.destroy();});
@@ -154,12 +176,31 @@ async function clip(surface,format,{denied=false,muted=false,embedded=false}={})
     assert.ok(!voice||!voice.plays);
     await result.play(!muted);
   }
-  await flush();
-  return {video,voice,music,result,done:()=>surface==='Listener'?done:!video.classList.has('on')?1:0,
+  if(deferFrame)await flush();else await present();
+  return {video,voice,music,result,paint,present,done:()=>surface==='Listener'?done:!video.classList.has('on')?1:0,
     sound:controls.buttons[surface==='Listener'?1:2],stop:controls.buttons[surface==='Listener'?2:1]};
 }
 
 for(const surface of ['Listener','Admin']){
+  test(surface+' waits for a picture before narration and after buffering',async()=>{
+    const {video,voice,paint,present,result}=await clip(surface,'short',{deferFrame:true});
+    paint();paint();
+    assert.equal(voice.plays,0);
+    await present();
+    assert.equal(voice.plays,1);
+    voice.currentTime=1;
+    video.dispatchEvent(new Event('waiting'));
+    paint();paint();
+    assert.equal(voice.paused,true);
+    await present();
+    assert.equal(voice.plays,2);
+    assert.equal(voice.currentTime,1);
+    video.dispatchEvent(new Event('waiting'));
+    result.destroy();
+    await present();
+    assert.equal(voice.plays,2);
+    assert.equal(voice.paused,true);
+  });
   for(const format of ['short','long']){
     test(surface+' '+format+' holds the final frame for longer speech and keeps playing after shorter speech',async()=>{
       for(const first of ['voice','video']){
@@ -197,10 +238,10 @@ for(const surface of ['Listener','Admin']){
     }
   });
   test(surface+' can retry blocked narration, mute it and leave no playing media',async()=>{
-    const {video,voice,sound,stop,done}=await clip(surface,'loop',{denied:true});
+    const {video,voice,sound,stop,done,present}=await clip(surface,'loop',{denied:true});
     assert.equal(sound.textContent,'Play with voice');
     sound.onclick();
-    await flush();
+    await present();
     assert.equal(voice.plays,2);
     assert.equal(video.loop,true);
     assert.equal(sound.textContent,'Mute voice');

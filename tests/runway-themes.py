@@ -16,6 +16,9 @@ def verify(site, base):
     admin.login('artist')
     user.login('listener')
     admin.json(hero['admin_api'], messages['settings'])
+    # There is no funded partnership in this isolated, simulated provider fixture.
+    admin.json(hero['admin_api'], dict(action='listener_settings', format='short',
+                                        enabled=True, confirmed=True, sponsoredOnly=False))
     # Each line is synthetic test data. An unplayed release, a skim, a draft and another account are excluded.
     catalog = site/'data/catalog.json'
     songs = json.loads(catalog.read_text())

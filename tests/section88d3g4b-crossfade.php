@@ -106,6 +106,10 @@ catch(RuntimeException $error){
 }
 verifyG4B(is_file($root.'/work/draft.mp4')&&sf_render_has_audio($root.'/work/draft.mp4'),
  'Real FFmpeg 720p private crossfade MP4 contains audio and valid video');
+$rateCmd=escapeshellarg(sf_render_ffprobe()).' -v error -select_streams v:0 -show_entries stream=r_frame_rate -of default=nw=1:nk=1 '.
+ escapeshellarg($root.'/work/draft.mp4');
+verifyG4B(trim((string)shell_exec($rateCmd))==='24/1',
+ 'Crossfaded video retains the normalized worker frame rate of 24 fps');
 $durationCmd=escapeshellarg(sf_render_ffprobe()).' -v error -show_entries format=duration -of default=nw=1:nk=1 '.
  escapeshellarg($root.'/work/draft.mp4');
 $duration=(float)trim((string)shell_exec($durationCmd));

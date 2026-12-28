@@ -34,7 +34,8 @@ check('Admin automatic switches are authenticated and require navigation contrac
   assert.match(adminPhp,/\$action\['auto_navigate'\]=true/);
 });
 check('Admin route uses existing in-app view, never a new external URL',()=>{
-  assert.match(adminShell,/function openView\(view\)/);
+  assert.match(adminShell,/function openView\(view,section\)\{[^\n]*app\.view=view;/);
+  assert.match(adminShell,/'vp3-music':\(\)=>window\.SFVP3MusicAdmin\?\.render\?\.\(section\)/);
   assert.doesNotMatch(adminAgent,/window\.location\s*=\s*r\.action/);
 });
 check('Admin cannot auto-select local file or publish by switching screens',()=>{

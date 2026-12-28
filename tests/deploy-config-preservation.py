@@ -44,6 +44,12 @@ with TemporaryDirectory(prefix='sf-deploy-config-') as directory:
         'api/vp3-music-core.php', 'api/vp3-music-reference.php', 'api/vp3-music-source.php', 'api/vp3-music-site.php',
         'admin/api/vp3-music.php', 'admin/assets/vp3-music.js', 'admin/assets/vp3-music.css',
         'assets/js/vp3-music-player.js', 'docs/VP3-MUSIC-DEPLOY.txt',
+        'api/vp3-music-connect.php', 'api/vp3-music-pair.php', 'api/vp3-music-export-source.php',
+        'admin/assets/vp3-connect.js', 'admin/assets/vp3-connect.css',
+        'assets/css/vp3-connections.css', 'assets/js/vp3-connections.js',
+        'vp3-connections.php', 'api/stoneward-vp3.php', 'api/stoneward-vp3-settings.php',
+        'api/stoneward-vp3-core.php', 'api/stoneward-vp3-audio.php', 'docs/VP3-LISTENER.txt',
+        '.htaccess', 'api/.htaccess', 'admin/.htaccess', 'api/agent-scene-repair.php',
         'api/canvas-data.php', 'api/canvas-geography-core.php', 'api/canvas-map-core.php', 'api/canvas-earthquakes-core.php',
         'assets/js/canvas-data-picker.js', 'assets/js/canvas-location.js',
         'api/canvas-libraries.php', 'api/canvas-library-core.php', 'api/media-artwork-palette.php',
@@ -75,7 +81,7 @@ with TemporaryDirectory(prefix='sf-deploy-config-') as directory:
         assert set(required_assets) <= set(names)
         assert not any(name.endswith('.zip') for name in names)
         assert not any(name.startswith(('storage/', 'uploads/', 'data/', '.github/', 'tests/', 'scripts/', 'speech-gateway/')) for name in names)
-        assert not any(name in names for name in ('config/store.php', 'config/database.php', 'config/secrets.php', 'config/app-secret.php', 'assets/js/catalog.js', '.env', '.env.local'))
+        assert not any(name in names for name in ('config/store.php', 'config/database.php', 'config/secrets.php', 'config/app-secret.php', 'assets/js/catalog.js', 'assets/js/releases.js', '.env', '.env.local'))
         assert f'Source commit: {commit}' in archive.read('DEPLOY-MANIFEST.txt').decode()
         for name in names:
             if name.endswith('/') or name == 'DEPLOY-MANIFEST.txt':

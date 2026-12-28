@@ -134,7 +134,8 @@ function sf_render_transition_args(array $segments,array $plan,array $setting,st
  }
  $filters=[];
  foreach($segments as $i=>$p){
-  $filters[]='['.$i.':v]setpts=PTS-STARTPTS,settb=AVTB,format=yuv444p[v'.$i.']';
+  // FFmpeg 7 can clear the frame rate after setpts. Restore the worker's 24 fps before xfade.
+  $filters[]='['.$i.':v]setpts=PTS-STARTPTS,fps=24,settb=AVTB,format=yuv444p[v'.$i.']';
   $filters[]='['.$i.':a]aresample=async=1:first_pts=0,asetpts=PTS-STARTPTS[a'.$i.']';
  }
  $v='v0';$a='a0';$durationMs=(int)$plan['items'][0]['duration_ms'];
