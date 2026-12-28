@@ -47,7 +47,8 @@ function sf_listening_playback_enabled(int $uid):bool {
 }
 /** Session credentials are never accepted from canvas code or stored with account identity. */
 function sf_listening_playback_session(?array $user):array {
-    sf_user_session();$uid=(int)($user['id']??0);sf_privacy_ensure_schema();
+    sf_user_session();$uid=(int)($user['id']??0);
+    if($uid>0)sf_privacy_ensure_schema();
     $epoch=sf_listening_playback_epoch($uid);$enabled=sf_listening_playback_enabled($uid);$stamp=[$uid,$epoch,$enabled,$uid>0?sf_agent_scene_history_epoch($uid):0];
     if(($_SESSION['sf_listening_stamp']??null)!==$stamp){$_SESSION['sf_listening_stamp']=$stamp;$_SESSION['sf_listening_token']=bin2hex(random_bytes(16));}
     return ['csrf'=>sf_user_csrf(),'session_token'=>$_SESSION['sf_listening_token'],'privacy_epoch'=>$epoch,'history_enabled'=>$enabled,'user_id'=>$uid];
@@ -89,7 +90,9 @@ function sf_listening_playback_request(array $body):array {
     return $out;
 }
 function sf_listening_playback_public_track(string $track):void {
-    foreach(sf_public_catalog() as $row)if(($row['id']??'')===$track)return;
+    // Check current visibility on every event without projecting every song's
+    // public metadata, artwork and hosting descriptors.
+    foreach(sf_catalog() as $row)if(($row['id']??'')===$track&&sf_track_is_public($row))return;
     throw new InvalidArgumentException('This track is no longer public.');
 }
 /** Canonical observed wall-time lower bound: receipt latency can conservatively clip queued progress.
@@ -103,8 +106,21 @@ function sf_listening_playback_record(?array $user,array $session,array $body,?i
         $preview=$uid===0&&isset($request['surface'])&&sf_streaming_previews_enabled();
         $attribution=sf_listening_playback_context($user??[],$request['context'],$identified);
     }
-    sf_listening_playback_schema();$db=sf_db();$db->beginTransaction();
+    // Begin initializes the complete schema. Older installations that do not
+    // yet have the audience tables still take the upgrade path. Progress and
+    // control events never need to initialize CRM, automation or their indexes.
+    if($request['action']==='begin'||$request['event_type']==='complete'||!sf_audience_installed()){
+        sf_listening_playback_schema();
+    }elseif($identified){
+        // These helpers must run before the transaction on MySQL.
+        sf_privacy_ensure_schema();sf_personalization_ensure_schema();
+    }
+    $db=sf_db();$db->beginTransaction();
     try{
+        // Reserve the SQLite writer before a guest takes a read snapshot.
+        // Otherwise concurrent deferred readers cannot upgrade and both retry.
+        if($uid===0&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')
+            $db->exec('UPDATE listening_playbacks SET last_at_ms=last_at_ms WHERE 0');
         if($uid>0){
             if($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')$db->prepare('UPDATE users SET id=id WHERE id=?')->execute([$uid]);
             $q=$db->prepare("SELECT id FROM users WHERE id=? AND status='active'".($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));$q->execute([$uid]);$active=$q->fetchColumn()!==false;$q->closeCursor();
@@ -115,7 +131,7 @@ function sf_listening_playback_record(?array $user,array $session,array $body,?i
         if($play){
             if(!hash_equals($play['actor_hash'],$actor)||($play['user_id']===null?null:(int)$play['user_id'])!==($identified?$uid:null))throw new SfListeningPlaybackConflict('This playback belongs to another session.','session_changed');
             $q=$db->prepare('SELECT payload_hash,result_json FROM listening_playback_receipts WHERE play_id=? AND event_id=?');$q->execute([$request['play_id'],$request['event_id']]);$receipt=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
-            if($receipt){if(!hash_equals($receipt['payload_hash'],$payload))throw new SfListeningPlaybackConflict('This event identity already has different measurements.');$result=json_decode($receipt['result_json'],true,16,JSON_THROW_ON_ERROR);$db->commit();sf_listening_playback_drain_crm();return array_replace($result,['replayed'=>true,'privacy_epoch'=>$expectedEpoch]);}
+            if($receipt){if(!hash_equals($receipt['payload_hash'],$payload))throw new SfListeningPlaybackConflict('This event identity already has different measurements.');$result=json_decode($receipt['result_json'],true,16,JSON_THROW_ON_ERROR);$db->commit();return array_replace($result,['replayed'=>true,'privacy_epoch'=>$expectedEpoch]);}
             if($request['action']==='begin')throw new SfListeningPlaybackConflict('This play instance has already begun.');
             sf_listening_playback_public_track($play['track_id']);
         }else{
@@ -127,7 +143,7 @@ function sf_listening_playback_record(?array $user,array $session,array $body,?i
                 'session_key'=>bin2hex(random_bytes(16)),'attribution_json'=>json_encode($attribution,JSON_THROW_ON_ERROR),'playback_method'=>$request['playback_method'],
                 'state'=>'playing','last_position'=>$request['position_seconds'],'last_reported'=>0,'listened_seconds'=>0,'playback_rate'=>$request['playback_rate'],'last_at_ms'=>$nowMs,'completed'=>0,'created_at'=>$now];
             $q=$db->prepare('INSERT INTO listening_playbacks('.implode(',',array_keys($play)).') VALUES('.implode(',',array_fill(0,count($play),'?')).')');$q->execute(array_values($play));
-            sf_audience_begin($request,$attribution,$uid,$token,$preview);
+            sf_audience_begin($request,$attribution,$uid,$token,$preview,($user['role']??'')==='admin');
         }
         $increment=0.0;$type=$request['event_type'];$canonical=null;
         if($request['action']==='begin')$canonical=$type;
@@ -160,7 +176,11 @@ function sf_listening_playback_record(?array $user,array $session,array $body,?i
         $q=$db->prepare('UPDATE listening_playbacks SET state=?,last_position=?,last_reported=?,listened_seconds=?,playback_rate=?,last_at_ms=?,completed=? WHERE play_id=?');$q->execute([$play['state'],$play['last_position'],$play['last_reported'],$play['listened_seconds'],$play['playback_rate'],$play['last_at_ms'],$play['completed'],$play['play_id']]);
         $result=['play_id'=>$play['play_id'],'event_id'=>$request['event_id'],'replayed'=>false,'listened_seconds'=>$play['listened_seconds'],'state'=>$play['state'],'privacy_epoch'=>$identified?$expectedEpoch:0];
         $db->prepare('INSERT INTO listening_playback_receipts(play_id,event_id,payload_hash,result_json) VALUES(?,?,?,?)')->execute([$play['play_id'],$request['event_id'],$payload,json_encode($result,JSON_THROW_ON_ERROR)]);
-        $db->commit();sf_listening_playback_drain_crm();return array_replace($result,['privacy_epoch'=>$expectedEpoch]);
+        $db->commit();
+        // Scheduled automation also recovers pending work. Only a new,
+        // identified start or completion can have queued anything here.
+        if($identified&&in_array($canonical,['start','complete'],true))sf_listening_playback_drain_crm();
+        return array_replace($result,['privacy_epoch'=>$expectedEpoch]);
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();
         if($e instanceof PDOException&&$attempt<3&&in_array((int)($e->errorInfo[1]??0),[5,6,1062,1205,1213],true)){usleep(10000);return sf_listening_playback_record($user,$session,$body,$nowMs,$attempt+1);}
         throw $e;

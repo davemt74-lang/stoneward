@@ -44,6 +44,12 @@
           ['Connection access',r.access==='verified'?'Confirmed':r.access],['Publishing',r.publishing==null?'Unknown':r.publishing?'Allowed':'Off'],
           ['Media availability',r.ready==null?'Unknown':r.ready+' of '+r.selected+' selected'],
           ['Listener setup',listener[r.listener_setup]||'Unchecked'],['Last stream',time(r.last_stream_ms)],['Check time',r.duration_ms+' ms']];
+        if(r.hosting) {
+          facts.push(['VP3-only streaming',r.hosting.current+' current · '+r.hosting.pending+' pending'],
+            ['Hosting review',r.hosting.needs_verification+' need re-verification · '+r.hosting.unavailable+' unavailable']);
+          if(r.hosting.pending||r.hosting.needs_verification)
+            issues.push('Open VP3 Music → Publish to VP3 → Streaming host to review the existing VP3 copies.');
+        }
         if(r.outbound_available!==undefined)facts.push(['Outbound setup',r.outbound_available?'Ready':'Update required']);
         const security={standard:'Standard · domain unverified',https:'Enhanced · HTTPS',dns:'Enhanced · DNS',managed:'Enhanced · VP3 managed'};
         if(Object.hasOwn(security,r.security))facts.push(['Security',security[r.security]],['Access period',r.ttl_days+' days'],

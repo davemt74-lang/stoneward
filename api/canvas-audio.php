@@ -39,7 +39,7 @@ try{
         $playable=sf_canvas_audio_playable_source($_GET['track_id']);
         if(($playable['kind']??null)!=='vp3')sf_json_response(['ok'=>false,'error'=>'canvas_audio_unavailable'],404);
         require_once __DIR__.'/vp3-hosted-playback.php';
-        sf_json_response(['ok'=>true,'source'=>sf_vp3_authorize_playable($playable,$preview)]);
+        sf_json_response(['ok'=>true,'source'=>sf_vp3_authorize_playable($playable,$preview,!$preview&&(sf_current_user()['role']??'')==='admin')]);
     }
     $source=sf_canvas_audio_source($_GET['track_id']);
     if($source===null)sf_json_response(['ok'=>false,'error'=>'canvas_audio_unavailable'],404);

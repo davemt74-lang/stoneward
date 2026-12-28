@@ -166,7 +166,7 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
               $streamAsset($script, 'js');
               continue;
           } ?>
-  <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>-hosted1"></script>
+  <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>-hosted2"></script>
   <?php endforeach; ?>
 </body>
 </html>

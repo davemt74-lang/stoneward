@@ -20,7 +20,7 @@ function sf_vp3_listening_totals(array $state,array $rows,array $local,array $tr
         $site=(int)round(1000*($localRow['listened_seconds']??0));
         $totals[$recording]??=['id'=>$recording,'title'=>$tracks[$track]['title']??('Recording '.substr($recording,0,8)),
             'starts'=>0,'accepted_ms'=>0,'qualified'=>0,'known'=>0,'completed'=>0,'natural'=>0,'site_ms'=>0,'site_finishes'=>0,
-            'matched'=>0,'partial'=>0,'observed_ms'=>0];
+            'matched'=>0,'unmatched'=>0,'site_skips'=>0,'partial'=>0,'observed_ms'=>0];
         $item=&$totals[$recording];
         $item['starts']++;
         $item['accepted_ms']+=$accepted;
@@ -31,6 +31,8 @@ function sf_vp3_listening_totals(array $state,array $rows,array $local,array $tr
         $item['site_ms']+=$site;
         $item['site_finishes']+=(int)!empty($localRow['completed']);
         $item['matched']+=(int)($localRow!==null);
+        $item['unmatched']+=(int)($localRow===null);
+        $item['site_skips']+=(int)!empty($localRow['skipped']);
         $item['partial']+=(int)!empty($row['partial']);
         $item['observed_ms']+=max($site,$accepted);
         unset($item);
@@ -149,7 +151,8 @@ function sf_vp3_listening_action(array $input,int $actor,array $ctx): array {
     if($rows&&function_exists('sf_audience_installed')&&sf_audience_installed()){
         $ids=array_map(static fn($row)=>str_replace('-','',sf_vp3_music_uuid($row['play_id']??null)),$rows);
         $slots=implode(',',array_fill(0,count($ids),'?'));
-        $q=sf_db()->prepare("SELECT p.play_id,p.track_id,p.listened_seconds,p.completed,a.preview
+        $q=sf_db()->prepare("SELECT p.play_id,p.track_id,p.listened_seconds,p.completed,a.preview,
+            EXISTS(SELECT 1 FROM listening_events e WHERE e.play_id=p.play_id AND e.event_type='skip') AS skipped
             FROM listening_playbacks p JOIN listening_audience a ON a.play_id=p.play_id
             WHERE p.playback_method='main' AND p.play_id IN ($slots)");
         $q->execute($ids);

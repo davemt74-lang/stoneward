@@ -36,16 +36,17 @@ try{
         $body['expected_revision']=(int)$body['expected_revision'];
     }else{
         if($contentType!=='application/json')sf_vp3_music_fail('invalid_request','Use a JSON request.',415);
-        $stream=fopen('php://input','rb');$raw=stream_get_contents($stream,65537);fclose($stream);
-        if(!is_string($raw)||strlen($raw)>65536)sf_vp3_music_fail('request_too_large','This request is too large.',413);
+        $stream=fopen('php://input','rb');$raw=stream_get_contents($stream,1048577);fclose($stream);
+        if(!is_string($raw)||strlen($raw)>1048576)sf_vp3_music_fail('request_too_large','This request is too large.',413);
         try{$body=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}catch(Throwable){$body=null;}
+        if(strlen($raw)>65536&&(!isset($body['batch']['manifest'])||!in_array($body['action']??null,['publish','refresh_mapping'],true)))sf_vp3_music_fail('request_too_large','This request is too large.',413);
         if(!is_array($body)||array_is_list($body))sf_vp3_music_fail('invalid_request','Use a JSON object.');
     }
     // Explicit trusted PHP dependency for the isolated integration fixture; never supplied by HTTP or environment.
     $context=function_exists('sf_vp3_music_runtime_context')?sf_vp3_music_runtime_context():[];
     $context=is_array($context)?$context:[];
     if($contentType==='multipart/form-data')$context['artwork_files']=$_FILES;
-    if(in_array($body['action']??null,['connect','pair_start','pair_poll','pair_cancel','disconnect','dashboard','activate_hosting','publish_catalog','publish','set_artwork','refresh_mapping','catalog','import','resume',
+    if(in_array($body['action']??null,['connect','pair_start','pair_poll','pair_cancel','disconnect','dashboard','activate_hosting','publish_catalog','publish','set_artwork','set_primary','refresh_mapping','catalog','import','resume',
         'sync_inventory','sync_preview','sync_configure','sync_run','sync_retry','sync_attach','connect_health','artist_preview','artist_submit',
         'artist_withdraw','edition_pilot','listening_report','recovery_policy','selection_patch'],true))
         $context['site_base_url']=sf_public_base_url();

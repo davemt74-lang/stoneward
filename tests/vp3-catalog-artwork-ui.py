@@ -32,8 +32,11 @@ def check(browser, base, width, site):
     songs = [dict(t,track_number=2-i if i<2 else 1, album=album if i<2 else dict(album,source_key='d'*64,artwork=''),
                   artwork_source='album' if i<2 else 'none',artwork=album_cover if i<2 else '')
              for i,t in enumerate(common['songs'][:4])]
+    songs[0].update(placements=[dict(id='single',title='Single',number=1),dict(id='winter',title=album['title'],number=2)],
+                    mapping_block='Choose a primary release for VP3.')
     songs[2].update(album=None, track_number=0, release='', artwork='https://outside.invalid/secret.png')
-    songs[3].update(mapping_review='7'*64,can_refresh=True,hosted=True,published=dict(status='changed',catalog_track_id=80,
+    songs[3].update(differences=[['Title','Prior title <b>','Next title']],affected_tracks=['Also inherited by another song'],
+                    art_action='replace',mapping_review='7'*64,can_refresh=True,hosted=True,published=dict(status='changed',catalog_track_id=80,
                     album_id=68,recording_id='existing'))
     items = [dict(recording_id='r'+str(i),album_id=7 if i!=2 else None,track_number=2-i,availability='ready',selected=i==1,
                   album_artwork=dict(url=provider+'/cover-album'),artwork=dict(url=provider+'/cover-song' if i else 'api/vp3-music.php?action=provider_artwork&key=r0'),
@@ -82,6 +85,11 @@ def check(browser, base, width, site):
         if action=='publish_catalog':
             read_upload()
             return route.fulfill(json=dict(ok=True,enabled=True,catalog_sync=1,tracks=songs,workspace_id=9,excluded=[]))
+        if action=='set_primary':
+            assert body==dict(action='set_primary',track_id='0',release_id='winter',expected_revision=7,revision=songs[0]['revision'])
+            songs[0].pop('mapping_block')
+            songs[0].update(primary='winter',revision='a'*64)
+            return route.fulfill(json=dict(ok=True))
         assert action in ('publish','refresh_mapping')
         track = int(body['track_id'])
         expected = dict(action=action,expected_revision=7,track_id=str(track),revision=songs[track]['revision'],confirmed=True)
@@ -91,7 +99,12 @@ def check(browser, base, width, site):
         else:
             assert track in (0,1)
             if track==1:expected['full_copy_confirmed']=True
-        assert body==expected
+        batch=body.pop('batch')
+        order=[3] if track==3 else [1,0]
+        structure=dict(id=batch['id'],workspace=9,count=len(order),position=1+order.index(track))
+        assert len(batch['id'])==36
+        if order[0]==track:structure.update(manifest=[[str(i),songs[i]['revision']] for i in order])
+        assert batch==structure and body==expected
         writes.append((action,track))
         songs[track].update(published=dict(status='published',recording_id='existing' if track==3 else 'r'+str(track),
                                            album_id=68 if track==3 else 42,catalog_track_id=80+track),
@@ -143,6 +156,9 @@ def check(browser, base, width, site):
     page.locator('.vp3-outgoing .vp3-cover').first.scroll_into_view_if_needed()
     expect(page.locator('.vp3-outgoing img')).to_have_count(2)
     expect(page.locator('.vp3-outgoing img[data-cover-url*="outside"]')).to_have_count(0)
+    expect(row(0)).to_have_count(0)
+    page.locator('[data-vp3-primary="0"]').select_option('winter')
+    expect(page.locator('[data-vp3-primary="0"]')).to_have_value('winter')
     row(0).check()
     with page.expect_file_chooser() as invalid:
         art(0,'song').click()
@@ -200,6 +216,9 @@ def check(browser, base, width, site):
     row(3).check()
     page.locator('#vp3PublishReview').click()
     expect(page.locator('#vp3PublishPane')).to_contain_text('Audio and streaming settings stay unchanged')
+    expect(page.locator('.vp3-outgoing')).to_contain_text('Prior title <b> → Next title')
+    expect(page.locator('.vp3-outgoing')).to_contain_text('Also inherited by another song')
+    expect(page.locator('.vp3-outgoing')).to_contain_text('Replace song image')
     expect(page.locator('#vp3PublishFullCopy')).to_have_count(0)
     page.locator('#vp3PublishRights').check()
     page.locator('#vp3PublishConfirm').click()

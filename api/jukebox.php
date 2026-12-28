@@ -242,7 +242,7 @@ try{
             require_once __DIR__.'/vp3-hosted-playback.php';
             if($preview&&!sf_track_is_vp3_hosted(sf_canvas_audio_public_track($playable['track_id'])??[]))
                 sf_json_response(['ok'=>false,'code'=>'sign_in_required','message'=>'Sign in to play this provider recording.'],403);
-            sf_json_response(['ok'=>true,'source'=>sf_vp3_authorize_playable($playable,$preview)]);
+            sf_json_response(['ok'=>true,'source'=>sf_vp3_authorize_playable($playable,$preview,$admin)]);
         }
         if($audioRequest){
             $item=$_GET['item']??null;

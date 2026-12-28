@@ -2,9 +2,12 @@
 // This runs only inside the disposable integration fixture. No installed site is used.
 if(!defined('SF_ROOT')||PHP_SAPI!=='cli'||!str_starts_with(SF_ROOT,sys_get_temp_dir().'/sf-managed-vp3-'))exit;
 require_once $repo.'/api/vp3-hosted-playback.php';
+require_once __DIR__.'/vp3-hosting-recovery.inc.php';
 $before=sf_track_map();$files=[];
 foreach($batch as $id=>$rid){
     $fields=['track_id'=>$id,'recording_id'=>$rid,'confirmed'=>true];
+    $fault=['before','dropped','identity','catalog','public_catalog','private_state'][count($files)]??null;
+    if($fault)managedInterruptSwitch($fault,$fields,$ctx,$pdo);
     if(!$files){
         $denied=static function($url,$method,$body,$token,$upload)use($ctx){
             if(($body['action']??null)==='hosted.active')return ['status'=>403,'content_type'=>'text/html','body'=>'PRIVATE'];
@@ -68,6 +71,8 @@ managedCheck(!sf_vp3_music_source_for_track($row,$missing)&&!sf_vp3_music_source
     'Disconnect or lost connection state stops playback without re-enabling the archive');
 managedCheck($uploads===43,'No automatic re-upload');
 require __DIR__.'/vp3-hosted-listener.inc.php';
+managedReconnect($batch,$ctx,$post,$http,$pdo,$fx);
+managedCheck($uploads===43,'Recovery and re-verification never send the audio again');
 echo "TRACE END HOSTED AUDIO\n";
 
 }finally{

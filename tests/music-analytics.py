@@ -70,6 +70,11 @@ def verify(site,base):
     first=listen(site,guest,'song-0',[('progress',15,15)])
     second=listen(site,guest,'song-0',[('progress',11,11)])
     third=listen(site,user,'song-1',[('progress',12,12)],'radio','release-1')
+    engagement=json.loads(cli(site,"echo json_encode(sf_engagement_analytics(30));"))
+    check(engagement['guest_visits']==1 and engagement['guest_repeat_starts']==1 and engagement['preview_starts']==2
+          and engagement['listeners']==1 and engagement['repeat_listeners']==0 and engagement['repeat_starts']==1
+          and 'visit_key' not in json.dumps(engagement),
+          'Guest repeats use one anonymous visit without adding an identified listener')
     with sqlite3.connect(site/'fixture.sqlite') as db:
         db.execute("INSERT OR IGNORE INTO user_profiles(user_id,country_code,updated_at) VALUES(2,'US','now')")
         db.execute("UPDATE user_profiles SET country_code='US' WHERE user_id=2")

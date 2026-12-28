@@ -229,11 +229,33 @@ $remote['expected_key']=$key;
 rejectConnect(fn()=>$run('publish',1,['revision'=>str_repeat('0',64)]+$post),'song_changed');
 requireConnect($remote['uploads']===0,'no audio delivered before all checks pass');
 $before=file_get_contents(SF_ROOT.'/data/catalog.json');
+$state=sf_vp3_music_read_state();
+$manifest=[];
+for($i=1;$i<=41;$i++)$manifest[]=['demo-'.$i,hash('sha256',(string)$i)];
+$batch=['id'=>connectId(717),'position'=>1,'count'=>41,'workspace'=>7,'manifest'=>$manifest];
+sf_vp3_batch_review($state,9,7,['action'=>'publish','batch'=>$batch,'track_id'=>$manifest[0][0],'revision'=>$manifest[0][1]]);
+$sampleRows=[];
+foreach($manifest as $i=>[$id,$rev])$sampleRows[]=['track_id'=>$id,'revision'=>$rev]+($i<7?['published'=>['status'=>'published']]:[]);
+$r=sf_vp3_batch_restore($state,9,7,$sampleRows);
+requireConnect($r['remaining'][0]['position']===8&&count($r['remaining'])===34&&$r['confirmed']===7,'receipt seven lost in transit');
+$sampleRows[7]['revision']=hash('sha256','new');
+requireConnect(sf_vp3_batch_restore($state,9,7,$sampleRows)['changed']===1&&!sf_vp3_batch_restore($state,9,8,$sampleRows)&&
+    !sf_vp3_batch_restore($state,10,7,$sampleRows),'changed row and foreign actor or workspace');
+rejectConnect(fn()=>sf_vp3_batch_review($state,9,8,['action'=>'publish','batch'=>$batch]),'batch_changed');
+$limits=['upload_limits'=>['file'=>200000,'parts'=>3,'post'=>210000]];
+$parts=['size'=>180000,'cover_file'=>['size'=>8000],'album_cover_file'=>['size'=>8000]];
+rejectConnect(fn()=>sf_vp3_batch_capacity($limits,$parts,[]),'upload_too_large');
+unset($parts['album_cover_file']);
+sf_vp3_batch_capacity($limits,$parts,[]);
+$hold=sf_vp3_sync_hold($state,new SfVp3MusicException('rate_limited','Wait',429,true,['retry_after'=>900]));
+requireConnect($hold>=time()+899&&sf_vp3_sync_file($state,static fn($j)=>$j['hold_until'])===$hold,'shared provider deadline');
+echo "PASS Interrupted 41-song review, lost response, scope, upload capacity and shared deadline\n";
+$post['batch']=['id'=>connectId(718),'workspace'=>7,'position'=>1,'count'=>1,'manifest'=>[[$post['track_id'],$post['revision']]]];
 $sent=$run('publish',1,$post);
 requireConnect($sent['published']['status']==='published'&&$sent['published']['recording_id']===$recording
     &&$remote['uploads']===1&&file_get_contents(SF_ROOT.'/data/catalog.json')===$before,'publication leaves local catalog intact');
 $list=$run('publish_catalog',1);
-requireConnect($list['enabled']&&$list['tracks'][0]['published']===$sent['published'],'receipt reflected in catalog');
+requireConnect($list['manual_batch']===null&&$list['enabled']&&$list['tracks'][0]['published']===$sent['published'],'receipt reflected in catalog');
 foreach([SF_ROOT,'DO_NOT_SEND','credential_payload','credential_hash',$grant,'assets/audio','vmp1_'] as $unsafe)
     requireConnect(!str_contains(sf_vp3_music_json([$list,$dashboard,$ready,$sent]),$unsafe),'no private data or grant IDs returned');
 $rows[0]['title']='Edited after publication';

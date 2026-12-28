@@ -389,6 +389,10 @@ function sf_vp3_music_public_item(array $item,array $connection): array {
         'availability'=>$availability,'availability_reason'=>$availability==='ready'?null:'audio_requires_repair',
         'album_artwork'=>$albumArt,'album_description'=>sf_vp3_music_text($item['album_description']??'',2000),
         'album_release_date'=>sf_vp3_music_text($item['album_release_date']??'',20),
+        'album_type'=>sf_vp3_music_text($item['album_type']??'',60),
+        'album_genre'=>sf_vp3_music_text($item['album_genre']??'',120),
+        'description'=>sf_vp3_music_text($item['description']??'',2000),
+        'genre'=>sf_vp3_music_text($item['genre']??'',120),
         'artwork_source'=>in_array($item['artwork_source']??null,['song','album'],true)?$item['artwork_source']:($artwork?'song':'none'),
         'metadata'=>$metadata,'artwork'=>$artwork,'selected'=>!empty($item['selected'])];
 }
@@ -476,10 +480,25 @@ function sf_vp3_music_merge_managed(array $current,array $baseline,array $incomi
 function sf_vp3_music_managed_fields(array $item): array {
     $m=$item['metadata'];$names=static fn(array $rows):string=>implode(', ',array_filter(array_column($rows,'name')));
     $credits=[];foreach(['writers'=>'Written by','performers'=>'Performed by','publishers'=>'Published by'] as $key=>$label)
-        foreach($m[$key] as $party)if($party['name']!=='')$credits[]=$label.' '.$party['name'];
+        foreach($m[$key] as $party)if($party['name']!=='')$credits[]=$label.' '.$party['name'].(!empty($party['role'])?' ('.$party['role'].')':'');
+    // Keep all public roles intact. A generic writer credit alone is not evidence of both roles.
+    $words=[];$music=[];
+    foreach($m['writers'] as $writer){
+        $role=(string)($writer['role']??'');
+        if(preg_match('/\b(lyrics?|lyricist|words)\b/i',$role))$words[]=$writer;
+        if(preg_match('/\b(music|composer|composition)\b/i',$role))$music[]=$writer;
+    }
     return ['title'=>$m['title'],'release'=>$m['album'],'duration'=>(int)($item['duration_hint_seconds']??0),
-        'artwork'=>$item['artwork']['url']??'','credits'=>$credits,
-        'metadata'=>['isrc'=>$m['isrc'],'words_by'=>$names($m['writers']),'music_by'=>$names($m['writers']),
+        'vp3_album_id'=>$item['album_id']??null,'track_number'=>(int)($item['track_number']??0),
+        'album_artwork'=>$item['album_artwork']['url']??'','album_description'=>$item['album_description']??'',
+        'album_type'=>$item['album_type']??'','album_genre'=>$item['album_genre']??'',
+        'release_date'=>$item['album_release_date']??'','description'=>$item['description']??'',
+        'artwork'=>$item['artwork']['url']??'','artwork_source'=>$item['artwork_source']??'none','credits'=>$credits,
+        'metadata'=>['isrc'=>$m['isrc'],'words_by'=>$names($words),'music_by'=>$names($music),
+            'writers'=>$m['writers'],'publishers'=>$m['publishers'],'performers'=>$m['performers'],
+            'explicit'=>match($m['explicit_content']??''){'yes'=>true,'no'=>false,default=>null},
+            'explicit_content'=>$m['explicit_content']??'unknown','genre'=>$item['genre']??'',
+            'iswc'=>$m['iswc']??'','work_title'=>$m['work_title']??'','recording_version'=>$m['recording_version']??'',
             'performing_artist'=>$names($m['performers']),'publisher'=>$names($m['publishers']),'label'=>$m['label']['name'],
             'language'=>$m['language'],'composition_copyright'=>$m['copyright_notice'],'master_copyright'=>$m['phonogram_notice']]];
 }
@@ -510,7 +529,7 @@ function sf_vp3_music_stage(array $catalog,array $imports,array $items,array $c,
             // A migrated original stays artist-owned. A refresh checks only the provider identity.
             if(isset($original['vp3_hosted'])){
                 $host=$original['vp3_hosted'];
-                $ready=is_array($host)&&($host['site_id']??null)===$c['site_id']
+                $ready=is_array($host)&&sf_vp3_hosting_matches($host,$c,true)&&($host['site_id']??null)===$c['site_id']
                     &&($host['installation_id']??null)===$c['installation_id']
                     &&($host['recording_id']??null)===$recording&&$item['availability']==='ready'
                     &&($host['asset_id']??null)===$item['asset_id']&&$item['asset_id']===$item['origin_asset_id']
@@ -740,7 +759,7 @@ function sf_vp3_music_action(array $input,int $actorId,array $context=[]): array
         require_once __DIR__.'/vp3-catalog-sync.php';
         return sf_vp3_catalog_action($input,$actorId,$context);
     }
-    if(in_array($action,['pair_start','pair_poll','pair_cancel','dashboard','publish_catalog','publish','set_artwork','refresh_mapping','activate_hosting'],true)){
+    if(in_array($action,['pair_start','pair_poll','pair_cancel','dashboard','publish_catalog','publish','set_artwork','set_primary','refresh_mapping','activate_hosting'],true)){
         require_once __DIR__.'/vp3-music-connect.php';
         return sf_vp3_connect_action($input,$actorId,$context);
     }
@@ -807,10 +826,59 @@ function sf_vp3_music_site_proof(): ?array {
         'challenge'=>$c['verification']['challenge']]:null;
 }
 // Index selected local-to-provider links once per streaming catalog, never for downloads.
+/** Same fixed comparison fields as VP3's playback status. No signed URLs or grants are cached. */
+function sf_vp3_hosting_fingerprint(array $marker):?string {
+    $fields=[];
+    foreach(['installation_id','site_id','workspace_id','site_revision','recording_id','source_key',
+        'asset_id','sha256','byte_size','verified_ms'] as $key){
+        if(!is_string($marker[$key]??null)&&!is_int($marker[$key]??null))return null;
+        $fields[]=$marker[$key];
+    }
+    return hash('sha256',implode('|',$fields));
+}
+
+function sf_vp3_hosting_matches(array $marker,array $connection,bool $review=false):bool {
+    foreach(['installation_id','site_id','workspace_id','origin'] as $field){
+        // Older markers lack origin. The authenticated site and installation remain mandatory.
+        if($field==='origin'&&!isset($marker[$field]))continue;
+        if(isset($connection[$field])&&($marker[$field]??null)!==$connection[$field])return false;
+    }
+    if($review)return true;
+    if(!empty($marker['activation_pending'])||empty($marker['verified_ms'])||
+        (isset($connection['site_revision'])&&($marker['site_revision']??null)!==$connection['site_revision']))return false;
+    if(!isset($connection['hosting_proofs']))return true; // Previous clients still require a fresh provider grant.
+    $expected=$connection['hosting_proofs'][$marker['recording_id']??'']??null;
+    return is_string($expected)&&$expected===sf_vp3_hosting_fingerprint($marker);
+}
+
+/** Apply a site-scoped snapshot only to the matching connection. Keep asset availability
+ * separate so a stale proof is repairable without exposing an ordinary playback route. */
+function sf_vp3_hosting_snapshot(array &$c,array $data):void {
+    $site=$data['site'];
+    if(($c['workspace_id']??$site['workspace_id'])!==$site['workspace_id']||
+        ($c['site_revision']??$site['revision'])!==$site['revision'])
+        sf_vp3_music_fail('connection_conflict','The VP3 site changed. Finish reconnecting before reviewing hosting.',409);
+    $c['workspace_id']=$site['workspace_id'];$c['site_revision']=$site['revision'];
+    if(!isset($data['recording_ids']))return;
+    $selected=sf_vp3_music_ids($data['recording_ids']);
+    sf_vp3_music_apply_selection($c,$site['selection_revision'],$selected);
+    if(isset($data['streamable_ids'])){
+        $assets=sf_vp3_music_ids($data['available_ids']??$data['streamable_ids']);
+        $c['unavailable_ids']=array_values(array_diff($selected,$assets));
+    }
+    if(!array_key_exists('hosting_proofs',$data))return;
+    $proofs=$data['hosting_proofs'];
+    if(!is_array($proofs)||array_diff(array_keys($proofs),$selected))
+        sf_vp3_music_fail('provider_response_invalid','Refresh the selected VP3 recordings.',502);
+    foreach($proofs as $fingerprint)if($fingerprint!==null&&!sf_vp3_v2_hex($fingerprint))
+        sf_vp3_music_fail('provider_response_invalid','VP3 returned an invalid hosting status.',502);
+    $c['hosting_proofs']=$proofs;
+}
 function sf_vp3_music_local_links(array $state,bool $includeUnavailable=false): array {
     $c=$state['connection']??null;$links=[];$seen=[];$protected=null;
     if(($c['state']??null)!=='ready')return [];
     $blocked=$includeUnavailable?[]:array_flip($c['unavailable_ids']??[]);
+    $hosting=array_intersect_key($c,array_flip(['installation_id','site_id','origin','workspace_id','site_revision','hosting_proofs']));
     foreach($c['recording_ids']??[] as $recording){
         $entry=$state['imports'][$c['installation_id'].':'.$recording]??null;
         if(empty($entry['local_stream'])||$entry['site_id']!==$c['site_id']||$entry['availability']!=='ready')continue;
@@ -819,7 +887,9 @@ function sf_vp3_music_local_links(array $state,bool $includeUnavailable=false): 
         $seen[$entry['track_id']]=true;
         require_once __DIR__.'/vp3-music-export-source.php';
         $protected??=sf_vp3_music_private_media(sf_catalog());
-        $links[$entry['track_id']]=['protected'=>$protected,'audio_sha256'=>$entry['audio_sha256'],'copy_review'=>$entry['copy_review']??null,'stamp'=>$entry['stamp']??null,'asset_id'=>$entry['asset_id']??null,'hosted'=>!empty($entry['hosted']),'ref'=>$entry['audio_ref']??null,'source'=>['kind'=>'vp3',
+        $links[$entry['track_id']]=['hosting'=>$hosting,
+            'hosting_pending'=>isset($state['hosting_pending'][$c['installation_id'].':'.$recording]),
+            'protected'=>$protected,'audio_sha256'=>$entry['audio_sha256'],'copy_review'=>$entry['copy_review']??null,'stamp'=>$entry['stamp']??null,'asset_id'=>$entry['asset_id']??null,'hosted'=>!empty($entry['hosted']),'ref'=>$entry['audio_ref']??null,'source'=>['kind'=>'vp3',
             'installation_id'=>$c['installation_id'],'site_id'=>$c['site_id'],'recording_id'=>$recording]];
     }
     return $links;
@@ -846,18 +916,20 @@ function sf_vp3_audio_pin(array $track,string $digest,?string $prior=null,?strin
         return hash_equals($digest,(string)@hash_file('sha256',$file['path']))?$stamp:null;
     }catch(Throwable){return null;}
 }
-function sf_vp3_music_linked_source(array $track,array $links,bool $bulk=false): ?array {
+function sf_vp3_music_linked_source(array $track,array $links,bool $bulk=false,bool $review=false): ?array {
     $link=$links[$track['id']??'']??null;
     if(isset($track['vp3_hosted'])){
         $h=$track['vp3_hosted'];
-        if(!is_array($h)||!$link||!sf_track_is_public($track)||($track['state']??'published')!=='published'
+        if(!is_array($h)||!$link||(!$review&&!empty($link['hosting_pending']))||
+            !sf_vp3_hosting_matches($h,$link['hosting']??[],$review)||!sf_track_is_public($track)||($track['state']??'published')!=='published'
             ||!preg_match('/^[a-f0-9]{64}$/D',$h['sha256']??'')||$h['sha256']!==$link['audio_sha256']
             ||empty($h['asset_id'])||(!empty($link['asset_id'])&&$link['asset_id']!==$h['asset_id'])
             ||($h['source_key']??'')!==hash('sha256','stoneward-track:'.$track['id']))return null;
         foreach(['installation_id','site_id','recording_id'] as $k)if(($h[$k]??null)!==$link['source'][$k])return null;
         return $link['source'];
     }
-    if(!$link||!empty($link['hosted'])||!sf_vp3_audio_pin($track,$link['audio_sha256']??'',$bulk?($link['stamp']??null):null,
+    if(!$link||!empty($link['hosted'])||!empty($link['hosting_pending'])||
+        (!$review&&array_key_exists($link['source']['recording_id'],$link['hosting']['hosting_proofs']??[]))||!sf_vp3_audio_pin($track,$link['audio_sha256']??'',$bulk?($link['stamp']??null):null,
         $link['copy_review']??null,$link['protected']??null))return null;
     return $link['source'];
 }

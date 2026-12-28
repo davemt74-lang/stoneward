@@ -427,15 +427,15 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
   <?php if(is_file(__DIR__.'/assets/js/releases.js')): ?>
   <script src="assets/js/releases.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/releases.js')?>"></script>
   <?php endif; ?>
-  <script src="assets/js/owned-music.js?v=<?=rawurlencode(SF_BUILD)?>-hosted1<?=sf_public_asset_stamp('assets/js/owned-music.js')?>"></script>
+  <script src="assets/js/owned-music.js?v=<?=rawurlencode(SF_BUILD)?>-hosted2<?=sf_public_asset_stamp('assets/js/owned-music.js')?>"></script>
   <script src="assets/js/library.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/library.js')?>"></script>
   <?php if($agentAvailable): ?>
   <script src="assets/js/agent-brain.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/agent-brain.js')?>"></script>
   <?php endif; ?>
   <script src="assets/js/agent-song-experience-ui.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/agent-song-experience-ui.js')?>"></script>
   <script src="assets/js/listening-telemetry.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/listening-telemetry.js')?>"></script>
-  <script src="assets/js/vp3-music-player.js?v=<?=rawurlencode(SF_BUILD)?>-hosted1<?=sf_public_asset_stamp('assets/js/vp3-music-player.js')?>"></script>
-  <script src="assets/js/canvas-audio-sdk.js?v=<?=rawurlencode(SF_BUILD)?>-hosted1<?=sf_public_asset_stamp('assets/js/canvas-audio-sdk.js')?>"></script>
+  <script src="assets/js/vp3-music-player.js?v=<?=rawurlencode(SF_BUILD)?>-hosted2<?=sf_public_asset_stamp('assets/js/vp3-music-player.js')?>"></script>
+  <script src="assets/js/canvas-audio-sdk.js?v=<?=rawurlencode(SF_BUILD)?>-hosted2<?=sf_public_asset_stamp('assets/js/canvas-audio-sdk.js')?>"></script>
   <script src="assets/js/canvas-location.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-location.js')?>"></script>
   <script src="assets/vendor/canvas/color-thief.js?v=<?=rawurlencode(SF_BUILD)?>" integrity="sha256-9KjGmp30P1mNciedabWfLZ0pVho0/pmxF0ktvJCBY+4="></script>
   <script src="assets/js/media-artwork-palette.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/media-artwork-palette.js')?>"></script>
@@ -465,7 +465,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
   <?php if($agentAvailable): ?>
   <script src="assets/js/agent-chat-canvas.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/agent-chat-canvas.js')?>"></script>
   <?php endif; ?>
-  <script src="assets/js/artist-home-renderer.js?v=<?=rawurlencode(SF_BUILD)?>-hosted1<?=sf_public_asset_stamp('assets/js/artist-home-renderer.js')?>"></script>
+  <script src="assets/js/artist-home-renderer.js?v=<?=rawurlencode(SF_BUILD)?>-hosted2<?=sf_public_asset_stamp('assets/js/artist-home-renderer.js')?>"></script>
   <script src="assets/js/turntable-parts.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/turntable-parts.js')?>"></script>
   <script src="assets/js/fan-discovery.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/fan-discovery.js')?>"></script>
   <?php if($agentAvailable): ?>
@@ -479,7 +479,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
   <script src="assets/js/agent-song-catalog-listening.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/agent-song-catalog-listening.js')?>"></script>
   <?php endif; ?>
   <script src="assets/js/player-playback-lifecycle.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/player-playback-lifecycle.js')?>"></script>
-  <script src="assets/js/app.js?v=<?=rawurlencode(SF_BUILD)?>-hosted1<?=sf_public_asset_stamp('assets/js/app.js')?>"></script>
+  <script src="assets/js/app.js?v=<?=rawurlencode(SF_BUILD)?>-hosted2<?=sf_public_asset_stamp('assets/js/app.js')?>"></script>
   <script src="assets/js/account-voice-engine.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/account-voice-engine.js')?>"></script>
   <?php if($agentAvailable): ?>
   <script src="assets/js/speech-engine-conversation.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/speech-engine-conversation.js')?>"></script>

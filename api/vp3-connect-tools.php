@@ -45,10 +45,28 @@ function sf_vp3_health(array $ctx):array {
             $r['access']='verified';
             $r['publishing']=($report['enabled']??false)===true;
             $r['selected']=count(sf_vp3_music_ids($report['recording_ids']??[]));
-            $r['ready']=count(sf_vp3_music_ids($report['streamable_ids']??[]));
+            $ready=array_flip(sf_vp3_music_ids($report['streamable_ids']??[]));
+            if($r['catalog']){
+                // Health remains read-only. Check this response against the actual local grants
+                // in memory, even if a dashboard refresh has not persisted the new status.
+                require_once __DIR__.'/vp3-hosting.php';
+                sf_vp3_hosting_snapshot($s['connection'],$report);
+                $s['connection']['state']='ready';
+                $r['hosting']=sf_vp3_hosting_counts($s);
+                foreach(sf_vp3_hosting_inventory($s) as $row)
+                    if(!in_array($row['status'],['linked','current'],true))unset($ready[$row['recording_id']]);
+            }
+            $r['ready']=count($ready);
             $r['last_stream_ms']=sf_vp3_music_int($report['stats']['last_playback_ms']??0);
         }
-    }catch(SfVp3MusicException $e){$r['problem']=$e->publicCode;$r['remedy']=$e->getMessage();}
+    }catch(SfVp3MusicException $e){
+        $r['problem']=$e->publicCode;$r['remedy']=$e->getMessage();
+        if($c)$r['access']=match($e->publicCode){
+            'connection_unavailable','invalid_credential'=>'Authorization revoked or expired',
+            'provider_unreachable','provider_rate_limited','provider_http_403','provider_http_401'=>'Temporarily unreachable',
+            default=>'Unverified'
+        };
+    }
     $r['duration_ms']=(int)round((microtime(true)-$start)*1000);
     return $r;
 }

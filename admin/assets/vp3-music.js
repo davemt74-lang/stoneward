@@ -323,7 +323,7 @@
     const release = first.album;
     const image = remote ? (items.find(t => t.selected && t.album_artwork?.url) || first).album_artwork?.url : release.artwork;
     const name = remote ? album(first) : release.title;
-    const info = remote ? [first.album_release_date] : [release.type, release.release_date, release.genre];
+    const info = remote ? [first.album_type, first.album_release_date, first.album_genre] : [release.type, release.release_date, release.genre];
     const artists = [...new Set(items.map(t => remote ? artist(t) : t.artist).filter(Boolean))];
     const id = remote ? first.album_id : items.find(t => t.published?.album_id)?.published.album_id;
     const description = remote ? first.album_description : release.description;
@@ -405,10 +405,12 @@
   }
   const needsFullCopyCheck = track => !track.published && track.requires_full_confirmation === true;
   function publishInventory(tracks, excluded) {
-    const ready = tracks.filter(t => !t.published && !t.hosted).length;
+    const ready = tracks.filter(t => !t.published && !t.hosted && !t.mapping_block).length;
     // A changed local revision can still have a valid, published VP3 recording.
-    const changed = tracks.filter(t => refreshable(t) && t.published.status === 'changed').length;
-    const published = tracks.filter(t => t.published?.status === 'published').length + changed;
+    const changed = tracks.filter(t => (refreshable(t) && t.published.status === 'changed') ||
+      ['native_changed','album_changed'].includes(t.published?.metadata_state)).length;
+    const published = tracks.filter(t => t.published?.audio_status === 'published' || t.published?.status === 'published' ||
+      (refreshable(t) && t.published.status === 'changed')).length;
     const check = tracks.length - ready - published;
     const total = tracks.length + excluded.length;
     const summary = ['<strong>' + songCount(total) + ' checked</strong>', ready + ' eligible to publish',
@@ -471,12 +473,28 @@
     queue.scrollTop = row.offsetTop;
   }
   const refreshable = t => !!t.published && t.can_refresh === true;
-  const selectable = t => outgoing.updating ? refreshable(t) : !t.published && !t.hosted;
+  const selectable = t => !t.mapping_block && (outgoing.updating ? refreshable(t) : !t.published && !t.hosted);
   const supportsArt = () => !!outgoing.data.catalog_sync;
   function artButton(track,target,label) {
     const subject = target === 'album' ? track.album.title : track.title;
     return '<button type="button" class="vp3-art-action" data-art-target="' + target + '" data-art-track="' +
       esc(track.track_id) + '" aria-label="' + esc(label + ' for ' + subject) + '">' + label + '</button>';
+  }
+  function catalogReview(track) {
+    const changes = (track.differences || []).map(([label, before, after]) =>
+      '<div><dt>' + esc(label) + '</dt><dd>' + esc(before || 'Empty') + ' → ' + esc(after || 'Empty') + '</dd></div>').join('');
+    const impact = track.affected_tracks || [];
+    const blocked = track.mapping_block ? '<p class="hint vp3-missing">' + esc(track.mapping_block) + '</p>' : '';
+    const primary = (track.placements && !outgoing.review && (!track.published || refreshable(track))) ?
+      '<div class="vp3-cover-tools"><label>Primary VP3 release <select style="max-width:100%" data-vp3-primary="' +
+      esc(track.track_id) + '" aria-label="' + esc('Primary release for ' + track.title) + '"><option value="">Choose a release</option>' +
+      track.placements.map(p => '<option value="' + esc(p.id) + '"' + (p.id === track.primary ? ' selected' : '') + '>' +
+        esc([p.title, p.date, p.number && 'Track ' + p.number, p.id].filter(Boolean).join(' · ')) + '</option>').join('') +
+      '</select></label></div>' : '';
+    return primary + blocked + (impact.length ? '<p class="hint">This album cover also applies to unselected songs. ' +
+      'Inheriting tracks include ' + esc(impact.join(', ')) + '.</p>' : '') +
+      (changes ? '<details' + (outgoing.review ? ' open' : '') + '><summary>Compare VP3 with Stoneward</summary>' +
+        '<dl class="vp3-credits">' + changes + '</dl></details>' : '');
   }
   function publishSong(track) {
     const details = [track.artist, effectiveTitle(track), trackPosition(track), track.isrc && 'ISRC ' + track.isrc].filter(Boolean);
@@ -487,12 +505,15 @@
       esc(track.title) + '"' + (outgoing.ids.has(track.track_id) ? ' checked' : '') + '>';
     const creditLabels = { description:'Description', genres:'Genres', words_by:'Words', music_by:'Music', performing_artist:'Performer', publisher:'Publisher',
       label:'Label', language:'Language', composition_copyright:'Composition', master_copyright:'Master',
-      explicit:'Explicit content', release_date:'Release date' };
+      explicit:'Explicit content', release_date:'Release date', iswc:'ISWC', work_title:'Work title', recording_version:'Recording version' };
     const credits = !outgoing.review ? '' : Object.entries(creditLabels).map(([key, label]) => {
       const value = key === 'genres' ? track.genres?.join(', ') : key === 'description' ? track.description : track.metadata?.[key];
       return value == null || value === '' ? '' : '<div><dt>' + label + '</dt><dd>' + esc(value) + '</dd></div>';
     }).join('');
-    const result = status === 'published' ? 'Published · VP3 #' + track.published.catalog_track_id :
+    const native = { native_changed:'Song edited in VP3 · review there', album_changed:'Album edited in VP3 · review there',
+      attached:'Linked recording · read-only', shared_album:'Linked album · read-only', legacy:'Legacy publication · review mapping' };
+    const stateLabel = native[track.published?.metadata_state];
+    const result = stateLabel ? 'Published · ' + stateLabel : status === 'published' ? 'Published · VP3 #' + track.published.catalog_track_id :
       status === 'changed' ? (refreshable(track) ? 'Changes to sync · VP3 #' + track.published.catalog_track_id :
         'Recording changed · Review in VP3') : 'Unavailable · Review in VP3';
     const tag = !outgoing.review && selectable(track) ? 'label' : 'div';
@@ -500,7 +521,7 @@
     let controls = '';
     if (art && !outgoing.review && (!status || refreshable(track))) {
       controls = artButton(track,'song',track.artwork_source === 'song' ? 'Change song image' : 'Upload song image');
-      if (track.album?.artwork && track.artwork_source === 'song') controls += artButton(track,'inherit','Use album cover');
+      if (track.album?.artwork && (track.artwork_source === 'song' || track.mapping_block || track.published?.artwork_source === 'song')) controls += artButton(track,'inherit','Use album cover');
     }
     return '<article class="vp3-outgoing"><' + tag + ' class="vp3-song-face">' + (tag === 'label' ? input : '') +
       (art ? songCover(track) : '') +
@@ -511,7 +532,9 @@
         esc(result + (track.published?.album_id ? ' · Album #' + track.published.album_id : '')) + '</span>' : '') +
       '</div></' + tag + '>' +
       (art ? '<div class="vp3-cover-tools"><span class="' + (art === 'No cover' ? 'vp3-missing' : '') + '">' + art + '</span>' + controls + '</div>' : '') +
-      (credits ? '<dl class="vp3-credits">' + credits + '</dl>' : '') + '</article>';
+      (outgoing.review && track.art_action ? '<p class="hint">' + esc(({keep:'Keep current artwork', replace:'Replace song image',
+        inherit:'Inherit album cover', unavailable:'Artwork unavailable'})[track.art_action] || '') + '</p>' : '') +
+      catalogReview(track) + (credits ? '<dl class="vp3-credits">' + credits + '</dl>' : '') + '</article>';
   }
   function songList(tracks) {
     return '<div class="vp3-outgoing-list">' + tracks.map(publishSong).join('') + '</div>';
@@ -540,13 +563,15 @@
     const track = batch.data.tracks.find(t => t.track_id === button.dataset.artTrack);
     if (!track) return;
     const target = button.dataset.artTarget;
+    const primary = target === 'primary';
     const data = new FormData();
     data.set('action','set_artwork');
     data.set('expected_revision',String(state.connection.revision));
     data.set('track_id',track.track_id);
     data.set('revision',track.revision);
     data.set('target',target === 'album' ? 'album' : 'song');
-    if (target === 'inherit') data.set('use_album','1');
+    if (primary) { if (!button.value) return; }
+    else if (target === 'inherit') data.set('use_album','1');
     else if (file) data.set('artwork',file);
     else return;
     const status = document.createElement('div');
@@ -554,17 +579,19 @@
     status.setAttribute('role','status');
     button.parentElement.querySelector('.vp3-art-status')?.remove();
     button.parentElement.append(status);
-    status.textContent = 'Saving artwork…';
+    status.textContent = primary ? 'Saving primary release…' : 'Saving artwork…';
     state.busy = true;
-    const enabled = canvas.querySelectorAll('.vp3-music button:enabled,.vp3-music input:enabled,#vp3BackCatalog');
+    const enabled = canvas.querySelectorAll('.vp3-music button:enabled,.vp3-music input:enabled,.vp3-music select:enabled,#vp3BackCatalog');
     enabled.forEach(el => { el.disabled = true; });
     try {
       if (file && (!file.size || file.size > 8*1024*1024 || (file.type && !['image/jpeg','image/png','image/webp'].includes(file.type))))
         throw new Error('Choose a JPEG, PNG or WebP image up to 8 MiB.');
-      await ctx.uploadApi('vp3-music.php',data);
+      if (primary) await api('vp3-music.php', {action:'set_primary', expected_revision:state.connection.revision,
+        track_id:track.track_id, revision:track.revision, release_id:button.value});
+      else await ctx.uploadApi('vp3-music.php',data);
       if (!active(epoch) || batch !== outgoing) return;
       // A new album cover can change every inheriting track revision.
-      status.textContent = 'Checking artwork…';
+      status.textContent = primary ? 'Checking release…' : 'Checking artwork…';
       const fresh = await fetchInventory();
       if (!active(epoch) || batch !== outgoing) return;
       if (previews.retryAt<=Date.now()) { previews.paused=''; previews.failed.clear(); }
@@ -581,7 +608,8 @@
       }
     } catch (error) {
       if (!active(epoch) || batch !== outgoing) return;
-      status.textContent = error.message || 'Refresh songs to check the artwork.';
+      if (primary) button.value = track.primary || '';
+      status.textContent = error.message || 'Refresh songs to check the catalog.';
       status.setAttribute('role','alert');
       enabled.forEach(el => { el.disabled = false; });
       state.busy = false;
@@ -591,7 +619,15 @@
   function bindArtwork() {
     const picker = $('#vp3ArtPicker');
     if (!picker) return;
-    canvas.querySelectorAll('[data-art-target]').forEach(button => {
+    canvas.querySelectorAll('[data-vp3-primary]').forEach(select => {
+      select.dataset.artTrack = select.dataset.vp3Primary;
+      select.onchange = () => {
+        if (!select.value) { select.value = outgoing.data.tracks.find(t=>t.track_id===select.dataset.artTrack)?.primary || ''; return; }
+        select.dataset.artTarget = 'primary';
+        void saveArt(select);
+      };
+    });
+    canvas.querySelectorAll('button[data-art-target]').forEach(button => {
       button.onclick = () => {
         if (button.dataset.artTarget === 'inherit') return void saveArt(button);
         picker.value = '';
@@ -608,26 +644,40 @@
       '<div class="vp3-track-text"><strong>' + esc(row.title) + '</strong><span>' +
       esc([track.artist,effectiveTitle(track),trackPosition(track)].filter(Boolean).join(' · ')) + '</span></div></div>';
   }
+  const repairHost = row => row.status==='pending'||row.status==='needs_verification';
+  const currentHost = row => row.hosted&&(!row.status||row.status==='current');
+  function hostingStatus(row) {
+    if (row.error) return row.error;
+    if (row.status==='pending') return 'Verification interrupted · review and resume';
+    if (row.status==='needs_verification') return 'Needs re-verification · use the existing VP3 copy';
+    if (row.status==='not_selected') return 'Removed from site playback · review in Import from VP3';
+    if (row.status==='different_site') return 'Different site or workspace · reconnect to the original';
+    if (row.status==='mismatch') return 'Recording changed · review the link';
+    if (!row.available) return 'Unavailable · check connection';
+    if (currentHost(row)) return 'VP3 only'+(validTime(row.verified_ms)?' · verified '+new Date(row.verified_ms).toLocaleString():'');
+    return 'Linked · ready to verify';
+  }
   function hostingPanel(rows) {
     if (!rows?.length) return '';
-    const verified=rows.filter(row=>row.hosted).length;
+    const verified=rows.filter(currentHost).length;
     const unavailable=rows.filter(row=>!row.available).length;
-    const available=rows.filter(row=>!row.hosted&&row.available);
+    const repairs=rows.filter(repairHost).length;
+    const available=rows.filter(row=>!currentHost(row)&&row.available);
     return '<section class="vp3-hosting" aria-labelledby="vp3HostTitle"><h3 id="vp3HostTitle">Streaming host</h3>'+
-      '<p>'+verified+' of '+rows.length+' linked songs use VP3 exclusively. '+
+      '<p>'+verified+' of '+rows.length+' linked songs verified for VP3 only. '+
       (unavailable?unavailable+' unavailable. Check the connection. ':'')+
-      (available.length?'Choose songs to verify and switch. ':'')+'Stoneward keeps your originals and sales settings.</p>'+
+      (repairs?repairs+' need verification. Review the existing VP3 copies here without uploading audio again. ':'')+
+      (available.length?'Choose songs to verify. ':'')+'Stoneward keeps your originals and sales settings.</p>'+
       (available.length?'<div class="vp3-host-actions"><button type="button" class="secondary" id="vp3HostAll">Select all eligible</button>'+
       '<button type="button" class="primary" id="vp3HostSwitch" disabled>Use VP3 for streaming</button></div>':'')+
       '<p role="status" id="vp3HostReport">'+esc(outgoing.hostReport||'')+'</p>'+
       '<div class="vp3-host-list" tabindex="0" role="group" aria-labelledby="vp3HostTitle">'+
       rows.map((row,i)=>'<label class="vp3-host-row"><input type="checkbox" data-host-row="'+i+'" '+
-        (row.hosted||!row.available?'disabled ':'')+(row.hosted?'checked':'')+'>'+hostedTitle(row)+'<small>'+
-        esc(row.error||(!row.available?'Unavailable · check connection':row.hosted?'VP3 only'+
-          (validTime(row.verified_ms)?' · verified '+new Date(row.verified_ms).toLocaleString():''):'Linked · ready to verify'))+'</small></label>').join('')+'</div></section>';
+        (currentHost(row)||!row.available?'disabled ':'')+(currentHost(row)?'checked':'')+'>'+hostedTitle(row)+'<small>'+
+        esc(hostingStatus(row))+'</small></label>').join('')+'</div></section>';
   }
 
-  const hostKey = row=>JSON.stringify([row.track_id,row.recording_id]);
+  const hostKey = row=>JSON.stringify([row.track_id,row.recording_id,row.review]);
   const songFailures = new Set(['hosting_not_linked','shared_audio','recording_changed','recording_unavailable',
     'hosted_unavailable','preview_unavailable','song_unavailable','invalid_audio']);
   function onHold(batch) {
@@ -652,7 +702,7 @@
     const update=()=>{
       const n=selected().length;
       outgoing.retryHosting=new Set(selected().map(box=>hostKey(rowFor(box))));
-      submit.disabled=!n; submit.textContent='Use VP3 for streaming'+(n?' ('+n+')':'');
+      submit.disabled=!n; submit.textContent=(n&&selected().every(box=>repairHost(rowFor(box)))?'Re-verify on VP3':'Use VP3 for streaming')+(n?' ('+n+')':'');
       all.textContent=n===choices.length?'Clear selection':'Select all eligible';
     };
     choices.forEach(box=>{
@@ -663,9 +713,10 @@
     all.onclick=()=>{const value=selected().length!==choices.length;choices.forEach(box=>box.checked=value);update();};
     submit.onclick=async()=>{
       const epoch=state.epoch, batch=outgoing, picked=selected();
-      if(state.busy||!picked.length||onHold(batch)||!await confirm({title:'Stream '+songCount(picked.length)+' only from VP3?',
-        description:'Each song switches after verification. If VP3 becomes unavailable, streaming stops for that song. Stoneward keeps the files and never falls back to them.',
-        actionLabel:'Verify and switch'})||!active(epoch)||batch!==outgoing||state.busy)return;
+      const repair=picked.every(box=>repairHost(rowFor(box)));
+      if(state.busy||!picked.length||onHold(batch)||!await confirm({title:repair?'Re-verify '+songCount(picked.length)+' on VP3?':'Stream '+songCount(picked.length)+' only from VP3?',
+        description:'Verify the existing copies in VP3 workspace #'+batch.data.workspace_id+'. No audio is uploaded. Streaming pauses until verification finishes. Stoneward keeps the files and never falls back to them.',
+        actionLabel:repair?'Re-verify':'Verify and switch'})||!active(epoch)||batch!==outgoing||state.busy)return;
       state.busy=true;
       batch.retryHosting=new Set(picked.map(box=>hostKey(rowFor(box))));
       const controls=canvas.querySelectorAll('.vp3-music button,.vp3-music input,#vp3BackCatalog');
@@ -683,7 +734,7 @@
           latest=new Map(fresh.hosting.map(row=>[hostKey(row),row]));
           if(picked.some(box=>{
             const current=latest.get(hostKey(rowFor(box)));
-            return current?.available!==true||typeof current.hosted!=='boolean'||(current.hosted&&!validTime(current.verified_ms));
+            return current?.available!==true||typeof current.hosted!=='boolean'||(currentHost(current)&&!validTime(current.verified_ms));
           }))throw new Error('A recording or its availability changed. Refresh songs to review the links.');
           batch.reconcileHost=false;
         }
@@ -699,14 +750,14 @@
           if(!n)report.scrollIntoView({block:'nearest'});
           try{
             const current=latest?.get(hostKey(row));
-            const reply=current?.hosted ? current : await api('vp3-music.php',{action:'activate_hosting',confirmed:true,expected_revision:state.connection.revision,
-              track_id:row.track_id,recording_id:row.recording_id});
+            const reply=current&&currentHost(current) ? current : await api('vp3-music.php',{action:'activate_hosting',confirmed:true,expected_revision:state.connection.revision,
+              track_id:row.track_id,recording_id:row.recording_id,review:row.review});
             if(!active(epoch)||batch!==outgoing)return;
             if(reply.hosted!==true||reply.recording_id!==row.recording_id||!validTime(reply.verified_ms))
               throw new Error('Refresh to confirm hosting.');
             done++;batch.retryHosting.delete(hostKey(row));
             if(reply.activity_pending)pending++;
-            row.hosted=true;row.error='';row.verified_ms=reply.verified_ms;
+            row.hosted=true;row.status='current';row.error='';row.verified_ms=reply.verified_ms;
             const song=batch.data.tracks.find(t=>t.track_id===row.track_id);
             if(song && refreshable(song))song.hosted=true;
             else batch.data.tracks=batch.data.tracks.filter(t=>t.track_id!==row.track_id);
@@ -730,7 +781,7 @@
         paused=' Paused. '+(error.message||'The last result is unknown.')+' Confirm again to check current hosting before continuing.';
       }finally{
         if(active(epoch)&&batch===outgoing){
-          batch.hostReport=done+' of '+picked.length+' switched to VP3.'+(paused||(done<picked.length?' Review the remaining songs and retry.':''))+
+          batch.hostReport=done+' of '+picked.length+(repair?' re-verified on VP3.':' switched to VP3.')+(paused||(done<picked.length?' Review the remaining songs and retry.':''))+
             (pending?' Chat updates are pending.':'');
           state.busy=false;paint();
           const firstRetry=$('[data-host-row]:checked:not([disabled])');
@@ -835,7 +886,15 @@
           recent.set(track.published.recording_id, track.title);
       });
       outgoing = { data, ids:new Set(), recent, view:'songs', updating:!data.tracks.some(t => !t.published && !t.hosted) && data.tracks.some(refreshable), review:false, report:'', progress:null, query:'' };
-      if(saved && data.workspace_id===saved.data.workspace_id) {
+      const review=data.manual_batch;
+      if(review?.remaining?.length || review?.changed) {
+        outgoing.batch=review;
+        outgoing.updating=review.updating;
+        outgoing.ids=new Set(review.remaining.map(item=>item.track_id));
+        outgoing.report={updating:review.updating,stopped:true,message:review.confirmed+' of '+review.count+
+          ' confirmed by VP3. '+review.remaining.length+' remaining. '+(review.changed?review.changed+' changed or unavailable. ':'')+
+          'Review the selection before continuing.'};
+      } else if(saved && data.workspace_id===saved.data.workspace_id) {
         outgoing.retryHosting=saved.retryHosting;
         outgoing.ids=new Set(data.tracks.filter(t=>saved.ids.has(t.track_id)&&selectable(t)).map(t=>t.track_id));
       }
@@ -855,6 +914,12 @@
     const selected = data.tracks.filter(t => selectable(t) && ids.has(t.track_id));
     const tracks = supportsArt() ? [...albumsOf(selected,false).values()].flat().concat(selected.filter(t => !t.album?.source_key)) : selected;
     if (!tracks.length || (tracks.some(needsFullCopyCheck) && !$('#vp3PublishFullCopy')?.checked)) return;
+    const savedBatch=outgoing.batch;
+    const resume=savedBatch && savedBatch.updating===outgoing.updating && savedBatch.remaining.length===tracks.length &&
+      savedBatch.remaining.every((item,i)=>item.track_id===tracks[i].track_id);
+    const batch=resume ? savedBatch : {id:uuid(),count:tracks.length,updating:outgoing.updating,
+      remaining:tracks.map((track,i)=>({track_id:track.track_id,position:i+1}))};
+    outgoing.batch=batch;
     const progress = outgoing.progress = {done:0, total:tracks.length, tracks, updating:outgoing.updating};
     state.busy = true; state.error = ''; outgoing.report = '';
     // One request per recording. Acknowledged songs drop out of every retry.
@@ -866,10 +931,13 @@
         showUpload(progress, track);
         const reply = await api('vp3-music.php', { action:progress.updating ? 'refresh_mapping' : 'publish', expected_revision:state.connection.revision,
           track_id:track.track_id, revision:track.revision, confirmed:true,
+          batch:{id:batch.id,workspace:data.workspace_id,count:batch.count,position:batch.remaining[0].position,
+            ...(batch.remaining[0].position===1 && batch.count===tracks.length ? {manifest:tracks.map(t=>[t.track_id,t.revision])} : {})},
           ...(progress.updating ? {mapping_review:track.mapping_review} : {}),
           ...(needsFullCopyCheck(track) ? {full_copy_confirmed:true} : {}) });
         if (reply.published?.status !== 'published' || (progress.updating &&
             reply.published.recording_id !== track.published.recording_id)) throw new Error('Refresh songs to check the publication in VP3.');
+        batch.remaining.shift();
         progress.done++;
         if (!active(epoch)) return;
         track.published = reply.published;

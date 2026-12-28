@@ -102,11 +102,13 @@
         else if(resume||pending.playSong)void play();
       });
     }
-    function cancel() {
+    function cancel(recovering = false) {
       interrupt();
       completedPlay='';
       restore?.cancel(); restore=null; waiting=false;
-      vp3?.cancelPending();
+      // Network recovery shares the active grant and playback intention.
+      // A real pause, track change or sign-out still cancels both.
+      if (!recovering) vp3?.cancelPending();
       return lifecycle.begin(position());
     }
     function pause() {
@@ -166,8 +168,7 @@
         audio, isActive:() => provider.supports(track()) && (!preview() || hosted()),
         resolveSource:async (song,signal) => {
           const response = await fetch('api/vp3-music-source.php?'+new URLSearchParams({track_id:song.id}),{signal,cache:'no-store'});
-          if (!response.ok) throw new Error('Provider unavailable');
-          const result = await response.json();
+          const result = await provider.readResponse(response);
           if (song.vp3_hosted && result.source?.mode !== (preview() ? 'preview' : 'full'))
             throw new Error('Playback permission changed');
           return result;
@@ -175,7 +176,9 @@
         recoveryUrl:(track_id,digest,recording)=>new URL('api/vp3-recovery.php?'+new URLSearchParams({track_id,digest,recording}),document.baseURI).href,
         isLooping:() => repeat==='one',
         onError:error => {
-          if (provider.supports(track()) && error.retryable===false) fail('This recording is unavailable. Try another song.');
+          if (!provider.supports(track())) return;
+          if (error.retryable===false) fail('This recording is unavailable. Tap Play to check access again.');
+          else if (vp3?.state()?.confirmation_required) fail(error.retryAt ? error.message : 'Connection interrupted. Tap Play to retry.');
         }
       });
     }
@@ -188,7 +191,7 @@
       const target = at ?? (resumeAt || (same ? position() : 0));
       if (preview() && target>=60) { cutoff(); return; }
       locked=false; wantsPlay=true;
-      const token=cancel();
+      const token=cancel(retry && provider.supports(track()));
       const current = () => lifecycle.isCurrent(token) && wantsPlay;
       waiting=true; resumeAt=target;
       lifecycle.remember(token,target);
@@ -197,7 +200,8 @@
           publish();
           const player=vp3Player();
           if (retry) await player.recover(target);
-          else await player.play(track(),{position:target,restart:target===0 && !player.state()?.confirmation_required,isCurrent:current});
+          else await player.play(track(),{position:target,restart:target===0 && !player.state()?.confirmation_required,
+            reauthorize:player.state()?.terminal === true, isCurrent:current});
         } else {
           const url=source();
           const reload=retry || !same || audio.src!==url;
@@ -219,6 +223,8 @@
         if (current()) { waiting=false; resumeAt=0; publish(); }
       } catch (error) {
         if (!current()) return;
+        if (error.retryAt) { fail(error.message); return; }
+        if (error.retryable===false) { fail('This recording is unavailable. Tap Play to check access again.'); return; }
         if (audio.error?.code===2 && !networkRetry) { recover(); return; }
         fail(error.name==='NotAllowedError'?'Tap Play to continue.':'Could not play this song. Tap Play to retry.');
       }
@@ -453,7 +459,7 @@
     });
     audio.addEventListener('error',()=>{
       if (!track() || !audio.error || !audio.getAttribute('src') || !wantsPlay || locked) return;
-      if (audio.error.code===2) recover();
+      if (audio.error.code===2 || (audio.error.code===4 && provider.supports(track()))) recover();
       else if (!provider.supports(track())) {
         if (preview()) cutoff(0);
         else fail('This recording is unavailable. Try another song.');

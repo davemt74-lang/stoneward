@@ -65,7 +65,7 @@
   const covers=new Map(albums.map(a=>[a.id,a.artwork]));
   function onAlbum(t,a){
     if(!t||!covers.has(a.id)||t.releaseId===a.id)return t;
-    return {...t,releaseId:a.id,release:a.title,artwork:covers.get(a.id)||t.songArtwork||'',date:a.date||t.date};
+    return {...t,releaseId:a.id,release:a.title,artwork:t.songArtwork||covers.get(a.id)||'',date:a.date||t.date};
   }
   for(const t of songs) {
     if(!t.releaseId && t.release){

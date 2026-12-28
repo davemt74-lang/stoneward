@@ -29,6 +29,7 @@ def check(browser, base, width):
     page = browser.new_page(viewport=dict(width=width, height=844), is_mobile=mobile, has_touch=mobile, service_workers='block')
     page.set_default_timeout(12000)
     errors, requests, sent, uploads = [], [], [], []
+    batches = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(base + '/') else r.abort())
     page.route('**/admin/api/ai-providers.php?coding_catalog=*', lambda r: r.fulfill(json=dict(ok=True, models=[])))
@@ -61,6 +62,14 @@ def check(browser, base, width):
         expected = dict(action='publish', expected_revision=7, track_id=track, revision=track*64, confirmed=True)
         if track == '1':
             expected['full_copy_confirmed'] = True
+        batch=body.pop('batch')
+        batches.append(batch['id'])
+        assert len(set(batches))==1 and batch['workspace']==9 and batch['count']==2
+        assert batch['position']==int(track)+1
+        if track=='0':
+            assert batch['manifest']==[['0','0'*64],['1','1'*64]]
+        else:
+            assert 'manifest' not in batch
         assert body == expected
         sent.append(track)
         # Hold each receipt so the test observes the real UI between songs.

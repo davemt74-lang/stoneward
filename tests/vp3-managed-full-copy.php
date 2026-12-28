@@ -286,13 +286,28 @@ try{
         &&!sf_vp3_music_source_for_track(['audio'=>$short['private_master_audio']]+$track),'Preview and master substitutions invalidate the link');
     // Exercise an entire library. Keep the existing selection and verify every returned song separately.
     $batch=[$track['id']=>$recording];
-    foreach([...array_slice($singles,1),$legacy] as $candidate){
+    $reviewed=[...array_slice($singles,1),$legacy];
+    $order=array_map(static fn($row)=>[$row['id'],$shown[$row['id']]['revision']],$reviewed);
+    $reviewId=music_song_metadata_v1_uuid();
+    foreach($reviewed as $index=>$candidate){
         $id=$candidate['id'];
-        $reply=$post('publish',['track_id'=>$id,'revision'=>$shown[$id]['revision'],'confirmed'=>true,'full_copy_confirmed'=>true]);
+        $info=['id'=>$reviewId,'workspace'=>1,'position'=>$index+1,'count'=>count($order)];
+        if(!$index)$info['manifest']=$order;
+        $reply=$post('publish',['track_id'=>$id,'revision'=>$shown[$id]['revision'],'confirmed'=>true,'full_copy_confirmed'=>true,'batch'=>$info]);
+        if($index===6){
+            // Simulate a tab that never received the acknowledgement for the seventh transfer.
+            $restore=$post('publish_catalog')['manual_batch'];
+            managedCheck($restore['confirmed']===7&&$restore['remaining'][0]['position']===8&&count($restore['remaining'])===35&&$restore['id']===$reviewId,
+                'After a lost response, restore only unconfirmed songs in the original review');
+        }
         if($reply['published']['status']!=='published')throw new RuntimeException('Missing publication receipt');
         $batch[$id]=$reply['published']['recording_id'];
     }
     $reloaded=$post('publish_catalog');
+    $q=$pdo->prepare('SELECT recording_id FROM music_hosting_batches_v1 WHERE batch_id=? ORDER BY slot_number');
+    $q->execute([$reviewId]);
+    managedCheck(!$reloaded['manual_batch']&&$q->fetchAll(PDO::FETCH_COLUMN)===array_slice(array_values($batch),1),
+        'One receipt per reviewed slot in order on VP3 and no outstanding manual approval');
     $live=array_filter($reloaded['tracks'],static fn($t)=>($t['published']['status']??'')==='published');
     managedCheck(count(array_unique($batch))===43&&$uploads===43&&count($live)===43,
         '43 distinct recordings published once, stable after reload');

@@ -11,6 +11,33 @@
   const failure = (code = 'audio_source_unavailable', retryable = false) => Object.assign(new Error(
     retryable ? 'The music connection could not be confirmed. Try Play again.' : 'This VP3 recording is currently unavailable.'), { code, retryable });
   const interrupted = () => Object.assign(new Error('Playback was interrupted.'), { name: 'AbortError', code: 'audio_playback_interrupted' });
+  function busy(status, retryAt, now) {
+    const error = failure('audio_network_error', true);
+    error.message = 'VP3 is busy. Try Play again in ' + Math.max(1, Math.ceil((retryAt - now) / 1000)) + ' seconds.';
+    return Object.assign(error, { status, retryAt });
+  }
+  // Both the same-origin grant resolver and the CORS transport may receive
+  // HTML from the host. A readable denial is final regardless of the body.
+  async function readResponse(response, now = Date.now) {
+    const status = response.status;
+    if ([401,403,404,406,410].includes(status)) throw Object.assign(failure(), { status });
+    let result;
+    try { result = await response.json(); } catch (_) {
+      if (!status || response.ok) throw failure('audio_network_error', true);
+    }
+    if (response.ok && result?.ok === true) return result;
+    const retryable = result?.retryable !== false && (status === 429 || status >= 500 || result?.retryable === true);
+    if (retryable) {
+      const header = response.headers?.get?.('Retry-After')?.trim() || '';
+      const stamp = now();
+      const seconds = /^\d{1,10}$/.test(header) ? Number(header) : Math.ceil((Date.parse(header) - stamp) / 1000);
+      const hint = result?.details?.retry_after_seconds;
+      const wait = Math.max(Number.isFinite(seconds) ? seconds : 0, Number.isSafeInteger(hint) && hint <= 9999999999 ? hint : 0);
+      if (status === 429 || wait > 0) throw busy(status, stamp + (wait > 0 ? wait : 60) * 1000, stamp);
+    }
+    throw Object.assign(failure(retryable ? 'audio_network_error' : 'audio_source_unavailable', retryable), { status,
+      outage: status === 503 && result?.protocol === protocol && result.ok === false && result.retryable === true && result.code === 'temporarily_unavailable' });
+  }
   function reference(track) {
     const value = track?.audio_source;
     return value?.kind === 'vp3' && ['installation_id', 'site_id', 'recording_id'].every(key => typeof value[key] === 'string' && uuidPattern.test(value[key]))
@@ -91,6 +118,14 @@
     const key = () => 'mps1_' + Array.from(random.getRandomValues(new Uint8Array(32)), x => x.toString(16).padStart(2, '0')).join('');
     let current = null, disposed = false, operation = 0, activeOperation = null, draining = false, renewTimer = null;
     let wantsAudio = false, renewing = false, mediaChanges = 0;
+    let backoff = null;
+    function checkBackoff() {
+      if (backoff?.retryAt > wallClock()) throw busy(backoff.status, backoff.retryAt, wallClock());
+      backoff = null;
+    }
+    function rememberBackoff(error) {
+      if (error?.retryAt > (backoff?.retryAt || 0)) backoff = { status:error.status, retryAt:error.retryAt };
+    }
     const queue = [];
     const rate = () => Math.max(.25, Math.min(4, number(audio.playbackRate) || 1));
     const position = () => milliseconds(number(audio.currentTime) * 1000);
@@ -143,6 +178,7 @@
       let outage=true, last = failure('audio_network_error', true);
       for (let attempt = 0; attempt < 3; attempt++) {
         if (signal?.aborted) throw interrupted();
+        checkBackoff();
         const request = new AbortController(), abort = () => request.abort();
         signal?.addEventListener('abort', abort, { once: true });
         const timeout = schedule(abort, options.requestTimeoutMs ?? 12000);
@@ -151,28 +187,14 @@
             cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer', keepalive: true,
             headers: { 'Content-Type': 'application/json', ...(body.action === 'playback.begin' ? {} : { Authorization: 'Bearer ' + p.key }) },
             body: serialized, signal: request.signal });
-          let result; try { result = await response.json(); } catch (_) {
-            if (response.status !== 429) throw failure('audio_network_error', true);
-          }
-          // Site throttles require a later user retry. Never issue three immediate
-          // attempts or treat a capacity limit as local-recovery authorization.
-          if (response.status === 429) {
-            const retryable = result?.retryable !== false;
-            const wait = result?.details?.retry_after_seconds === 30 ? 30 : 60;
-            const error = failure(retryable ? 'audio_network_error' : 'audio_source_unavailable', retryable);
-            if (retryable) error.message = 'VP3 is busy. Try Play again in ' + wait + ' seconds.';
-            throw Object.assign(error,{status:429});
-          }
-          if (!response.ok || result?.ok !== true || result?.protocol !== protocol) {
-            const retryable = result?.retryable === true || response.status >= 500;
-            throw Object.assign(failure(retryable ? 'audio_network_error' : 'audio_source_unavailable', retryable), { status: response.status,
-              outage:response.status===503&&result?.protocol===protocol&&result.ok===false&&result.retryable===true&&result.code==='temporarily_unavailable' });
-          }
+          const result = await readResponse(response, wallClock);
+          if (result.protocol !== protocol) throw failure();
           return result;
         } catch (error) {
           if (signal?.aborted) throw interrupted();
           last = typeof error?.retryable === 'boolean' ? error : failure('audio_network_error', true);
-          if (!last.retryable || last.status === 429) throw last;
+          rememberBackoff(last);
+          if (!last.retryable || last.retryAt) throw last;
           if (!last.outage) outage=false;
         } finally { unschedule(timeout); signal?.removeEventListener('abort', abort); }
         if (attempt < 2) await new Promise(resolve => schedule(resolve, options.retryDelayMs ?? 300 * (attempt + 1)));
@@ -219,14 +241,15 @@
       }
       p.lastClock = now; p.lastPosition = at; p.lastRate = rate();
     }
-    function enqueue(p, type, state) {
+    function enqueue(p, type, state, at = position()) {
       if (!p?.sessionId || p.failed || p.closed || !p.started || p.local || p.switching) return;
       if (queue.length >= 256 || p.seq >= 10000) { terminal(p, failure()); return; }
       const elapsed = milliseconds(Math.max(p.lastElapsed, clock() - p.created)); p.lastElapsed = elapsed;
       const body = Object.freeze({ protocol, action: 'playback.events', site_id: p.source.site_id, session_id: p.sessionId,
-        event_id: uuid(), seq: ++p.seq, event_type: type, state, position_ms: position(), elapsed_ms: elapsed,
+        event_id: uuid(), seq: ++p.seq, event_type: type, state, position_ms: at, elapsed_ms: elapsed,
         cumulative_played_ms: Math.min(elapsed, milliseconds(p.played)), playback_rate: rate(), muted: !!audio.muted,
         loop: looping(), observation_partial: p.partial || queue.some(entry => entry.play === p) });
+      p.reported = body.cumulative_played_ms;
       p.state = state; p.lastReport = clock(); queue.push({ play: p, body }); void drain(); publish();
     }
     // Fallback can only continue an already authorized play. A network
@@ -294,7 +317,7 @@
       scheduleRenew();
     }
     function progress() {
-      const p = current; if (!active() || !p?.started || p.failed || p.closed || p.confirmationRequired) return;
+      const p = current; if (!active() || !p?.started || p.failed || p.closed || p.confirmationRequired || audio.seeking) return;
       sample(p);
       if (p.state === 'playing' && clock() - p.lastReport >= 10000) enqueue(p, 'heartbeat', 'playing');
     }
@@ -302,11 +325,19 @@
       const p = current; if (!p?.started || p.failed || p.closed || audio.ended) return;
       if(p.local){p.state='paused';publish();return;}
       sample(p, true);
-      if (renewing || mediaChanges > 0 || audio.error) { if (p.state !== 'buffering') enqueue(p, 'waiting', 'buffering'); }
+      if (mediaChanges > 0 || audio.error) { if (p.state !== 'buffering') enqueue(p, 'waiting', 'buffering'); }
       else { wantsAudio = false; clearRenew(); if (p.state !== 'paused') enqueue(p, 'pause', 'paused'); }
     }
     function buffer() { const p = current; if (p?.started && !p.failed && !p.closed && p.state === 'playing') { sample(p); enqueue(p, 'waiting', 'buffering'); } }
-    function seeking() { const p = current; if (p?.started && !p.failed && !p.closed) { p.lastClock = clock(); p.lastPosition = position(); enqueue(p, 'seek', audio.paused ? 'paused' : 'seeking'); } }
+    function seeking() {
+      const p = current;
+      if (!p?.started || p.failed || p.closed || p.confirmationRequired) return;
+      // currentTime is already the destination. Submit heard time at its last
+      // observed sample first. A seek itself must always carry zero new time.
+      if (p.state === 'playing' && milliseconds(p.played) > p.reported) enqueue(p, 'heartbeat', 'playing', p.lastPosition);
+      p.lastClock = clock(); p.lastPosition = position();
+      enqueue(p, 'seek', audio.paused ? 'paused' : 'seeking');
+    }
     function seeked() { const p = current; if (!p?.started || p.failed || p.closed) return; p.lastClock = clock(); p.lastPosition = position(); if (!audio.paused && !audio.seeking) playing(); }
     function naturalEnd(p) {
       if (!audio.ended || looping()) return false;
@@ -424,7 +455,11 @@
       }
     }
     async function prepare(track, settings, context, at) {
-      const expected = reference(track), result = await options.resolveSource(track, context.signal);
+      checkBackoff();
+      const expected = reference(track);
+      let result;
+      try { result = await options.resolveSource(track, context.signal); }
+      catch (error) { rememberBackoff(error); throw error; }
       if (!context.valid()) throw interrupted();
       const source = sourceDescriptor(result?.source || result, expected);
       if (track.vp3_hosted && !source.hosted_grant) throw failure();
@@ -473,7 +508,8 @@
       clearRenew(); const context = operationContext(settings); wantsAudio = true;
       const at = number(settings.position ?? audio.currentTime);
       try {
-        if (!same(current, track) || current.closed || (settings.restart === true && current.started && !current.confirmationRequired && !current.failed)) {
+        if (!same(current, track) || current.closed || (settings.reauthorize === true && current.failed) ||
+            (settings.restart === true && current.started && !current.confirmationRequired && !current.failed)) {
           finish(); audio.pause(); current = null;
           audio.removeAttribute?.('src'); audio.load();
           current = await prepare(track, settings, context, at);
@@ -505,6 +541,9 @@
       const p = current;
       if (!active() || !p?.sessionId || p.closed || p.failed) throw p?.failed || failure();
       if (p.local) throw failure('local_recovery_unavailable',true);
+      // A network error may reset the decoder while a scheduled renewal is
+      // already in flight. Reuse it with the last heard position and intent.
+      if (recovery) p.recovery = recovery;
       if (p.renewTask) return p.renewTask;
       const epoch = operation, valid = () => active() && current === p && !p.failed && operation === epoch;
       renewing = true;
@@ -517,24 +556,24 @@
           // Renew authority at the usual deadline even when all remaining
           // bytes are buffered. Reopening a healthy buffer would interrupt
           // iOS/Chromium playback to seek back to exactly the same position.
-          if(scheduled && bufferedToEnd()){
+          if(scheduled && !p.recovery && bufferedToEnd()){
             options.onTransport?.('vp3_renew_buffered');scheduleRenew();return safeState();
           }
-          const at = recovery ? recovery.position : number(audio.currentTime);
-          const resume = wantsAudio && (recovery ? recovery.wanted : !audio.paused);
+          const at = p.recovery ? p.recovery.position : number(audio.currentTime);
+          const resume = wantsAudio && (p.recovery ? p.recovery.wanted : !audio.paused);
           sample(p); renewing = true; buffer();
           await applyMedia(p, at, valid, null, resume);
           scheduleRenew(); return safeState();
         } catch (error) {
           if(valid()&&!p.local){
-            try{if(await useLocal(p,error,recovery?.position))return safeState();}catch(localError){if(p.local)throw localError;}
+            try{if(await useLocal(p,error,p.recovery?.position))return safeState();}catch(localError){if(p.local)throw localError;}
           }
           if(!valid()||p.local)throw interrupted();
           options.onTransport?.(error?.retryable === false?'vp3_denied':'vp3_renew_interrupted');
           if (error?.retryable === false) terminal(p, error);
           else if (error?.name !== 'AbortError') requireConfirmation(p, error);
           throw error;
-        } finally { renewing = false; p.renewTask = null; publish(); }
+        } finally { renewing = false; p.renewTask = null; p.recovery = null; publish(); }
       })();
       return p.renewTask;
     }
@@ -580,7 +619,7 @@
     }
     return changed;
   }
-  const exported = Object.freeze({ protocol, refreshHosted, supports, isProviderSource, hasPlayableSource, reference, sourceDescriptor, safeSourcePage: page, readDuration, create });
+  const exported = Object.freeze({ protocol, refreshHosted, supports, isProviderSource, hasPlayableSource, reference, sourceDescriptor, safeSourcePage: page, readDuration, readResponse, create });
   root.SFVP3Music = exported;
   if (typeof module !== 'undefined' && module.exports) module.exports = exported;
 })(typeof window === 'undefined' ? globalThis : window);

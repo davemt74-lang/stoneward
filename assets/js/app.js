@@ -5321,13 +5321,15 @@
     if(vp3Main)return vp3Main;
     if(!window.SFVP3Music)throw new Error('The VP3 music player is unavailable.');
     vp3Main=window.SFVP3Music.create({audio,
-      resolveSource:async(track,signal)=>api('vp3-music-source.php?'+new URLSearchParams({track_id:String(track.id)}),undefined,signal),
+      resolveSource:async(track,signal)=>window.SFVP3Music.readResponse(await fetch((cfg.apiBase||'api')+'/vp3-music-source.php?'+
+        new URLSearchParams({track_id:String(track.id)}),{credentials:'same-origin',signal,cache:'no-store'})),
       recoveryUrl:(track_id,digest,recording)=>new URL((cfg.apiBase||'api')+'/vp3-recovery.php?'+new URLSearchParams({track_id,digest,recording}),document.baseURI).href,
       isActive:()=>!!st.track&&window.SFVP3Music.supports(st.track),
       canComplete:()=>!playbackEndedEarly(),
       onTransport:event=>playbackLifecycle.note?.(event,audio.currentTime,st.track?.id),
       onError:error=>{
-        if(error.retryable===false)playbackProblem('This VP3 song is unavailable. Check the site connection or choose another song.');
+        if(error.retryAt)playbackProblem(error.message);
+        else if(error.retryable===false)playbackProblem('This VP3 song is unavailable. Check the site connection or choose another song.');
         else if(vp3Main?.state()?.confirmation_required)playbackProblem('The VP3 connection could not be confirmed. Tap Play to retry.');
       }
     });
@@ -5373,7 +5375,7 @@
     audio.pause();audio.preload='auto';audio.src=source;audio.load();
     return true;
   }
-  function play(t,resumeAt=0,source='player',keepPlaylist=false,onFailure=null,listeningContext=null){
+  function play(t,resumeAt=0,source='player',keepPlaylist=false,onFailure=null,listeningContext=null,reauthorize=false){
     if(playbackLifecycle.unavailable){
       featureIssue('The music player could not load. Reload to try again.');
       return Promise.resolve(false);
@@ -5402,7 +5404,7 @@
     updateFooterPlayer();
     let attempt;
     if(provider){
-      attempt=vp3MainPlayer().play(t,{position:startAt,restart:!changing&&startAt===0&&!vp3Main?.state()?.confirmation_required&&vp3Main?.state()?.state!=='pending',isCurrent:()=>playbackWantsAudio&&playbackLifecycle.isCurrent(token),sourceSurface:listeningContext?.scene_id||listeningContext?.gallery_id?'canvas':String(source).startsWith('agent')?'agent':'player'});
+      attempt=vp3MainPlayer().play(t,{position:startAt,reauthorize,restart:!changing&&startAt===0&&!vp3Main?.state()?.confirmation_required&&vp3Main?.state()?.state!=='pending',isCurrent:()=>playbackWantsAudio&&playbackLifecycle.isCurrent(token),sourceSurface:listeningContext?.scene_id||listeningContext?.gallery_id?'canvas':String(source).startsWith('agent')?'agent':'player'});
     }else if(resumeNeeded){
       // Manual resume uses the same verified-seek gate as automatic network recovery.
       attempt=new Promise((resolve,reject)=>{
@@ -5423,14 +5425,14 @@
       if(!playbackLifecycle.isCurrent(token))return false;
       onFailure?.(error);
       const blocked=error?.name==='NotAllowedError';
-      playbackProblem(blocked?'Tap Play to allow audio for this session.':'Playback unavailable · tap Play to retry.');
+      playbackProblem(error?.retryAt?error.message:blocked?'Tap Play to allow audio for this session.':'Playback unavailable · tap Play to retry.');
       agent('idle',blocked?'Tap Play to allow audio for this session.':'The browser could not start “'+t.title+'.” Check its audio in Media Health.');return false;
     });
   }
   function toggle(){
     if(!st.track)return;
     if(!audio.paused&&footerPlayer?.dataset.playbackPhase!=='error'){recordListen('pause');invalidatePlayback();audio.pause();st.playing=false;agent('idle','Paused “'+st.track.title+'.”');updateFooterPlayer();return}
-    void play(st.track,savedPlaybackPosition(),st.playSource,!!st.playlistPlayback.playlistId);
+    void play(st.track,savedPlaybackPosition(),st.playSource,!!st.playlistPlayback.playlistId,null,null,true);
   }
   function seekPlayback(fraction){
     if(!Number.isFinite(fraction)||fraction<0||fraction>1||!Number.isFinite(audio.duration)||audio.duration<=0)return;

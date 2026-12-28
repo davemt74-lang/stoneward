@@ -5,6 +5,7 @@ if(!defined('SF_ROOT'))exit;
 /** The export uses the public player's release membership and saved order. Older
  * catalogs may only store the release name on individual recordings. */
 function sf_vp3_mapping_album_key(array $song):string {
+    if(isset($song['legacy_key']))return $song['legacy_key'];
     $rid=(string)($song['releaseId']??'');
     $title=sf_vp3_music_text($song['release']??'');
     if($title===''||($rid===''&&strcasecmp($title,'Unreleased')===0))return '';
@@ -12,15 +13,56 @@ function sf_vp3_mapping_album_key(array $song):string {
 }
 
 function sf_vp3_mapping_context(array $albums,array $stream,array $state):array {
-    $releases=[];$order=[];$positions=[];$number=[];
+    $releases=[];$order=[];$positions=[];$number=[];$placements=[];$legacyTitles=[];$legacy=[];$titles=[];
     foreach($albums as $album){
         if(!empty($album['id']))$releases[(string)$album['id']]=$album;
     }
     foreach($stream['releases'] as $album){
-        foreach($album['ids'] as $i=>$id)$positions[$album['id']][$id]=$i+1;
+        $rid=$album['id'];
+        if(!isset($releases[$rid]))continue;
+        $titles[$album['title']][]=$rid;
+        foreach($album['ids'] as $i=>$id){
+            $positions[$rid][$id]=$i+1;
+            $placements[$id][$rid]=true;
+        }
     }
-    $tracks=sf_track_map();$defaults=[];
+    $tracks=sf_track_map();$defaults=[];$songs=[];
+    // An accepted title-only release keeps its original key across a rename.
+    // Never use a title to merge two previously distinct release identities.
     foreach($stream['tracks'] as $song){
+        if($song['releaseId']!=='')continue;
+        $old=$state['connection']['catalog_legacy_keys'][$song['id']]??null;
+        if(is_string($old)&&preg_match('/^[a-f0-9]{64}$/D',$old)){
+            $legacy[$song['release']][$old]=true;
+            $legacyTitles[$old][$song['release']]=true;
+        }
+    }
+    foreach($stream['tracks'] as $song){
+        $id=$song['id'];$track=$tracks[$id]??null;
+        $choices=$placements[$id]??[];
+        if(empty($track['release_id'])&&!empty($track['release'])&&count($titles[$track['release']]??[])>1){
+            foreach($titles[$track['release']] as $rid)$choices[$rid]=true;
+        }
+        if(count($choices)>1){
+            $selected=$state['connection']['catalog_primary'][$id]??'';
+            foreach($choices as $rid=>$_){
+                $r=$releases[$rid];
+                $song['placements'][]=['id'=>(string)$rid,'title'=>sf_vp3_music_text($r['title']??'',190),
+                    'date'=>sf_vp3_music_text($r['release_date']??'',20),'number'=>$positions[$rid][$id]??0];
+            }
+            if(!isset($choices[$selected]))$song['mapping_block']='Choose a primary release for VP3.';
+            else{
+                $song['primary']=$selected;$song['releaseId']=$selected;
+                $song['release']=$releases[$selected]['title'];
+            }
+        }
+        if($song['releaseId']===''&&isset($legacy[$song['release']])){
+            $keys=$legacy[$song['release']];$key=array_key_first($keys);
+            if(count($keys)!==1||count($legacyTitles[$key])!==1)
+                $song['mapping_block']='Resolve the conflicting releases in Catalog before syncing.';
+            else $song['legacy_key']=$key;
+        }
+        $songs[$id]=$song;
         $key=sf_vp3_mapping_album_key($song);
         if($key==='')continue;
         $order[$song['id']]=$positions[$song['releaseId']][$song['id']]??($number[$key]=($number[$key]??0)+1);
@@ -35,7 +77,7 @@ function sf_vp3_mapping_context(array $albums,array $stream,array $state):array 
             elseif($defaults[$key][$name][0]!==$value)$defaults[$key][$name]=['',''];
         }
     }
-    return ['defaults'=>$defaults,'releases'=>$releases,'order'=>$order,'files'=>[],'covers'=>$state['connection']['catalog_covers']??[],
+    return ['songs'=>$songs,'defaults'=>$defaults,'releases'=>$releases,'order'=>$order,'files'=>[],'covers'=>$state['connection']['catalog_covers']??[],
         'origin'=>$state['connection']['origin']??''];
 }
 
@@ -133,12 +175,21 @@ function sf_vp3_mapping_fields(array $track,array $song,array &$context,array &$
     $direct=$override===null&&$albumCover&&$songRef===$coverRef?null:sf_vp3_mapping_cover($songRef,'track',$id,$override);
     // Catalog importers sometimes copy the cover URL onto each track. Keep these
     // songs inheriting the release, unless the admin explicitly chose a song image.
+    $problem=$song['mapping_block']??'';
+    if($problem===''&&$albumKey!==''&&!$albumCover&&($coverRef!==''||isset($context['covers']['album'][$albumKey])))
+        $problem='Album cover unavailable. Restore it or upload a replacement. VP3 keeps the existing image.';
+    if($problem===''&&!$direct&&$override!=='inherit'&&($override!==null||($songRef!==''&&$songRef!==$coverRef)))
+        $problem='Song image unavailable. Restore it, replace it or choose the album cover. VP3 keeps the existing image.';
     if($direct&&$override===null&&$albumCover&&$direct['sha256']===$albumCover['sha256'])$direct=null;
     if($direct)$file['cover_file']=$direct;
     $url=sf_vp3_mapping_preview('song',$key,$direct);
     $position=(int)($track['track_number']??$track['metadata']['track_number']??0);
     if($position<1||!empty($release['track_ids']))$position=$context['order'][$id]??0;
-    return ['album'=>$album,'track_number'=>max(0,min(9999,$position)),
+    $choices=array_intersect_key($song,array_flip(['placements','primary']));
+    if($problem!=='')$choices['mapping_block']=$problem;
+    if($override==='inherit')$choices['inherit_cover']=true;
+    if($album&&$song['releaseId']==='')$choices['legacy_album']=true;
+    return $choices+['album'=>$album,'track_number'=>max(0,min(9999,$position)),
         'description'=>sf_vp3_music_text($track['description']??$track['story']??'',2000),
         'song_artwork'=>$url,'artwork'=>$url?:($album['artwork']??''),
         'artwork_source'=>$direct?'song':($albumCover?'album':'none')];
@@ -147,12 +198,14 @@ function sf_vp3_mapping_fields(array $track,array $song,array &$context,array &$
 /** Both manual publication and the reviewed automatic worker use this serializer.
  * Never pass a catalog row, private file path or stream credential to VP3 as metadata. */
 function sf_vp3_mapping_payload(array $source,bool $supported,bool $sync=false):array {
+    if(!empty($source['mapping_block']))sf_vp3_music_fail('mapping_review_required',$source['mapping_block'],409);
     $fields=['title','artist','release','metadata','isrc','duration_ms','sha256','revision'];
     if(!$sync)array_push($fields,'extension','size');
     $song=array_intersect_key($source,array_flip($fields));
     $song+=['source_key'=>sf_vp3_publication_key($source['track_id']),'genre'=>sf_vp3_music_text(implode(', ',$source['genres']),120)];
     if($supported){
         if($source['album'])$song['release']=$source['album']['title'];
+        if($sync&&!empty($source['inherit_cover']))$song['artwork_action']='inherit';
         $song+=['album'=>null,'track_number'=>$source['track_number'],'description'=>$source['description'],
             'cover_sha256'=>$source['cover_file']['sha256']??''];
         if($source['album']){
@@ -185,6 +238,61 @@ function sf_vp3_mapping_files(array $source,bool $supported,bool $sync=false):ar
     return $files;
 }
 
+/** Compare only artist-visible fields. Never send the provider's private map to Admin. */
+function sf_vp3_mapping_compare(array &$row,array $receipt):void {
+    $remote=$receipt['current']??null;
+    if(!is_array($remote)||($receipt['status']??null)!=='published')return;
+    $album=$row['album']??[];
+    $local=['title'=>$row['title'],'performing_artist'=>$row['artist'],'isrc'=>$row['isrc'],
+        'description'=>$row['description'],'genre'=>sf_vp3_music_text(implode(', ',$row['genres']),120),
+        'album'=>$album['title']??'','track_number'=>(string)$row['track_number'],
+        'album_date'=>$album['release_date']??'','album_type'=>$album['type']??'',
+        'album_genre'=>$album['genre']??'','album_description'=>$album['description']??'']+$row['metadata'];
+    $local['work_title']=($local['work_title']??'')?:$local['title'];
+    $local['explicit']=($local['explicit']??'')?:'unknown';
+    $remote['album']=$receipt['album']??'';$remote['track_number']=(string)($receipt['track_number']??0);
+    foreach(['title'=>'Song','performing_artist'=>'Artist','words_by'=>'Lyrics','music_by'=>'Music','publisher'=>'Publisher',
+        'language'=>'Language','explicit'=>'Explicit content','composition_copyright'=>'Composition copyright',
+        'master_copyright'=>'Master copyright','label'=>'Label','isrc'=>'ISRC','iswc'=>'ISWC','recording_version'=>'Recording version',
+        'work_title'=>'Work title','description'=>'Description','genre'=>'Song genre','album'=>'Album','track_number'=>'Track',
+        'album_date'=>'Release date','album_type'=>'Release type','album_genre'=>'Album genre','album_description'=>'Album notes'] as $k=>$label){
+        $before=sf_vp3_music_text($remote[$k]??'',2000);$after=sf_vp3_music_text($local[$k]??'',2000);
+        if($before!==$after)$row['differences'][]=[$label,$before,$after];
+    }
+    $same=!empty($remote['album_source'])&&($album['source_key']??null)===$remote['album_source'];
+    $version=static fn($url)=>preg_match('/&v=([a-f0-9]{64})$/D',$url,$m)?$m[1]:'';
+    $new=$version($row['song_artwork']??'');
+    $shared=$version($album['artwork']??'');
+    $replacing=$same&&$shared!==''&&$shared!==($remote['album_art']??'');
+    if($replacing)$row['shared_change']=true;
+    if($same&&$shared===''&&!empty($remote['album_art']))
+        $row['mapping_block']='Album cover unavailable. Restore it or upload a replacement. VP3 keeps the existing image.';
+    if($new===''&&!empty($remote['song_art'])&&empty($row['inherit_cover']))
+        $row['mapping_block']='Song image unavailable. Restore it, replace it or choose the album cover. VP3 keeps the existing image.';
+    if(!empty($row['mapping_block']))$row['art_action']='unavailable';
+    elseif($new!=='')$row['art_action']=$new===($remote['song_art']??'')?'keep':'replace';
+    elseif($shared!=='')$row['art_action']=!$replacing&&$same&&($receipt['artwork_source']??'')==='album'?'keep':'inherit';
+    else $row['art_action']='keep';
+    if($replacing)$row['differences'][]=['Album cover',empty($remote['album_art'])?'No cover':'Current cover','New cover'];
+    if(in_array($row['art_action'],['replace','inherit'],true))
+        $row['differences'][]=['Song image',($receipt['artwork_source']??'none')==='none'?'No image':
+            ($receipt['artwork_source']==='album'?'Album cover':'Current song image'),$new?'New song image':'Inherit album cover'];
+}
+
+/** Include inheriting tracks that the artist did not select in this batch. */
+function sf_vp3_mapping_impact(array &$rows,array $receipts,array $provider):void {
+    $affected=[];
+    foreach($provider as $key=>$list)if(is_array($list))foreach($list as $id=>$title)
+        $affected[$key][$id]=sf_vp3_music_text($title,190);
+    foreach($rows as $row){
+        $receipt=$receipts[sf_vp3_publication_key($row['track_id'])]??null;
+        $key=$receipt['current']['album_source']??'';
+        if($key!==''&&($receipt['artwork_source']??'none')!=='song')
+            $affected[$key][$receipt['catalog_track_id']]=sf_vp3_music_text($receipt['current']['title']??'')?:$row['title'];
+    }
+    foreach($rows as &$row)if(!empty($row['shared_change']))$row['affected_tracks']=array_values($affected[$row['album']['source_key']]??[]);
+}
+
 function sf_vp3_mapping_entry(string $id,string $revision):array {
     $excluded=null;
     foreach(sf_vp3_music_export_entries($id,$excluded,true,true) as $entry){
@@ -192,6 +300,53 @@ function sf_vp3_mapping_entry(string $id,string $revision):array {
         return $entry;
     }
     sf_vp3_music_fail('song_unavailable','This recording is no longer available for catalog sync.',409);
+}
+
+/** Only change Connect's primary placement. The artist's local release membership stays intact. */
+function sf_vp3_mapping_primary(array $input,array $c):array {
+    sf_vp3_music_fields($input,['action','expected_revision','track_id','revision','release_id']);
+    foreach(['track_id','revision','release_id'] as $name)if(!is_string($input[$name]??null))
+        sf_vp3_music_fail('invalid_request','Choose a primary release.');
+    return sf_vp3_music_mutate(static function(&$latest)use($c,$input){
+        sf_vp3_music_expect_revision($latest,$input['expected_revision']);
+        if($latest['pending']||($latest['connection']['site_id']??null)!==$c['site_id'])
+            sf_vp3_music_fail('connection_conflict','The site changed. Review your connection.',409);
+        [$row]=sf_vp3_mapping_entry($input['track_id'],$input['revision']);
+        if(!in_array($input['release_id'],array_column($row['placements']??[],'id'),true))
+            sf_vp3_music_fail('invalid_request','Choose a published release containing this recording.');
+        $latest['connection']['catalog_primary'][$input['track_id']]=$input['release_id'];
+        return ['ok'=>true];
+    });
+}
+
+/** Recover pre-upgrade title keys from this site's verified publications only.
+ * A renamed legacy album must still address the prior album, even on the first review. */
+function sf_vp3_mapping_recover_keys(array $state,array $rows,array $receipts):bool {
+    $bind=[];$refresh=false;
+    foreach($rows as $row){
+        $id=$row['track_id'];
+        if(empty($row['legacy_album'])||isset($state['connection']['catalog_legacy_keys'][$id]))continue;
+        $receipt=$receipts[sf_vp3_publication_key($id)]??null;
+        $key=$receipt['current']['album_source']??'';
+        if(($receipt['metadata_state']??'')!=='mapped'||!sf_vp3_v2_hex($key)||
+            sf_vp3_mapping_album_key(['release'=>$receipt['album']??''])!==$key)continue;
+        $bind[$id]=$key;
+        if($key!==$row['album']['source_key'])$refresh=true;
+    }
+    if($bind)sf_vp3_music_mutate(static function(&$latest)use($state,$bind){
+        sf_vp3_music_expect_revision($latest,$state['revision']);
+        if(($latest['connection']['site_id']??null)!==$state['connection']['site_id'])sf_vp3_music_fail('connection_conflict','Refresh your connection.',409);
+        foreach($bind as $id=>$key)$latest['connection']['catalog_legacy_keys'][$id]??=$key;
+    });
+    return $refresh;
+}
+
+function sf_vp3_mapping_remember(array $source,array $c):void {
+    if(empty($source['legacy_album']))return;
+    sf_vp3_music_mutate(static function(&$latest)use($source,$c){
+        if(($latest['connection']['site_id']??null)===$c['site_id']&&($latest['connection']['installation_id']??null)===$c['installation_id'])
+            $latest['connection']['catalog_legacy_keys'][$source['track_id']]=$source['album']['source_key'];
+    });
 }
 
 function sf_vp3_mapping_set(array $input,array $files,array $c):array {

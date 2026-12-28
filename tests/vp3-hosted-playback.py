@@ -32,13 +32,13 @@ def seed(site):
     # Retain each original on disk. Reset last-access time to detect MIME and hash reads.
     retained=[site/'storage/media/fixture.mp3',site/'assets/audio/variable.mp3']
     for index,song in enumerate(songs[:2]):
-        song['vp3_hosted']=dict(identity,recording_id=recording if index==0 else session,asset_id=asset,
+        song['vp3_hosted']=dict(identity,workspace_id=3,site_revision=2,verified_ms=100,recording_id=recording if index==0 else session,asset_id=asset,
             source_key=sha(('stoneward-track:'+song['id']).encode()),sha256=sha(retained[index].read_bytes()))
     original.write_text(json.dumps(songs))
     from os import utime
     for f in retained:utime(f,(1000,1000))
     secret=app['cli'](site,"require_once SF_ROOT.'/api/ai.php';echo sf_ai_encrypt('vmp1_'.str_repeat('f',64));")
-    con=dict(identity,provider_url=api,credential_payload=secret,state='ready',recording_ids=[recording],
+    con=dict(identity,workspace_id=3,site_revision=2,provider_url=api,credential_payload=secret,state='ready',recording_ids=[recording],
              origin='https://artist.example.com',selection_revision=4,
              recovery={recording:sha(('song-0:'+sha(full)).encode())})
     imports={identity['installation_id']+':'+recording:dict(site_id=identity['site_id'],track_id='song-0',hosted=True,
@@ -55,6 +55,8 @@ function sf_vp3_music_runtime_context():array {
         if($method!=='POST'||$body['action']!=='hosted.grant'||$body['origin']!=='https://artist.example.com'
             ||$bearer!=='vmp1_'.str_repeat('f',64))throw new RuntimeException('Unexpected grant call.');
         $reply=json_decode(file_get_contents(SF_ROOT.'/provider.json'),true);
+        if(isset($reply['error']))return $reply['error'];
+        if(($reply['test']??false)!==($body['site_test']??false))throw new RuntimeException('Incorrect site test classification');
         $mode=$body['mode'];
         return ['status'=>200,'body'=>$reply[$mode]];
     }];
@@ -63,7 +65,7 @@ function sf_vp3_music_runtime_context():array {
     provider={}
     for mode,body in [('full',full),('preview',preview)]:
         provider[mode]=dict(ok=True,protocol='vp3_music_provider_v1',installation_id=identity['installation_id'],
-            site=dict(site_id=identity['site_id'],origin=con['origin'],environment='production',verified_ms=10,
+            site=dict(site_id=identity['site_id'],workspace_id=3,origin=con['origin'],environment='production',verified_ms=10,
                       status='active',selection_revision=4,revision=2),recording_id=recording,asset_id=asset,
             mode=mode,play_id=play,hosted_grant=grant,expires_ms=int(time.time()+120)*1000,sha256=sha(body),
             mime='audio/mpeg',byte_size=len(body))
@@ -107,6 +109,19 @@ def checks(site,base,uuid,path,state,retained,media):
         assert uuid.encode() not in html and b'assets/audio/variable.mp3' not in html
     path.write_text(json.dumps(state))
     original=(site/'provider.json').read_text()
+    admin=app['Client'](base);admin.login('artist')
+    (site/'provider.json').write_text(json.dumps(dict(json.loads(original),test=True)))
+    for url in sources:
+        assert admin.json(url)['source']['mode']=='full'
+    assert guest.get(sources[0]+'&site_test=1')[0]==405
+    for status in (401,403,429,503):
+        failed=dict(status=status,content_type='text/html',body='PRIVATE',headers={'retry-after':'47','cf-ray':'1234567890abcdef'})
+        (site/'provider.json').write_text(json.dumps(dict(error=failed)))
+        result,headers,body=member.get(sources[0])
+        assert result==status and json.loads(body)['retryable']==(status in (429,503)),(result,status)
+        assert b'PRIVATE' not in body and b'1234567890abcdef' not in body and b'hosted_grant' not in body
+        assert headers.get('Retry-After')==('47' if status in (429,503) else None)
+    print('PASS server-only admin test and public grant status, retry deadline and diagnostic redaction')
     for key,value in [('asset_id',session),('mode','preview'),('sha256','b'*64),('expires_ms',0),('hosted_grant','bad')]:
         change=json.loads(original)
         change['full'][key]=value

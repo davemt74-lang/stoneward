@@ -328,6 +328,7 @@
   }
   function dashboard(data) {
     const { connection:c, stats:s } = data;
+    const repairs=Number(data.hosting?.pending||0)+Number(data.hosting?.needs_verification||0);
     const external = (field, label) => link(data[field], c.provider_url, label);
     const metrics = [
       ['Songs connected',s.linked,'of '+s.selected+' selected for this site'],
@@ -343,11 +344,13 @@
             '<small>Stoneward renews access during scheduled checks or when you open this dashboard in the final seven days.</small>')
         : '<p>Legacy connection · Reconnect to enable automatic renewal with domain verification.</p>')+
       '<div class="vpc-metrics">'+metrics.map(([name,n,desc])=>'<div>'+esc(name)+'<strong>'+Number(n).toLocaleString()+'</strong><small>'+esc(desc)+'</small></div>').join('')+'</div>'+
+      (repairs?'<p class="vc-warning">'+repairs+' songs need hosting verification. Open Streaming host to review the existing VP3 copies.</p>':'')+
+      (data.hosting?.unavailable?'<p class="vc-warning">'+Number(data.hosting.unavailable)+' hosted songs are unavailable. Check the site selection and recording links.</p>':'')+
       '<div class="vpc-facts"><div>Streaming<strong>'+(s.linked ? (s.ready === undefined || s.ready === s.linked ? 'Ready for playback' : s.ready+' of '+s.linked+' ready') : 'No linked songs')+'</strong></div>'+
       '<div>Publishing<strong>'+(data.enabled?'Allowed':'Off')+'</strong></div><div>Last playback<strong>'+ (s.last_playback_ms?when(s.last_playback_ms):'No streams yet')+
       '</strong></div><div>Access expires<strong>'+when(data.expires_ms)+'</strong></div></div>'+
       '<div class="vpc-menu"><div><h3>Songs</h3><button type="button" class="primary" data-vpc="import">Import songs</button>'+
-      '<button type="button" class="secondary" data-vpc="publish" '+(data.enabled?'':'disabled')+'>Publish songs</button>'+external('catalog_url','VP3 catalog')+'</div>'+
+      '<button type="button" class="secondary" data-vpc="publish" '+(data.enabled||repairs?'':'disabled')+'>'+(repairs?'Streaming host':'Publish songs')+'</button>'+external('catalog_url','VP3 catalog')+'</div>'+
       '<div><h3>Reporting</h3>'+external('analytics_url','Listening analytics')+external('earnings_url','Earnings')+external('ads_url','Ad partners')+'</div>'+
       '<div><h3>Connection</h3>'+external('site_url','Manage permissions')+'<button class="secondary" type="button" data-vpc="login">Reconnect</button>'+
       '<button class="danger" type="button" data-vpc="disconnect">Disconnect</button></div></div>'+

@@ -118,7 +118,7 @@ function sf_vp3_music_export_entries(?string $wanted=null,?array &$excluded=null
     $state=sf_vp3_music_read_state();
     $mapping=sf_vp3_mapping_context($albums,$stream,$state);
     $links=$includeHosted?sf_vp3_music_local_links($state):[];
-    foreach($stream['tracks'] as $song)$available[$song['id']]=$song;
+    $available=$mapping['songs'];
     foreach($catalog as $track){
         $id=(string)($track['id']??'');
         $hosted=isset($track['vp3_hosted']);
@@ -185,10 +185,15 @@ function sf_vp3_music_export_entries(?string $wanted=null,?array &$excluded=null
         $metadata=[];
         foreach(['words_by','music_by','performing_artist','publisher','label','language','composition_copyright','master_copyright','release_date'] as $field)
             $metadata[$field]=sf_vp3_music_text($m[$field]??'',str_ends_with($field,'_copyright')?500:240);
+        foreach(['iswc','work_title','recording_version'] as $key){
+            $value=sf_vp3_music_text($m[$key]??'',190);
+            if($value!=='')$metadata[$key]=$value;
+        }
         $metadata['explicit']=is_bool($m['explicit']??null)?($m['explicit']?'yes':'no'):'';
         $row=['track_id'=>$id,'title'=>sf_vp3_music_text($song['title']),'release'=>sf_vp3_music_text($song['release']),
             'artist'=>$metadata['performing_artist']?:sf_vp3_music_text($m['artist_display']??$track['artist']??''),
-            'genres'=>$song['genres'],'isrc'=>sf_distribution_normalize_isrc(sf_vp3_music_text($m['isrc']??$track['isrc']??'')),
+            'genres'=>sf_stream_tags($m['genre']??'',$track['genre']??'',$m['subgenre']??'',$track['subgenre']??'')?:$song['genres'],
+            'isrc'=>sf_distribution_normalize_isrc(sf_vp3_music_text($m['isrc']??$track['isrc']??'')),
             'metadata'=>$metadata,'duration'=>$song['duration']?:(int)round($seconds),'size'=>$file['size'],'mime'=>$file['mime'],'extension'=>$file['extension']];
         if($row['title']===''){
             $reject('Add a song title in Catalog.');continue;
@@ -200,7 +205,7 @@ function sf_vp3_music_export_entries(?string $wanted=null,?array &$excluded=null
         $row+=sf_vp3_mapping_fields($track,$song,$mapping,$file);
         // The same approved bytes retain their review when switching hosts. Never
         // include hosting state, private digests or a storage path in the dashboard.
-        $review=array_diff_key($row,array_flip(['requires_full_confirmation','size','mime','extension']));
+        $review=array_diff_key($row,array_flip(['requires_full_confirmation','size','mime','extension','legacy_album']));
         $row['revision']=hash('sha256',sf_vp3_music_json([$review,$file['binding']]));
         $row['hosted']=$hosted;
         yield [$row,$file,$track];

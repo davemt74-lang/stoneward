@@ -23,9 +23,81 @@ if(PHP_SAPI!=='cli'||!defined('SF_ROOT')||!str_starts_with(SF_ROOT,sys_get_temp_
     managedCheck($item['metadata']['album']==='Mapped release'&&$item['album_description']==='Our album description'
         &&$item['album_release_date']==='2024-02-29'&&$item['artwork_source']==='song'&&$item['track_number']===2
         &&$item['album_artwork']['url']===$item['artwork']['url'].'&kind=album','The VP3 import tab gets separate song and album previews');
+    $catalog=sf_catalog(true);
+    $public=array_column(sf_streaming_catalog(false,false)['tracks'],null,'id');
+    managedCheck($public[$first]['artwork']===$singles[0]['artwork']&&$public[$second]['artwork']==='assets/images/catalog/album.png',
+        'Public playback keeps the direct song image and inherits the release cover only as fallback');
+    $connection=sf_vp3_music_read_state()['connection'];
+    $native=$item;
+    unset($native['source_key'],$native['origin_asset_id'],$native['origin_sha256']);
+    $native['metadata']['iswc']='T1234567890';
+    $native['metadata']['explicit_content']='yes';
+    $group=[];
+    foreach([[51,7],[85,2],[51,1]] as [$albumId,$position]){
+        $group[]=['recording_id'=>music_song_metadata_v1_uuid(),'album_id'=>$albumId,'track_number'=>$position]+$native;
+    }
+    $ids=array_column($group,'recording_id');
+    $stage=sf_vp3_music_stage([],[],$group,$connection,$ids);
+    $managed=$stage['catalog'];
+    $m=$managed[0]['metadata'];
+    managedCheck($m['iswc']==='T1234567890'&&$m['explicit']===true&&$m['words_by']==='Writer'&&$m['music_by']==='Composer'
+        &&$m['writers']===$item['metadata']['writers']&&$managed[0]['album_genre']==='Folk'&&$managed[0]['album_type']==='album'
+        &&$managed[0]['album_artwork']===$item['album_artwork']['url']&&$managed[0]['artwork']===$item['artwork']['url']
+        &&$managed[0]['release_date']==='2024-02-29'&&$managed[0]['track_number']===7&&$managed[1]['vp3_album_id']===85,
+        'Native import preserves distinct roles, explicit flag, ISWC, classifications, dates and artwork');
+    try{
+        sf_write_json(SF_ROOT.'/data/catalog.json',array_merge($catalog,$managed));sf_catalog(true);
+        $projection=sf_streaming_catalog(false,false);$public=array_column($projection['tracks'],null,'id');
+        $releasesById=array_column($projection['releases'],null,'id');
+        $rid=$public[$managed[0]['id']]['releaseId'];
+        $rid2=$public[$managed[1]['id']]['releaseId'];
+        managedCheck($rid!=='album-a'&&$rid2!=='album-a'&&$rid!==$rid2
+            &&$releasesById[$rid]['ids']===[$managed[2]['id'],$managed[0]['id']]
+            &&sf_seo_public_release($rid)['track_ids']===$releasesById[$rid]['ids']
+            &&sf_seo_public_track($managed[1]['id'])['_release']['id']===$rid2,
+            'Same-title VP3 albums stay separate from each other and a local namesake, in native order');
+        $managed[0]['metadata']['music_by']='Editorial credit';
+        foreach($group as $i=>$g)if($g['album_id']===51)$group[$i]['metadata']['album']='Retitled';
+        $again=sf_vp3_music_stage($managed,$stage['imports'],$group,$connection,$ids)['catalog'];
+        managedCheck($again[0]['metadata']['music_by']==='Editorial credit'&&$again[0]['release']==='Retitled'
+            &&sf_vp3_import_album($again[0])['id']===$rid,'Native refresh preserves local edits and stable album identity after rename');
+    }finally{
+        sf_write_json(SF_ROOT.'/data/catalog.json',$catalog);sf_catalog(true);
+    }
     $refresh=static fn($row,$params=[])=>$post('refresh_mapping',$params+['confirmed'=>true,'track_id'=>$row['track_id'],
-        'revision'=>$row['revision'],'mapping_review'=>$row['mapping_review']]);
+        'revision'=>$row['revision'],'mapping_review'=>$row['mapping_review']??'']);
     $read=static fn()=>array_column($post('publish_catalog')['tracks'],null,'track_id');
+    $cover=SF_ROOT.'/assets/images/catalog/album.png';
+    rename($cover,$cover.'.held');
+    try{
+        $unreadable=$read()[$second];
+        managedCheck(!empty($unreadable['mapping_block'])&&$unreadable['art_action']==='unavailable',
+            'Unreadable local image is reported separately from explicit inheritance');
+        managedReject(fn()=>$refresh($b),'song_changed');
+        managedReject(fn()=>$refresh($unreadable),'mapping_review_required');
+        managedCheck($songs()[$b['title']]['album_photo']===$two['album_photo'],'A missing file after review cannot remove valid VP3 artwork');
+    }finally{rename($cover.'.held',$cover);}
+    $more=['id'=>'extra-placement','title'=>'Other release','state'=>'published','type'=>'single','track_ids'=>[$first]];
+    sf_write_json(SF_ROOT.'/data/releases.json',[...$releases,$more]);
+    try{
+        $ambiguous=$read()[$first];
+        managedCheck(count($ambiguous['placements'])===2&&!empty($ambiguous['mapping_block']),'Multiple placements require a primary release');
+        managedReject(fn()=>$refresh($ambiguous),'mapping_review_required');
+        $selection=['track_id'=>$first,'revision'=>$ambiguous['revision']];
+        managedReject(fn()=>$post('set_primary',$selection+['release_id'=>'not-a-member']),'invalid_request');
+        $post('set_primary',$selection+['release_id'=>'extra-placement']);
+        $placed=$read()[$first];
+        managedCheck($placed['primary']==='extra-placement'&&$placed['album']['title']==='Other release'&&$placed['track_number']===1
+            &&empty($placed['mapping_block'])&&sf_track_map()[$first]['release_id']==='album-a',
+            'Primary release and track order change in Connect only');
+    }finally{sf_write_json(SF_ROOT.'/data/releases.json',$releases);}
+    $legacyId=$singles[2]['id'];
+    $renamed=sf_streaming_catalog(false,false);
+    foreach($renamed['tracks'] as &$t)if($t['releaseId']===''&&$t['release']==='Local collection')$t['release']='Renamed collection';
+    unset($t);
+    $renamed=sf_vp3_mapping_context($releases,$renamed,sf_vp3_music_read_state());
+    managedCheck(sf_vp3_mapping_album_key($renamed['songs'][$legacyId])===$rows[$legacyId]['album']['source_key']
+        &&$renamed['songs'][$legacyId]['release']==='Renamed collection','Legacy release rename retains the accepted site-scoped key');
     $post('set_artwork',['target'=>'song','track_id'=>$first,'revision'=>$a['revision'],'use_album'=>'1']);
     managedReject(fn()=>$refresh($a),'song_changed');
     $changed=$read()[$first];
@@ -38,6 +110,8 @@ if(PHP_SAPI!=='cli'||!defined('SF_ROOT')||!str_starts_with(SF_ROOT,sys_get_temp_
     $releases[0]['description']='Changed description';
     sf_write_json(SF_ROOT.'/data/releases.json',$releases);
     $updated=$read();
+    managedCheck(in_array($b['title'],$updated[$first]['affected_tracks']??[],true)&&in_array('Album cover',array_column($updated[$first]['differences'],0),true),
+        'Review lists affected album inheritors, including unselected songs');
     foreach([$first,$second] as $id){
         $reply=$refresh($updated[$id]);
         managedCheck($reply['published']['album_id']===$a['published']['album_id']&&$reply['published']['recording_id']===$batch[$id],
@@ -47,4 +121,13 @@ if(PHP_SAPI!=='cli'||!defined('SF_ROOT')||!str_starts_with(SF_ROOT,sys_get_temp_
     $after=$songs();
     managedCheck($after[$a['title']]['album_photo']!==$one['album_photo']&&$after[$a['title']]['album_photo']===$after[$b['title']]['album_photo']
         &&$uploads===43&&count($after)===43&&count($cards())===1,'Updated art reaches the same Chat card without another audio upload or duplicate post');
+    $q=$pdo->prepare('UPDATE artist_catalog_tracks_v181 SET title=? WHERE id=? AND workspace_id=1');
+    $q->execute(['Native edit',$a['published']['catalog_track_id']]);
+    try{
+        $conflict=$read()[$first];
+        managedCheck(!$conflict['can_refresh']&&$conflict['published']['metadata_state']==='native_changed'
+            &&$conflict['published']['audio_status']==='published'&&in_array(['Song','Native edit',$a['title']],$conflict['differences'],true),
+            'Published audio stays distinct from a native metadata conflict and Admin shows both values');
+        managedReject(fn()=>$refresh($conflict,['mapping_review'=>str_repeat('0',64)]),'publication_conflict');
+    }finally{$q->execute([$a['title'],$a['published']['catalog_track_id']]);}
 })();

@@ -102,7 +102,7 @@ function sf_vp3_connect_pair(array $state,array $input,int $actor,array $ctx,boo
         $c+=['site_id'=>$site['site_id'],'state'=>'ready','environment'=>$site['environment'],'updated_by'=>$actor,
             'selection_revision'=>$site['selection_revision'],'recording_ids'=>sf_vp3_music_ids($data['recording_ids']??null),
             'last_checked_at'=>gmdate('c'),'created_at'=>gmdate('c')];
-        if(isset($data['streamable_ids']))$c['unavailable_ids']=array_values(array_diff($c['recording_ids'],sf_vp3_music_ids($data['streamable_ids'])));
+        sf_vp3_hosting_snapshot($c,$data);
     }
     if($cancel)sf_vp3_v2_cancel($state,$p,$ctx);
     return sf_vp3_music_mutate(function(&$latest)use($p,$cancel,$c){
@@ -121,7 +121,9 @@ function sf_vp3_publication_view(array $row,string $revision): array {
     $status=$row['status']??null;
     if(!in_array($status,['published','unavailable','changed'],true))sf_vp3_music_fail('provider_response_invalid','Check your VP3 catalog.',502);
     return ['recording_id'=>sf_vp3_music_uuid($row['recording_id']??null),'catalog_track_id'=>sf_vp3_music_int($row['catalog_track_id']??null,1),
-        'status'=>$status==='published'&&($row['source_revision']??null)!==$revision?'changed':$status,
+        'audio_status'=>$status,'metadata_state'=>in_array($row['metadata_state']??null,
+            ['mapped','legacy','native_changed','album_changed','shared_album','attached'],true)?$row['metadata_state']:'unknown',
+        'status'=>$status==='published'&&(($row['source_revision']??null)!==$revision||!empty($row['album_pending']))?'changed':$status,
         'album_id'=>isset($row['album_id'])?sf_vp3_music_int($row['album_id'],1):null,
         'album'=>sf_vp3_music_text($row['album']??'',190),
         'track_number'=>sf_vp3_music_int($row['track_number']??0,0,100000),
@@ -163,16 +165,16 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
         if(isset($c['security']))sf_vp3_v2_confirm($c,$data);
         $site=$data['site'];$selected=sf_vp3_music_ids($data['recording_ids']??null);
         $available=isset($data['streamable_ids'])?array_fill_keys(sf_vp3_music_ids($data['streamable_ids']),true):null;
-        $state=sf_vp3_music_mutate(function(&$latest)use($revision,$site,$selected,$available){
+        $state=sf_vp3_music_mutate(function(&$latest)use($revision,$site,$data,$c){
             sf_vp3_music_expect_revision($latest,$revision);
             $current=&$latest['connection'];
             $current['state']='ready';$current['environment']=$site['environment'];$current['last_checked_at']=gmdate('c');
-            sf_vp3_music_apply_selection($current,$site['selection_revision'],$selected);
-            // Keep verified links for repair, but stop advertising unavailable
-            // provider assets until a fresh status or import verifies them.
-            if($available!==null)$current['unavailable_ids']=array_values(array_diff($selected,array_keys($available)));
+            if(($current['hosting_generation']??0)!==($c['hosting_generation']??0))
+                sf_vp3_music_fail('hosting_conflict','Hosting changed. Refresh the connection.',409);
+            sf_vp3_hosting_snapshot($current,$data);
             return $latest;
         });
+        $c=$state['connection'];
         $connection=sf_vp3_music_connection_projection($state);
         $stats=[];
         foreach(['published','selected','starts','played_ms','last_playback_ms'] as $key)$stats[$key]=sf_vp3_music_int($data['stats'][$key]??0);
@@ -183,11 +185,13 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
             $track=$catalog[$entry['track_id']??'']??null;
             if(!$track||!sf_track_is_public($track))continue;
             $source=$track['audio_source']??sf_vp3_music_linked_source($track,$links);
+            if(!$source&&isset($track['vp3_hosted'])&&sf_vp3_music_linked_source($track,$links,true,true))$stats['linked']++;
             if(!sf_vp3_music_matches_import($track,$source,$entry,$c,$id))continue;
             $stats['linked']++;
             if(isset($available[$id]))$stats['ready']++;
         }
-        return ['ok'=>true,'connection'=>$connection,'workspace_id'=>$site['workspace_id'],'label'=>sf_vp3_music_text($site['label']??''),
+        require_once __DIR__.'/vp3-hosting.php';
+        return ['ok'=>true,'connection'=>$connection,'hosting'=>sf_vp3_hosting_counts($state),'workspace_id'=>$site['workspace_id'],'label'=>sf_vp3_music_text($site['label']??''),
             'workspace_name'=>sf_vp3_music_text($data['workspace_name']??''),
             'expires_ms'=>sf_vp3_music_int($site['credential_expires_ms']??null),'enabled'=>($data['enabled']??false)===true,
             'stats'=>$stats]+sf_vp3_v2_projection($c)+sf_vp3_connect_links($c,$site['workspace_id']);
@@ -196,31 +200,53 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
     if(($c['state']??'')!=='ready')sf_vp3_music_fail('connection_unavailable','Check the connection first.',409);
     require_once __DIR__.'/vp3-music-export-source.php';
     require_once __DIR__.'/vp3-hosting.php';
+    if($action==='set_primary')return sf_vp3_mapping_primary($input,$c);
     if($action==='set_artwork')return sf_vp3_mapping_set($input,$ctx['artwork_files']??[],$c);
     if($action==='activate_hosting')return sf_vp3_activate_hosting($state,$input,$ctx,$actor);
+    require_once __DIR__.'/vp3-publishing-batch.php';
     $scope=['site_id'=>$c['site_id']];
     if($action==='publish_catalog'){
         sf_vp3_hosting_retry($state,$ctx);
         sf_vp3_music_fields($input,['action','expected_revision']);
-        $excluded=[];$tracks=[];$receipts=[];
+        $excluded=[];$tracks=[];$receipts=[];$inheritors=[];
         foreach(sf_vp3_music_export_entries(null,$excluded,true,true) as [$row])$tracks[]=$row;
         $keys=array_map('sf_vp3_publication_key',array_column($tracks,'track_id'));
-        foreach(array_chunk($keys,250)?:[[]] as $page){
-            $data=sf_vp3_connect_provider($c,$scope+['action'=>'publish.status','keys'=>$page],$ctx);
+        // Each verified receipt now contains field-level differences. Bound worst-case response sizes.
+        foreach(array_chunk($keys,50)?:[[]] as $index=>$page){
+            $check=$index===0&&!empty($c['recording_ids']);
+            $data=sf_vp3_connect_provider($c,$scope+['action'=>'publish.status','keys'=>$page]+($check?['hosting_snapshot'=>true]:[]),$ctx);
+            if($check&&isset($data['hosting_proofs'])){
+                $state=sf_vp3_music_mutate(static function(&$latest)use($revision,$data,$c){
+                    sf_vp3_music_expect_revision($latest,$revision);
+                    if(($latest['connection']['hosting_generation']??0)!==($c['hosting_generation']??0))
+                        sf_vp3_music_fail('hosting_conflict','Hosting changed. Refresh songs.',409);
+                    sf_vp3_hosting_snapshot($latest['connection'],$data);
+                    return $latest;
+                });
+            }
             $receipts+=$data['publications'];
+            if(is_array($data['inheritors']??null))$inheritors+=$data['inheritors'];
         }
         $mapped=($data['catalog_sync']??null)===1;
+        if($mapped&&sf_vp3_mapping_recover_keys($state,$tracks,$receipts)){
+            $excluded=[];$tracks=[];
+            foreach(sf_vp3_music_export_entries(null,$excluded,true,true) as [$row])$tracks[]=$row;
+        }
         foreach($tracks as &$row){
             $receipt=$receipts[sf_vp3_publication_key($row['track_id'])]??null;
-            if($receipt)$row['published']=sf_vp3_publication_view($receipt,$row['revision']);
+            if($receipt){
+                $row['published']=sf_vp3_publication_view($receipt,$row['revision']);
+                sf_vp3_mapping_compare($row,$receipt);
+            }
             $row['can_refresh']=$mapped&&($receipt['can_sync']??false)===true&&($receipt['status']??null)==='published';
             if($row['can_refresh'])$row['mapping_review']=sf_vp3_publication_review($receipt);
         }unset($row);
+        sf_vp3_mapping_impact($tracks,$receipts,$inheritors);
         $workspace=$data['site']['workspace_id'];
-        return ['ok'=>true,'tracks'=>$tracks,'catalog_sync'=>$mapped?1:0,'hosting'=>sf_vp3_hosting_inventory($state),'excluded'=>$excluded,'enabled'=>$data['enabled']===true,'workspace_id'=>$workspace]+sf_vp3_connect_links($c,$workspace);
+        return ['ok'=>true,'tracks'=>$tracks,'manual_batch'=>sf_vp3_batch_restore($state,$actor,$workspace,$tracks),'catalog_sync'=>$mapped?1:0,'hosting'=>sf_vp3_hosting_inventory($state),'excluded'=>$excluded,'enabled'=>$data['enabled']===true,'workspace_id'=>$workspace]+sf_vp3_connect_links($c,$workspace);
     }
     $sync=$action==='refresh_mapping';
-    sf_vp3_music_fields($input,['action','expected_revision','track_id','revision','confirmed',$sync?'mapping_review':'full_copy_confirmed']);
+    sf_vp3_music_fields($input,['action','expected_revision','track_id','revision','confirmed','batch',$sync?'mapping_review':'full_copy_confirmed']);
     if(($input['confirmed']??null)!==true||!is_string($input['track_id']??null)||!is_string($input['revision']??null))
         sf_vp3_music_fail('confirmation_required','Review and confirm the song before publishing.');
     if($sync){
@@ -230,6 +256,7 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
         $source=sf_vp3_music_export_source($input['track_id'],($input['full_copy_confirmed']??false)===true);
     }
     if(!hash_equals($source['revision'],$input['revision']))sf_vp3_music_fail('song_changed','This song has changed. Review it again.',409);
+    if(!empty($source['mapping_block']))sf_vp3_music_fail('mapping_review_required',$source['mapping_block'],409);
     $key=sf_vp3_publication_key($input['track_id']);
     $grant=sf_vp3_mapping_preflight($c,$key,$ctx,$source);
     $source['album_cover_ready']=($grant['album_cover_ready']??false)===true;
@@ -238,6 +265,17 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
     $mapped=($grant['catalog_sync']??null)===1;
     $request=$scope+['action'=>$sync?'publish.sync':'publish.create',
         'grant_id'=>sf_vp3_music_uuid($grant['grant_id']),'confirmed'=>true];
+    if(isset($input['batch'])){
+        $batch=sf_vp3_batch_review($state,$actor,sf_vp3_music_int($grant['site']['workspace_id'],1),$input);
+        if(($grant['batch_support']??0)===1)$request['batch']=$batch;
+    }
+    $prior=$grant['publications'][$key]??[];
+    if(in_array($prior['metadata_state']??null,['native_changed','album_changed'],true))
+        sf_vp3_music_fail('publication_conflict','Published audio is still available. Review the independent VP3 edits before syncing.',409);
+    if($sync&&$prior){
+        sf_vp3_mapping_compare($source,$prior);
+        if(!empty($source['mapping_block']))sf_vp3_music_fail('mapping_review_required',$source['mapping_block'],409);
+    }
     if(!$sync&&isset($grant['publications'][$key])){
         $prior=$grant['publications'][$key];
         if(($prior['status']??null)==='published'&&($prior['source_revision']??null)===$source['revision'])
@@ -252,7 +290,7 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
             ||($source['hosted']&&($source['recording_id']!==$prior['recording_id']||$source['asset_id']!==$prior['asset_id']
                 ||$track['vp3_hosted']['workspace_id']!==$grant['site']['workspace_id'])))
             sf_vp3_music_fail('publication_conflict','Check this song and its original publication on VP3.',409);
-        if($prior['source_revision']===$source['revision']&&($prior['album']??'')===($source['album']['title']??'')
+        if(empty($prior['album_pending'])&&$prior['source_revision']===$source['revision']&&($prior['album']??'')===($source['album']['title']??'')
             &&($prior['track_number']??0)===$source['track_number']&&($prior['artwork_source']??'none')===$source['artwork_source'])
             return sf_vp3_publication_response($prior,$source['revision']);
         if(!sf_vp3_v2_hex($input['mapping_review']??null)||!hash_equals(sf_vp3_publication_review($prior),$input['mapping_review']))
@@ -271,6 +309,7 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
     }
     $song=sf_vp3_mapping_payload($source,$mapped,$sync);
     $files=sf_vp3_mapping_files($source,$mapped,$sync);
+    sf_vp3_batch_capacity($grant,$files,$request+['song'=>$song]);
     $progress=$scope+['action'=>'hosted.progress','source_key'=>$key,'title'=>$song['title']];
     require_once __DIR__.'/vp3-catalog-progress.php';
     $progress+=sf_vp3_catalog_progress($song,$source);
@@ -285,5 +324,6 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
         }
         throw $error;
     }
+    if(($data['published']['status']??'')==='published')sf_vp3_mapping_remember($source,$c);
     return sf_vp3_publication_response($data['published'],$source['revision']);
 }

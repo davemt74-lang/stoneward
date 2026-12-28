@@ -17,7 +17,7 @@ class Media extends EventTarget {
   seek(value){this.seeking=true;this.currentTime=value;this.emit('seeking');this.seeking=false;this.emit('seeked');}
 }
 function fixture(options={}){
-  const audio=new Media(),calls=[],receipts=new Map(),sessions=new Map(),timers=new Map(),errors=[];
+  const audio=options.audio || new Media(),calls=[],receipts=new Map(),sessions=new Map(),timers=new Map(),errors=[];
   let now=1000,wall=1700000000000,timerId=0,ticket=0,mode={};
   const setTimeout=(fn,ms)=>{const id=++timerId;timers.set(id,{fn,ms});if(ms<=1000)queueMicrotask(()=>{if(timers.delete(id))fn();});return id;};
   const clearTimeout=id=>timers.delete(id);
@@ -379,3 +379,89 @@ test('a site throttle waits for explicit retry without local fallback or immedia
   await assert.rejects(f.controller.play(track),/30 seconds/);
   assert.equal(requests,1);assert.equal(f.audio.plays,0);f.controller.dispose();
 });
+
+test('pre-seek checkpoint preserves the first 8 seconds, never the jump, across a lost response',async()=>{
+  const f=fixture();await f.controller.play(track);await tick();
+  f.advance(8000);f.mode.lose='playback.events';f.audio.seek(60);await tick();
+  f.advance(4000);f.controller.stop();await tick();
+  const events=f.events().map(x=>x.body);
+  assert.deepEqual(events[1],events[2]);
+  assert.deepEqual(events.map(x=>[x.seq,x.event_type,x.position_ms,x.cumulative_played_ms]),[
+    [1,'resume',0,0],[2,'heartbeat',8000,8000],[2,'heartbeat',8000,8000],[3,'seek',60000,8000],
+    [4,'resume',60000,8000],[5,'stop',64000,12000]
+  ]);
+  assert.equal(new Set(events.map(x=>x.session_id)).size,1);f.controller.dispose();
+});
+test('a seek immediately after a heartbeat emits no redundant progress checkpoint',async()=>{
+  const f=fixture();await f.controller.play(track);await tick();f.advance(10000);f.audio.seek(3);await tick();
+  assert.deepEqual(f.events().map(x=>x.body.event_type),['resume','heartbeat','seek','resume']);
+  f.controller.dispose();
+});
+for(const status of [401,403,404,406,410]){
+  test('readable HTML '+status+' is one definitive denial even without a JSON body',async()=>{
+    let requests=0;
+    const f=fixture({fetch:async()=>{requests++;return {status,ok:false,json:async()=>{throw new SyntaxError('HTML');}};}});
+    await assert.rejects(f.controller.play(track),{retryable:false,status});await tick();
+    assert.equal(requests,1);assert.equal(f.audio.plays,0);assert.equal(f.timers.size,0);
+    assert.equal(f.controller.state().terminal,true);f.controller.dispose();
+  });
+}
+for(const status of [429,503]){
+  test('HTML '+status+' honors a retry deadline across manual plays without replacing the pending grant',async()=>{
+    let requests=0;
+    const f=fixture({fetch:async()=>{
+      requests++;return {status,ok:false,headers:{get:name=>name==='Retry-After'?(status===429?'42':new Date(f.wall+42000).toUTCString()):null},
+        json:async()=>{throw new SyntaxError('HTML');}};
+    }});
+    await assert.rejects(f.controller.play(track),/42 seconds/);
+    const play=f.controller.state().play_id;
+    f.setWall(f.wall+39000);await assert.rejects(f.controller.play(track),/3 seconds/);assert.equal(requests,1);
+    f.setWall(f.wall+3000);await assert.rejects(f.controller.play(track),/42 seconds/);assert.equal(requests,2);
+    assert.equal(f.controller.state().play_id,play);f.controller.dispose();
+  });
+}
+test('a new explicit authorization check after expiry may start a fresh verified session',async()=>{
+  const f=fixture();await f.controller.play(track);await tick();f.advance(2000);const first=f.controller.state();
+  f.mode.revoked=true;await assert.rejects(f.controller.renew());
+  f.mode.revoked=false;await assert.rejects(f.controller.recover(2));assert.equal(f.begins().length,1);
+  await f.controller.play(track,{position:2,reauthorize:true});await tick();
+  assert.notEqual(f.controller.state().session_id,first.session_id);assert.equal(f.audio.currentTime,2);
+  assert.equal(f.audio.paused,false);assert.equal(f.begins().length,2);f.controller.dispose();
+});
+function streamingWrapper(){
+  const vm=require('node:vm'),fs=require('node:fs');
+  const audio=new Media(),messages=[];
+  let f;
+  const window={SFVP3Music:{...music,create:options=>{
+    f=fixture({...options,resolveSource:async()=>({ok:true,source:{...ids,kind:'vp3',provider_api:'https://vp3.example.test/api/music-provider-v1.php'}})});
+    return f.controller;
+  }}};
+  for(const name of ['player-playback-lifecycle','streaming-player'])
+    vm.runInNewContext(fs.readFileSync(require.resolve('../assets/js/'+name+'.js'),'utf8'),{window,navigator:{},URL,URLSearchParams,AbortController});
+  const player=window.StonefellowStreamingPlayer.create({audio,catalog:[track,{...track,id:'track-2'}],preview:()=>false,
+    tick:()=>{},update:()=>{},notify:message=>messages.push(message),signIn:()=>{}});
+  player.start(0);
+  return {f,player,messages};
+}
+for(const action of ['resume','pause','next','scheduled']){
+  test('the streaming queue preserves user intent through network recovery · '+action,async()=>{
+    const {f,player,messages}=streamingWrapper();await tick();
+    f.advance(5000);const id=f.controller.state().session_id;
+    let release;f.mode.hold={action:'playback.renew',promise:new Promise(resolve=>release=resolve)};
+    if(action==='scheduled'){[...f.timers.values()].find(t=>t.ms===285000).fn();await tick();}
+    f.audio.paused=true;f.audio.currentTime=0;f.audio.error={code:2};f.audio.emit('error');await tick();
+    if(action==='pause')player.pause();
+    if(action==='next')player.start(1);
+    release();await tick();
+    assert.equal(f.calls.filter(x=>x.body.action==='playback.renew').length,1);
+    assert.equal(f.audio.paused,action==='pause');assert.deepEqual(messages,[]);
+    if(action==='next'){
+      assert.equal(f.controller.state().track_id,'track-2');
+      assert.notEqual(f.controller.state().session_id,id);assert.equal(f.audio.currentTime,0);
+    }else{
+      assert.equal(f.controller.state().session_id,id);assert.equal(f.begins().length,1);
+      if(action!=='pause')assert.equal(f.audio.currentTime,5);
+    }
+    f.controller.dispose();
+  });
+}

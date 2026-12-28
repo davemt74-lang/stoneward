@@ -37,9 +37,11 @@ def check(browser, base, width):
             return route.fulfill(json=dict(ok=True, enabled=enabled, tracks=tracks, hosting=hosted,
                                            excluded=[], workspace_id=9))
         track = int(body['track_id'])
-        assert body == dict(action='activate_hosting', expected_revision=7, confirmed=True, track_id=str(track),
-                            recording_id=hosted[track]['recording_id'])
-        assert not hosted[track]['hosted'] and hosted[track]['available']
+        expected = dict(action='activate_hosting', expected_revision=7, confirmed=True, track_id=str(track),
+                        recording_id=hosted[track]['recording_id'])
+        if 'review' in hosted[track]: expected['review'] = hosted[track]['review']
+        assert body == expected
+        assert (not hosted[track]['hosted'] or hosted[track]['status'] in ['pending', 'needs_verification']) and hosted[track]['available']
         assert not pending
         requests.append(track)
         pending.append(route)
@@ -61,6 +63,7 @@ def check(browser, base, width):
             del result['verified_ms']
         else:
             hosted[index]['hosted'] = True
+            hosted[index]['status'] = 'current'
         route.fulfill(json=result)
 
     page.route('**/admin/api/vp3-music.php*', endpoint)
@@ -156,6 +159,26 @@ def check(browser, base, width):
     expect(page.locator('.vp3-outbound')).to_contain_text('Enable publishing')
     expect(panel).to_contain_text('43 of 43 linked songs')
     assert not errors and requests == [0,20,21,20,21,42,42], (errors, requests)
+    hosted[0].update(status='needs_verification', review='a'*64)
+    hosted[1].update(status='pending', review='b'*64, verified_ms=None)
+    hosted[2].update(status='not_selected', available=False)
+    hosted[3].update(status='different_site', available=False)
+    page.locator('#vp3PublishRefresh').click()
+    expect(panel).to_contain_text('Needs re-verification')
+    expect(panel).to_contain_text('Verification interrupted')
+    expect(row(2)).to_be_disabled()
+    expect(row(3)).to_be_disabled()
+    all_songs.click()
+    expect(selected).to_have_count(2)
+    expect(switch).to_contain_text('Re-verify on VP3')
+    switch.click()
+    expect(page.locator('#sfAdminConfirmDescription')).to_contain_text('No audio is uploaded')
+    accept.click()
+    reply(0)
+    reply(1)
+    expect(report).to_contain_text('2 of 2 re-verified')
+    assert not errors and requests[-2:]==[0,1], (errors, requests)
+    layout('host-repaired')
     page.close()
     print('PASS',width,'43 rows, cancel, select all, progress, partial errors, retry, refresh, publishing disabled')
 

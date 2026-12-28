@@ -9,6 +9,8 @@ function sf_vp3_recovery_digest(array $state,array $source,string $trackId,?arra
     $c=$state['connection']??[];
     if(($c['state']??'')!=='ready'||$c['site_id']!==$source['site_id']||$c['installation_id']!==$source['installation_id'])return null;
     $link=($links??sf_vp3_music_local_links($state))[$trackId]??null;
+    if(!empty($link['hosted'])||!empty($link['hosting_pending'])||
+        array_key_exists($source['recording_id'],$c['hosting_proofs']??[]))return null;
     $digest=$link['audio_sha256']??'';
     if(($link['source']['recording_id']??null)!==$source['recording_id']||!is_string($digest)||!preg_match('/^[0-9a-f]{64}$/D',$digest))return null;
     return ($c['recovery'][$source['recording_id']]??'')===hash('sha256',$trackId.':'.$digest)?$digest:null;

@@ -12,6 +12,18 @@ function sf_track_is_vp3_source(array $track): bool {
         (is_array($track['audio_source']??null)&&($track['audio_source']['kind']??null)==='vp3')
         ||($track['audio_publishing_mode']??null)==='vp3_stream_only');
 }
+/** Stable public identity for a native VP3 release. A locally placed track keeps
+ * its artist's explicit placement and publication controls. */
+function sf_vp3_import_album(array $track):?array {
+    if(!empty($track['release_id'])||!sf_track_is_vp3_source($track)||empty($track['vp3_album_id'])
+        ||!sf_track_has_playable_source($track))return null;
+    $identity=$track['audio_source']['installation_id'].':'.(int)$track['vp3_album_id'];
+    return ['id'=>'vp3-album-'.substr(hash('sha256',$identity),0,32),'title'=>$track['release']??'',
+        'genre'=>$track['album_genre']??'','artwork'=>['cover'=>$track['album_artwork']??''],
+        'type'=>($track['album_type']??'')?:'album','release_date'=>$track['release_date']??'',
+        'description'=>$track['album_description']??''];
+}
+
 function sf_track_has_vp3_playback(array $track): bool {
     return sf_track_is_vp3_hosted($track)||sf_track_is_vp3_source($track);
 }
@@ -107,7 +119,7 @@ function sf_public_track_projection(array $track): array {
     unset($track['private_master_audio'],$track['media_primary_asset'],$track['media_private_master_asset']);
     if($hosted){
         $track['vp3_hosted']=true;
-        $track['vp3_availability']=in_array('',$safe,true)?'unavailable':'ready';
+        $track['vp3_availability']=!empty($source['activation_pending'])||in_array('',$safe,true)?'unavailable':'ready';
     }else{
         $track['audio_publishing_mode']='vp3_stream_only';
         $track['digital_purchase_enabled']=false;$track['podEligible']=false;$track['price']=0;$track['vinyl_license_packages']=[];

@@ -1,7 +1,7 @@
 /* Public assets have exact, content-stamped URLs. Only network failures
    can use the offline copy, and the full query string must match. */
 const BUILD='1.3.394';
-const CACHE='stonefellow-static-v1.3.394-hosted1';
+const CACHE='stonefellow-static-v1.3.394-hosted2';
 // Install only the offline document and the script that restores this tab's draft.
 // Other public assets enter the cache as their pages actually use them.
 const SHELL=['offline.html','assets/js/canvas-edit-drafts.js'];

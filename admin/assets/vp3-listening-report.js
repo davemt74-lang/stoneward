@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const counts=['starts','accepted_ms','qualified','known','completed','natural','site_ms','site_finishes','matched','partial','observed_ms'];
+  const counts=['starts','accepted_ms','qualified','known','completed','natural','site_ms','site_finishes','matched','unmatched','site_skips','partial','observed_ms'];
   const element=(kind,label,cls)=>{
     const node=document.createElement(kind);
     if(label!==undefined)node.textContent=label;
@@ -12,7 +12,7 @@
     node.type='button';return node;
   }
   const minutes=ms=>(ms/60000).toLocaleString(undefined,{maximumFractionDigits:1});
-  const addCounts=(a,b)=>{for(const key of counts)a[key]=(a[key]||0)+b[key];return a;};
+  const addCounts=(a,b)=>{for(const key of counts)a[key]=(a[key]||0)+(b[key]||0);return a;};
   function mount(container,post){
     const root=element('section',undefined,'vpc-listening');
     container.append(root);
@@ -49,10 +49,10 @@
           const item=element('div',name);
           item.append(element('strong',value));metrics.append(item);
         }
-        output.append(metrics,element('p',total.matched+' of '+total.starts+' matched on this site · '+total.partial+' partial VP3 records'));
+        output.append(metrics,element('p',total.matched+' of '+total.starts+' matched on this site · '+total.unmatched+' unmatched · '+total.site_skips+' site skips · '+total.partial+' partial VP3 records'));
         for(const x of matching){
           const line=element('div',undefined,'vc-row'),identity=element('div');
-          identity.append(element('b',x.title),element('small',x.starts+' starts · '+x.matched+' matched'));
+          identity.append(element('b',x.title),element('small',x.starts+' starts · '+x.matched+' matched · '+x.unmatched+' unmatched · '+x.site_skips+' skips'));
           const times=element('div',minutes(x.accepted_ms)+' min on VP3');
           times.append(element('small',minutes(x.site_ms)+' min on matched site plays'));
           const result=element('div',x.known?x.completed+' / '+x.known+' VP3 completions':'VP3 duration unknown');
@@ -75,6 +75,7 @@
             if(cursor&&seen.has(cursor))throw Error('Incomplete report. Refresh to retry.');
             if(cursor)seen.add(cursor);
             for(const row of result.tracks){
+              row.unmatched??=Math.max(0,row.starts-row.matched);row.site_skips??=0;
               if(rows.has(row.id))addCounts(rows.get(row.id),row);
               else rows.set(row.id,row);
             }

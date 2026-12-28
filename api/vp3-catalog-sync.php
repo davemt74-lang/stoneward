@@ -79,6 +79,7 @@ function sf_vp3_sync_blocker(array $t,?array $row,array $albums,int $max): strin
     if($reason=sf_vp3_release_blocker($t,$albums,$restricted))return $reason;
     $id=(string)$t['id'];
     if(!$row)return 'Needs a full public MP3 or PCM WAV, up to 64 MiB';
+    if(!empty($row['mapping_block']))return $row['mapping_block'];
     if($row['size']>$max)return 'Exceeds the VP3 upload limit';
     if(mb_strlen((string)($t['title']??''))>190||mb_strlen($row['artist'])>190)return 'Title or artist exceeds 190 characters';
     if($row['artist']==='')return 'Add the performing artist';
@@ -123,9 +124,12 @@ function sf_vp3_sync_scan(array $state,array $remote): array {
             $h=$t['vp3_hosted'];
             $rid=is_array($h)&&($h['site_id']??null)===$c['site_id']&&($h['installation_id']??null)===$c['installation_id']?($h['recording_id']??null):null;
             if($rid)$matched[$rid]=true;
-            $healthy=$rid&&($items[$rid]['status']??'')==='ready'&&($items[$rid]['sha']??null)===$h['sha256'];
+            $healthy=$rid&&sf_vp3_hosting_matches($h,$c)&&!isset($state['hosting_pending'][$c['installation_id'].':'.$rid])
+                &&($remote['remote_revision']??null)===($h['site_revision']??null)&&($remote['workspace']??null)===($h['workspace_id']??null)
+                &&!empty($items[$rid]['selected'])&&($items[$rid]['status']??'')==='ready'&&($items[$rid]['sha']??null)===$h['sha256'];
             $list[]=['id'=>$id,'title'=>sf_vp3_music_text($t['title']??$id),'rid'=>$rid,'attach'=>null,
-                'status'=>$healthy?'VP3 hosted':'VP3 hosting needs review','eligible'=>false,'public'=>false,'revision'=>null];
+                'status'=>$healthy?(in_array($items[$rid]['metadata_state']??'',['native_changed','album_changed'],true)?
+                    'VP3 hosted · edited in VP3':'VP3 hosted'):'VP3 hosting needs review','eligible'=>false,'public'=>false,'revision'=>null];
             continue;
         }
         $provider=isset($t['audio_source'])||isset($t['vp3_import']);
@@ -144,6 +148,7 @@ function sf_vp3_sync_scan(array $state,array $remote): array {
                 if($rid){
                     if($items[$rid]['status']==='unavailable')$status='Withdrawn on VP3';
                     elseif($items[$rid]['status']==='changed'||$items[$rid]['sha']!==$sha)$status='Recording changed';
+                    elseif(in_array($items[$rid]['metadata_state']??'',['native_changed','album_changed'],true))$status='Published · edited in VP3';
                     elseif($items[$rid]['revision']!==$candidate['revision'])$status='Same audio · review changes';
                     else $status='Published';
                     if($block!=='')$status.=' · '.$block;
@@ -189,7 +194,7 @@ function sf_vp3_sync_scan(array $state,array $remote): array {
             'artwork'=>in_array($provider['artwork_source']??null,['album','song','none'],true)?$provider['artwork_source']:'',
             'changed'=>$rid&&$sourceRow&&isset($provider['revision'])&&$provider['revision']!==$sourceRow['revision']
         ];
-        $r['ready']=$r['linked']&&$item['status']==='ready';$r['last']=$item['last']??null;
+        $r['ready']=$r['linked']&&$item['status']==='ready'&&(!isset($track['vp3_hosted'])||$r['status']==='VP3 hosted');$r['last']=$item['last']??null;
     }
     unset($r);
     $decision=array_map(static fn($row)=>array_diff_key($row,['last'=>true]),$list);
@@ -239,6 +244,18 @@ function sf_vp3_sync_refresh_jobs(array &$j,array $scan):void {
 }
 
 /** The journal is locked only for the lease, never across a provider call. */
+// Site-wide limits apply before the next inventory read, even for a different song.
+function sf_vp3_sync_hold(array $state,SfVp3MusicException $e):int {
+    if(!$e->blocksBatch())return 0;
+    $denied=in_array($e->provider['status']??$e->httpStatus,[401,403,406],true);
+    $until=time()+max(1,(int)($e->provider['retry_after']??60));
+    sf_vp3_sync_file($state,static function(&$j)use($denied,$until){
+        if($denied)$j['denied']=true;
+        $j['hold_until']=max($j['hold_until']??0,$until);
+    });
+    return $until;
+}
+
 function sf_vp3_sync_execute(array $state,array $j,array $ctx,?string $attachment=null):array {
     $c=$state['connection'];$job=null;$retry=null;
     foreach($j['snapshot']['rows'] as $r){
@@ -298,7 +315,10 @@ function sf_vp3_sync_execute(array $state,array $j,array $ctx,?string $attachmen
                 $payload=sf_vp3_mapping_payload($song,$mapped);
                 $song['album_cover_ready']=($proof['album_cover_ready']??false)===true;
                 $files=sf_vp3_mapping_files($song,$mapped);
+                require_once __DIR__.'/vp3-publishing-batch.php';
+                sf_vp3_batch_capacity($proof,$files,$base+['song'=>$payload]);
                 $result=sf_vp3_connect_provider($c,$base+['action'=>'publish.create','song'=>$payload],['upload'=>$files]+$ctx);
+                if(($result['published']['status']??'')==='published')sf_vp3_mapping_remember($song,$c);
             }
             $receipt=$result['published']??[];
         }
@@ -306,9 +326,10 @@ function sf_vp3_sync_execute(array $state,array $j,array $ctx,?string $attachmen
         if($published['status']!=='published')sf_vp3_music_fail('song_changed','Review the existing publication on VP3.',409);
         $result=['state'=>'done','rid'=>$published['recording_id']];
     }catch(Throwable $e){
+        $until=$e instanceof SfVp3MusicException?sf_vp3_sync_hold($state,$e):0;
         $attempt=$j['jobs'][$id]['attempt'];
         $retryable=$attempt<4&&(!($e instanceof SfVp3MusicException)||$e->retryable);
-        $result=['state'=>$retryable?'retry':'failed','until'=>time()+min(3600,60*$attempt),
+        $result=['state'=>$retryable?'retry':'failed','until'=>max($until,time()+min(3600,60*$attempt)),
             'error'=>$e instanceof SfVp3MusicException?$e->getMessage():'Delivery uncertain. Check the receipt before resending.'];
     }
     return sf_vp3_sync_file($state,static function(&$latest)use($id,$lease,$result){
@@ -353,6 +374,12 @@ function sf_vp3_catalog_action(array $input,int $actor,array $ctx):array {
             return sf_vp3_sync_output($latest)+['outcome'=>'stopped'];
         });
     }
+    if(($j['hold_until']??0)>time()||(!empty($j['denied'])&&$action!=='sync_inventory')){
+        $msg=!empty($j['denied'])?'Publishing paused. Check access, then refresh the inventory.':
+            'VP3 asked to wait until '.gmdate('H:i:s',$j['hold_until']).' UTC.';
+        if(in_array($action,['sync_run','sync_inventory'],true))return sf_vp3_sync_output($j,$msg)+['outcome'=>'paused'];
+        sf_vp3_music_fail('provider_paused',$msg,429);
+    }
     if($action!=='sync_inventory'){
         if(!empty($state['pending'])||($state['pairing']['proof']['expires_at']??0)>time())
             sf_vp3_music_fail('import_pending','Finish the import or sign-in first.',409);
@@ -361,6 +388,7 @@ function sf_vp3_catalog_action(array $input,int $actor,array $ctx):array {
         $remote=sf_vp3_sync_inventory($c,$ctx);
         $scan=sf_vp3_sync_scan($state,$remote);
     }catch(SfVp3MusicException $e){
+        sf_vp3_sync_hold($state,$e);
         if($action==='sync_inventory'&&isset($j['snapshot'])&&($e->retryable||in_array($e->publicCode,
                 ['inventory_changed','provider_response_invalid','provider_conflict','provider_unreachable'],true)))
             return sf_vp3_sync_output($j,'Last complete catalog. Refresh failed. '.$e->getMessage());
@@ -370,6 +398,7 @@ function sf_vp3_catalog_action(array $input,int $actor,array $ctx):array {
         sf_vp3_music_fail('publishing_disabled','Enable publishing for this site in VP3.',403);
     $j=sf_vp3_sync_file($state,static function(&$latest)use($j,$scan,$remote,$action,$mode,$input,$actor){
         if($j['version']!==$latest['version'])sf_vp3_music_fail('inventory_changed','A newer scan completed first. Refresh to continue.',409);
+        if($action==='sync_inventory')unset($latest['denied'],$latest['hold_until']);
         $latest['enabled']=$remote['grant']!==null;
         $latest['max_bytes']=$remote['max_bytes'];
         sf_vp3_sync_refresh_jobs($latest,$scan);

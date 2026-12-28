@@ -66,7 +66,7 @@ $renderSessionShare=static function(bool $host):void {
 <?php if($sessionId!==''): ?>
 <script defer src="assets/js/jukebox-qr.js?v=1<?=sf_public_asset_stamp('assets/js/jukebox-qr.js')?>"></script>
 <script defer src="assets/js/jukebox-clock.js?v=1<?=sf_public_asset_stamp('assets/js/jukebox-clock.js')?>"></script>
-<script defer src="assets/js/vp3-music-player.js?v=1.3.394-hosted1<?=sf_public_asset_stamp('assets/js/vp3-music-player.js')?>"></script>
+<script defer src="assets/js/vp3-music-player.js?v=1.3.394-hosted2<?=sf_public_asset_stamp('assets/js/vp3-music-player.js')?>"></script>
 <?php if(!$host): ?><script defer src="assets/js/jukebox-listener.js?v=6<?=sf_public_asset_stamp('assets/js/jukebox-listener.js')?>"></script><?php endif; ?>
 <?php endif; ?>
 <script defer src="assets/js/jukebox.js?v=22<?=sf_public_asset_stamp('assets/js/jukebox.js')?>"></script>
