@@ -1,0 +1,154 @@
+name: Stoneward 1.3.393 ZIP 2cd76f2959b3
+on:
+  push:
+    branches: [stoneward-deploy-2cd76f2959b3]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'davemt74-lang/stoneward' && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOURCE: '2cd76f2959b314e713facca89918455a78119ebd'
+      TREE: '8d41940505ec38fc78516780ec1621d2789fe8e7'
+      PEER: '308cca74cf49d7b2d5fef0e91b996bdc3d447a2c'
+      PACKAGE: 'Stoneward-v1.3.393-Full-2cd76f2959b3.zip'
+      TAG: 'stoneward-v1.3.393-2cd76f2959b3'
+      EXPECTED_CONTENTS: '23e799928c8688a72e31d26f9d609ad79386d3cd27444aa96c15b462b74f4c3d'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '2cd76f2959b314e713facca89918455a78119ebd'
+          persist-credentials: false
+      - name: Rebuild the tested source and verify every archive entry
+        run: |
+          set -euo pipefail
+          export RELEASE_BASE="$RUNNER_TEMP/marker.json"
+          cat > "$RELEASE_BASE" <<'BASE_MARKER'
+          {}
+          BASE_MARKER
+          python3 - <<'PYTHON_PACKAGE'
+          import hashlib,json,os,pathlib,re,runpy,shutil,subprocess,tempfile,time,zipfile
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git',*args]).decode().strip()
+          source=os.environ['SOURCE']
+          other=os.environ['PEER']
+          dest=Path(os.environ['PACKAGE']).resolve()
+          assert git('rev-parse','HEAD')==source
+          assert git('rev-parse','HEAD^{tree}')==os.environ['TREE']
+          is_vp=dest.name.startswith('VP3-')
+          stamp=int(git('log','-1','--format=%ct'))
+          stamp-=stamp%2
+          os.environ['TZ']='UTC'
+          os.environ['LC_ALL']='C'
+          with tempfile.TemporaryDirectory() as tmp:
+              stage=Path(tmp)/'site'
+              stage.mkdir()
+              if is_vp:
+                  helper='tools/github-release-manifest-v1.py'
+                  policy=runpy.run_path(helper)
+                  eligible=policy['eligible']
+                  for name in git('ls-files','-z').rstrip(chr(0)).split(chr(0)):
+                      if name in policy['GENERATED'] or not eligible(name):continue
+                      assert Path(name).is_file() and not Path(name).is_symlink(),name
+                      target=stage/name
+                      target.parent.mkdir(parents=True,exist_ok=True)
+                      shutil.copyfile(name,target)
+                  release=json.loads(Path(os.environ['RELEASE_BASE']).read_text())
+                  release.update(build='vp3-cloud-specialist-remediation-'+source[:12],commit=source,local_build_id=str(stamp*1000),
+                        previous_build='c700de8d5e92b37df8fbb3c920eb3e3b920edf12',stoneward_connect_source='d2b7aa81a39d9b7d0ec6f43c330db4da1d67edda',
+                        stoneward_connect_client='1.3.393',stoneward_connect_client_commit=other,ddd_engagement_tests='timed-jobs-and-media',
+                        stoneward_connect_upgrade_note='Run VP3 Database Upgrade before using the expanded Connect tools. Preserve private storage and configuration.')
+                  (stage/'VP3_RELEASE.json').write_text(json.dumps(release,indent=2,ensure_ascii=False)+'\n')
+                  subprocess.run(['python3',helper,'--source','.','--directory',str(stage),'--repository','davemt74-lang/software',
+                                  '--commit',source,'--run-id',str(stamp*1000),'--run-attempt','1'],check=True)
+                  need=['chat.php','index.php','upgrade.php','.htaccess','VP3_RELEASE_MANIFEST.json','includes/agent-annotation-inventory-v1.php',
+                        'includes/connected-stoneward-v1.php','includes/music-provider-campaigns-v1.php','includes/music-connect-tools.php',
+                        'api/music-provider-v1.php','includes/ddd-windows-v10.php','chat-ddd-tests-v10.js']
+              else:
+                  subprocess.run(['bash','scripts/release-zip.sh',tmp],check=True)
+                  with zipfile.ZipFile(Path(tmp)/'stonefellow-deploy.zip') as z:
+                      assert z.testzip() is None
+                      z.extractall(stage)
+                  manifest=stage/'DEPLOY-MANIFEST.txt'
+                  note=manifest.read_text()
+                  assert source in note
+                  manifest.write_text(re.sub(r'Built at UTC: [^\n]+','Source UTC: '+time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(stamp)),note)+
+                                      'Matched VP3 Cloud commit: '+other+'\n')
+                  need=['.htaccess','api/.htaccess','index.php','upgrade.php','version.php','vp3-connections.php','api/stoneward-vp3-audio.php',
+                        'api/stoneward-vp3.php','api/agent-scene-repair.php','api/vp3-music-connect.php','docs/VP3-LISTENER.txt']
+              names=sorted(f.relative_to(stage).as_posix() for f in stage.rglob('*') if f.is_file())
+              assert len(names)==len(set(names)) and all(n in names for n in need),set(need)-set(names)
+              digest=hashlib.sha256()
+              for name in names:
+                  f=stage/name
+                  assert not f.is_symlink() and not name.startswith('/') and '..' not in Path(name).parts
+                  assert name.split('/')[0] not in {'private','.git','.github','tests','uploads','storage','config.php','.env'}
+                  if not is_vp:assert name not in {'config/store.php','config/database.php','config/secrets.php','config/app-secret.php','assets/js/catalog.js','assets/js/releases.js'}
+                  data=f.read_bytes()
+                  if name not in (['VP3_RELEASE.json','VP3_RELEASE_MANIFEST.json'] if is_vp else ['DEPLOY-MANIFEST.txt']):
+                      assert Path(name).read_bytes()==data,name
+                  digest.update(name.encode()+b'\0'+hashlib.sha256(data).digest())
+                  f.chmod(0o644)
+                  os.utime(f,(stamp,stamp))
+              if dest.exists():raise ValueError('Choose a new destination')
+              subprocess.run(['zip','-X','-9','-q',str(dest),'-@'],input='\n'.join(names)+'\n',text=True,cwd=stage,check=True)
+              with zipfile.ZipFile(dest) as z:
+                  assert z.testzip() is None and z.namelist()==names
+                  for n in names:assert z.read(n)==(stage/n).read_bytes(),n
+              content=digest.hexdigest()
+              print('CHECKED',len(names),dest.name,'source',source,'paired with',other)
+              print('CONTENTS',content)
+              if os.getenv('EXPECTED_CONTENTS'):assert content==os.environ['EXPECTED_CONTENTS']
+              print('SHA256',hashlib.sha256(dest.read_bytes()).hexdigest(),dest.stat().st_size)
+          PYTHON_PACKAGE
+          unzip -tqq "$PACKAGE"
+          sha256sum "$PACKAGE"
+      - name: Publish the full development ZIP on the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'RELEASE_NOTES'
+          **Stoneward-v1.3.393-Full-2cd76f2959b3.zip** is the full, directly extractable Stoneward 1.3.393 development ZIP. Source [2cd76f2959b3](https://github.com/davemt74-lang/stoneward/commit/2cd76f2959b314e713facca89918455a78119ebd) on `feature/admin-personal-video-test`, paired with VP3 Cloud [308cca74cf49](https://github.com/davemt74-lang/software/commit/308cca74cf49d7b2d5fef0e91b996bdc3d447a2c). The archive contains 1077 files. Use the named release asset. GitHub source archives have a different layout.
+
+          ### Installation order
+
+          1. Back up both sites, their databases and private storage. Preserve configuration, secrets, uploads, local masters and the connection journal.
+          2. Extract the VP3 Cloud ZIP in the VP3 web root first. Run **Database Upgrade** to verify the additional Connect tables. Check that both `connection_ready` and `connect_tools_ready` are true in the provider discovery response. Stop on a schema conflict and preserve the original history.
+          3. Extract the Stoneward 1.3.393 ZIP in the separate artist site web root. Check **Admin → Settings → VP3 Connect** and resume pending imports before changing the selection. The 1.3.393 client supersedes the 1.3.392 client named in the previous VP3 deployment guide. No new numbered Stoneward migration is required. Optional listener storage initializes on first use.
+          4. Personal listening needs separate consent. Sign in to Stoneward with listening history enabled. Open **Listening History → VP3 Connections** and create a one-time code. Enter it in VP3 **Connected Sites → Stonefellow (Stoneward)**. Enable **Use listening history for proactive suggestions** only if desired. Do not share the code. A publishing connection alone never shares listener history.
+          5. In DDD, compare equal 30–45 minute windows. Allow the 90-second departure grace period and check for timed work starting over five minutes after the last Chat signal. A visit or cycle alone cannot verify job execution.
+
+          ### Acceptance scorecard
+
+          Each point represents one passed check in controlled testing. These scores do not predict how often the agent will post on a live account.
+
+          | Area | Score | Ten checks |
+          | --- | --- | --- |
+          | Personal listening | 10/10 | Discovery, owner consent, single-use pairing, origin binding, measured history, public audio, queue limits, separate Media consent, owner-scoped DDD, revocation |
+          | Recording and recovery | 10/10 | Same-path replacement, publication identity, inventory, selection, new playback, pinned sessions, retry, disconnect interlock, resume, local master preservation |
+          | Database compatibility | 10/10 | Empty install, repeat installation, approval preservation, incomplete columns, receipt keys, ledger drift, unknown IDs, optional storage, SQLite, MariaDB |
+          | Canvas and Annotation | 10/10 | Validator feedback, retry limit, image budget, metering, page evidence, Gmail evidence, delivered notes, missing timestamps, revoked access, incomplete counts |
+          | DDD and role verification | 10/10 | Ready versus queue checks, job types, handoff outcomes, pickup delay, cycle gaps, job gaps, boundary overlap, later starts, desktop report, mobile report |
+          | Paired release | 10/10 | Revision pin, two-way connection, import, campaigns, open decisions, closed decisions, browser exit, worker progress, archive integrity, extracted retest |
+
+          ### Verification
+
+          The paired local suite passed 133 checks on extracted files, including 50 personal listener checks, 52 publication and import checks, 21 campaign checks and 10 storage checks. A separate Chromium test closed the browser, observed all 29 roles advance, and checked the new state on reopening. Controlled fixtures also covered 116 decision cases and 812 routing checks in each mode.
+
+          [VP3 team checks](https://github.com/davemt74-lang/software/actions/runs/52228482370) · [VP3 specialist checks](https://github.com/davemt74-lang/software/actions/runs/52228482355) · [Stoneward paired checks](https://github.com/davemt74-lang/stoneward/actions/runs/52228670969)
+
+          These are controlled development results. Neither live hosting nor the 24-hour run was exercised. Notification behavior remains unchanged.
+          RELEASE_NOTES
+          printf '\nSHA-256 %s\n' "$(sha256sum "$PACKAGE" | cut -d ' ' -f 1)" >> "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "$PACKAGE" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --prerelease --latest=false --title 'Stoneward 1.3.393 · Paired development build · 2cd76f2959b3' --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Download the public asset and compare all bytes
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 6 --retry-all-errors --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/verified.zip" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$PACKAGE"
+          cmp "$PACKAGE" "$RUNNER_TEMP/verified.zip"
+          sha256sum "$RUNNER_TEMP/verified.zip"
+          echo "Verified https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$PACKAGE"
