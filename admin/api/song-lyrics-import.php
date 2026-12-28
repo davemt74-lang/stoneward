@@ -17,12 +17,30 @@ try{
     if($action==='enqueue'||$action==='prepare'){
         sf_song_lyrics_import_schema();sf_song_lyrics_import_recover();
         $job=sf_song_lyrics_import_enqueue($adminId,$trackId);
-        if($action==='prepare')sf_song_editor_check_length($job,sf_track_map()[$trackId]??[]);
+        if($action==='prepare'){
+            $latest=sf_song_editor_latest($job);
+            $job=sf_song_lyrics_import_job_view($latest);
+            if(sf_song_editor_repair($latest)&&$job['status']!=='ready'){
+                $q=sf_db()->prepare("SELECT usage_json FROM song_lyrics_import_chunks WHERE job_id=? AND status='queued' ORDER BY chunk_index LIMIT 1");
+                $q->execute([$job['id']]);$options=json_decode((string)$q->fetchColumn(),true)['scan']??null;$q->closeCursor();
+                if(is_array($options))$job['scan_options']=sf_song_vocal_options($options);
+            }
+            $job['duration_note']=sf_song_editor_check_length($job,sf_track_map()[$trackId]??[]);
+        }
         sf_log_admin_action($adminId,'song_lyrics_import_queued','track',$job['track_id'],['job_id'=>$job['id'],'model'=>$job['model']]);
         sf_json_response(['ok'=>true,'job'=>$job]);
     }
     $id=filter_var($body['job_id']??null,FILTER_VALIDATE_INT);if($id===false||$id<1)throw new InvalidArgumentException('Choose a song lyric import.');
-    if($action==='draft')sf_json_response(['ok'=>true]+sf_song_editor_draft($adminId,$trackId,$id));
+    if($action==='audition'){
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+        sf_json_response(['ok'=>true]+sf_song_editor_audition($adminId,$trackId,$id,$body['part']??null));
+    }
+    if($action==='draft')sf_json_response(['ok'=>true]+sf_song_editor_draft($adminId,$trackId,$id,true));
+    if($action==='rescan'){
+        $next=sf_song_editor_rescan($adminId,$trackId,$id,$body);
+        sf_log_admin_action($adminId,'song_lyrics_rescan','track',$trackId,['job_id'=>$next['id'],'previous'=>$id,'parts'=>$body['parts']]);
+        sf_json_response(['ok'=>true,'job'=>$next]);
+    }
     if($trackId!==''||$action==='transcribe'){
         $job=sf_song_editor_job($trackId,$id);
         if($action==='transcribe')sf_song_editor_check_length($job,sf_track_map()[$trackId]??[]);
@@ -33,7 +51,7 @@ try{
     if(session_status()===PHP_SESSION_ACTIVE&&!session_write_close())throw new RuntimeException('Could not release the administrator session.');
     if(function_exists('ignore_user_abort'))ignore_user_abort(true);
     if(function_exists('set_time_limit'))@set_time_limit(100);
-    sf_json_response(sf_song_lyrics_import_advance($adminId,$id,null,$action==='transcribe'));
+    sf_json_response(sf_song_lyrics_import_advance($adminId,$id,null,$action==='transcribe',$body));
 }catch(SFSongCatalogError $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage()],$e->httpStatus);}
 catch(InvalidArgumentException $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage()],422);}
 catch(Throwable $e){sf_json_response(['ok'=>false,'message'=>'Song lyric import is unavailable. Check the published listening copy and OpenAI provider settings.'],409);}

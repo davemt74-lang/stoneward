@@ -3,18 +3,32 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const source=fs.readFileSync(path.join(__dirname,'../assets/js/listening-telemetry.js'),'utf8');
 const flush=async()=>{for(let i=0;i<8;i++)await new Promise(resolve=>setTimeout(resolve,0));};
 let checks=0;const check=(ok,label)=>{assert.ok(ok,label);checks++;console.log('PASS '+label);};
-function fixture({guest=false,method='main'}={}){
+function fixture({guest=false,method='main',checkpoint=false}={}){
  let clock=0,owner=guest?'':'1',context={scene_id:7},track={id:'song-1',duration:100};const reports=[],attempts=[];
  const scope={window:{},crypto:webcrypto,Uint8Array,AbortController,DOMException,setTimeout,clearTimeout,performance:{now:()=>clock}};vm.createContext(scope);vm.runInContext(source,scope);
  const api=scope.window.SFListeningTelemetry,settings={getOwner:()=>owner,now:()=>clock,retryDelayMs:0,
   readProtocol:async()=>({ok:true,user_id:owner?Number(owner):0,csrf:'fixture',session_token:'a'.repeat(32),privacy_epoch:0}),
   post:async payload=>{attempts.push(payload);reports.push(payload);return {ok:true};}};
  const manager=api.create(settings),audio=new EventTarget();Object.assign(audio,{paused:true,ended:false,seeking:false,readyState:4,currentTime:0,duration:100,playbackRate:1});
- const observer=(method==='main'?api.observeMain:api.observe)(audio,{getTrack:()=>track,getContext:()=>context,method,isActive:()=>true});
+ const observer=(method==='main'?api.observeMain:api.observe)(audio,{getTrack:()=>track,getContext:()=>context,method,isActive:()=>true,reportHalfway:()=>checkpoint});
  const emit=type=>audio.dispatchEvent(new Event(type));const advance=(wall,media=wall*audio.playbackRate)=>{clock+=wall*1000;audio.currentTime+=media;emit('timeupdate');};
  return {api,manager,audio,observer,reports,attempts,settings,emit,advance,setOwner(value){owner=value;},setContext(value){context=value;},setTrack(value){track=value;}};
 }
 (async()=>{
+ const planned=fixture({checkpoint:{start:3,minimum:2.7}});
+ planned.audio.paused=false;planned.emit('playing');planned.advance(2.8);await flush();
+ check(planned.reports.length===1,'A production checkpoint requires the scheduled position, even after the listening minimum');
+ planned.advance(.3);planned.advance(.3);await flush();
+ check(planned.reports.length===2&&planned.reports.at(-1).event_type==='progress','A scheduled production checkpoint reports once between normal telemetry updates');
+ planned.manager.destroy();
+ const skipped=fixture({checkpoint:{start:3,minimum:2.7}});
+ skipped.audio.paused=false;skipped.emit('playing');skipped.advance(.5);skipped.audio.seeking=true;
+ skipped.audio.currentTime=60;skipped.emit('seeking');skipped.audio.seeking=false;skipped.emit('seeked');skipped.emit('playing');
+ await flush();const prior=skipped.reports.length;skipped.advance(1);await flush();
+ check(skipped.reports.length===prior,'Seeking past a production checkpoint cannot bypass the listening minimum');
+ skipped.advance(2);await flush();
+ check(skipped.reports.length===prior+1&&skipped.reports.at(-1).event_type==='progress','Real listening time activates a checkpoint after seeking');
+ skipped.manager.destroy();
  const seek=fixture();seek.audio.paused=false;seek.emit('playing');seek.advance(6);
  seek.audio.currentTime=24;seek.audio.seeking=true;seek.emit('seeking');await flush();
  check(seek.reports.at(-2).position_seconds===6&&seek.reports.at(-1).seek_from_seconds===6&&seek.reports.at(-1).position_seconds===24,'Seeking preserves the prior heard range and both endpoints');

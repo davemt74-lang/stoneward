@@ -26,7 +26,9 @@
     try { url = new URL(value.provider_api); } catch (_) { throw failure(); }
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
         !/\/api\/music-provider-v1\.php$/.test(url.pathname)) throw failure();
-    return Object.freeze({ ...supplied, provider_api: url.href });
+    const digest=value.recovery_sha256;
+    return Object.freeze({ ...supplied, provider_api: url.href,
+      ...(typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest)?{recovery_sha256:digest}:{}) });
   }
   function page(value, expectedOrigin = root.location?.origin) {
     try {
@@ -90,7 +92,7 @@
     const clearRenew = () => { if (renewTimer !== null) unschedule(renewTimer); renewTimer = null; };
     function safeState() {
       const p = current;
-      return p ? { kind: 'vp3', track_id: p.trackId, play_id: p.playId, session_id: p.sessionId || null,
+      return p ? { kind: p.local?'local':'vp3', track_id: p.trackId, play_id: p.playId, session_id: p.sessionId || null,
         recording_id: p.reference.recording_id, asset_id: p.assetId || null, state: p.failed ? 'unavailable' : p.confirmationRequired ? 'confirmation_required' : p.state,
         duration_ms: p.durationMs || null, accepted_seq: p.acceptedSeq, accepted_played_ms: p.acceptedMs, reported_played_ms: milliseconds(p.played),
         pending_events: queue.filter(entry => entry.play === p).length, renewing: renewing || mediaChanges > 0,
@@ -129,7 +131,7 @@
     async function post(p, body, signal) {
       const endpoint = new URL(p.source.provider_api); endpoint.searchParams.set('site_id', p.source.site_id);
       const serialized = JSON.stringify(body);
-      let last = failure('audio_network_error', true);
+      let outage=true, last = failure('audio_network_error', true);
       for (let attempt = 0; attempt < 3; attempt++) {
         if (signal?.aborted) throw interrupted();
         const request = new AbortController(), abort = () => request.abort();
@@ -143,17 +145,19 @@
           let result; try { result = await response.json(); } catch (_) { throw failure('audio_network_error', true); }
           if (!response.ok || result?.ok !== true || result?.protocol !== protocol) {
             const retryable = result?.retryable === true || response.status >= 500;
-            throw Object.assign(failure(retryable ? 'audio_network_error' : 'audio_source_unavailable', retryable), { status: response.status });
+            throw Object.assign(failure(retryable ? 'audio_network_error' : 'audio_source_unavailable', retryable), { status: response.status,
+              outage:response.status===503&&result?.protocol===protocol&&result.ok===false&&result.retryable===true&&result.code==='temporarily_unavailable' });
           }
           return result;
         } catch (error) {
           if (signal?.aborted) throw interrupted();
           last = typeof error?.retryable === 'boolean' ? error : failure('audio_network_error', true);
           if (!last.retryable) throw last;
+          if (!last.outage) outage=false;
         } finally { unschedule(timeout); signal?.removeEventListener('abort', abort); }
         if (attempt < 2) await new Promise(resolve => schedule(resolve, options.retryDelayMs ?? 300 * (attempt + 1)));
       }
-      throw last;
+      last.outage=outage; throw last;
     }
     function receipt(p, result, seq = null) {
       if (result?.protocol !== protocol || result?.ok !== true || !uuidPattern.test(result.session_id || '') ||
@@ -193,7 +197,7 @@
       p.lastClock = now; p.lastPosition = at; p.lastRate = rate();
     }
     function enqueue(p, type, state) {
-      if (!p?.sessionId || p.failed || p.closed || !p.started) return;
+      if (!p?.sessionId || p.failed || p.closed || !p.started || p.local || p.switching) return;
       if (queue.length >= 256 || p.seq >= 10000) { terminal(p, failure()); return; }
       const elapsed = milliseconds(Math.max(p.lastElapsed, clock() - p.created)); p.lastElapsed = elapsed;
       const body = Object.freeze({ protocol, action: 'playback.events', site_id: p.source.site_id, session_id: p.sessionId,
@@ -201,6 +205,35 @@
         cumulative_played_ms: Math.min(elapsed, milliseconds(p.played)), playback_rate: rate(), muted: !!audio.muted,
         loop: looping(), observation_partial: p.partial || queue.some(entry => entry.play === p) });
       p.state = state; p.lastReport = clock(); queue.push({ play: p, body }); void drain(); publish();
+    }
+    // Fallback can only continue an already authorized play. A network
+    // exception, blocked response or explicit denial is never permission.
+    async function useLocal(p,error,checkpoint=0) {
+      const digest=p.source.recovery_sha256;
+      if (!error?.outage||!digest||!p.started||p.closed||p.failed||p.local||!wantsAudio||
+          p!==current||!active()||p.media?.etag!=='"sha256-'+digest+'"'||typeof options.recoveryUrl!=='function')return false;
+      if (p.switching) return p.switching;
+      const epoch=operation;
+      const valid=()=>active()&&p===current&&operation===epoch&&!p.closed&&!p.failed&&wantsAudio;
+      clearRenew();
+      p.switching=(async()=>{
+        const fresh=await options.resolveSource(p.track);
+        const source=sourceDescriptor(fresh?.source||fresh,p.reference);
+        if(!valid()||source.provider_api!==p.source.provider_api||digest!==source.recovery_sha256)return false;
+        const local=options.recoveryUrl(p.trackId,digest,p.reference.recording_id);
+        if (!local) return false;
+        const at=number(audio.currentTime)||number(checkpoint)||p.lastPosition/1000;
+        if(audio.ended||audio.seeking)return false;
+        sample(p,true);
+        for(let i=queue.length-1;i>=0;i--)if(queue[i].play===p)queue.splice(i,1);
+        p.partial=p.local=true;
+        p.media={...p.media,url:local};
+        options.onTransport?.('local_recovery');
+        await applyMedia(p,at,valid,null,true);
+        publish();return true;
+      })();
+      try{return await p.switching;}
+      finally{p.switching=null;}
     }
     async function drain() {
       if (draining) return;
@@ -210,9 +243,14 @@
           const task = queue[0], p = task.play;
           if (p.failed) { queue.shift(); continue; }
           if (p.confirmationRequired) break;
-          try { const result = await post(p, task.body); receipt(p, result, task.body.seq); if (queue[0] === task) queue.shift(); }
+          try { const result = await post(p, task.body); if(!p.local)receipt(p, result, task.body.seq); if (queue[0] === task) queue.shift(); }
           catch (error) {
+            if(p.local)continue;
             if (!error.retryable) { terminal(p, error); continue; }
+            const epoch=operation;
+            try{if(await useLocal(p,error)) continue;}
+            catch(e){if(p.local){if(current===p&&epoch===operation){wantsAudio=false;audio.pause();options.onError?.(e);}continue;}}
+            if(p===current&&epoch!==operation)break;
             requireConfirmation(p, error);
             // The current play's exact frozen event stays first. A user retry
             // must confirm its authority before this sequence can continue.
@@ -224,6 +262,7 @@
     function playing() {
       const p = current;
       if (!p?.sessionId) return;
+      if(p.local){p.state='playing';publish();return;}
       if (!active() || p.failed || p.closed || !wantsAudio || p.confirmationRequired) { if (!audio.paused) audio.pause(); return; }
       if (audio.paused || audio.seeking) return;
       if (!p.started) { p.started = true; p.played = 0; p.lastClock = clock(); p.lastPosition = position(); p.lastRate = rate(); enqueue(p, 'resume', 'playing'); }
@@ -237,6 +276,7 @@
     }
     function paused() {
       const p = current; if (!p?.started || p.failed || p.closed || audio.ended) return;
+      if(p.local){p.state='paused';publish();return;}
       sample(p, true);
       if (renewing || mediaChanges > 0 || audio.error) { if (p.state !== 'buffering') enqueue(p, 'waiting', 'buffering'); }
       else { wantsAudio = false; clearRenew(); if (p.state !== 'paused') enqueue(p, 'pause', 'paused'); }
@@ -364,7 +404,7 @@
       if (!context.valid()) throw interrupted();
       const source = sourceDescriptor(result?.source || result, expected), playId = uuid(), playbackKey = key();
       const surface = ['player', 'agent', 'embed', 'canvas'].includes(settings.sourceSurface || options.sourceSurface) ? settings.sourceSurface || options.sourceSurface : 'player';
-      return { trackId: String(track.id ?? track.track_id), reference: expected, source, playId, key: playbackKey,
+      return { track, trackId: String(track.id ?? track.track_id), reference: expected, source, playId, key: playbackKey,
         created: clock(), started: false, state: 'pending', closed: false, failed: null, played: 0, seq: 0,
         acceptedSeq: 0, acceptedMs: 0, lastElapsed: 0, lastClock: clock(), lastPosition: milliseconds(at * 1000), lastRate: rate(), lastReport: clock(), partial: false,
         beginBody: Object.freeze({ protocol, action: 'playback.begin', site_id: source.site_id, recording_id: source.recording_id,
@@ -414,7 +454,7 @@
         const p = current; if (p.failed) throw p.failed;
         await ensureBegin(p, context.signal);
         if (!context.valid() || current !== p) throw interrupted();
-        if (p.confirmationRequired || p.media.ticket_expires_ms <= wallClock() + 15000) {
+        if (!p.local && (p.confirmationRequired || p.media.ticket_expires_ms <= wallClock() + 15000)) {
           try { await fetchRenewal(p, context.signal); }
           catch (error) { if (error?.retryable === true) requireConfirmation(p, error); throw error; }
           await drain();
@@ -437,6 +477,7 @@
     async function renew(recovery = null, scheduled = false) {
       const p = current;
       if (!active() || !p?.sessionId || p.closed || p.failed) throw p?.failed || failure();
+      if (p.local) throw failure('local_recovery_unavailable',true);
       if (p.renewTask) return p.renewTask;
       const epoch = operation, valid = () => active() && current === p && !p.failed && operation === epoch;
       renewing = true;
@@ -445,7 +486,7 @@
           options.onTransport?.('vp3_renew');
           await fetchRenewal(p);
           await drain();
-          if (!valid()) return safeState();
+          if (!valid()||p.local) return safeState();
           // Renew authority at the usual deadline even when all remaining
           // bytes are buffered. Reopening a healthy buffer would interrupt
           // iOS/Chromium playback to seek back to exactly the same position.
@@ -458,6 +499,10 @@
           await applyMedia(p, at, valid, null, resume);
           scheduleRenew(); return safeState();
         } catch (error) {
+          if(valid()&&!p.local){
+            try{if(await useLocal(p,error,recovery?.position))return safeState();}catch(localError){if(p.local)throw localError;}
+          }
+          if(!valid()||p.local)throw interrupted();
           options.onTransport?.(error?.retryable === false?'vp3_denied':'vp3_renew_interrupted');
           if (error?.retryable === false) terminal(p, error);
           else if (error?.name !== 'AbortError') requireConfirmation(p, error);
@@ -468,7 +513,7 @@
     }
     function scheduleRenew() {
       clearRenew(); const p = current;
-      if (!active() || !p?.media || p.closed || p.failed || p.confirmationRequired || !wantsAudio || audio.paused) return;
+      if (!active() || !p?.media || p.local || p.switching || p.closed || p.failed || p.confirmationRequired || !wantsAudio || audio.paused) return;
       renewTimer = schedule(() => { renewTimer = null; void renew(null,true).catch(() => {}); }, Math.max(1000, p.media.ticket_expires_ms - wallClock() - 15000));
     }
     function pause() { cancelPending(); audio.pause(); publish(); }

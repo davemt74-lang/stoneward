@@ -169,14 +169,17 @@ if($installed&&$fatal===''&&$admin){
       <tr>
         <td class="code"><?=sf_upgrade_h((string)$m['id'])?></td>
         <td><?=sf_upgrade_h((string)$m['app_version'])?></td>
-        <td><?=sf_upgrade_h((string)$m['description'])?></td>
+        <td><?=sf_upgrade_h((string)$m['description'])?>
+          <?php if($m['status']==='drift' && in_array($m['id'],['2026-10-10-019','2026-10-10-025','2026-10-11-030'],true)): ?>
+            <strong>Historical branch conflict possible. Compare the source release and backup before proceeding. Keep the original checksum and migration ID.</strong>
+          <?php endif; ?></td>
         <td><span class="pill <?=sf_upgrade_h((string)$m['status'])?>"><?=sf_upgrade_h((string)$m['status'])?></span></td>
         <td class="hide-mobile"><?=sf_upgrade_h((string)($m['applied_at']??'—'))?></td>
       </tr>
     <?php endforeach; ?>
     </tbody>
   </table>
-  <?php if(($status['drift']??0)>0): ?><div class="notice">Migration checksum drift is present. The automatic runner is disabled until the changed migration is reviewed.</div><?php endif; ?>
+  <?php if(($status['drift']??0)>0): ?><div class="notice">A migration checksum differs or the ledger includes a migration unknown to this build. The automatic runner is disabled until the changed migration is reviewed.</div><?php endif; ?>
   <form method="post" onsubmit="return confirm('Back up the Stonefellow database and run all pending migrations now?');">
     <input type="hidden" name="csrf" value="<?=sf_upgrade_h(sf_upgrade_csrf())?>">
     <input type="hidden" name="action" value="run">

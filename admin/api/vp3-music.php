@@ -22,8 +22,13 @@ try{
     // Explicit trusted PHP dependency for the isolated integration fixture; never supplied by HTTP or environment.
     $context=function_exists('sf_vp3_music_runtime_context')?sf_vp3_music_runtime_context():[];
     $context=is_array($context)?$context:[];
-    if(($body['action']??null)==='connect')$context['site_base_url']=sf_public_base_url();
-    sf_json_response(sf_vp3_music_action($body,(int)$me['id'],$context));
+    if(in_array($body['action']??null,['connect','pair_start','pair_poll','dashboard','publish_catalog','publish',
+        'sync_inventory','sync_preview','sync_configure','sync_run','sync_retry','sync_attach','connect_health','artist_preview','artist_submit',
+        'artist_withdraw','edition_pilot','listening_report','recovery_policy','selection_patch'],true))
+        $context['site_base_url']=sf_public_base_url();
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    require_once SF_ROOT.'/api/vp3-connect-tools.php';
+    sf_json_response(sf_vp3_tools_dispatch($body,(int)$me['id'],$context));
 }catch(SfVp3MusicException $error){
     $payload=['ok'=>false,'protocol'=>SF_VP3_MUSIC_PROTOCOL,'code'=>$error->publicCode,'message'=>$error->getMessage(),'retryable'=>$error->retryable];
     try{$payload['pending']=sf_vp3_music_pending_projection(sf_vp3_music_read_state());}catch(Throwable){}

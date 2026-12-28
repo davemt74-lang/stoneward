@@ -145,8 +145,16 @@ function sf_fulfillment_update_case(int $caseId,array $raw,int $adminId): array 
 function sf_fulfillment_summary(): array {
     sf_fulfillment_ensure_schema();$pdo=sf_db();$open=(int)$pdo->query("SELECT COUNT(*) FROM support_cases WHERE status NOT IN ('resolved','closed')")->fetchColumn();$urgent=(int)$pdo->query("SELECT COUNT(*) FROM support_cases WHERE status NOT IN ('resolved','closed') AND priority IN ('high','urgent')")->fetchColumn();$shipments=(int)$pdo->query("SELECT COUNT(*) FROM order_shipments WHERE status NOT IN ('delivered','returned','canceled')")->fetchColumn();$refunds=(int)$pdo->query("SELECT COUNT(*) FROM order_refunds WHERE status='requested'")->fetchColumn();$delivered=(int)$pdo->query("SELECT COUNT(*) FROM order_shipments WHERE status='delivered'")->fetchColumn();return ['open_cases'=>$open,'high_priority_cases'=>$urgent,'active_shipments'=>$shipments,'refund_requests'=>$refunds,'delivered_shipments'=>$delivered];
 }
+// Internal order storage only. Customer callers must apply visibility and ownership checks.
+function sf_store_order_records(): array {
+    $rows=[];
+    foreach(glob(SF_ROOT.'/storage/orders/*.json')?:[] as $p){$d=json_decode((string)file_get_contents($p),true);if(is_array($d))$rows[]=$d;}
+    usort($rows,fn($a,$b)=>strcmp((string)($b['created_at']??''),(string)($a['created_at']??'')));
+    return $rows;
+}
+
 function sf_fulfillment_recent_orders(int $limit=100): array {
-    $rows=[];foreach(sf_admin_orders() as $o){$rows[]=['id'=>(string)($o['id']??''),'status'=>(string)($o['status']??''),'created_at'=>(string)($o['created_at']??''),'customer_name'=>(string)($o['customer']['name']??''),'customer_email'=>(string)($o['customer']['email']??''),'total_cents'=>(int)($o['quote']['total_cents']??0),'physical'=>!empty($o['quote']['physical']),'fulfillment_status'=>(string)($o['fulfillment']['status']??(!empty($o['quote']['physical'])?'pending':'not_required')),'tracking_number'=>(string)($o['fulfillment']['tracking_number']??'')];if(count($rows)>=$limit)break;}return $rows;
+    $rows=[];foreach(sf_store_order_records() as $o){$rows[]=['id'=>(string)($o['id']??''),'status'=>(string)($o['status']??''),'created_at'=>(string)($o['created_at']??''),'customer_name'=>(string)($o['customer']['name']??''),'customer_email'=>(string)($o['customer']['email']??''),'total_cents'=>(int)($o['quote']['total_cents']??0),'physical'=>!empty($o['quote']['physical']),'fulfillment_status'=>(string)($o['fulfillment']['status']??(!empty($o['quote']['physical'])?'pending':'not_required')),'tracking_number'=>(string)($o['fulfillment']['tracking_number']??'')];if(count($rows)>=$limit)break;}return $rows;
 }
 function sf_fulfillment_agent_context(int $userId): string {
     if($userId<=0)return '';$out=[];foreach(sf_fulfillment_recent_orders(120) as $o){$full=sf_read_order((string)$o['id']);if(!$full)continue;$owner=(int)($full['user_id']??0);if($owner!==$userId)continue;$ships=sf_fulfillment_shipments((string)$o['id']);$refunds=sf_fulfillment_refunds((string)$o['id']);$cases=sf_fulfillment_cases((string)$o['id'],$userId,10);$out[]='- order '.$o['id'].' | order '.$o['status'].' | fulfillment '.$o['fulfillment_status'].' | tracking '.($o['tracking_number']?:'none').' | shipments '.count($ships).' | refunds '.count($refunds).' | support cases '.count($cases);if(count($out)>=8)break;}return $out?"YOUR ORDER + SUPPORT STATUS\n".implode("\n",$out):'';

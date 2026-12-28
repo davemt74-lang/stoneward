@@ -3,8 +3,16 @@
   const $=s=>document.querySelector(s);
   const data=JSON.parse($('#library').textContent);
   const audio=$('#persistentAudio'), sheet=$('#sheet'), content=$('#content'), search=$('#find');
+  const rehearsal=data.stageTest?window.SFStageTest.create(data.stageTest,audio):null;
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const icons={
+    portrait:'M3 8V4a1 1 0 0 1 1-1h4m8 0h4a1 1 0 0 1 1 1v4m0 8v4a1 1 0 0 1-1 1h-4M8 21H4a1 1 0 0 1-1-1v-4M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0M6.5 18c1.5-5 9.5-5 11 0',
+    inbox:'M2 13 6 4h12l4 9v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-6h6l1.5 3h5l1.5-3h6',
+    bag:'M4 7h16l1 14H3L4 7Zm4 2V6a4 4 0 1 1 8 0v3',
+    videos:'M3 5h18v14H3zM10 9l5 3-5 3z',
+    launch:'M14 4h6v6m0-6L9 15M10 5H4v15h15v-6',
+    ticket:'M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4V5ZM15 5v2m0 4v2m0 4v2',
+    sessions:'M3 7h18v14H3zM3 7V3h18v4M8 3l-2 4M14 3l-2 4M20 3l-2 4M10 11l5 3-5 3z',
     radio:'M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M7.4 7.4a6.5 6.5 0 0 0 0 9.2M16.6 7.4a6.5 6.5 0 0 1 0 9.2M4.5 4.5a10.6 10.6 0 0 0 0 15M19.5 4.5a10.6 10.6 0 0 1 0 15',
     lyrics:'M9 5a3 3 0 1 1 6 0v6a3 3 0 1 1-6 0V5ZM5 10v1a7 7 0 1 0 14 0v-1M12 18v4m-4 0h8',
     agent:'M12 2c0 6 4 10 10 10-6 0-10 4-10 10 0-6-4-10-10-10 6 0 10-4 10-10ZM4 2v4M2 4h4M20 18v4M18 20h4',
@@ -24,6 +32,7 @@
     repeat:'M4 12V9a3 3 0 0 1 3-3h13l-3-3m3 3-3 3M20 12v3a3 3 0 0 1-3 3H4l3 3m-3-3 3-3',
     shuffle:'M3 6h2c6 0 8 12 14 12h2l-3-3m3 3-3 3M3 18h2c2 0 4-2 5-4M14 10c2-3 3-4 5-4h2l-3-3m3 3-3 3',
     queue:'M2 5h16M2 10h11M2 15h7M18 18v-8l4-1M18 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+    settings:'M10 2h4l.6 2.6 1.5.7 2.3-1.4 2.8 2.8-1.4 2.3.6 1.4L23 11v3l-2.6.6-.7 1.5 1.4 2.2-2.8 2.8-2.3-1.4-1.5.6L14 23h-4l-.6-2.7-1.5-.6-2.3 1.4-2.8-2.8 1.4-2.2-.6-1.5L1 14v-3l2.6-.6.6-1.4-1.4-2.3 2.8-2.8 2.3 1.4 1.5-.7ZM15.5 12.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
     volume:'M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8M19 5q6 7 0 14',
     mute:'M3 9h4l5-4v14l-5-4H3zM17 9l5 6m0-6-5 6',
     expand:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',close:'M5 5l14 14M5 19 19 5',
@@ -130,11 +139,13 @@
   function updateAgent(allowed){
     if(!owner()||data.viewer.agentAccess===!!allowed)return;
     data.viewer.agentAccess=!!allowed;
+    if(!allowed)document.querySelector('.stage-reply a')?.remove();
     rail();
     if(sheet.open&&modal==='nav')openSheet('nav','Library',navigation());
   }
   function repaintLibrary(){
     // Refresh the account rail independently of an open form, search, or countdown.
+    if(page==='home'&&films?.showing()){rail();paintLikes();return;}
     if(!sheet.open&&['home','history','playlists','liked','list','search'].includes(page))render();
     else{rail();paintPlayer(player.state());paintLikes();}
   }
@@ -153,8 +164,13 @@
       if(older&&r.historyEnabled)r.history=[...book.history,...r.history];
       const priorTaste=radioTaste();
       if(!older){local=r.lists;liked=r.likes;likedAlbums=r.albums;}
+      // The stage can open while the first privacy snapshot is still on the wire.
+      // Invalidate earlier video reads if that snapshot denies personalization.
+      const revalidateVideos=!book||eligibleListener();
       data.csrf=r.csrf;book=r;
-      if(!r.historyEnabled||!r.personalizationEnabled)films?.reset();
+      if(revalidateVideos&&!eligibleListener()){films?.reset();journey?.reset();listener?.clearCollection();}
+      if(!older)listener?.setFilms(r.film===true);
+      if(page==='sessions'&&eligibleListener()!==revalidateVideos)void journey?.load();
       if(lineup.length&&JSON.stringify(priorTaste)!==JSON.stringify(radioTaste()))lineup=[];
       if(priorTaste&&!radioTaste()&&player.state().station)player.clearRadioHistory();
       updateAgent(r.agentAccess);
@@ -203,15 +219,45 @@
       if(ticket===epoch&&page==='list'&&detail===id){loadingList=false;render();}
     }
   }
-  const songMessages=()=>!!(data.songMessages&&owner()&&book?.owner===owner()&&book.historyEnabled&&book.personalizationEnabled);
+  const eligibleListener=()=>!!(owner()&&book?.owner===owner()&&book.historyEnabled&&book.personalizationEnabled);
+  let checkedPlay='',forecast=null,videosPaused=false;
+  const songMessages=()=>!!data.songMessages&&!videosPaused&&eligibleListener();
+  function checkpoint(play,duration){
+    if(videosPaused||!eligibleListener())return false;
+    if(forecast?.play===play&&forecast.owner===owner()&&forecast.point)return forecast.point;
+    return {start:duration*.5,minimum:duration*.45,enabled:true};
+  }
+  function forecastVideo(payload,point,account){
+    forecast=null;
+    if(!point)return;
+    const {start,minimum,enabled}=point,duration=payload.duration_seconds;
+    if(typeof enabled!=='boolean')return;
+    if(!enabled)point={start:duration*.5,minimum:duration*.45,enabled};
+    else if(!Number.isFinite(start)||start<=0||start>=duration||!Number.isFinite(minimum)||minimum<=0||minimum>start)return;
+    forecast={play:payload.play_id,owner:account,point};
+  }
   window.SFListeningTelemetry?.create({
     getOwner:()=>String(owner()||''),
     readProtocol:signal=>json('api/listening.php?protocol=2',null,null,signal),
-    post:async(payload,csrf,signal)=>{
+    post:async(payload,csrf,signal,receiptRetry=false)=>{
+      // A prior page's receipt cannot trigger a new song message.
+      if(receiptRetry)return json('api/listening.php',payload,csrf,signal);
       const listener=owner();
-      const result=await json('api/listening.php',payload,csrf,signal);
+      const film=player.isFilmPlay(payload.play_id);
+      const point=!film&&checkpoint(payload.play_id,payload.duration_seconds);
+      const check=point&&payload.play_id!==checkedPlay&&payload.event_type==='progress'&&
+        payload.duration_seconds>0&&payload.position_seconds>=point.start&&payload.elapsed_played_seconds>=point.minimum;
+      const result=await json('api/listening.php',check?{...payload,check_song_message:true}:payload,csrf,signal);
+      if(payload.action==='begin'&&result.play_id===payload.play_id&&listener===owner()&&!signal.aborted&&eligibleListener())
+        forecastVideo(payload,result.schedule,listener);
+      if(check&&listener===owner()&&!signal.aborted&&result.video&&result.listened_seconds>=point.minimum){
+        checkedPlay=payload.play_id;
+        const wasAutomatic=data.songMessages;
+        data.songMessages=result.video.songMessages;
+        if(wasAutomatic&&!data.songMessages)films?.cancelAutomatic();
+      }
       // Never delay the playback observer or its queue on a video request.
-      if(listener===owner()&&songMessages()&&!signal.aborted)films?.listen(payload,result,listener);
+      if(!film&&listener===owner()&&songMessages()&&!signal.aborted)films?.listen(payload,result,listener,point);
       if(owner()&&!document.hidden&&['start','resume','pause','complete','skip'].includes(payload.event_type)){
         clearTimeout(refreshTimer);
         refreshTimer=setTimeout(()=>{if(page==='home'||page==='radio'||page==='history'&&!book?.before)void syncLibrary();},450);
@@ -220,7 +266,13 @@
     }
   });
   const player=window.StonefellowStreamingPlayer.create({
-    audio,reportHalfway:songMessages,catalog:first?[first,...songs.filter(t=>t!==first)]:songs,preview,update:paintPlayer,tick,notify,
+    audio,reportHalfway:checkpoint,catalog:first?[first,...songs.filter(t=>t!==first)]:songs,preview,update:paintPlayer,tick,
+    notify:rehearsal?.onError||notify,
+    localInterlude:rehearsal?.interlude,
+    afterSong:(play,signal)=>songMessages()?films?.afterSong(play,signal):null,
+    onMoment:(song,question)=>{
+      if(songMessages()&&!films?.showing())return journey?.moment(song,question);
+    },
     signIn:clip=>{
       // A preview can finish while the listener is typing. Keep their form intact.
       if(sheet.open&&modal==='auth')return;
@@ -290,7 +342,9 @@
   }
   function navigation(){
     const agentLink=owner()&&data.viewer.agentAccess?'<a class="agent-link" href="?view=agent">'+icon('agent')+'Agent</a>':'';
-    return `<nav aria-label="Music">${[...nav,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}${agentLink}${plansLink()}</nav>
+    const navigationItems=[...nav];
+    if(owner()&&journey)navigationItems.splice(2,0,['sessions','Listening sessions','sessions']);
+    return `<nav aria-label="Music">${[...navigationItems,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}${agentLink}${plansLink()}</nav>
       <div class="section-title"><button data-go="playlists">Playlists</button>${newList()}</div>
       ${device?'<button class="outline" data-action="import-device">Import device library</button>':''}${listTiles(lists())}`;
   }
@@ -303,6 +357,7 @@
       $('#rail').innerHTML=markup;
       railMarkup=markup;
     }
+    if(rehearsal)return;
     $('#profile').innerHTML=data.viewer?`<span class="initial">${esc((data.viewer.display_name||'S').slice(0,1))}</span><span>${esc(data.viewer.display_name)}</span>`:'Sign in';
     $('#profile').setAttribute('aria-label',data.viewer?'Account':'Sign in');
   }
@@ -342,7 +397,8 @@
   function historyPanel(full){
     if(!owner())return full?empty('Sign in to see your listening history.')+'<button data-action="login" class="accent">Sign in</button>':'';
     if(!book)return full?empty('Loading listening history…'):'';
-    if(!book.historyEnabled)return full?empty('Listening history is off in your privacy settings.'):'';
+    const vp3='<a class="see" href="vp3-connections.php" target="_blank" rel="noopener noreferrer">VP3 Connections</a>';
+    if(!book.historyEnabled)return full?empty('Listening history is off in your privacy settings.')+vp3:'';
     const played=fromIds([...new Set(book.history.map(x=>x.track))]);
     const resume=book.resume.filter(r=>byId.has(r.track));
     const label={start:'Played',resume:'Resumed',pause:'Paused',complete:'Finished'};
@@ -353,7 +409,7 @@
     }).join('');
     const top=cards?heading('Continue listening',full?'':seeAll('history'))+`<div class="tiles">${cards}</div>`:'';
     if(!full)return top+(played.length?heading('Recently played',seeAll('history'))+rows(played.slice(0,4)):'');
-    return top+heading('Listening history',played.length?'<button class="see" data-action="clear-history">Clear history</button>':'')+
+    return top+heading('Listening history',played.length?'<button class="see" data-action="clear-history">Clear history</button>':'')+vp3+
       (book.history.map(h=>{
         const t=byId.get(h.track);
         if(!t)return '';
@@ -452,39 +508,179 @@
   const desktop=matchMedia('(min-width:971px)');
   const reduceMotion=matchMedia('(prefers-reduced-motion:reduce)');
   const touchPointer=matchMedia('(pointer:coarse)');
-  let stageOpen=false,stageManual=false,lastStageY=0;
-  const films=window.SFRunwayStage?.create(banners,async body=>{
+  let stageOpen=false,stageManual=false,lastStageY=0,openingGesture=null;
+  let priorScroll=0;
+  async function sendStage(body){
     if(!data.csrf)await request();
-    if(owner()!==body.owner)throw new Error('Account changed');
-    return json('api/streaming-stage.php',body);
+    if(!owner()||owner()!==body.owner)throw new Error('Account changed');
+    const result=await json('api/streaming-stage.php',body);
+    if((body.action==='played'||body.action==='delete')&&owner()===body.owner&&listener?.videosOpen()){
+      if(body.action==='played')films?.updateVideos(result.items);
+      void listener.refreshCollection();
+    }
+    return result;
+  }
+  const journey=window.SFListeningJourney?.create({owner,send:sendStage,player,esc,art,icon,time,byId,openSheet,sheet,notify,
+    home:()=>go('home')});
+  const films=window.SFRunwayStage?.create(banners,sendStage,{
+    audio,playMessage:player.playMessage,owner,icon,notify,
+    voucher:item=>listener?.details(item),
+    candidate:id=>id!==current()?.id?byId.get(id):null,
+    chooseNext:player.chooseNext,messageSong:player.messageSong,
+    discover:player.discover,story:journey?.story,time,
+    recording:id=>byId.get(id),
+    finishedSong:()=>byId.get(current()?.id),
+    eligible:songMessages,
+    songAction(action,song){
+      if(!song||song.teaser||!byId.has(song.id))return;
+      const control=document.createElement('button');
+      control.type='button';
+      control.textContent=action.label;
+      control.dataset.id=song.id;
+      switch(action.id){
+        case 'lyrics':control.dataset.action='lyrics';break;
+        case 'playlist':control.dataset.action='add';break;
+        case 'favorite':
+          control.dataset.action='like';
+          control.setAttribute('aria-pressed',String(liked.includes(song.id)));
+          break;
+        case 'album':
+          if(!song.releaseId||!albums.some(item=>item.id===song.releaseId))return;
+          control.dataset.go='album';control.dataset.id=song.releaseId;
+          break;
+        default:return;
+      }
+      return control;
+    },
+    reply(reply,dismiss){
+      const song=byId.get(reply.track);
+      if(!song||song.teaser||!songMessages())return;
+      player.clearDiscovery();
+      const card=document.createElement('aside');
+      card.className='stage-reply';
+      card.setAttribute('aria-label','After your video');
+      card.setAttribute('aria-live','polite');
+      const agent=data.viewer.agentAccess&&/^[a-f0-9]{32}$/.test(reply.ticket||'')?
+        `<a target="_blank" rel="noopener noreferrer" href="?view=agent#video-reply=${reply.ticket}"
+            aria-label="Ask Agent, review a draft in a new tab" title="Review an editable draft in a new tab">Ask Agent ↗︎</a>`:'';
+      card.innerHTML=`<button type="button" class="dismiss" aria-label="Dismiss follow-up">${icon('close')}</button>
+        <strong>${esc(song.title)}</strong><p>${esc(reply.message)}</p>
+        <div><button type="button" data-action="lyrics" data-id="${esc(song.id)}">Lyrics &amp; credits</button>${agent}</div>`;
+      card.addEventListener('click',event=>{
+        if(event.target.closest('button'))dismiss();
+        if(event.target.closest('a'))setTimeout(dismiss,0);
+      });
+      document.body.append(card);
+      return card;
+    },
+    canReplay:job=>job.personal===true&&owner()&&stageOpen&&!document.hidden&&!sheet.open,
+    openReplay(){
+      if(!listener?.videosOpen()||sheet.open||document.hidden)return false;
+      if(films.showing()&&!films.replaying()){notify('Finish the current video first.');return false;}
+      showStage();
+      return true;
+    },
+    clipSettings(job,poster,edit){
+      const title=job.title||'Personal video';
+      openSheet('clip-settings','Video settings',`
+        <div class="clip-options">
+          <div class="clip-detail">
+            <img alt="" src="${esc(poster)}">
+            <div><strong>${esc(title)}</strong><small>Only you${job.saved?' · SAVED':''}</small></div>
+          </div>
+          <button type="button" data-save-clip="${esc(job.id)}" aria-pressed="${!!job.saved}">
+            ${icon('heart')}${job.saved?'Unsave video':'Save video'}
+          </button>
+          <p class="note">${job.saved?'Unsaving keeps the video on your stage.':
+            $('#videos-tab')?'Add this video to My Videos.':'Turn on “Make my music films” in Video preferences to see your saved videos in My Videos.'}</p>
+          <button type="button" data-delete-clip="${esc(job.id)}" aria-label="Delete video · ${esc(title)}">${icon('trash')}Delete video</button>
+          <p role="alert"></p>
+        </div>`);
+      const box=sheet.querySelector('.clip-options');
+      const respond=message=>{
+        if(!box.isConnected||!sheet.open)return false;
+        if(!message){sheet.close();return true;}
+        box.querySelector('[role=alert]').textContent=message;
+      };
+      async function change(action){
+        const buttons=box.querySelectorAll('button');
+        for(const button of buttons)button.disabled=true;
+        box.setAttribute('aria-busy','true');
+        try{await edit(action,respond);}
+        finally{
+          box.removeAttribute('aria-busy');
+          for(const button of buttons)button.disabled=false;
+        }
+      }
+      box.querySelector('[data-save-clip]').onclick=()=>change('save_video');
+      box.querySelector('[data-delete-clip]').onclick=()=>change('delete');
+    },
+    available:()=>(!!rehearsal||songMessages())&&!document.hidden&&!sheet.open,
+    expand(){
+      if(!$('#hero'))return;
+      priorScroll=scrollY;
+      setStage(true);
+      if(priorScroll>1)window.scrollTo(0,0);
+    },
+    collapse(){
+      const hero=$('#hero');
+      if(!hero)return;
+      setStage(false);
+      if(priorScroll>1&&scrollY<=1){
+        lastStageY=priorScroll;
+        window.scrollTo(0,priorScroll);
+      }
+      priorScroll=0;
+      const closing=hero.getAnimations?.().find(a=>a.transitionProperty==='min-height');
+      if(closing)return Promise.race([closing.finished.catch(()=>{}),new Promise(resolve=>setTimeout(resolve,750))]);
+    }
+  });
+  const listener=window.SFStreamingListener?.create({
+    owner,csrf:()=>data.csrf,byId,icon,esc,json,notify,openSheet,sheet,content,
+    sendStage,player,audio,time,art,changed:()=>films?.refreshLibrary(),
+    mountVideos:node=>films?.mountVideos(node),showStage,
+    preferencesChanged:settings=>{
+      ++reading; // A library request started before this save has an older film preference.
+      videosPaused=settings.frequency==='off';
+      if(videosPaused)films?.cancelAutomatic();
+      films?.refreshLibrary();
+    }
   });
   function updateFilm(){
     if(!films)return;
-    if(films.present($('#hero')))return;
-    if(!stageOpen){films.close();return;}
-    const personalized=!!(book?.historyEnabled&&book.personalizationEnabled&&book.owner===owner());
-    films.update($('#hero'),current(),!!audio.getAttribute('src'),owner(),personalized);
+    const hero=$('#hero');
+    // Existing private videos stay playable independently of the new-render switch.
+    films.mount(stageOpen&&owner()&&!document.hidden?hero:null);
+    films.present(hero);
   }
-  document.addEventListener('bannerready',updateFilm);
   const stageLabel=()=>stageOpen?icon('closeStage')+'Close stage':icon('openStage')+'Open stage';
   function setStage(open){
     if(stageOpen===open)return;
     stageOpen=open;
+    if(!open)openingGesture=null;
     const hero=$('#hero');
-    if(!hero){films?.close();return;}
+    if(!hero){films?.mount(null);return;}
     hero.classList.toggle('stage-open',open);
     updateFilm();
     const toggle=hero.querySelector('[data-action=stage]');
+    if(rehearsal)toggle.inert=!open;
     toggle.setAttribute('aria-expanded',String(open));
     toggle.innerHTML=stageLabel();
   }
   function resetStage(){
+    if(films?.replaying())films.skip();
     stageManual=false;
     lastStageY=0;
     setStage(false);
   }
+  function showStage(){
+    if(!$('#hero'))go('home');
+    stageManual=true;
+    setStage(true);
+    window.scrollTo(0,0);
+  }
   function autoStage(){
-    return page==='home'&&!stageManual&&desktop.matches&&!touchPointer.matches&&!reduceMotion.matches&&!sheet.open;
+    return !rehearsal&&!listener?.otherTabOpen()&&page==='home'&&!films?.showing()&&!stageManual&&desktop.matches&&!touchPointer.matches&&!reduceMotion.matches&&!sheet.open;
   }
   function stageWheel(e){
     if(!autoStage()||scrollY>1||e.defaultPrevented||!e.cancelable||e.ctrlKey||e.metaKey||e.shiftKey||
@@ -497,9 +693,23 @@
       if(stageOpen)setStage(false);
       return;
     }
-    // Consume the first delta and hold the frame only while its height is
-    // changing. Image crossfades and video playback never block scrolling.
-    if(stageOpen&&!hero.getAnimations?.().some(a=>a.transitionProperty==='min-height'&&a.playState==='running'))return;
+    // Trackpad momentum can outlast the height transition. Finish just
+    // this short burst, then release the catalog even on a continuous scroll.
+    const now=performance.now();
+    // A slow banner paint can leave the next input queued for hundreds of
+    // milliseconds. Measure idle time up to arrival, not handler execution.
+    const arrival=e.timeStamp>0&&e.timeStamp<=now?e.timeStamp:now;
+    const small=e.deltaMode===0&&e.deltaY<=280;
+    if(!stageOpen)openingGesture=small?{first:now,last:now}:null;
+    else{
+      // WebKit can space consecutive ticks of a single swipe more than
+      // 300 ms apart while scaling the artwork. Always release a new large
+      // movement after the transition, and bound even continuous momentum.
+      const continuing=small&&openingGesture&&arrival-openingGesture.last<=400&&arrival-openingGesture.first<=1100;
+      const changing=hero.getAnimations?.().some(a=>a.transitionProperty==='min-height'&&a.playState==='running');
+      if(!changing&&!continuing){openingGesture=null;return;}
+      if(openingGesture)openingGesture.last=now;
+    }
     e.preventDefault();
     setStage(true);
   }
@@ -643,6 +853,10 @@
   });
 
   function listing(){
+    if(page==='sessions'){
+      if(!owner())return empty('Sign in for listening sessions.')+'<button class="accent" data-action="login">Sign in</button>';
+      return journey?.page()||empty('Listening sessions are unavailable.');
+    }
     if(page==='radio')return radioPage();
     if(page==='plans'&&!pricing)return empty('Pricing is unavailable. Reload the page to try again.');
     if(page==='plans')return '<section id="pricing" aria-label="Pricing and plans"><p role="status">Loading plans…</p></section>';
@@ -671,16 +885,26 @@
     const markup=page==='home'?home():`<div class="pad subpage">${listing()}</div>`;
     const playlistView=page==='list'||page==='playlists';
     if(playlistView&&markup===playlistMarkup)paintLikes();
-    else content.innerHTML=markup;
+    else{
+      // A history refresh can rebuild the music panel while a listener is
+      // using the tab row or browsing a show. Keep their keyboard position.
+      const focused=document.activeElement;
+      content.innerHTML=markup;
+      listener?.mount();
+      if(focused?.isConnected&&content.contains(focused)&&focused!==document.activeElement)
+        focused.focus({preventScroll:true});
+    }
     playlistMarkup=playlistView?markup:null;
+    if(page==='sessions'&&owner())void journey?.load();
     if(page==='plans')void pricing?.show($('#pricing'),detail);
     if(page!=='home'||!$('#hero'))banners?.detach();
     updateClocks();paintPlayer(player.state());
   }
   function go(key,id='',push=true){
+    films?.skip();
     resetStage();
     if(owner()&&book?.historyEnabled&&book.personalizationEnabled)films?.visit(key,id);
-    sheet.close();page=key;detail=id;
+    sheet.close();listener?.library();page=key;detail=id;
     loadingList=false;shared=null;
     if(key==='list'&&/^user-\d+$/.test(id)&&!local.some(p=>p.id===id))void fetchShared(id);
     if(push&&owner()&&['history','home','liked','playlists','list','radio'].includes(key))void syncLibrary();
@@ -692,6 +916,7 @@
     if(page==='search')search.focus();else $('#music').focus({preventScroll:true});
   }
   function openSheet(kind,title,body){
+    if(kind!=='clip-settings'&&films?.showing()&&!(films.chatting()&&['lyrics','playlist','story'].includes(kind)))films.skip();
     modal=kind;
     sheet.dataset.kind=kind;
     sheet.innerHTML=`<div class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2>${button('close','close','Close')}</div>${body}`;
@@ -886,11 +1111,12 @@
     return result;
   }
   function setViewer(user){
-    films?.reset();
+    films?.reset();journey?.reset();
     const before=preview();
     if(owner()&&player.state().station)player.leaveRadio();
     lineup=[];
     if(owner())stationKey='mix';
+    forecast=null;videosPaused=false;listener?.reset();playlistMarkup=null;
     data.viewer=user;
     window.SFListeningTelemetry?.setOwner();
     sheet.close(); readLibrary();
@@ -939,10 +1165,49 @@
       }finally{submit.disabled=false;}
     };
   }
+  async function pronunciation(){
+    const uid=owner();
+    if(!uid)return;
+    openSheet('pronunciation','Name pronunciation',`<form id="nameReading" autocomplete="off">
+      <label>How should the artist say your first name?
+        <input maxlength="32" spellcheck="false" autocapitalize="off" placeholder="Example · Ah-ree" disabled>
+      </label>
+      <p class="note">Runway receives this spelling for new personal video messages when it fits the speech budget. Your display name stays the same. Save an empty field to clear it.</p>
+      <p role="status">Loading…</p>
+      <button class="accent" type="submit" disabled>Save pronunciation</button>
+      <button type="button" data-action="account">Back to account</button>
+    </form>`);
+    const form=$('#nameReading'),field=form.querySelector('input');
+    const status=form.querySelector('[role=status]'),save=form.querySelector('[type=submit]');
+    async function update(value){
+      save.disabled=field.disabled=true;
+      if(value!==undefined)status.textContent='Saving…';
+      try{
+        if(!data.csrf)await request();
+        if(owner()!==uid||!form.isConnected)return;
+        const result=await json('api/streaming-stage.php',{owner:uid,action:'pronunciation',value});
+        if(owner()!==uid||!form.isConnected)return;
+        field.value=result.value;
+        field.placeholder=result.first||'Account name unavailable';
+        if(!result.first){status.textContent='Set a first name in your account to use this setting.';return;}
+        status.textContent=value===undefined?'':result.value?'Pronunciation saved.':'Using your account name.';
+      }catch(error){
+        status.textContent=error.message;
+        if(value===undefined)return;
+      }
+      save.disabled=field.disabled=false;
+    }
+    form.onsubmit=e=>{e.preventDefault();if(!save.disabled)void update(field.value.trim());};
+    await update();
+  }
   function account(){
     if(!data.viewer){auth('login','',pricing?.selection());return;}
-    const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
-    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options">${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
+    const draft=data.viewer.agentAccess?' Ask Agent opens a draft for you to review before sending.':'';
+    const videos=songMessages()?'<p class="note">Personal videos use your listening activity and profile preferences. Your replies can guide messages for 30 days. You can choose to remember your taste for 180 days in Listening preferences.'+draft+' Runway receives your first name for the voiceover. Turning off listening history or personalization disables these messages.</p>':'';
+    const photos=listener?`<button data-action="likeness">${icon('portrait')}Likeness photos</button>`:'';
+    const experience=listener?`<button data-action="experience">${icon('agent')}Video preferences</button>`:'';
+    const memory=journey?`<button data-action="preferences">${icon('sessions')}Listening preferences</button>`:'';
+    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options">${photos}${experience}${memory}<a class="plans-link" href="vp3-connections.php" target="_blank" rel="noopener noreferrer">${icon('launch')}VP3 Connections</a><button data-action="pronunciation">${icon('lyrics')}Name pronunciation</button>${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
   }
   function tick(s){
     const seek=$('#seek'),max=s.duration||1;
@@ -971,7 +1236,10 @@
       painted=key;
       $('#playing').classList.toggle('preview',s.preview);
       $('#playing').innerHTML=`<button data-action="expand" class="row-body" aria-label="Currently Listening · ${esc(t.title)}">${art(t)}${summary(t,t.teaser?'Release preview':s.restricted?'Sign in to play':s.preview?'Preview · '+(s.locked?'Sign in to continue':'60 sec'):t.release)}</button>${like(t)}`;
-      if($('#hero'))$('#hero').innerHTML=hero(t);
+      if($('#hero')&&!films?.showing()){
+        $('#hero').innerHTML=hero(t);
+        if(rehearsal)for(const button of document.querySelectorAll('#hero .hero-actions button'))button.inert=true;
+      }
     }
     if(banners&&$('#hero')){
       const history=book?.historyEnabled&&book.personalizationEnabled&&book.owner===owner()
@@ -1012,13 +1280,20 @@
       }
     });
   }
+  // Leave account sync, navigation, library edits and normal playback controls outside the test frame.
+  if(rehearsal){
+    render();
+    player.publish();
+    rehearsal.mount(player,films);
+    return;
+  }
   sheet.addEventListener('click',e=>{
     if(e.target===sheet){
       const box=sheet.getBoundingClientRect();
       if(e.clientX<box.left || e.clientX>box.right || e.clientY<box.top || e.clientY>box.bottom)sheet.close();
     }
   });
-  sheet.addEventListener('close',()=>{if(!sheet.open){modal='';sheet.replaceChildren();}});
+  sheet.addEventListener('close',()=>{if(!sheet.open){modal='';sheet.replaceChildren();films?.resumeChat();}});
   document.addEventListener('click',async e=>{
     const btn=e.target.closest('button,a[data-go]');
     if(!btn||btn.disabled)return;
@@ -1042,7 +1317,7 @@
       case 'clear-history':
         if(confirm('Clear your listening history and saved positions across all devices?')){
           await mutate({action:'clear_all'},'api/listening-history.php');
-          films?.reset();window.SFListeningTelemetry?.privacyChanged();await syncLibrary();
+          films?.reset();journey?.reset();listener?.clearCollection();window.SFListeningTelemetry?.privacyChanged();await syncLibrary();
         }
         break;
       case 'import-device':
@@ -1132,6 +1407,7 @@
       case 'expand':expanded();break;
       case 'stage':
         stageManual=true;
+        if(films?.showing()){films.skip();setStage(false);break;}
         setStage(!stageOpen);
         break;
       case 'close':sheet.close();break;
@@ -1142,6 +1418,10 @@
         strip.scrollBy({left:strip.clientWidth*(action==='back'?-1:1),behavior:'smooth'});break;
       }
       case 'account':account();break;
+      case 'likeness':listener?.photos();break;
+      case 'experience':listener?.experience();break;
+      case 'preferences':void journey?.preferences();break;
+      case 'pronunciation':await pronunciation();break;
       case 'login':auth('login');break;
       case 'logout':
         btn.disabled=true;
@@ -1157,7 +1437,7 @@
   });
   search.addEventListener('input',()=>{
     if(page!=='search')go('search');
-    else render();
+    else{listener?.library();render();}
     history.replaceState({page,detail,query:search.value},'');
   });
   search.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();go('home');}});
@@ -1177,7 +1457,7 @@
     const query=new URLSearchParams(location.search);
     if(query.get('view')==='plans'){go('plans',query.get('plan')||'',false);return;}
     const hash=location.hash.slice(1).split('/');
-    if(['radio','albums','album','list','playlists','songs','new','liked','search','upcoming','history','track'].includes(hash[0])){
+    if(['sessions','radio','albums','album','list','playlists','songs','new','liked','search','upcoming','history','track'].includes(hash[0])){
       let id='';try{id=decodeURIComponent(hash[1]||'');}catch{}
       go(hash[0],id,false);return;
     }
@@ -1192,9 +1472,10 @@
       if(result.user?.id!=data.viewer?.id)setViewer(result.user);
       else{
         if(page==='plans'&&!sheet.open)pricing?.refresh();
-        if(owner())void syncLibrary();
+        if(owner()){void syncLibrary();listener?.refresh();}
       }
       if(page==='list'&&shared)void fetchShared(detail);
+      if(stageOpen)updateFilm();
     }catch{/* Browsing and playback do not depend on an account refresh. */}
   }
   document.addEventListener('visibilitychange',refreshViewer);

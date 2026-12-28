@@ -53,6 +53,16 @@ try{
             'personalizationEnabled'=>$privacy['personalization_enabled'],
             'resume'=>$resume,'before'=>$history['next_before_id']??null,'csrf'=>sf_user_csrf()];
         if(!isset($_GET['before'])){
+            // The preference controls the listener tab. Pausing new renders
+            // sitewide must not hide a listener's existing films.
+            $out['film']=false;
+            if($historyEnabled&&$privacy['personalization_enabled']){
+                try{
+                    require_once __DIR__.'/runway-hero.php';
+                    $play=['user_id'=>$owner,'epoch'=>sf_listening_playback_epoch($owner)];
+                    $out['film']=sf_story_settings(sf_runway_read(),$play)['film']===true;
+                }catch(Throwable){ /* Keep music available if the video index is unavailable. */ }
+            }
             $out['lists']=array_map(static fn($r)=>sf_stream_list($r,$allowed,true),sf_playlist_list($owner));
             $favorites=sf_personalization_favorites($owner);
             $out['likes']=array_values(array_filter(array_column($favorites['tracks'],'id'),

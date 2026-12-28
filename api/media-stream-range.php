@@ -32,6 +32,12 @@ function sf_media_stream_mp3(array $source, string $method): int {
         fclose($file);
         return 404;
     }
+    if(isset($source['expected_sha256'])){
+        $hash=hash_init('sha256');
+        if(hash_update_stream($hash,$file)!==$stat['size']||!hash_equals($source['expected_sha256'],hash_final($hash))||!rewind($file)){
+            fclose($file);return 404;
+        }
+    }
     if(function_exists('sf_guest_preview_required')&&sf_guest_preview_required()){
         require_once __DIR__.'/guest-preview.php';
         sf_send_guest_preview($file,($source['mime']??'')==='audio/wav'?'wav':'mp3');

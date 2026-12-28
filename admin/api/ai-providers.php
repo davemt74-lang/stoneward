@@ -15,7 +15,21 @@ if(!$write)sf_json_response(['ok'=>true]+sf_ai_state()+['speech_engine'=>sf_spee
 $body=sf_request_json();$action=(string)($body['action']??'save_provider');
 try{
     if($action==='save_provider'){
-        $provider=(string)($body['provider']??'');$row=sf_ai_save_provider($provider,$body);sf_json_response(['ok'=>true,'provider'=>$row,'state'=>sf_ai_state()]);
+        $provider=(string)($body['provider']??'');
+        if($provider==='runway'){
+            require_once SF_ROOT.'/api/runway-debug.php';
+            try{$row=sf_ai_save_provider($provider,$body);}
+            catch(InvalidArgumentException $e){
+                sf_runway_log('settings','error','Runway settings were rejected. Check the full developer key and enable switch in AI Providers.');
+                throw $e;
+            }catch(Throwable){
+                $message='Could not save Runway settings. Check the server application secret and database.';
+                sf_runway_log('settings','error',$message);
+                sf_json_response(['ok'=>false,'message'=>$message],500);
+            }
+            sf_runway_log('settings','ok','Runway settings saved. Check the connection to verify access.');
+        }else $row=sf_ai_save_provider($provider,$body);
+        sf_json_response(['ok'=>true,'provider'=>$row,'state'=>sf_ai_state()]);
     }
     if($action==='save_routing'){$routing=sf_ai_save_routing($body);sf_json_response(['ok'=>true,'routing'=>$routing,'state'=>sf_ai_state()]);}
     if($action==='save_speech_engine'){$pilot=sf_speech_engine_save_pilot_config((string)($body['engine_id']??''),!empty($body['enabled']));sf_json_response(['ok'=>true,'speech_engine'=>$pilot,'state'=>sf_ai_state()]);}

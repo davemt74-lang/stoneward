@@ -11,20 +11,49 @@ if(!in_array($method,['GET','HEAD'],true)){http_response_code(405);exit;}
 try{
     $state=sf_runway_read();
     $id=$_GET['id']??null;
-    $job=is_string($id)?($state['jobs'][$id]??null):null;
-    if(!$job||!sf_runway_enabled()||!sf_runway_complete($job)
-        ||!sf_runway_valid($job,sf_runway_source($job['source'])))throw new RuntimeException();
-    $public=$state['settings']['mode']!=='off'&&$job['voice']===$state['settings']['voice'];
-    if(isset($job['play'])){
-        $uid=(int)(sf_current_user()['id']??0);
-        $listener=$uid?sf_runway_owner($job,$uid,$_SESSION['sf_listening_token']??''):null;
-        if(!$public||$state['settings']['mode']!=='auto'||!$listener||
-            !sf_runway_finished($listener,$job['duration']))throw new RuntimeException();
-    }elseif(!$public&&(sf_current_user()['role']??'')!=='admin')throw new RuntimeException();
+    $user=sf_current_user();
+    if(!$user||!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id))throw new RuntimeException();
+    if(isset($_GET['bonus'])){
+        $item=sf_collection_items($state,$user,$id)[0]??null;
+        if(empty($item['bonus']))throw new RuntimeException();
+        $reward=$state['bonusReward'];
+        $path=sf_surprise_path($reward['id']);
+        if(is_link($path)||!is_file($path))throw new RuntimeException();
+        $mime=$reward['mime'];
+        header("Content-Security-Policy: default-src 'none'; sandbox");
+    }elseif(isset($_GET['preview'])){
+        require_once __DIR__.'/runway-admin-test.php';
+        $test=$state['tests'][$id]??null;
+        if(!sf_runway_test_valid($test,sf_runway_test_context($user))||$test['state']!=='draft'||
+            (string)($test['revision']??0)!==$_GET['preview']||empty($test['audio']))throw new RuntimeException();
+        [$path,$mime]=sf_runway_library_file($test,false,'audio');
+    }elseif(isset($_GET['library'])){
+        $row=sf_runway_library_records($state,$user,$id)[$id]??throw new RuntimeException();
+        if(isset($_GET['analysis']))[$path,$mime]=sf_runway_analysis_file($row['record'],$row['bucket']==='catalog');
+        else [$path,$mime]=isset($_GET['lead'])?sf_runway_opening_file($row['record']):(isset($_GET['shot'])?sf_runway_shot_file($row['record'],$_GET['shot'],$state):sf_runway_library_file($row['record'],$row['bucket']==='catalog',$_GET['part']??'video'));
+    }else{
+        // The original URL is for live delivery or an authorized studio preview only.
+        $job=$state['jobs'][$id]??$state['tests'][$id]??$state['productions'][$id]??null;
+        if(!$job||!sf_runway_enabled()||!sf_runway_complete($job)
+            ||!sf_runway_valid($job,sf_runway_source($job['source'])))throw new RuntimeException();
+        if(isset($job['play'])){
+            $listener=sf_runway_owner($job,(int)$user['id'],$_SESSION['sf_listening_token']??'');
+            if($job['voice']!==$state['settings']['voice']||$state['settings']['mode']!=='auto'||!$listener||
+                !sf_runway_finished($listener,$job['duration']))throw new RuntimeException();
+        }else{
+            if($user['role']!=='admin')throw new RuntimeException();
+            if(isset($job['catalogOwner'])&&((int)$user['id']!==$job['catalogOwner']||time()-$job['created']>86400))
+                throw new RuntimeException();
+            if(isset($job['testOwner'])){
+                require_once __DIR__.'/runway-admin-test.php';
+                if(!sf_runway_test_valid($job,sf_runway_test_context($user)))throw new RuntimeException();
+            }
+        }
+        if(isset($_GET['analysis']))[$path,$mime]=sf_runway_analysis_file($job,false);
+        else [$path,$mime]=isset($_GET['lead'])?sf_runway_opening_file($job):(isset($_GET['shot'])?sf_runway_shot_file($job,$_GET['shot'],$state):sf_runway_library_file($job,false,isset($_GET['voice'])?'audio':'video'));
+    }
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
-    $ext=isset($_GET['voice'])?$job['audio']:'mp4';
-    $mime=match($ext){'mp4'=>'video/mp4','mp3'=>'audio/mpeg','wav'=>'audio/wav'};
-    $file=@fopen($ext==='mp4'?sf_runway_visual($job):sf_runway_base($job).'.'.$ext,'rb');
+    $file=@fopen($path,'rb');
     if(!$file)throw new RuntimeException();
     $size=fstat($file)['size'];
 }catch(Throwable){http_response_code(404);exit;}

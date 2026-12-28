@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/listening-playback-core.php';
+require_once __DIR__.'/listener-likeness.php';
 
 require_once __DIR__.'/agent-mission-planner.php';
 require_once __DIR__.'/agent-feedback-core.php';
@@ -46,6 +47,21 @@ function sf_privacy_profile(int $userId): array {
     sf_privacy_ensure_schema();$q=sf_db()->prepare('SELECT user_id,timezone,country_code,locale,listening_history_enabled,personalization_enabled,updated_at FROM user_profiles WHERE user_id=? LIMIT 1');$q->execute([$userId]);$r=$q->fetch();if(!$r)return sf_privacy_default_profile($userId);
     $r['user_id']=(int)$r['user_id'];$r['listening_history_enabled']=!empty($r['listening_history_enabled']);$r['personalization_enabled']=!empty($r['personalization_enabled']);return $r;
 }
+// Call after committing the privacy change to avoid nesting the media lock in a DB transaction.
+function sf_privacy_retire_story(int $uid,int $epoch,bool $closed=false): void {
+    if(!is_file(SF_ROOT.'/storage/runway/index.json')||sf_db()->inTransaction())return;
+    try{
+        require_once __DIR__.'/runway-hero.php';
+        $key=sf_runway_memory_key(['user_id'=>$uid,'epoch'=>$epoch]);
+        sf_runway_update(static function(&$state)use($key,$uid,$closed){
+            $account=sf_film_preference_key($uid);
+            if($closed)unset($state['filmOptOuts'][$account]);
+            elseif(($state['storySettings'][$key]['film']??true)===false)$state['filmOptOuts'][$account]=true;
+            sf_story_clear($state,$key);
+            unset($state['storySettings'][$key],$state['videoCounts'][$key]);
+        });
+    }catch(Throwable){error_log('Unable to clear retired video story memory.');}
+}
 function sf_privacy_save_profile(int $userId,array $raw): array {
     sf_privacy_ensure_schema();sf_ops_ensure_schema();$tz=sf_clean_text($raw['timezone']??'',80);if($tz!==''&&!in_array($tz,DateTimeZone::listIdentifiers(),true))throw new InvalidArgumentException('Choose a valid timezone.');
     $country=strtoupper(sf_clean_text($raw['country_code']??'',2));if($country!==''&&!preg_match('/^[A-Z]{2}$/',$country))throw new InvalidArgumentException('Country code must use two letters.');
@@ -58,8 +74,19 @@ function sf_privacy_save_profile(int $userId,array $raw): array {
         if($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')$db->prepare('UPDATE users SET id=id WHERE id=?')->execute([$userId]);
         $q=$db->prepare("SELECT id FROM users WHERE id=? AND status='active'".($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));$q->execute([$userId]);$active=$q->fetchColumn()!==false;$q->closeCursor();if(!$active)throw new InvalidArgumentException('Account unavailable.');
         $before=sf_listening_playback_enabled($userId);$db->prepare($sql)->execute([$userId,$tz,$country,$locale,$history,$personal,$now]);
+        $storyEpoch=(!$history||!$personal)?sf_listening_playback_epoch($userId):null;
         if($before!==((bool)$history))sf_listening_playback_forget($userId);
-        if($owns)$db->commit();
+        elseif(!$history||!$personal){
+            // Keep local history when only personalization is off. Withdraw both pending and active access.
+            require_once __DIR__.'/migrations.php';
+            if(sf_migration_table_exists('vp3_listener_grants'))sf_privacy_delete_rows('vp3_listener_grants',$userId);
+        }
+        $retired=(!$history||!$personal)?sf_likeness_revoke($userId):'';
+        if($owns){
+            $db->commit();
+            if($storyEpoch!==null)sf_privacy_retire_story($userId,$storyEpoch);
+            sf_likeness_retire_media($retired);
+        }
     }catch(Throwable $e){if($owns&&$db->inTransaction())$db->rollBack();throw $e;}
     sf_privacy_log($userId,'privacy_preferences_updated',['listening_history_enabled'=>(bool)$history,'personalization_enabled'=>(bool)$personal,'timezone_set'=>$tz!=='','country_set'=>$country!=='']);sf_log_user_activity($userId,'privacy_preferences','Updated privacy and profile preferences','account',(string)$userId);return sf_privacy_profile($userId);
 }
@@ -80,9 +107,26 @@ function sf_privacy_support_export(int $userId): array {
 function sf_privacy_telemetry_export(int $userId): array {
     $out=[];foreach(['catalog_search_events','discovery_events','artist_home_events','story_events','songbook_events','video_events','photo_gallery_events'] as $table){try{$q=sf_db()->prepare('SELECT * FROM '.$table.' WHERE user_id=? ORDER BY id ASC LIMIT 2000');$q->execute([$userId]);$out[$table]=$q->fetchAll();}catch(Throwable $e){}}return $out;
 }
+// This optional setting lives with the private voice cache. Include even a spelling
+// made inactive by a display-name change. No other account or media data is exported.
+function sf_privacy_video_name(int $userId,bool $erase=false): string {
+    if(!defined('SF_ROOT')||!is_file(SF_ROOT.'/storage/runway/index.json'))return '';
+    require_once __DIR__.'/runway-hero.php';
+    $entry=sf_runway_read()['nameReadings'][$userId]??null;
+    if(!$entry)return '';
+    if($erase){
+        sf_runway_save_pronunciation($userId,'','');
+        return '';
+    }
+    return $entry['reading'];
+}
 function sf_privacy_export(int $userId,array $user): array {
     sf_privacy_canvas_project_helpers();
     sf_privacy_ensure_schema();$profile=sf_privacy_profile($userId);$orders=sf_privacy_orders_for_user($userId,(string)$user['email']);
+    $pronunciation=sf_privacy_video_name($userId);
+    $likeness=sf_likeness_profile($userId);
+    if($likeness['count'])$profile['video_likeness']=['enabled'=>$likeness['enabled'],'slots'=>array_column($likeness['slots'],'slot')];
+    if($pronunciation!=='')$profile['video_name_pronunciation']=$pronunciation;
     $account=['id'=>$userId,'email'=>(string)$user['email'],'display_name'=>(string)$user['display_name'],'role'=>(string)($user['role']??'user'),'status'=>(string)($user['status']??''),'created_at'=>(string)($user['created_at']??''),'last_login_at'=>(string)($user['last_login_at']??''),'email_verified_at'=>(string)($user['email_verified_at']??'')];
     $out=['export_version'=>1,'generated_at'=>gmdate('c'),'account'=>$account,'profile'=>$profile,'sessions'=>function_exists('sf_auth_sessions')?sf_auth_sessions($userId):[],'notifications'=>function_exists('sf_notification_preferences')?sf_notification_preferences($userId):[],'fan_preferences'=>function_exists('sf_crm_newsletter_state_for_user')?sf_crm_newsletter_state_for_user($userId):[],'favorites'=>function_exists('sf_personalization_favorites')?sf_personalization_favorites($userId):[],'listening_playbacks'=>sf_listening_playback_export($userId),'listening_history'=>function_exists('sf_personalization_history')?sf_personalization_history($userId,200):[],'imported_guest_recent_signals'=>function_exists('sf_guest_migration_recent_for_user')?sf_guest_migration_recent_for_user($userId):[],'continue_listening'=>function_exists('sf_personalization_continue_listening')?sf_personalization_continue_listening($userId,50):[],'playlists'=>function_exists('sf_playlist_list')?sf_playlist_list($userId):[],'library'=>function_exists('sf_library_snapshot')?sf_library_snapshot($userId):[],'saved_builds'=>function_exists('sf_account_saved_builds')?sf_account_saved_builds($userId):[],'purchases'=>$orders,'invoices'=>function_exists('sf_billing_invoices')?sf_billing_invoices($userId):[],'membership'=>function_exists('sf_membership_state')?sf_membership_state($userId,false):null,'account_activity'=>function_exists('sf_user_history')?sf_user_history($userId,500):[],'agent_memories'=>function_exists('sf_agent_customer_memory_list')?sf_agent_customer_memory_list($userId):[],
         'agent_mission_plans'=>sf_agent_mission_plan_export('customer',$userId),'canvas_history'=>sf_agent_scene_history_export($userId),
@@ -98,6 +142,10 @@ function sf_privacy_export(int $userId,array $user): array {
         'photo_preferences'=>sf_image_profile_export($userId),'private_photo_analysis'=>sf_agent_canvas_photo_export($userId),
         'image_analysis_batches'=>sf_image_analysis_batch_export($userId),
         'agent_response_feedback'=>sf_agent_feedback_export('customer',$userId),'agent_conversations'=>sf_privacy_agent_export($userId),'agent_brain'=>function_exists('sf_user_brain_timeline')?sf_user_brain_timeline($userId,300):[],'support'=>sf_privacy_support_export($userId),'telemetry'=>sf_privacy_telemetry_export($userId),'privacy_events'=>sf_privacy_event_summary($userId,100),'retention_note'=>'Closing an account removes or anonymizes fan-behavior/profile data. Historical orders, invoices, refunds and support records may remain as operational/accounting records.'];
+    if(is_file(__DIR__.'/partnerships.php')){
+        require_once __DIR__.'/partnerships.php';
+        $out['digital_vouchers']=sf_partner_inbox($userId);
+    }
     sf_privacy_log($userId,'data_export_generated',['format'=>'json','orders'=>count($orders)]);return $out;
 }
 function sf_privacy_anonymize_user_events(int $userId): array {
@@ -108,6 +156,8 @@ function sf_privacy_anonymize_user_events(int $userId): array {
 }
 function sf_privacy_clear_search_activity(int $userId): array {$updated=[];foreach(['catalog_search_events','discovery_events'] as $table){try{$q=sf_db()->prepare('UPDATE '.$table.' SET user_id=NULL WHERE user_id=?');$q->execute([$userId]);$updated[$table]=$q->rowCount();}catch(Throwable $e){}}sf_privacy_log($userId,'search_activity_anonymized',['events'=>array_sum($updated)]);sf_log_user_activity($userId,'search_activity_cleared','Cleared identifiable search/discovery activity','account',(string)$userId);return $updated;}
 function sf_privacy_reset_personalization(int $userId): array {
+    sf_privacy_retire_story($userId,sf_listening_playback_epoch($userId));
+    sf_likeness_retire_media(sf_likeness_revoke($userId));
     if(function_exists('sf_agent_customer_memory_clear'))sf_agent_customer_memory_clear($userId);$photoPreferences=sf_image_profile_clear($userId);$history=function_exists('sf_personalization_clear_history')?sf_personalization_clear_history($userId):['anonymized_events'=>0];$feedback=0;try{$q=sf_db()->prepare('DELETE FROM user_track_feedback WHERE user_id=?');$q->execute([$userId]);$feedback=$q->rowCount();}catch(Throwable $e){}sf_privacy_log($userId,'personalization_reset',['history_events'=>$history['anonymized_events']??0,'feedback_rows'=>$feedback,'photo_preferences'=>$photoPreferences]);return ['history'=>$history,'feedback_rows'=>$feedback,'photo_preferences'=>$photoPreferences];
 }
 function sf_privacy_clear_agent_history(int $userId): array {
@@ -161,6 +211,7 @@ function sf_privacy_close_account(int $userId,array $user,string $password,strin
     require_once __DIR__.'/jukebox-follow-core.php';
     require_once __DIR__.'/canvas-app-core.php';
     sf_privacy_ensure_schema();if($confirmation!=='DELETE')throw new InvalidArgumentException('Type DELETE exactly to confirm account closure.');$full=sf_user_by_email((string)$user['email']);if(!$full||!password_verify($password,(string)$full['password_hash']))throw new InvalidArgumentException('Current password is incorrect.');
+    $storyEpoch=sf_listening_playback_epoch($userId);
     $block=sf_privacy_closure_blockers($userId,$full);if($block)throw new RuntimeException(implode(' ',$block));if(function_exists('sf_guest_migration_ensure_schema'))sf_guest_migration_ensure_schema();sf_agent_scene_request_ensure_schema();sf_ai_reservation_schema();sf_ops_ensure_schema();sf_agent_canvas_image_ensure_schema();sf_image_gen_schema();$pdo=sf_db();$pdo->beginTransaction();$purged=[];$anon='closed-'.bin2hex(random_bytes(12)).'@invalid.stonefellow.local';
     try{
       sf_agent_scene_history_lock_account($pdo,$userId);
@@ -172,6 +223,10 @@ function sf_privacy_close_account(int $userId,array $user,string $password,strin
       foreach($agent as $key=>$count)if((str_starts_with((string)$key,'canvas_project')||str_starts_with((string)$key,'canvas_build_')||str_starts_with((string)$key,'canvas_gallery_')||$key==='canvas_access_grants'||$key==='canvas_feedback')&&is_int($count))$purged[$key]=$count;
       if(function_exists('sf_canvas_project_clear'))$purged+=sf_canvas_project_clear($userId,true);
       $purged+=sf_agent_canvas_photo_clear($userId);
+      if(is_file(__DIR__.'/partnerships.php')){
+          require_once __DIR__.'/partnerships.php';
+          if(sf_migration_table_exists('video_vouchers'))$purged['video_vouchers']=sf_privacy_delete_rows('video_vouchers',$userId);
+      }
       $purged+=sf_image_analysis_batch_clear($userId);
       $purged['canvas_images']=sf_agent_canvas_image_clear_metadata($userId);
       $purged+=sf_image_gen_clear_user_quota($pdo,$userId);
@@ -186,7 +241,11 @@ function sf_privacy_close_account(int $userId,array $user,string $password,strin
       sf_privacy_log($userId,'account_closed',['behavior_tables_purged'=>array_sum($purged),'events_anonymized'=>array_sum($anonymized),'agent_conversations'=>$agent['conversations']??0]);
       $q=$pdo->prepare("UPDATE users SET email=?,display_name='Closed account',password_hash=?,status='closed',updated_at=?,last_login_at=NULL,email_verified_at=NULL,email_verification_sent_at=NULL WHERE id=?");$q->execute([$anon,password_hash(bin2hex(random_bytes(32)),PASSWORD_DEFAULT),gmdate('c'),$userId]);
       $pdo->prepare('DELETE FROM user_profiles WHERE user_id=?')->execute([$userId]);
+      sf_privacy_video_name($userId,true);
+      $retired=sf_likeness_revoke($userId,true);
       $pdo->commit();
+      sf_privacy_retire_story($userId,$storyEpoch,true);
+      sf_likeness_retire_media($retired);
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     if(function_exists('sf_canvas_gallery_cleanup_files'))sf_canvas_gallery_cleanup_files($galleryIds);
     sf_agent_canvas_image_clear_files($userId);

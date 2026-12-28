@@ -30,6 +30,29 @@ const secureJsonPost=async(path,data,_,signal)=>api(path,{method:'POST',headers:
 const deleteSavedCanvas=(id,signal)=>secureJsonPost('agent-scene.php',{action:'delete',id},false,signal);
 </script>"""
 
+def verify_brain_orders(browser, base, site):
+    orders = site / 'storage/orders'
+    orders.mkdir(exist_ok=True)
+    for order_id, user_id in [('SF-OWNER', 1), ('SF-OTHER', 2), ('SF-CERT-TEST', 1), ('SF-PROBE', 2)]:
+        (orders / (order_id + '.json')).write_text(json.dumps({
+            'id': order_id, 'user_id': user_id, 'status': 'paid', 'certification_probe': order_id == 'SF-PROBE',
+        }))
+    for account in ('owner', 'other'):
+        page = browser.new_page()
+        endpoint = base + '/api/agent-brain.php'
+        assert page.request.get(endpoint).status == 401
+        fixture.login(page, base, account + '@example.invalid')
+        response = page.request.get(endpoint)
+        assert response.status == 200 and 'application/json' in response.headers.get('content-type', '')
+        payload = response.json()
+        assert payload['ok'] is True
+        commerce = payload['brain']['commerce']
+        assert commerce['scope'] == 'customer' and commerce['count'] == 1
+        assert [order['id'] for order in commerce['orders']] == ['SF-' + account.upper()]
+        page.close()
+    print('PASS public Agent Brain requires sign-in and returns only visible orders for each account', flush=True)
+
+
 with tempfile.TemporaryDirectory(prefix='canvas-workspace-') as temp:
     site = Path(temp)
     saved, *_ = gallery.seed_gallery(site)
@@ -64,6 +87,7 @@ with tempfile.TemporaryDirectory(prefix='canvas-workspace-') as temp:
                 if engine == 'chromium' and os.environ.get('CHROMIUM_BIN'):
                     options['executable_path'] = os.environ['CHROMIUM_BIN']
                 browser = getattr(pw, engine).launch(**options)
+                verify_brain_orders(browser, base, site)
                 for width in (375, 1440):
                     page = browser.new_page(viewport={'width': width, 'height': 900}, has_touch=width==375)
                     errors = []

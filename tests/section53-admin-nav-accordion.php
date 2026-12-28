@@ -8,7 +8,7 @@ $groups=[
  'music'=>['catalog','vp3-music','media','uploads','templates','releases','artist-playlists','shows'],
  'publishing'=>['distribution','press','rights'],
  'audience'=>['crm','song-moderation','customer','campaigns','automations'],
- 'commerce'=>['products','orders','fulfillment','pod','membership','ticketing','packages'],
+ 'commerce'=>['products','partnerships','orders','fulfillment','pod','membership','ticketing','packages'],
  'agent'=>['brain','production-review','canvas-permissions','canvas-gallery','knowledge','ai','image-generation'],
  'administration'=>['users','user-create','team','operations','settings','pwa-splash']
 ];
@@ -24,6 +24,9 @@ foreach($parts as $index=>$match){
  $check['Only Overview starts expanded in server HTML']=($index===0)===(trim($match[2])==='open');
 }
 $check['All expected routes remain unique and reachable']=count($all)===array_sum(array_map('count',$groups))&&count(array_unique($all))===count($all);
+$check['Partnerships route dispatches to the loaded commerce module']=str_contains($html,'assets/partnerships.js')
+ &&str_contains($admin,'partnerships:()=>window.SFPartnerships?.render?.()')
+ &&str_contains($read('admin/assets/partnerships.js'),'window.SFPartnerships={render}');
 $check['Native details and summary preserve keyboard accessibility']=str_contains($html,'<details class="admin-nav-category"')&&str_contains($html,'<summary class="admin-nav-summary"');
 $check['Browser state persistence key is versioned']=str_contains($js,'stonefellow.admin.navigation.categories.v1');
 $check['Saved state ignores unknown keys and supports independent groups']=str_contains($js,'hasOwnProperty.call(saved,key)')&&str_contains($js,'currentState(groups)');

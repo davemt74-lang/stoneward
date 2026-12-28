@@ -79,7 +79,7 @@ function sf_listening_playback_request(array $body):array {
     if($out['playback_rate']<.25)throw new InvalidArgumentException('Use a supported native playback rate.');
     if($type==='seek'&&isset($body['seek_from_seconds']))$out['seek_from_seconds']=sf_listening_playback_number($body['seek_from_seconds']);
     if($action==='begin'){
-        if(in_array($body['surface']??null,['streaming','radio'],true))$out['surface']=$body['surface'];
+        if(in_array($body['surface']??null,['streaming','radio','film'],true))$out['surface']=$body['surface'];
         if(is_string($body['release_id']??null)&&strlen($body['release_id'])<=180)$out['release_id']=$body['release_id'];
         if(!is_string($body['track_id']??null)||strlen($body['track_id'])>180)throw new InvalidArgumentException('Choose a public track.');
         if(!in_array($body['playback_method']??null,['main','independent'],true))throw new InvalidArgumentException('Choose a host playback method.');
@@ -194,6 +194,10 @@ function sf_listening_playback_forget(int $uid,?string $track=null,bool $private
         if(!$privateOnly){$sql="DELETE FROM fan_crm_events WHERE user_id=? AND event_type IN ('listen_start','listen_complete')".($track!==null?' AND entity_id=?':'');$db->prepare($sql)->execute($track!==null?[$uid,$track]:[$uid]);}
         $q=$db->prepare('SELECT play_id FROM listening_playbacks WHERE user_id=?');$q->execute([$uid]);$ids=$q->fetchAll(PDO::FETCH_COLUMN);$q->closeCursor();
         foreach($ids as $id){$db->prepare('DELETE FROM listening_playback_receipts WHERE play_id=?')->execute([$id]);$db->prepare('DELETE FROM listening_playbacks WHERE play_id=?')->execute([$id]);}
+        // Withdraw all personal VP3 grants atomically with history removal or consent changes.
+        require_once __DIR__.'/migrations.php';
+        if(sf_migration_table_exists('vp3_listener_grants'))
+            $db->prepare('DELETE FROM vp3_listener_grants WHERE user_id=?')->execute([$uid]);
         $epoch=sf_listening_playback_epoch($uid);$db->prepare('DELETE FROM listening_account_state WHERE user_id=?')->execute([$uid]);$db->prepare('INSERT INTO listening_account_state(user_id,epoch) VALUES(?,?)')->execute([$uid,$epoch+1]);
         }
         if($owns)$db->commit();return $count;

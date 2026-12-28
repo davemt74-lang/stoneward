@@ -625,6 +625,7 @@ body:has(#sheet[open]){overflow:hidden}
 #hero.with-clip .hero-text{position:relative}
 #hero .runway-film{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:var(--stage-anchor) center;z-index:-1;pointer-events:none;opacity:0;transition:opacity .32s ease}
 #hero .runway-film.on{opacity:1}
+#hero .runway-film.on:not(.runway-intro){transition:none}
 .stage-film-controls:not([hidden]){position:absolute;left:max(4.4%,var(--pad));bottom:18px;display:flex;align-items:center;gap:8px;max-width:calc(100% - 230px);min-height:40px;border-radius:30px;border:1px solid #ffffff52;background:#080808bf;color:white;padding:3px 4px 3px 16px;font-size:13px}
 .stage-film-controls progress{width:120px;height:6px;margin:0 12px 0 6px;accent-color:white}
 .stage-film-controls button{border:1px solid #ffffff4d;border-radius:30px;min-height:32px;padding:0 12px;white-space:nowrap;font-size:12px;letter-spacing:.02em}
@@ -646,7 +647,7 @@ body:has(#sheet[open]){overflow:hidden}
 
 /* A finished song can deliver its message on another page without moving the listener. */
 .song-message.in-stage{display:contents}
-.song-message:not(.in-stage),.song-message-progress{
+.song-message:not(.in-stage),.song-message-progress,.stage-reply{
   position:fixed;z-index:4;right:calc(14px + var(--right));bottom:calc(var(--player) + var(--bottom) + 12px);
   width:min(352px,calc(100vw - 28px - var(--left) - var(--right)));overflow:hidden;
   border:1px solid #ffffff48;border-radius:16px;box-shadow:0 8px 30px #0006;background:#121212;color:#fff
@@ -658,7 +659,23 @@ body:has(#sheet[open]){overflow:hidden}
 }
 .song-message:not(.in-stage) .runway-line{width:100%;text-align:center;margin:0}
 .song-message .stage-film-controls button{padding-inline:10px;min-height:36px}
-.song-message-progress{display:flex;align-items:center;gap:12px;width:auto;padding:9px 14px;font-size:12px;pointer-events:none}
+.song-message-progress{display:flex;align-items:center;gap:12px;width:auto;max-width:calc(100vw - 28px - var(--left) - var(--right));padding:9px 14px;font-size:12px;pointer-events:none}
+.stage-reply{
+  max-height:calc(100dvh - var(--player) - var(--bottom) - var(--mast) - 24px);overflow:auto;
+  padding:16px;background:var(--surface);border-color:var(--line);color:var(--ink)
+}
+.stage-reply .dismiss{position:absolute;right:4px;top:4px;width:40px}
+.stage-reply strong{display:block;font-size:20px;line-height:1.2;padding-right:30px}
+.stage-reply p{margin:8px 0 14px;color:var(--quiet);font-size:14px}
+.stage-reply div{display:flex;gap:8px;flex-wrap:wrap}
+.stage-discovery p{overflow-wrap:anywhere;margin-bottom:0}
+.stage-reply div :is(button,a){
+  display:inline-flex;min-height:40px;align-items:center;border-radius:22px;padding:0 12px;
+  border:1px solid var(--edge);font-size:13px;font-weight:600;text-decoration:none;color:inherit
+}
+.stage-reply div a{background:var(--button);color:var(--button-ink);border-color:transparent}
+.stage-reply div button:hover{background:var(--selected)}
+.stage-reply div a:hover{background:var(--button-hover)}
 .song-message-progress progress{width:72px;height:6px;accent-color:white}
 @media(max-width:1110px){
   #hero .song-message.in-stage .stage-film-controls{flex-wrap:wrap;justify-content:center;border-radius:15px;gap:6px;padding:7px}
@@ -667,4 +684,373 @@ body:has(#sheet[open]){overflow:hidden}
 }
 @media(max-width:389px){
   .song-message .stage-film-controls button{padding-inline:7px;font-size:11px}
+}
+
+/* Spoken messages occupy the expanded banner. Album and radio pages keep their own place. */
+#hero.with-message .stage-film-controls{max-width:calc(100% - 2 * var(--pad) - var(--left) - var(--right));z-index:1}
+#hero.with-message .runway-line,.song-message.message-stage .runway-line{overflow-wrap:anywhere}
+#hero.with-message .banner-transport{visibility:hidden}
+.song-message.message-stage:not(.in-stage){
+  inset:var(--mast) 0 auto var(--rail);width:auto;border:0;border-radius:0;
+  background:#090909;box-shadow:0 18px 50px #0008;animation:message-reveal .35s ease-out both
+}
+.song-message.message-stage:not(.in-stage) .runway-film{
+  width:100%;max-height:min(52vh,calc(100dvh - var(--mast) - var(--player) - var(--bottom) - 120px));object-position:80% center
+}
+.song-message.song-offer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px}
+.song-offer button:first-child{padding:0 16px;border-radius:24px;background:white;color:#111;font-weight:600}
+@keyframes message-reveal{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0)}}
+@media(prefers-reduced-motion:reduce){.song-message.message-stage:not(.in-stage){animation:none}}
+
+/* Let captions, actions and the video library take their own rows above the stage edge. */
+#hero.stage-open:has(> .stage-library,> .stage-library-empty){
+  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:1fr;
+  row-gap:12px;padding-bottom:16px
+}
+#hero.stage-open:has(> .stage-library) .stage-film-controls:not([hidden]){
+  position:relative;inset:auto;justify-self:start;max-width:calc(100% - 145px);min-width:0
+}
+#hero.stage-open:has(> .stage-library) .runway-line{min-width:0;overflow-wrap:anywhere}
+#hero:has(> .stage-library):before{
+  background:linear-gradient(90deg,#000b,transparent 76%),linear-gradient(0deg,#080808dd,transparent 52%)
+}
+/* Give a chosen film the frame. Leave Close stage available throughout playback. */
+#hero.with-message:has(> .stage-library):before{background:linear-gradient(0deg,#080808eb,transparent 55%)}
+#hero.with-message:has(> .stage-library) .hero-text{align-self:start;width:auto}
+#hero.with-message:has(> .stage-library) .hero-text>:not(.hero-actions),
+#hero.with-message:has(> .stage-library) .hero-actions>:not(.stage-toggle){display:none}
+.stage-library,.stage-library-empty{
+  order:3;position:relative;min-width:0;width:min(100%,800px);
+  color:white;text-shadow:0 1px 4px #000
+}
+#hero.banner-controls :is(.stage-library,.stage-library-empty){max-width:calc(100% - 145px)}
+.stage-library-empty{font-size:13px;line-height:36px}
+.stage-library-heading{display:flex;gap:10px;align-items:center;margin-bottom:6px}
+.stage-library-title{font:600 10px/18px var(--serif);text-transform:uppercase;letter-spacing:.22em}
+.stage-library-private{font-size:11px;color:#eee;border-left:1px solid #fff8;padding-left:10px;line-height:1}
+.stage-thumbnails{
+  display:flex;gap:9px;align-items:flex-start;overflow-x:auto;overscroll-behavior-inline:contain;
+  overflow-anchor:none;scrollbar-width:none
+}
+.stage-thumbnails::-webkit-scrollbar{display:none}
+.stage-tile{flex:none;position:relative;width:clamp(118px,9.6vw,148px);aspect-ratio:2/1}
+.stage-tile [data-clip-id]{
+  position:relative;isolation:isolate;width:100%;height:100%;border-radius:7px;overflow:hidden;
+  display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;
+  background:#222;padding:8px 9px;gap:4px;text-shadow:0 1px 4px #000;font:550 12px/1.2 system-ui,sans-serif
+}
+.stage-tile [data-clip-id]:before,.stage-tile [data-clip-id]:after,.stage-tile img{position:absolute;inset:0;width:100%;height:100%}
+.stage-tile img{object-fit:cover;object-position:80% 50%;z-index:-2}
+.stage-tile [data-clip-id]:before{content:'';z-index:-1;background:linear-gradient(0deg,#000e,transparent 72%),linear-gradient(120deg,#0006,transparent 65%)}
+.stage-tile [data-clip-id]:after{content:'';border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff5e}
+.stage-tile [data-clip-id]:is(:hover,[aria-pressed=true]):after{box-shadow:inset 0 0 0 2px #fff}
+.stage-tile button:focus-visible{outline-offset:-4px}
+.stage-tile [data-clip-id] .i{width:21px;height:21px;background:#0b0b0b99;border:1px solid #fff9;border-radius:50%;padding:4px}
+.stage-tile [aria-pressed=true] .i{background:#fff;color:#111}
+.stage-tile span{max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.stage-tile button[data-clip-settings]{position:absolute;top:0;right:0;min-width:36px;min-height:36px;border-radius:50%}
+.stage-tile [data-clip-settings] .i{background:#080808bf;width:24px;height:24px;border-radius:50%;padding:5px}
+.stage-tile [data-clip-settings]:is(:hover,:focus-visible) .i{background:#fff;color:#111}
+.stage-library>button:has(.i){
+  position:absolute;top:-7px;right:0;min-width:32px;min-height:28px;border:1px solid #fff7;background:#111b;border-radius:20px
+}
+.stage-library>button:has(.i):first-of-type{right:38px}
+.stage-library>button .i{width:15px;height:15px}
+.stage-library>button:enabled:hover{background:#fff;color:#111}
+@media(max-width:970px){
+  #hero.stage-open:has(> .stage-library,> .stage-library-empty){row-gap:9px;padding-bottom:12px}
+  #hero.stage-open:has(> .stage-library) .stage-film-controls:not([hidden]),#hero.banner-controls :is(.stage-library,.stage-library-empty){max-width:100%}
+  .stage-thumbnails{gap:7px}
+  .stage-tile{width:108px;aspect-ratio:1.8}
+  .stage-tile [data-clip-id]{padding:7px 8px;font-size:11px}
+  .stage-tile button[data-clip-settings]{min-width:40px;min-height:40px}
+  .stage-tile [data-clip-settings] .i{width:26px;height:26px}
+}
+@media(max-width:655px){
+  #hero.stage-open:has(> .stage-library) .stage-film-controls:not([hidden]){width:100%}
+}
+
+/* Keep the speaking portrait centered. The opening shot shares its box and never intercepts taps. */
+#hero .runway-film.runway-avatar,.song-message.message-stage:not(.in-stage) .runway-avatar{object-position:center 34%}
+.song-message.message-stage.runway-hybrid:not(.in-stage){display:grid;grid-template-columns:minmax(0,1fr)}
+.song-message.message-stage.runway-hybrid:not(.in-stage) video{grid-area:2/1;height:100%}
+.song-message.message-stage.runway-hybrid:not(.in-stage) .runway-intro{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .32s ease}
+.song-message.message-stage.runway-hybrid:not(.in-stage) .runway-intro.on{opacity:1}
+#hero.with-message:has(.stage-choices,.runway-avatar):before{background:linear-gradient(0deg,#000a,transparent 57%)}
+#hero.with-message:has(.stage-choices,.runway-avatar) .hero-text{align-self:start;width:auto}
+#hero.with-message:has(.stage-choices,.runway-avatar) .hero-text>:not(.hero-actions),
+#hero.with-message:has(.stage-choices,.runway-avatar) .hero-actions>:not(.stage-toggle){display:none}
+#hero.with-message:has(.stage-choices,.runway-avatar) .hero-actions{margin-top:0}
+#hero.with-message:has(.stage-choices) .stage-film-controls{border-radius:17px;padding:9px 12px;gap:8px;flex-wrap:wrap;justify-content:center}
+#hero.with-message:has(.stage-choices) .runway-line{width:100%;margin:0;text-align:center}
+.stage-choices{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;max-width:100%}
+.stage-choices span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#eee;font-weight:550;max-width:min(60vw,335px)}
+.stage-film-controls .stage-choices button{min-height:38px;background:#f7f5f0;color:#141414;padding-inline:12px;font-weight:600}
+.stage-film-controls .stage-choices button:hover{background:#e0d6c4;color:#141414}
+@media(max-width:790px){
+  #hero.with-message:has(.stage-choices) .stage-film-controls{left:calc(10px + var(--left));right:calc(10px + var(--right));max-width:none;padding:7px;gap:5px}
+  .stage-choices{width:100%;gap:4px}
+  .stage-choices span{width:100%;max-width:100%;text-align:center}
+  .stage-film-controls .stage-choices button{min-height:40px;padding-inline:9px;font-size:12px}
+  .song-message.message-stage:not(.in-stage):has(.stage-choices) .runway-film{max-height:min(52vh,calc(100dvh - var(--mast) - var(--player) - var(--bottom) - 195px))}
+}
+@media(max-width:370px){
+  .stage-film-controls .stage-choices button{padding-inline:6px;font-size:11px}
+}
+@media(prefers-reduced-motion:reduce){.song-message.message-stage.runway-hybrid:not(.in-stage) .runway-intro{transition:none}}
+
+/* The gear and any required playback gesture stay clear of the song choices. */
+.stage-media-tools{
+  position:absolute;z-index:1;top:12px;right:calc(12px + var(--right));display:flex;align-items:center;gap:8px;
+  color:#fff;--accent:#fff
+}
+#hero .stage-media-tools{top:clamp(22px,2.4vw,40px);right:max(4.4%,calc(12px + var(--right)))}
+.stage-settings,.stage-settings-close{width:44px;height:44px;border-radius:50%}
+.stage-settings{background:#080808a6;border:1px solid #ffffff85}
+.stage-settings:hover{background:#181818ed}
+.stage-settings .i{width:20px;height:20px}
+.stage-media-tools .stage-resume{
+  min-height:44px;border-radius:24px;padding-inline:12px;color:#141414;background:white;
+  font:600 12px/1.2 system-ui,sans-serif;white-space:nowrap
+}
+.stage-settings-dialog{
+  margin:auto;width:min(300px,calc(100vw - 36px));padding:10px 14px 14px;
+  color:#fafafa;background:#191919;border:1px solid #ffffff38;border-radius:20px;
+  box-shadow:0 12px 48px #0006;font:15px/1.3 system-ui,sans-serif;text-shadow:none
+}
+.stage-settings-dialog::backdrop{background:#0007}
+.stage-settings-head{display:flex;align-items:center;justify-content:space-between;margin:0 -4px 6px 10px}
+.stage-settings-head strong{font:normal 22px/1.2 var(--serif)}
+.stage-settings-close .i{width:18px;height:18px}
+.stage-settings-dialog>button{
+  display:flex;justify-content:flex-start;width:100%;min-height:48px;padding-inline:14px;
+  gap:14px;border-radius:10px;background:#ffffff0b;font-weight:550
+}
+.stage-settings-dialog>button+button{margin-top:6px}
+.stage-settings-dialog button:hover{background:#ffffff1c}
+.stage-settings-dialog>button .i{width:19px;height:19px}
+.stage-media-tools button:focus-visible,.stage-song-actions button:focus-visible{outline-color:white}
+.stage-film-controls .stage-song-actions{
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:stretch;width:100%;gap:7px
+}
+.stage-film-controls .stage-song-actions button{
+  display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 7px;align-content:center;
+  min-height:50px;padding:6px 12px;border-radius:14px;letter-spacing:0;line-height:1.23;font-size:14px
+}
+.stage-song-actions .i{grid-row:1/3;width:14px;height:14px}
+.stage-song-actions b,.stage-song-actions small{
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  overflow:hidden;white-space:normal;overflow-wrap:anywhere
+}
+.stage-song-actions b{font-weight:670}
+.stage-song-actions small{color:#454442;letter-spacing:0;font:400 12px/1.2 system-ui,sans-serif;text-transform:none}
+.stage-film-controls:has(.stage-song-actions) .stage-play-song{background:none;color:white}
+@media(min-width:701px){
+  #hero.with-message .stage-film-controls:has(.stage-song-actions){width:510px}
+}
+@media(max-width:970px){
+  #hero .stage-media-tools{top:16px;right:calc(var(--pad) + var(--right))}
+}
+@media(max-width:540px){
+  .stage-film-controls .stage-song-actions button{font-size:13px;padding-inline:8px;column-gap:4px}
+  .stage-song-actions small{font-size:11px}
+  .stage-song-actions .i{width:12px;height:12px}
+}
+
+/* On a personal message the conversation and the film share a single stage. */
+html:has(#hero .stage-chat){overflow-anchor:none}
+#hero.with-message:has(.stage-chat){
+  display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding-block:14px;align-content:center
+}
+#hero.with-message:has(.stage-chat,.stage-play-song) .hero-text{width:auto;align-self:start}
+#hero.with-message:has(.stage-chat,.stage-play-song) .hero-text>:not(.hero-actions),
+#hero.with-message:has(.stage-chat,.stage-play-song) .hero-actions>:not(.stage-toggle){display:none}
+#hero.with-message:has(.stage-chat,.stage-play-song) .hero-actions{margin-top:0}
+.song-message .stage-reply-open{font-weight:650}
+.stage-chat{
+  position:relative;display:flex;flex-direction:column;gap:10px;width:min(100%,575px);min-width:0;
+  padding:14px 16px;border:1px solid #ffffff47;border-radius:18px;background:#0b0b0bf2;color:#fff;
+  font-size:14px;box-shadow:0 12px 30px #0003;max-height:calc(100dvh - var(--mast) - var(--player) - var(--bottom) - 92px);
+  overflow:auto;scrollbar-width:thin;overscroll-behavior:contain
+}
+.stage-chat :is(.stage-chat-head,.stage-chat-actions,.stage-chat-progress,.stage-chat-picks,form){display:flex;align-items:center;gap:7px}
+.stage-chat :is(.stage-chat-actions,.stage-chat-picks){flex-wrap:wrap;margin-top:10px}
+.stage-chat :is(.stage-chat-actions,.stage-chat-picks,.stage-chat-progress,small,[role=status]):empty{display:none}
+.stage-chat button{
+  padding:0 13px;border-radius:24px;min-height:38px;white-space:nowrap;border:1px solid #fff6;color:#fff;font-size:13px;font-weight:550
+}
+.stage-chat button:hover{background:#393939}
+.stage-chat button:focus-visible,.stage-chat input:focus-visible{outline-color:#fff;outline-offset:-2px}
+.stage-chat .stage-play-song,.stage-chat button[type=submit],.stage-chat button[aria-pressed=true]{background:#f6f5f2;color:#161616;border-color:transparent}
+.stage-chat .stage-play-song:hover,.stage-chat button[type=submit]:enabled:hover{background:#e1d7c5;color:#000}
+.stage-chat-head{padding-bottom:10px;border-bottom:1px solid #ffffff30}
+.stage-chat-head strong{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:18px}
+.song-message.message-stage:has(.stage-chat) .stage-media-tools{position:static;justify-content:flex-end;margin-bottom:8px}
+.stage-chat-body{min-height:115px;overflow:auto;scrollbar-width:thin;max-height:248px;padding-right:2px;overscroll-behavior:contain}
+.stage-chat-log p{margin:0;font:18px/1.35 var(--serif);overflow-wrap:anywhere;text-wrap:pretty}
+.stage-chat-log .mine{margin:8px 0 8px auto;padding:6px 12px;background:#393836;border-radius:16px 16px 2px;width:fit-content;max-width:90%;font:14px/1.4 system-ui,sans-serif}
+.stage-chat-picks button{color:#ffefd3;background:#ffffff0d;border-color:#ccba99}
+.stage-chat-actions button{font-weight:450;min-height:34px;padding:0 9px;font-size:12px;color:#ddd}
+.stage-chat-actions button[aria-pressed=true]:before{content:'✓'}
+.stage-chat-progress{color:#f5d9af;font-size:13px}
+.stage-chat-progress progress{max-width:28%;height:6px;accent-color:#f5d9af}
+.stage-chat input{
+  flex:1;min-width:40px;background:#ffffff0c;border:1px solid #fff5;color:#fff;padding:0 13px;border-radius:22px;font-size:16px;height:42px
+}
+.stage-chat input::placeholder{color:#ccc}
+.stage-chat .stage-dictate{padding:0;width:40px}
+.stage-chat [role=status]{font-size:13px}
+.stage-chat small{color:#c1c1c1;font:12px/1.35 system-ui,sans-serif;text-transform:none;letter-spacing:normal}
+.song-message.message-stage:not(.in-stage):has(.stage-chat){isolation:isolate;padding:10px var(--pad)}
+.song-message.message-stage:not(.in-stage):has(.stage-chat) .runway-film{position:absolute;inset:0;z-index:-1;max-height:none;height:100%;grid-area:auto}
+@media(max-width:580px){
+  #hero.with-message:has(.stage-chat){padding:9px calc(9px + var(--right)) 9px calc(9px + var(--left));gap:8px}
+  .song-message.message-stage:not(.in-stage):has(.stage-chat){padding:8px}
+  .stage-chat{padding:10px;gap:7px}
+  .stage-chat :is(.stage-chat-head,.stage-chat-actions,.stage-chat-picks,form){gap:5px}
+  .stage-chat-head{flex-wrap:wrap;padding-bottom:7px}
+  .stage-chat .stage-chat-head strong{font-size:16px}
+  #hero:has(.stage-chat) .stage-media-tools{top:8px}
+  .stage-chat button{font-size:12px;padding-inline:9px}
+  .stage-chat-log p{font-size:16px}
+  .stage-chat-actions button{font-size:11px;padding-inline:7px}
+  .stage-chat small{font-size:11px}
+}
+
+/* Personal sessions use the streaming theme, including the light palette. */
+#rail nav>[data-go=sessions]{letter-spacing:.08em;padding-right:4px}
+#listening-sessions{max-width:1240px;margin:auto;padding:8px 0}
+.session-heading,.session-controls,.session-story header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.session-heading{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:18px}
+.session-heading h1{font-size:clamp(33px,4vw,56px)}
+#listening-sessions .outline{border-color:var(--edge);background:transparent;color:var(--ink)}
+#listening-sessions .outline:hover{background:var(--selected)}
+.session-active{display:flex;align-items:center;gap:clamp(22px,4vw,60px);padding:clamp(16px,3vw,40px) 0;border-bottom:1px solid var(--line)}
+.session-active .art{width:min(28%,230px);border-radius:4px;box-shadow:0 6px 20px var(--shadow)}
+.session-active>div{min-width:0;flex:1}
+.session-active h2{margin:6px 0;font-size:clamp(30px,3.5vw,48px)}
+.session-active ol{margin:14px 0 18px;list-style:none;padding:0}
+.session-active li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:17px var(--serif);line-height:1.65}
+.session-active li span{display:inline-block;min-width:52px;text-transform:uppercase;letter-spacing:.08em;font:11px system-ui,sans-serif;color:var(--quiet)}
+.session-stop{padding:5px 6px;color:var(--quiet);text-decoration:underline;text-underline-offset:3px}
+.session-note{max-width:72ch;color:var(--quiet);font-size:15px;margin:22px 0}
+.session-themes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,286px),1fr));gap:16px}
+.session-themes article{
+  display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:clamp(16px,1.7vw,26px);
+  background:linear-gradient(136deg,var(--surface),var(--field));border:1px solid var(--line);border-radius:12px
+}
+.session-themes article small{display:flex;width:100%;align-items:center;gap:10px}
+.session-themes svg:not(.i){
+  margin:-8px -2px -8px auto;width:33px;height:33px;fill:none;stroke:#d6bc91;
+  stroke-linejoin:round;stroke-linecap:round;stroke-width:1.5
+}
+:root[data-stream-mode=day] .session-themes svg:not(.i){stroke:#866036}
+.session-themes article small:before{content:'';display:block;width:36px;border-top:1px solid var(--edge)}
+.session-themes h2{font-size:clamp(25px,2vw,31px)}
+.session-themes p{margin:0 0 6px;font-size:14px;color:var(--quiet)}
+.session-themes button{margin-top:auto}
+#sheet[data-kind=preferences],#sheet[data-kind=story]{width:min(540px,100%);padding-top:0;scroll-padding-top:70px}
+#sheet:is([data-kind=preferences],[data-kind=story]) .sheet-head{position:sticky;top:0;padding:14px 0;background:var(--surface);z-index:1;margin:0}
+.session-selects{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;padding:8px 0}
+.session-selects label{font-size:13px;text-transform:capitalize;color:var(--quiet)}
+#sheet .session-selects select{display:block;margin-top:4px;color:var(--ink)}
+#sheet form>.session-consent{display:flex;align-items:center;min-height:42px;font:600 15px system-ui;letter-spacing:0;text-transform:none;color:var(--ink)}
+.session-consent input{width:18px;height:18px;accent-color:var(--ink);flex:none}
+.session-learning{margin-top:4px;border-top:1px solid var(--line);padding-top:14px}
+.session-learning ul{margin:6px 0 0;list-style:none;color:var(--quiet);padding:0;font-size:14px}
+.session-learning li{margin-top:5px}
+.session-learning b{color:var(--ink)}
+.session-forget{font-size:13px}
+.session-story{overflow-wrap:anywhere;margin-bottom:14px}
+.session-story header{margin-bottom:16px;flex-wrap:nowrap}
+.session-story header strong{font-size:25px}
+.session-story .art{width:68px}
+.session-story h3{margin:18px 0 4px;font-size:14px}
+.session-story p{white-space:pre-wrap}
+.session-story button{display:flex;justify-content:flex-start;gap:12px;width:100%;min-height:48px;border-top:1px solid var(--line)}
+.session-story button b{font-size:14px;font-variant-numeric:tabular-nums}
+.stage-session{font:11px/1.4 system-ui;color:#e0c89c;letter-spacing:.08em;margin-bottom:5px;text-transform:uppercase}
+.stage-chat-log p:not(.mine)+p:not(.mine){margin-top:8px}
+.stage-recommend{margin:12px 0 0;padding:0 10px;border-radius:10px;background:#f9dfb011;border:1px solid #d8b47761;color:#fff1d7}
+.stage-recommend summary{font-size:13px;cursor:pointer;overflow-wrap:anywhere;padding:9px 0}
+.stage-recommend strong{font-size:16px}
+.stage-recommend[open]{padding-bottom:10px}
+.stage-recommend p{margin:0 0 9px;font:13px/1.35 system-ui;color:#ddd;overflow-wrap:anywhere}
+.stage-recommend div{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.stage-recommend div+p{margin-top:9px}
+.stage-recommend button{min-height:34px;font-size:12px;padding:0 10px}
+.stage-recommend div button:first-child{background:#fff1d7;color:#1b1914;border-color:transparent}
+.stage-recommend div button:first-child:hover{background:white;color:black}
+.stage-recommend div .stage-dismiss{border:none;color:#ddd;font-weight:400}
+.stage-recommend div .stage-dismiss:hover{color:white}
+.stage-chat-head{position:sticky;top:-1px;background:#0b0b0b;z-index:1}
+@media(max-width:620px){
+  .session-heading{gap:14px;padding-bottom:12px}
+  .session-active{display:block}
+  .session-active .art{float:right;width:23%;margin:0 0 8px 10px}
+  .session-active ol{clear:both}
+  .session-heading .outline,.session-controls .accent{padding-inline:12px}
+  .session-controls{gap:8px}
+  .session-note{font-size:14px;margin:16px 0}
+  .session-themes{gap:12px}
+  .session-themes article{gap:8px}
+  .session-themes p{margin-bottom:6px}
+}
+@media(max-width:380px){
+  .session-selects{grid-template-columns:minmax(0,1fr)}
+}
+
+/* Chapter controls stay beside the live song choices and survive the last frame. */
+#hero.with-message:has(.stage-story) .stage-film-controls{
+  flex-wrap:wrap;justify-content:center;border-radius:17px;padding:10px;gap:8px;
+  width:min(530px,calc(100% - 2 * var(--pad) - var(--left) - var(--right)))
+}
+#hero.with-message:has(.stage-story) .runway-line{width:100%;margin:0;text-align:center}
+.stage-story{width:100%;min-width:0;display:grid;gap:6px;text-align:center;color:white;overflow-wrap:anywhere}
+.stage-story small{color:#efd6ae;font:600 11px/1.25 system-ui,sans-serif;letter-spacing:.085em;text-transform:uppercase}
+.stage-story small:empty{display:none}
+.stage-story strong{font:500 14px/1.3 system-ui,sans-serif;text-wrap:balance}
+.stage-story div{display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:7px}
+.stage-film-controls .stage-story button{
+  width:100%;min-width:0;min-height:42px;white-space:normal;padding:6px 8px;border-radius:12px;
+  color:#ffebcd;border:1px solid #ffe2ba8f;background:#1a130dae;font:600 13px/1.25 system-ui,sans-serif
+}
+.stage-film-controls .stage-story button:hover:not(:disabled),
+.stage-film-controls .stage-story button[aria-pressed=true]{background:#f6dfb9;color:#17120d;opacity:1}
+.stage-film-controls .stage-story button:focus-visible{outline:2px solid white;outline-offset:1px}
+.song-message.message-stage:not(.in-stage):has(.stage-story) .runway-film{
+  max-height:min(50vh,calc(100dvh - var(--mast) - var(--player) - var(--bottom) - 310px))
+}
+@media(max-width:700px){
+  #hero.with-message:has(.stage-story) .stage-film-controls{
+    left:calc(10px + var(--left));right:calc(10px + var(--right));max-width:none;width:auto;padding:7px;gap:6px
+  }
+  .stage-story{gap:4px}
+  .stage-story strong{font-size:13px}
+  .stage-story small{font-size:10px}
+  .stage-film-controls .stage-story button{font-size:12px}
+}
+/* Keep the full scene above the choices on phones. A tall stack of controls
+   must never cover the artist or hide the handoff in a wide shot. */
+@media(max-width:970px){
+  #hero.stage-open.with-message:has(.stage-story){
+    --scene:clamp(112px,min(43vw,30dvh),300px);
+    display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:1fr auto;gap:9px;
+    padding-block:16px 12px
+  }
+  #hero.stage-open.with-message:has(.stage-story) .hero-text{grid-area:1/1;min-height:calc(var(--scene) + 50px)}
+  #hero.stage-open.with-message:has(.stage-story) .hero-actions{margin-top:0}
+  #hero.stage-open.with-message:has(.stage-story) .runway-film{
+    inset:66px 0 auto;height:var(--scene);object-fit:contain;object-position:center;background:#080808
+  }
+  #hero.stage-open.with-message:has(.stage-story):has(.runway-film):before{background:#080808;z-index:-2}
+  #hero.stage-open.with-message:has(.stage-story) .stage-film-controls:not([hidden]){
+    position:relative;grid-area:2/1;inset:auto;justify-self:center;width:100%;max-width:570px
+  }
+}
+@media(min-width:971px){
+  #hero.stage-open.with-message:has(.stage-story){
+    min-height:max(var(--wide),min(calc((100vw - var(--rail)) * .5),calc(100dvh - var(--mast) - var(--player) - var(--bottom) - 12px)))
+  }
+  #hero.stage-open.with-message:has(.stage-story) .runway-film{object-position:center}
 }

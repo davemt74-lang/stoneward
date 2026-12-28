@@ -34,6 +34,7 @@ jobs:
           node --test tests/jukebox-clock.cjs
           node --test tests/section91b21b2-playback.cjs
           node --test tests/media-session.test.cjs
+          node --test tests/streaming-interlude.test.cjs
           node tests/section91b14d-playback-completion.cjs
           php tests/section91b14d-media-stream-range.php
       - name: Production media HTTP route and same-session concurrency
@@ -53,10 +54,41 @@ jobs:
         run: python3 tests/streaming-stage.py
       - name: Admin Runway credential storage and access
         run: python3 tests/runway-api-key.py
+      - name: Runway credit releases and organization balance
+        run: python3 tests/runway-accounting.py
+      - name: Upgrade existing Runway reservations and protect completed jobs
+        run: python3 tests/runway-legacy.py
       - name: Runway video, voice, privacy, reuse, budget limits and browser playback
         run: python3 tests/runway-hero.py
       - name: Halfway video prompts, private playback and silent visual reuse
         run: python3 tests/runway-messages.py
+      - name: Private Admin drafts, confirmed rendering and account isolation
+        run: python3 tests/runway-personal-preview.py
+      - name: Published song details and recent listening context
+        run: |
+          python3 tests/runway-song-context.py
+          python3 tests/runway-themes.py
+      - name: Personalized artist narration and private take selection
+        run: |
+          python3 tests/runway-motion.py
+          python3 tests/runway-formats.py
+          python3 tests/runway-script.py
+          python3 tests/runway-script-ui.py
+      - name: Hero banner preview, image analysis and reference integrity
+        run: python3 tests/runway-reference.py
+      - name: Video production, diagnostics and private catalog
+        run: |
+          python3 tests/runway-debug.py
+          python3 tests/runway-catalog-ui.py
+          python3 tests/runway-stage-test.py
+      - name: Public stage video library and private replays
+        run: |
+          python3 tests/runway-library.py
+          python3 tests/runway-library-ui.py
+      - name: Runway presets and private custom voice controls
+        run: |
+          python3 tests/runway-voices.py
+          python3 tests/runway-voices-ui.py
       - name: Site logo, playlist ownership and deletion menus
         run: python3 tests/streaming-playlist-controls.py
       - name: Streaming plans, account verification and simulated monthly checkout

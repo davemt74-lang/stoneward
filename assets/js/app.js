@@ -1,5 +1,5 @@
 (() => {
-  window.STONEFELLOW_APP_BUILD='1.3.362';
+  window.STONEFELLOW_APP_BUILD='1.3.394';
   const streamingSite=!!window.STONEFELLOW_SITE?.streamingSite,agentAvailable=window.STONEFELLOW_SITE?.agentAvailable!==false;
   const streamingAgent=streamingSite&&agentAvailable;
   const backToMusic=()=>location.replace(new URL('?view=home',document.baseURI));
@@ -1675,6 +1675,7 @@
       },
     });
     listeningTelemetryMain.current=window.SFListeningTelemetry.observeMain(audio,{getTrack:()=>st.track,getContext:()=>({app:true}),method:'main',
+      getProviderPlay:()=>vp3Main?.matches(st.track)?vp3Main.state()?.play_id:null,
       isRecovering:()=>!!pendingNetworkRecovery||!!vp3Main?.isRenewing(),canComplete:()=>!playbackEndedEarly()});
     return listeningTelemetryMain.current;
   }
@@ -1921,7 +1922,7 @@
   }
   function historySessionLabel(key){return key?String(key).slice(-8).toUpperCase():'—'}
   async function renderListeningHistory(reset=true){
-    await loadAuth();if(!st.auth.authenticated){renderLogin();return}starters.hidden=true;try{await loadListeningHistory(reset);const h=st.historyPage,summary=h.summary||{},rows=h.rows||[];const sessions=new Map();rows.forEach(r=>{const k=r.session_key||'unknown';if(!sessions.has(k))sessions.set(k,[]);sessions.get(k).push(r)});canvas.innerHTML=`<article class="module listening-history-module"><div class="module-kicker">MY STONEFELLOW</div><div class="title-actions"><div><h2>Listening History</h2><p class="player-note">Your personal listening trail. Clearing history removes your account association while aggregate anonymous listening totals remain.</p></div><div class="player-controls"><button class="text-control" data-view="account" type="button">My account</button><button class="text-control danger-text" id="historyClearAll" type="button">Clear all</button></div></div><div class="token-panel history-summary"><div class="token-stat"><strong>${Number(summary.sessions||0).toLocaleString()}</strong><span>Sessions</span></div><div class="token-stat"><strong>${Number(summary.tracks||0).toLocaleString()}</strong><span>Tracks</span></div><div class="token-stat"><strong>${Number(summary.starts||0).toLocaleString()}</strong><span>Starts</span></div><div class="token-stat"><strong>${Number(summary.completes||0).toLocaleString()}</strong><span>Completed</span></div></div><div class="history-toolbar"><input id="historySearch" type="search" placeholder="Search track or release…"><select id="historyEventFilter"><option value="all">All activity</option><option value="start">Started</option><option value="resume">Resumed</option><option value="pause">Paused</option><option value="complete">Completed</option></select></div><div id="historySessions">${[...sessions.entries()].map(([key,items])=>renderHistorySession(key,items)).join('')||'<p class="player-note">Your listening history is empty.</p>'}</div>${h.nextBefore?'<div class="player-controls"><button class="text-control" id="historyLoadMore" type="button">Load earlier listening</button></div>':''}</article>`;bind(canvas);bindHistoryPage();}catch(e){say(e.message,()=>navigate('account'))}
+    await loadAuth();if(!st.auth.authenticated){renderLogin();return}starters.hidden=true;try{await loadListeningHistory(reset);const h=st.historyPage,summary=h.summary||{},rows=h.rows||[];const sessions=new Map();rows.forEach(r=>{const k=r.session_key||'unknown';if(!sessions.has(k))sessions.set(k,[]);sessions.get(k).push(r)});canvas.innerHTML=`<article class="module listening-history-module"><div class="module-kicker">MY STONEFELLOW</div><div class="title-actions"><div><h2>Listening History</h2><p class="player-note">Your personal listening trail. Clearing history removes your account association while aggregate anonymous listening totals remain.</p></div><div class="player-controls"><button class="text-control" data-view="account" type="button">My account</button><a class="text-control" href="vp3-connections.php" target="_blank" rel="noopener noreferrer">VP3 Connections</a><button class="text-control danger-text" id="historyClearAll" type="button">Clear all</button></div></div><div class="token-panel history-summary"><div class="token-stat"><strong>${Number(summary.sessions||0).toLocaleString()}</strong><span>Sessions</span></div><div class="token-stat"><strong>${Number(summary.tracks||0).toLocaleString()}</strong><span>Tracks</span></div><div class="token-stat"><strong>${Number(summary.starts||0).toLocaleString()}</strong><span>Starts</span></div><div class="token-stat"><strong>${Number(summary.completes||0).toLocaleString()}</strong><span>Completed</span></div></div><div class="history-toolbar"><input id="historySearch" type="search" placeholder="Search track or release…"><select id="historyEventFilter"><option value="all">All activity</option><option value="start">Started</option><option value="resume">Resumed</option><option value="pause">Paused</option><option value="complete">Completed</option></select></div><div id="historySessions">${[...sessions.entries()].map(([key,items])=>renderHistorySession(key,items)).join('')||'<p class="player-note">Your listening history is empty.</p>'}</div>${h.nextBefore?'<div class="player-controls"><button class="text-control" id="historyLoadMore" type="button">Load earlier listening</button></div>':''}</article>`;bind(canvas);bindHistoryPage();}catch(e){say(e.message,()=>navigate('account'))}
   }
   function renderHistorySession(key,items){const newest=items[0]||{},source=[...new Set(items.map(x=>x.source||'player'))].join(', ');return `<section class="history-session" data-history-session><div class="history-session-head"><div><strong>${esc(fmtWhen(newest.created_at))}</strong><small>Session ${esc(historySessionLabel(key))} · ${esc(source)}</small></div><span>${items.length} event${items.length===1?'':'s'}</span></div>${items.map(r=>`<div class="history-event" data-history-text="${esc(norm((r.title||'')+' '+(r.release||'')))}" data-history-event="${esc(r.event_type||'')}"><button class="catalog-play" type="button" data-history-play="${esc(r.track_id)}" data-history-position="${Number(r.can_resume?r.resume_position:0)}" aria-label="${r.can_resume?'Resume':'Play'} ${esc(r.title)}">▶</button><div class="history-event-main"><strong>${esc(r.title)}</strong><small>${esc(r.release||'')} · ${esc(r.event_type)} · ${time(r.position_seconds)}${r.can_resume?' · resume at '+time(r.resume_position):''}</small></div><time>${esc(fmtWhen(r.created_at))}</time><button class="text-control compact" type="button" data-history-clear-track="${esc(r.track_id)}">Remove track history</button></div>`).join('')}</section>`}
   function bindHistoryPage(){const apply=()=>{const q=norm($('#historySearch')?.value||''),event=$('#historyEventFilter')?.value||'all';$$('.history-event',canvas).forEach(r=>{const show=(!q||String(r.dataset.historyText||'').includes(q))&&(event==='all'||r.dataset.historyEvent===event);r.hidden=!show});$$('[data-history-session]',canvas).forEach(s=>{s.hidden=!$$('.history-event',s).some(r=>!r.hidden)})};$('#historySearch',canvas).oninput=apply;$('#historyEventFilter',canvas).onchange=apply;$$('[data-history-play]',canvas).forEach(b=>b.onclick=()=>{const t=trackById(b.dataset.historyPlay);if(t)play(t,Number(b.dataset.historyPosition)||0)});$$('[data-history-clear-track]',canvas).forEach(b=>b.onclick=()=>clearTrackListeningHistory(b.dataset.historyClearTrack));$('#historyClearAll',canvas).onclick=clearAllListeningHistory;const more=$('#historyLoadMore',canvas);if(more)more.onclick=()=>renderListeningHistory(false)}
@@ -5279,6 +5280,7 @@
     if(!window.SFVP3Music)throw new Error('The VP3 music player is unavailable.');
     vp3Main=window.SFVP3Music.create({audio,
       resolveSource:async(track,signal)=>api('vp3-music-source.php?'+new URLSearchParams({track_id:String(track.id)}),undefined,signal),
+      recoveryUrl:(track_id,digest,recording)=>new URL((cfg.apiBase||'api')+'/vp3-recovery.php?'+new URLSearchParams({track_id,digest,recording}),document.baseURI).href,
       isActive:()=>!!st.track&&window.SFVP3Music.supports(st.track),
       canComplete:()=>!playbackEndedEarly(),
       onTransport:event=>playbackLifecycle.note?.(event,audio.currentTime,st.track?.id),
@@ -6100,6 +6102,30 @@
   // The server renders the collapsed class before CSS and JS arrive, so the
   // footer cannot flash on first paint. A zzz reveal lasts for this page only.
   document.body.classList.add('sf-agent-chatbar-collapsed');
+  // An explicit video reply opens an editable draft. It never sends or starts a voice turn.
+  async function reviewVideoReply(){
+    const ticket=location.hash.match(/^#video-reply=([a-f0-9]{32})$/)?.[1];
+    if(!ticket||!streamingAgent||new URL(location.href).searchParams.get('view')!=='agent')return;
+    history.replaceState(history.state,'',location.pathname+location.search);
+    const owner=Number(st.auth.user?.id||0);
+    const empty=()=>owner&&owner===Number(st.auth.user?.id)&&input&&!input.value&&!st.conversationOn&&
+      !recognitionActive&&!voiceTurnBusy&&!speechPilotActive&&window.SFPublicAgentCanvas?.active?.();
+    if(!empty())return;
+    try{
+      const {draft}=await secureJsonPost('streaming-stage.php',{action:'agent_draft',owner,ticket});
+      if(!empty())return;
+      if(!draft)throw new Error();
+      setChatFooterHidden(false);
+      input.value=draft;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.focus();
+    }catch{
+      if(empty()){
+        setChatFooterHidden(false);
+        popupEntry('notice','This video reply is no longer available. You can start a new conversation here.');
+      }
+    }
+  }
   if(chatFooterRestore)chatFooterRestore.onclick=()=>setChatFooterHidden(false);
   if(chatFooterHide)chatFooterHide.onclick=()=>setChatFooterHidden(true);
   let zSequence=0,lastZ=0;
@@ -6527,6 +6553,7 @@
     try{
       window.StonefellowBoot?.step(68,agentAvailable?'Building Agent Canvas':'Loading page');
       await routeFromLocation();
+      void reviewVideoReply();
       window.StonefellowBoot?.step(88,'Loading atmosphere');
       const activeAtmosphere=window.SFPublicAgentCanvas?.active?.()?window.SFPublicAgentCanvas.getAtmosphere?.():null;
       const atmosphereAsset=activeAtmosphere==='lunar'?'assets/images/agent-atmosphere-lunar.webp':activeAtmosphere==='ember'?'assets/images/agent-atmosphere-ember.webp':null;

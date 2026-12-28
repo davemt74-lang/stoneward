@@ -3,6 +3,9 @@ declare(strict_types=1);
 require __DIR__.'/bootstrap.php';
 require_once __DIR__.'/fan-conversion-intent-core.php';
 $method=$_SERVER['REQUEST_METHOD']??'GET';$u=sf_require_user(false,$method!=='GET');$uid=(int)$u['id'];$full=sf_user_by_email((string)$u['email'])?:$u;sf_privacy_ensure_schema();
+// The closure checklist reads support_cases even on sites that have never opened the store.
+require_once __DIR__.'/migrations.php';
+if(!sf_migration_table_exists('support_cases'))sf_fulfillment_ensure_schema();
 if($method==='GET')sf_json_response(['ok'=>true,'privacy'=>sf_privacy_state($uid,$full),'csrf'=>sf_user_csrf()]);
 if($method!=='POST')sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);
 $b=sf_request_json();$action=(string)($b['action']??'');

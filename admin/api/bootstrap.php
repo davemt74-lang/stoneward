@@ -155,10 +155,7 @@ function sf_admin_merge_metadata(array $template, array $overrides, string $isrc
 }
 
 function sf_admin_orders(): array {
-    $rows=[];
-    foreach(glob(SF_ROOT.'/storage/orders/*.json')?:[] as $p){$d=json_decode((string)file_get_contents($p),true);if(is_array($d))$rows[]=$d;}
-    usort($rows,fn($a,$b)=>strcmp((string)($b['created_at']??''),(string)($a['created_at']??'')));
-    return $rows;
+    return sf_store_order_records();
 }
 
 function sf_admin_pod_handoffs(): array {

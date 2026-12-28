@@ -1,0 +1,185 @@
+<?php
+declare(strict_types=1);
+if(!defined('SF_ROOT'))exit;
+
+function sf_vp3_connect_links(array $connection,int $workspace): array {
+    $base=substr(sf_vp3_music_provider_url($connection['provider_url']),0,-strlen('/api/music-provider-v1.php'));
+    return ['site_url'=>$base.'/music-sites.php?workspace='.$workspace,'catalog_url'=>$base.'/music-library.php?workspace='.$workspace,
+        'analytics_url'=>$base.'/music-workspace.php?workspace='.$workspace.'#musicListening',
+        'earnings_url'=>$base.'/music-workspace.php?workspace='.$workspace.'#musicEarnings','ads_url'=>$base.'/ad-partners.php'];
+}
+
+function sf_vp3_connect_start(array $input,int $actor,array $ctx,int $revision,string $origin): array {
+    sf_vp3_music_fields($input,['action','expected_revision']);
+    // Login always goes to VP3, never a browser-provided host. Manual connections remain available separately.
+    $url=sf_vp3_music_provider_url('https://vp3.me');
+    $discovery=sf_vp3_music_transport($url,'GET',null,null,$ctx);
+    if(($discovery['api_url']??null)!==$url)
+        sf_vp3_music_fail('provider_origin_mismatch','The VP3 music service is configured for a different address. Check the VP3 Cloud site URL.',409);
+    if(($discovery['connection_ready']??true)===false||($discovery['connect_tools_ready']??true)===false)
+        sf_vp3_music_fail('schema_unavailable','Run Database Upgrade on VP3 Cloud to finish installing VP3 Connect.',409);
+    if(($discovery['connection_profile']??null)!=='stoneward_connect_v1')
+        sf_vp3_music_fail('upgrade_required','Install the VP3 Connect update on VP3 and run Database Upgrade before signing in.',409);
+    if(($discovery['connection_site_format']??null)!=='hostname')
+        sf_vp3_music_fail('upgrade_required','Install the latest VP3 Cloud Connect update on VP3 before signing in. This update changes the sign-in link.',409);
+    $installation=sf_vp3_music_uuid($discovery['installation_id']??null);
+    $request=bin2hex(random_bytes(32));$secret='vmp1_'.bin2hex(random_bytes(32));
+    $proof=['ok'=>true,'protocol'=>'vp3_music_pair_v1','provider_url'=>$url,'origin'=>$origin,
+        'request_hash'=>hash('sha256',$request),'credential_hash'=>hash('sha256',$secret),'expires_at'=>time()+600];
+    require_once __DIR__.'/ai.php';
+    $encrypted=sf_ai_encrypt($secret);
+    sf_vp3_music_mutate(function(&$state)use($revision,$proof,$actor,$encrypted,$installation,$request,$discovery){
+        sf_vp3_music_expect_revision($state,$revision);
+        if($state['pending'])sf_vp3_music_fail('import_pending','Finish the saved import before connecting.',409);
+        $state['pairing']=['actor'=>$actor,'revision'=>$revision,'proof'=>$proof,'credential_payload'=>$encrypted,'installation_id'=>$installation];
+        if(in_array('connect.progress',(array)($discovery['capabilities']??[]),true))
+            $state['pairing']['progress_key']=hash('sha256','progress:'.$request);
+    });
+    // The server-validated domain is enough to identify the site. The full
+    // HTTPS origin stays bound to the verification proof and credential.
+    return ['ok'=>true,'approval_url'=>'https://vp3.me/music-site-connect.php?site='.rawurlencode(parse_url($origin,PHP_URL_HOST)).'&request='.$request,
+        'pair_id'=>$proof['request_hash'],'code'=>strtoupper(substr($proof['request_hash'],0,8)),'expires_at'=>$proof['expires_at'],'origin'=>$origin];
+}
+
+function sf_vp3_connect_provider(array $c,array $body,array $ctx): array {
+    require_once __DIR__.'/ai.php';
+    try{$key=sf_ai_decrypt($c['credential_payload']);}
+    catch(Throwable){sf_vp3_music_fail('credential_unavailable','Reconnect your VP3 account.',409);}
+    $data=sf_vp3_music_transport($c['provider_url'],'POST',['protocol'=>SF_VP3_PROVIDER_PROTOCOL,
+        'installation_id'=>$c['installation_id'],'origin'=>$c['origin']]+$body,$key,$ctx);
+    if(($data['installation_id']??null)!==$c['installation_id'])sf_vp3_music_fail('connection_conflict','The VP3 installation changed.',409);
+    sf_vp3_music_validate_site($data,$c+['site_id'=>sf_vp3_music_uuid($data['site']['site_id']??null)]);
+    sf_vp3_music_int($data['site']['workspace_id']??null,1);
+    return $data;
+}
+
+function sf_vp3_connect_pair(array $state,array $input,int $actor,array $ctx,bool $cancel): array {
+    sf_vp3_music_fields($input,['action','expected_revision','pair_id']);
+    $p=$state['pairing']??null;
+    $c=null;
+    if(!$p||$p['actor']!==$actor||$p['revision']!==$state['revision']||$p['proof']['request_hash']!==($input['pair_id']??null)||
+        $p['proof']['expires_at']<=time())sf_vp3_music_fail('expired','This sign-in expired or was replaced. Start again.',409);
+    if(!$cancel){
+        if($p['proof']['origin']!==sf_vp3_music_origin($ctx['site_base_url']??''))sf_vp3_music_fail('origin_changed','The site address changed.',409);
+        $c=['provider_url'=>$p['proof']['provider_url'],'installation_id'=>$p['installation_id'],'credential_payload'=>$p['credential_payload'],'origin'=>$p['proof']['origin']];
+        try{$data=sf_vp3_connect_provider($c,['action'=>'connect.status'],$ctx);}
+        catch(SfVp3MusicException $error){
+            if($error->publicCode==='connection_unavailable'&&$error->httpStatus===401){
+                $reply=['ok'=>true,'waiting'=>true];
+                if(isset($p['progress_key'])){
+                    $reply['phase']='unconfirmed';
+                    try{
+                        $res=sf_vp3_music_transport($c['provider_url'],'POST',['protocol'=>SF_VP3_PROVIDER_PROTOCOL,'action'=>'connect.progress','progress_key'=>$p['progress_key']],null,$ctx);
+                        if(in_array($res['phase']??null,['arrived','signin','review','failed','cancelled','proof_failed','approved'],true))$reply['phase']=$res['phase'];
+                    }catch(SfVp3MusicException){}
+                }
+                return $reply;
+            }
+            throw $error;
+        }
+        $site=$data['site'];
+        if($site['environment']!=='production')sf_vp3_music_fail('invalid_site','Connect a production site.',409);
+        $c+=['site_id'=>$site['site_id'],'state'=>'ready','environment'=>$site['environment'],'updated_by'=>$actor,
+            'selection_revision'=>$site['selection_revision'],'recording_ids'=>sf_vp3_music_ids($data['recording_ids']??null),
+            'last_checked_at'=>gmdate('c'),'created_at'=>gmdate('c')];
+        if(isset($data['streamable_ids']))$c['unavailable_ids']=array_values(array_diff($c['recording_ids'],sf_vp3_music_ids($data['streamable_ids'])));
+    }
+    return sf_vp3_music_mutate(function(&$latest)use($p,$cancel,$c){
+        sf_vp3_music_expect_revision($latest,$p['revision']);
+        if(($latest['pairing']??null)!==$p||(!$cancel&&$latest['pending'])||$p['proof']['expires_at']<=time())
+            sf_vp3_music_fail('connection_conflict','The connection changed. Refresh before continuing.',409);
+        unset($latest['pairing']);
+        if(!$cancel){$latest['connection']=$c;$latest['revision']++;}
+        return ['ok'=>true,'waiting'=>false,'connection'=>sf_vp3_music_connection_projection($latest)];
+    });
+}
+
+function sf_vp3_publication_key(string $trackId): string {return hash('sha256','stoneward-track:'.$trackId);}
+
+function sf_vp3_publication_view(array $row,string $revision): array {
+    $status=$row['status']??null;
+    if(!in_array($status,['published','unavailable','changed'],true))sf_vp3_music_fail('provider_response_invalid','Check your VP3 catalog.',502);
+    return ['recording_id'=>sf_vp3_music_uuid($row['recording_id']??null),'catalog_track_id'=>sf_vp3_music_int($row['catalog_track_id']??null,1),
+        'status'=>$status==='published'&&($row['source_revision']??null)!==$revision?'changed':$status,
+        'published_at'=>sf_vp3_music_text($row['published_at']??'',40)];
+}
+
+function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
+    $state=sf_vp3_music_read_state();$action=$input['action'];
+    $revision=sf_vp3_music_int($input['expected_revision']??null);
+    sf_vp3_music_expect_revision($state,$revision);
+    if($state['pending']&&in_array($action,['pair_start','pair_poll'],true))
+        sf_vp3_music_fail('import_pending','Resume or explicitly discard the saved import in VP3 Music before reconnecting.',409);
+    if($action==='pair_poll'||$action==='pair_cancel')return sf_vp3_connect_pair($state,$input,$actor,$ctx,$action==='pair_cancel');
+    $origin=sf_vp3_music_origin($ctx['site_base_url']??'');
+    if($action==='pair_start')return sf_vp3_connect_start($input,$actor,$ctx,$revision,$origin);
+    $c=sf_vp3_music_active_connection($state);
+    if($origin!==$c['origin'])sf_vp3_music_fail('origin_changed','Reconnect the current site address in VP3.',409);
+    if($action==='dashboard'){
+        sf_vp3_music_fields($input,['action','expected_revision']);
+        $data=sf_vp3_connect_provider($c,['action'=>'connect.status'],$ctx);
+        $site=$data['site'];$selected=sf_vp3_music_ids($data['recording_ids']??null);
+        $available=isset($data['streamable_ids'])?array_fill_keys(sf_vp3_music_ids($data['streamable_ids']),true):null;
+        $state=sf_vp3_music_mutate(function(&$latest)use($revision,$site,$selected,$available){
+            sf_vp3_music_expect_revision($latest,$revision);
+            $current=&$latest['connection'];
+            $current['state']='ready';$current['environment']=$site['environment'];$current['last_checked_at']=gmdate('c');
+            sf_vp3_music_apply_selection($current,$site['selection_revision'],$selected);
+            // Keep verified links for repair, but stop advertising unavailable
+            // provider assets until a fresh status or import verifies them.
+            if($available!==null)$current['unavailable_ids']=array_values(array_diff($selected,array_keys($available)));
+            return $latest;
+        });
+        $connection=sf_vp3_music_connection_projection($state);
+        $stats=[];
+        foreach(['published','selected','starts','played_ms','last_playback_ms'] as $key)$stats[$key]=sf_vp3_music_int($data['stats'][$key]??0);
+        $stats['linked']=0;$stats['ready']=0;
+        $catalog=sf_track_map();$links=sf_vp3_music_local_links($state,true);
+        foreach($selected as $id){
+            $entry=$state['imports'][$c['installation_id'].':'.$id]??null;
+            $track=$catalog[$entry['track_id']??'']??null;
+            if(!$track||!sf_track_is_public($track))continue;
+            $source=$track['audio_source']??sf_vp3_music_linked_source($track,$links);
+            if(!sf_vp3_music_matches_import($track,$source,$entry,$c,$id))continue;
+            $stats['linked']++;
+            if(isset($available[$id]))$stats['ready']++;
+        }
+        return ['ok'=>true,'connection'=>$connection,'workspace_id'=>$site['workspace_id'],'label'=>sf_vp3_music_text($site['label']??''),
+            'workspace_name'=>sf_vp3_music_text($data['workspace_name']??''),
+            'expires_ms'=>sf_vp3_music_int($site['credential_expires_ms']??null),'enabled'=>($data['enabled']??false)===true,
+            'stats'=>$stats]+sf_vp3_connect_links($c,$site['workspace_id']);
+    }
+    if($state['pending'])sf_vp3_music_fail('import_pending','Finish the pending import before publishing.',409);
+    if(($c['state']??'')!=='ready')sf_vp3_music_fail('connection_unavailable','Check the connection first.',409);
+    require_once __DIR__.'/vp3-music-export-source.php';
+    $scope=['site_id'=>$c['site_id']];
+    if($action==='publish_catalog'){
+        sf_vp3_music_fields($input,['action','expected_revision']);
+        $tracks=sf_vp3_music_export_candidates();$receipts=[];
+        $keys=array_map('sf_vp3_publication_key',array_column($tracks,'track_id'));
+        foreach(array_chunk($keys,250)?:[[]] as $page){
+            $data=sf_vp3_connect_provider($c,$scope+['action'=>'publish.status','keys'=>$page],$ctx);
+            $receipts+=$data['publications'];
+        }
+        foreach($tracks as &$row){
+            $receipt=$receipts[sf_vp3_publication_key($row['track_id'])]??null;
+            if($receipt)$row['published']=sf_vp3_publication_view($receipt,$row['revision']);
+        }unset($row);
+        $workspace=$data['site']['workspace_id'];
+        return ['ok'=>true,'tracks'=>$tracks,'enabled'=>$data['enabled']===true,'workspace_id'=>$workspace]+sf_vp3_connect_links($c,$workspace);
+    }
+    sf_vp3_music_fields($input,['action','expected_revision','track_id','revision','confirmed']);
+    if(($input['confirmed']??null)!==true||!is_string($input['track_id']??null)||!is_string($input['revision']??null))
+        sf_vp3_music_fail('confirmation_required','Review and confirm the song before publishing.');
+    $source=sf_vp3_music_export_source($input['track_id']);
+    if(!hash_equals($source['revision'],$input['revision']))sf_vp3_music_fail('song_changed','This song has changed. Review it again.',409);
+    $key=sf_vp3_publication_key($input['track_id']);
+    $grant=sf_vp3_connect_provider($c,$scope+['action'=>'publish.status','keys'=>[$key]],$ctx);
+    if($grant['enabled']!==true)sf_vp3_music_fail('publishing_disabled','Enable publishing for this site in VP3.',403);
+    sf_vp3_music_expect_revision(sf_vp3_music_read_state(),$revision);
+    $song=array_intersect_key($source,array_flip(['title','artist','release','metadata','isrc','extension','size','duration_ms','sha256','revision']));
+    $song+=['source_key'=>$key,'genre'=>sf_vp3_music_text(implode(', ',$source['genres']),120)];
+    $data=sf_vp3_connect_provider($c,$scope+['action'=>'publish.create','grant_id'=>sf_vp3_music_uuid($grant['grant_id']),
+        'song'=>$song,'confirmed'=>true],['upload'=>$source]+$ctx);
+    return ['ok'=>true,'published'=>sf_vp3_publication_view($data['published'],$source['revision'])];
+}
