@@ -2,9 +2,6 @@
 declare(strict_types=1);
 // Included from vp3-music-roundtrip.php, with two ephemeral sites.
 if(PHP_SAPI!=='cli'||!isset($post,$track))exit;
-$db=sf_db();
-$db->exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, role TEXT, status TEXT)");
-$db->exec("INSERT OR IGNORE INTO users (id,role,status) VALUES (1,'admin','active')");
 $inventory=$post('sync_inventory');
 $first=array_column($inventory['items'],null,'id')['roundtrip'];
 verify($inventory['mode']==='manual'&&$first['linked']&&$first['ready']&&$first['selected'],'Prepared links, selection and initial manual policy');

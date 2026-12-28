@@ -152,12 +152,33 @@ try{
     vp3fails(fn()=>sf_vp3_music_action($lost,7,$context),'provider_unreachable');$afterRemote=$remote['selection_revision'];
     vp3check(sf_vp3_music_status()['pending']['state']==='selection_pending','Lost remote acknowledgement retains the frozen original import request');
     vp3fails(fn()=>sf_vp3_music_action(['action'=>'disconnect','request_id'=>$lost['request_id'],'expected_revision'=>1],7,$context),'request_conflict');
+    $saved=sf_vp3_music_read_state();$calls=count($remote['calls']);
+    vp3fails(fn()=>sf_vp3_music_action(['action'=>'disconnect','request_id'=>vp3uuid(530),'expected_revision'=>1],7,$context),'import_pending');
+    vp3fails(fn()=>sf_vp3_music_action(['action'=>'pair_start','expected_revision'=>1],7,$context),'import_pending');
+    vp3fails(fn()=>sf_vp3_music_action(['action'=>'pair_poll','expected_revision'=>1,'pair_id'=>str_repeat('1',64)],7,$context),'import_pending');
+    vp3check($saved===sf_vp3_music_read_state()&&sf_vp3_music_status()['pending']['can_resume']&&count($remote['calls'])===$calls,
+        'Disconnect or reconnect cannot strand a saved import or trigger network work');
     $resumed=sf_vp3_music_action(['action'=>'resume','request_id'=>$lost['request_id'],'expected_revision'=>1],7,$context);
     vp3check($resumed['status']==='complete'&&$remote['selection_revision']===$afterRemote&&count(sf_catalog(true))===3,'Resume replays one remote receipt and completes one local import');
     $second=sf_catalog(true)[1];vp3check(sf_vp3_music_source_for_track($second)===null,'Removing a selected recording disables its retained local source');
+    $current=sf_vp3_music_read_state();
+    $latePage=['transport'=>static function(...$args)use($context){
+        $reply=$context['transport'](...$args);
+        $reply['body']['site']['selection_revision']--;
+        $reply['body']['recording_ids']=[vp3uuid(11)];
+        return $reply;
+    }]+$context;
+    vp3fails(fn()=>sf_vp3_music_action(['action'=>'catalog'],7,$latePage),'provider_conflict');
+    vp3check($current===sf_vp3_music_read_state()&&!sf_vp3_music_source_for_track($second),'Late catalog reply cannot restore a removed recording');
+    $ambiguous=['id'=>'local-test','audio'=>'assets/audio/example.wav'];
+    $origin=['source_key'=>hash('sha256','stoneward-track:local-test'),'availability'=>'unavailable'];
+    vp3fails(fn()=>sf_vp3_music_stage([$ambiguous,$ambiguous],[],[],$current['connection'],[]),'catalog_identity_conflict');
+    vp3fails(fn()=>sf_vp3_music_stage([$ambiguous],[],[['recording_id'=>vp3uuid(10)]+$origin,['recording_id'=>vp3uuid(11)]+$origin],
+        $current['connection'],[vp3uuid(10),vp3uuid(11)]),'catalog_identity_conflict');
     $remote['change_catalog_after_selection']=true;$conflict=$makeImport([vp3uuid(10),vp3uuid(13)],513);
     vp3fails(fn()=>sf_vp3_music_action($conflict,7,$context),'catalog_conflict');
     vp3check(sf_catalog(true)[0]['story']==='Concurrent local edit'&&sf_vp3_music_status()['pending']!==null,'Concurrent editorial changes survive with an explicit pending conflict');
+    vp3fails(fn()=>sf_vp3_music_action(['action'=>'disconnect','request_id'=>vp3uuid(531),'expected_revision'=>1],7,$context),'import_pending');
     $discard=sf_vp3_music_action(['action'=>'discard','request_id'=>$conflict['request_id'],'expected_revision'=>1,'confirmed'=>true],7,$context);
     vp3check($discard['remote_selection_may_have_changed']&&sf_vp3_music_status()['pending']===null,'Explicit discard keeps the remote selection warning and clears the local pending operation');
     $crash=$makeImport([vp3uuid(10),vp3uuid(14)],514);
@@ -165,6 +186,7 @@ try{
     set_error_handler(static fn()=>true);
     try{vp3fails(fn()=>sf_vp3_music_action($crash,7,$context),'import_pending');}finally{restore_error_handler();}
     vp3check(sf_vp3_music_status()['pending']['state']==='staged'&&count(sf_catalog(true))===4,'Interrupted derived-JS publication retains the staged catalog and recovery journal');
+    vp3fails(fn()=>sf_vp3_music_action(['action'=>'disconnect','request_id'=>vp3uuid(532),'expected_revision'=>1],7,$context),'import_pending');
     vp3check(!str_contains(file_get_contents(sf_vp3_music_state_path()),'SECRET'),'Frozen import recovery never stores arbitrary upstream media tickets or extra private fields');
     rmdir($root.'/assets/js/catalog.js');$calls=count($remote['calls']);
     $recovered=sf_vp3_music_action(['action'=>'resume','request_id'=>$crash['request_id'],'expected_revision'=>1],7,$context);
@@ -214,5 +236,17 @@ try{
     $badContext=['transport'=>fn()=>['status'=>200,'body'=>['ok'=>true,'protocol'=>SF_VP3_PROVIDER_PROTOCOL,'api_url'=>'https://other.example.com/api/music-provider-v1.php']]];
     vp3fails(fn()=>sf_vp3_music_action(array_replace($connect,['request_id'=>vp3uuid(521),'expected_revision'=>2]),7,$badContext),'provider_protocol_mismatch');
     vp3check(sf_vp3_music_status()['connection']['state']==='disconnected','Mismatched provider identity cannot change the saved connection');
+    // Older builds could leave a disconnected operation behind. It must be
+    // explicitly discarded without silently reviving a credential or import.
+    sf_vp3_music_mutate(function(&$state)use($saved){
+        $state['pending']=$saved['pending'];
+        unset($state['receipts'][$state['pending']['request_id']]);
+    });
+    vp3check(!sf_vp3_music_status()['pending']['can_resume'],'An older disconnected import offers discard only');
+    $legacy=['action'=>'discard','request_id'=>$lost['request_id'],'expected_revision'=>2,'confirmed'=>true];
+    vp3fails(fn()=>sf_vp3_music_action(['confirmed'=>false]+$legacy,7,$context),'confirmation_required');
+    $abandoned=sf_vp3_music_action($legacy,7,$context);
+    vp3check($abandoned['remote_selection_may_have_changed']&&!sf_vp3_music_status()['pending']&&!sf_vp3_music_status()['connection']['configured'],
+        'An explicit discard clears the old lock and preserves the remote selection warning');
 }finally{vp3remove($root);}
 echo 'STONEWARD_VP3_MUSIC_CORE=PASS checks='.$checks.PHP_EOL;

@@ -397,7 +397,8 @@
   function historyPanel(full){
     if(!owner())return full?empty('Sign in to see your listening history.')+'<button data-action="login" class="accent">Sign in</button>':'';
     if(!book)return full?empty('Loading listening history…'):'';
-    if(!book.historyEnabled)return full?empty('Listening history is off in your privacy settings.'):'';
+    const vp3='<a class="see" href="vp3-connections.php" target="_blank" rel="noopener noreferrer">VP3 Connections</a>';
+    if(!book.historyEnabled)return full?empty('Listening history is off in your privacy settings.')+vp3:'';
     const played=fromIds([...new Set(book.history.map(x=>x.track))]);
     const resume=book.resume.filter(r=>byId.has(r.track));
     const label={start:'Played',resume:'Resumed',pause:'Paused',complete:'Finished'};
@@ -408,7 +409,7 @@
     }).join('');
     const top=cards?heading('Continue listening',full?'':seeAll('history'))+`<div class="tiles">${cards}</div>`:'';
     if(!full)return top+(played.length?heading('Recently played',seeAll('history'))+rows(played.slice(0,4)):'');
-    return top+heading('Listening history',played.length?'<button class="see" data-action="clear-history">Clear history</button>':'')+
+    return top+heading('Listening history',played.length?'<button class="see" data-action="clear-history">Clear history</button>':'')+vp3+
       (book.history.map(h=>{
         const t=byId.get(h.track);
         if(!t)return '';

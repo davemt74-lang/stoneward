@@ -6,7 +6,7 @@ require_once __DIR__.'/vp3-music-connect.php';
 
 function sf_vp3_health(array $ctx):array {
     $s=sf_vp3_music_read_state();$c=$s['connection']??null;$start=microtime(true);
-    $r=['ok'=>true,'build'=>'1.3.392','events'=>array_reverse($s['connect_events']??[]),'checked'=>gmdate('c'),
+    $r=['ok'=>true,'build'=>'1.3.393','events'=>array_reverse($s['connect_events']??[]),'checked'=>gmdate('c'),
         'catalog'=>false,'access'=>$c?'unchecked':'disconnected','publishing'=>null,'schema'=>false,'compatible'=>false,
         'tools'=>false,'import_pending'=>!empty($s['pending']),'remote_revocation'=>!empty($s['vp3_revoke_pending'])];
     try{sf_vp3_music_catalog_snapshot();$r['catalog']=true;}catch(Throwable){}

@@ -31,6 +31,7 @@ def check(browser, base, width):
     page.context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(base + '/') else route.abort())
     page.route('**/admin/api/ai-providers.php?coding_catalog=*', lambda r: r.fulfill(json=dict(ok=True, models=[])))
     connection, approved, enabled, pairing, approval = off, False, False, '', ''
+    pending = None
     # Intercept first navigation of a new tab in the context, including on WebKit.
     page.context.route('https://vp3.me/music-site-connect.php*', lambda r: r.fulfill(
         content_type='text/html', body='<title>VP3</title><h1>VP3 approval</h1>'))
@@ -40,7 +41,7 @@ def check(browser, base, width):
         nonlocal connection, pairing, approval
         request = route.request
         if request.method == 'GET':
-            return route.fulfill(json=dict(ok=True, connection=connection, catalog_hash='a'*64, pending=None, last_import=None))
+            return route.fulfill(json=dict(ok=True, connection=connection, catalog_hash='a'*64, pending=pending, last_import=None))
         assert request.method == 'POST' and request.headers.get('x-csrf-token')
         data = request.post_data_json
         action = data['action']
@@ -157,6 +158,19 @@ def check(browser, base, width):
     panel.get_by_role('button', name=re.compile('Import songs', re.I)).click()
     expect(page.locator('#vp3ImportMode')).to_have_attribute('aria-pressed','true')
     expect(page.locator('#vp3Check')).to_be_enabled()
+    pending = dict(request_id='7351bdec-30da-4196-a912-671e0c78e016', state='selected', can_resume=True)
+    requests = list(actions)
+    page.evaluate('() => window.SFVP3Connect.open()')
+    review = panel.get_by_role('button', name='Review saved import')
+    expect(review).to_be_enabled()
+    expect(panel.locator('[data-vpc="login"], [data-vpc="disconnect"]')).to_have_count(0)
+    layout('pending', panel)
+    review.click()
+    expect(page.locator('#vp3Resume')).to_be_enabled()
+    expect(page.locator('#vp3Discard')).to_be_enabled()
+    expect(page.locator('#vp3Disconnect')).to_be_disabled()
+    assert actions == requests, 'Recovering an import should work even if the provider is offline'
+    pending = None
     page.evaluate('() => window.SFVP3Connect.open()')
     disconnect = panel.get_by_role('button', name=re.compile('Disconnect', re.I))
     page.once('dialog', lambda d: d.dismiss())
@@ -164,6 +178,13 @@ def check(browser, base, width):
     assert 'disconnect' not in actions
     page.once('dialog', lambda d: d.accept())
     disconnect.click()
+    expect(sign_in).to_be_enabled()
+    pending = dict(request_id='7351bdec-30da-4196-a912-671e0c78e017', state='selected', can_resume=False)
+    page.evaluate('() => window.SFVP3MusicAdmin.openPublish()')
+    expect(page.locator('#vp3Discard')).to_be_enabled()
+    expect(page.locator('#vp3Resume, #vp3ConnectForm')).to_have_count(0)
+    pending = None
+    page.evaluate('() => window.SFVP3Connect.open()')
     expect(sign_in).to_be_enabled()
     page.evaluate('() => window.SFVP3MusicAdmin.openPublish()')
     page.locator('#vp3Settings').click()

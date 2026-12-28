@@ -82,10 +82,11 @@ function sf_vp3_connect_pair(array $state,array $input,int $actor,array $ctx,boo
         $c+=['site_id'=>$site['site_id'],'state'=>'ready','environment'=>$site['environment'],'updated_by'=>$actor,
             'selection_revision'=>$site['selection_revision'],'recording_ids'=>sf_vp3_music_ids($data['recording_ids']??null),
             'last_checked_at'=>gmdate('c'),'created_at'=>gmdate('c')];
+        if(isset($data['streamable_ids']))$c['unavailable_ids']=array_values(array_diff($c['recording_ids'],sf_vp3_music_ids($data['streamable_ids'])));
     }
     return sf_vp3_music_mutate(function(&$latest)use($p,$cancel,$c){
         sf_vp3_music_expect_revision($latest,$p['revision']);
-        if(($latest['pairing']??null)!==$p||$latest['pending']||$p['proof']['expires_at']<=time())
+        if(($latest['pairing']??null)!==$p||(!$cancel&&$latest['pending'])||$p['proof']['expires_at']<=time())
             sf_vp3_music_fail('connection_conflict','The connection changed. Refresh before continuing.',409);
         unset($latest['pairing']);
         if(!$cancel){$latest['connection']=$c;$latest['revision']++;}
@@ -107,6 +108,8 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
     $state=sf_vp3_music_read_state();$action=$input['action'];
     $revision=sf_vp3_music_int($input['expected_revision']??null);
     sf_vp3_music_expect_revision($state,$revision);
+    if($state['pending']&&in_array($action,['pair_start','pair_poll'],true))
+        sf_vp3_music_fail('import_pending','Resume or explicitly discard the saved import in VP3 Music before reconnecting.',409);
     if($action==='pair_poll'||$action==='pair_cancel')return sf_vp3_connect_pair($state,$input,$actor,$ctx,$action==='pair_cancel');
     $origin=sf_vp3_music_origin($ctx['site_base_url']??'');
     if($action==='pair_start')return sf_vp3_connect_start($input,$actor,$ctx,$revision,$origin);
@@ -116,28 +119,28 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
         sf_vp3_music_fields($input,['action','expected_revision']);
         $data=sf_vp3_connect_provider($c,['action'=>'connect.status'],$ctx);
         $site=$data['site'];$selected=sf_vp3_music_ids($data['recording_ids']??null);
-        $connection=sf_vp3_music_mutate(function(&$latest)use($revision,$site,$selected){
+        $available=isset($data['streamable_ids'])?array_fill_keys(sf_vp3_music_ids($data['streamable_ids']),true):null;
+        $state=sf_vp3_music_mutate(function(&$latest)use($revision,$site,$selected,$available){
             sf_vp3_music_expect_revision($latest,$revision);
             $current=&$latest['connection'];
             $current['state']='ready';$current['environment']=$site['environment'];$current['last_checked_at']=gmdate('c');
-            if(($current['selection_revision']??0)<=$site['selection_revision']){
-                $current['selection_revision']=$site['selection_revision'];$current['recording_ids']=$selected;
-            }
-            return sf_vp3_music_connection_projection($latest);
+            sf_vp3_music_apply_selection($current,$site['selection_revision'],$selected);
+            // Keep verified links for repair, but stop advertising unavailable
+            // provider assets until a fresh status or import verifies them.
+            if($available!==null)$current['unavailable_ids']=array_values(array_diff($selected,array_keys($available)));
+            return $latest;
         });
+        $connection=sf_vp3_music_connection_projection($state);
         $stats=[];
         foreach(['published','selected','starts','played_ms','last_playback_ms'] as $key)$stats[$key]=sf_vp3_music_int($data['stats'][$key]??0);
         $stats['linked']=0;$stats['ready']=0;
-        $available=array_fill_keys(sf_vp3_music_ids($data['streamable_ids']??[]),true);
-        $catalog=sf_track_map();$links=sf_vp3_music_local_links(sf_vp3_music_read_state());
+        $catalog=sf_track_map();$links=sf_vp3_music_local_links($state,true);
         foreach($selected as $id){
             $entry=$state['imports'][$c['installation_id'].':'.$id]??null;
-            if(($entry['availability']??null)!=='ready'||($entry['site_id']??$c['site_id'])!==$c['site_id'])continue;
             $track=$catalog[$entry['track_id']??'']??null;
             if(!$track||!sf_track_is_public($track))continue;
             $source=$track['audio_source']??sf_vp3_music_linked_source($track,$links);
-            if(($source['site_id']??null)!==$c['site_id']||($source['installation_id']??null)!==$c['installation_id']
-                ||($source['recording_id']??null)!==$id)continue;
+            if(!sf_vp3_music_matches_import($track,$source,$entry,$c,$id))continue;
             $stats['linked']++;
             if(isset($available[$id]))$stats['ready']++;
         }

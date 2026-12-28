@@ -234,6 +234,47 @@ class FixtureModelTransport {
                     '.radio::before{content:"Playback controls are provided by the host"}' .
                     '@media(max-width:640px){.cabinet{max-width:90vw}}'];
         }
+        if ($fixtureMode === 'stream-image-headroom') {
+            $budget = ['balance'=>(int)sf_db()->query('SELECT balance FROM user_token_balances WHERE user_id=1')->fetchColumn(),
+                'holds'=>sf_db()->query("SELECT source,reserved FROM ai_token_reservations WHERE user_id=1 AND status='held'")->fetchAll(),
+                'request'=>json_decode($requestJson, true)];
+            file_put_contents(__DIR__ . '/image-headroom-text.json', json_encode($budget, JSON_THROW_ON_ERROR));
+            $design = ['html'=>'<figure class="sf-image-new"></figure>', 'css'=>'', 'image_request'=>[
+                'prompt'=>'An amber observatory in the desert at twilight', 'title'=>'Observatory', 'size'=>'1024x1024']];
+            // Text streaming already selected the HTTPS fixture. Observe the real
+            // image reservation at its later transport boundary, then stop before
+            // any network call; a full image-render fixture is unnecessary here.
+            if (!function_exists('curl_init')) {
+                function curl_init(?string $url = null) {
+                    if ($url !== 'https://api.openai.com/v1/images/generations') throw new RuntimeException('Unexpected fixture image endpoint');
+                    file_put_contents(__DIR__ . '/image-headroom-provider.json', json_encode([
+                        'balance'=>(int)sf_db()->query('SELECT balance FROM user_token_balances WHERE user_id=1')->fetchColumn(),
+                        'holds'=>sf_db()->query("SELECT source,reserved FROM ai_token_reservations WHERE user_id=1 AND status='held'")->fetchAll(),
+                    ], JSON_THROW_ON_ERROR));
+                    throw new RuntimeException('Fixture image transport stopped after reservation');
+                }
+            }
+        }
+        if (in_array($fixtureMode, ['stream-attribute-repair', 'attribute-repair-twice', 'stream-attribute-low-budget'], true)) {
+            $attempt = ++self::$attempt;
+            file_put_contents(__DIR__ . '/model-attribute-request-' . $attempt . '.json', $requestJson);
+            $request = json_decode($requestJson, true);
+            $prompt = json_decode($request['input'][0]['content'][0]['text'], true);
+            $tag = '<div class="repair-target" id="launch" style="color:teal" aria-label="Launch" data-mode="launch" data-model-note="REJECTED_SOURCE_PRIVATE_MARKER">';
+            $feedback = $prompt['validation_feedback'] ?? [];
+            $hasEvidence = ($feedback['source'] ?? null) === 'html' && ($feedback['rule'] ?? null) === 'html_attributes'
+                && ($feedback['opening_tag'] ?? null) === $tag;
+            $prefix = '<section class="repair-root"><div class="repair-background"></div>' . str_repeat(' ', 27);
+            $design = ['html'=>'<!-- model layout note -->' . $prefix . $tag . '</div></section>',
+                'css'=>'#launch{color:teal}', 'js'=>'document.querySelector("#launch").addEventListener("click", () => {});'];
+            if ($fixtureMode === 'stream-attribute-repair' && $hasEvidence) {
+                $design = ['html'=>'<section class="repair-root"><div class="repair-target"></div><p class="repair-status"></p></section>',
+                    'css'=>'#launch{color:teal}',
+                    'js'=>'const target = document.querySelector(".repair-target"); target.id = "launch"; target.style.color = "teal"; '
+                        . 'target.setAttribute("aria-label", "Launch"); target.dataset.mode = "launch"; '
+                        . 'document.querySelector("#launch").addEventListener("click", () => { document.querySelector(".repair-status").textContent = "Ready"; });'];
+            }
+        }
         $code = json_encode($design, JSON_THROW_ON_ERROR);
         $usage = ['input_tokens' => 11, 'output_tokens' => 7];
         if (str_starts_with($fixtureMode, 'stream-')) {
@@ -1861,6 +1902,160 @@ def exercise_full_first_pass(site, base, first, csrf):
           'The custom brief byte limit applies before any provider call')
 
 
+def exercise_attribute_validation_repair(site, base, first, second, csrf):
+    marker = 'REJECTED_SOURCE_PRIVATE_MARKER'
+    projects = '/api/canvas-projects.php'
+    brief = 'Add an accessible teal launch control that reports Ready when clicked.'
+    with sqlite3.connect(site / 'fixture.sqlite') as db:
+        parent_id = db.execute('SELECT MAX(id) FROM agent_scene_history WHERE user_id=1').fetchone()[0]
+        balance_before = db.execute('SELECT balance FROM user_token_balances WHERE user_id=1').fetchone()[0]
+        history_before = db.execute('SELECT COUNT(*) FROM agent_scene_history WHERE user_id=1').fetchone()[0]
+        charges_before = db.execute("SELECT COUNT(*) FROM token_ledger WHERE user_id=1 AND entry_type='usage'").fetchone()[0]
+    status, _, parent = request(first, base, SCENE + '?id=' + str(parent_id))
+    assert status == 200, parent
+    project = {'canvas_kind': 'custom', 'previous_id': parent_id, 'brief': brief,
+               'artist_inputs': {'me_tools': []}}
+    status, _, prepared = request(first, base, projects, method='POST', csrf=csrf,
+                                  data={'action': 'propose', 'request_id': '81' * 16, 'project': project})
+    proposal = prepared.get('proposal', {})
+    assert status == 200 and proposal.get('status') == 'approved', prepared
+    payload = {**proposal['project'], 'project_managed': True, 'proposal_id': proposal['id'], 'request_id': '82' * 16}
+    calls = (site / 'model-calls').read_text().splitlines()
+    (site / 'model-mode').write_text('stream-attribute-repair')
+    with open_response(first, base, SCENE, method='POST', csrf=csrf, accept=NDJSON, data=payload) as response:
+        assert response.headers.get_content_type() == NDJSON
+        events = [json.loads(line) for line in response]
+    terminal = events[-1]
+    check(terminal['type'] == 'result' and terminal['status'] == 201
+          and sum(event['type'] == 'retry' for event in events) == 1
+          and (site / 'model-calls').read_text().splitlines() == calls + ['stream-attribute-repair'] * 2,
+          'An approved custom build repairs the actual rejected HTML attributes in one bounded retry')
+    initial = json.loads((site / 'model-attribute-request-1.json').read_text())
+    retried = json.loads((site / 'model-attribute-request-2.json').read_text())
+    original_prompt = json.loads(initial['input'][0]['content'][0]['text'])
+    repair_prompt = json.loads(retried['input'][0]['content'][0]['text'])
+    feedback = repair_prompt.pop('validation_feedback')
+    check(original_prompt == repair_prompt and repair_prompt['design_brief'] == brief
+          and repair_prompt['selected_account_sources'] == []
+          and initial['max_output_tokens'] == retried['max_output_tokens']
+          and feedback['source'] == 'html' and feedback['rule'] == 'html_attributes'
+          and feedback['line'] == 1 and feedback['column'] == 94 and feedback['truncated'] is False
+          and marker in feedback['opening_tag'] and marker not in retried['instructions']
+          and 'untrusted' in retried['instructions'],
+          'Rejected source stays in untrusted user JSON while the approved brief, scope and output allowance remain unchanged')
+    built = terminal['data']
+    scene = built['scene']
+    check(scene['previous_id'] == parent_id and scene['html'].count('repair-target') == 1
+          and 'target.id = "launch"' in scene.get('js', '')
+          and 'target.style.color = "teal"' in scene['js']
+          and 'target.setAttribute("aria-label", "Launch")' in scene['js']
+          and 'target.dataset.mode = "launch"' in scene['js']
+          and 'document.querySelector("#launch").addEventListener("click"' in scene['js']
+          and marker not in json.dumps(built),
+          'The saved repair retains selector, style, accessibility and event behavior without persisting the rejected source')
+    with sqlite3.connect(site / 'fixture.sqlite') as db:
+        check(db.execute('SELECT balance FROM user_token_balances WHERE user_id=1').fetchone()[0] == balance_before - MODEL_USAGE
+              and db.execute('SELECT COUNT(*) FROM agent_scene_history WHERE user_id=1').fetchone()[0] == history_before + 1
+              and db.execute("SELECT COUNT(*) FROM token_ledger WHERE user_id=1 AND entry_type='usage'").fetchone()[0] == charges_before + 1
+              and db.execute("SELECT COUNT(*) FROM ai_token_reservations WHERE user_id=1 AND status='held'").fetchone()[0] == 0,
+              'Only the successfully saved candidate is charged and every reservation is settled')
+    status, _, recovered = request(first, base, SCENE + '?request_id=' + payload['request_id'])
+    replay_status, _, replayed = request(first, base, SCENE, method='POST', csrf=csrf, data=payload)
+    other_status, _, _ = request(second, base, SCENE + '?request_id=' + payload['request_id'])
+    check(status == replay_status == 200 and other_status == 404
+          and recovered['scene']['id'] == replayed['scene']['id'] == scene['id']
+          and (site / 'model-calls').read_text().splitlines() == calls + ['stream-attribute-repair'] * 2,
+          'Recovery and an exact replay reuse the single private saved result without another provider call')
+    public_events = [event for event in events if event['type'] not in ('delta', 'concept')]
+    check(marker not in json.dumps(public_events) and 'validation_feedback' not in json.dumps(public_events)
+          and marker not in (site / 'server.log').read_text(),
+          'Retry notices, API results and server logs exclude the rejected-source feedback')
+
+    status, _, prepared = request(first, base, projects, method='POST', csrf=csrf,
+                                  data={'action': 'propose', 'request_id': '83' * 16, 'project': project})
+    proposal = prepared.get('proposal', {})
+    assert status == 200 and proposal.get('status') == 'approved', prepared
+    failed_payload = {**proposal['project'], 'project_managed': True, 'proposal_id': proposal['id'], 'request_id': '84' * 16}
+    (site / 'model-mode').write_text('attribute-repair-twice')
+    failed_status, _, error = request(first, base, SCENE, method='POST', csrf=csrf, data=failed_payload)
+    check(failed_status == 422 and error.get('error') == 'invalid_scene_output' and error.get('reason') == 'invalid_markup'
+          and 'scene' not in error and marker not in json.dumps(error) and 'validation_feedback' not in json.dumps(error)
+          and (site / 'model-calls').read_text().splitlines() == calls + ['stream-attribute-repair'] * 2 + ['attribute-repair-twice'] * 2,
+          'A repeated attribute violation stops after two calls and returns a source-free validation error')
+    with sqlite3.connect(site / 'fixture.sqlite') as db:
+        check(db.execute('SELECT balance FROM user_token_balances WHERE user_id=1').fetchone()[0] == balance_before - MODEL_USAGE
+              and db.execute('SELECT COUNT(*) FROM agent_scene_history WHERE user_id=1').fetchone()[0] == history_before + 1
+              and db.execute("SELECT COUNT(*) FROM token_ledger WHERE user_id=1 AND entry_type='usage'").fetchone()[0] == charges_before + 1
+              and db.execute("SELECT COUNT(*) FROM ai_token_reservations WHERE user_id=1 AND status='held'").fetchone()[0] == 0,
+              'Both failed outputs leave history and token charges unchanged')
+    status, _, unchanged_parent = request(first, base, SCENE + '?id=' + str(parent_id))
+    failed_read_status, _, failed_receipt = request(first, base, SCENE + '?request_id=' + failed_payload['request_id'])
+    check(status == 200 and unchanged_parent['scene'] == parent['scene']
+          and failed_read_status == 200 and failed_receipt.get('state') == 'failed' and 'scene' not in failed_receipt
+          and marker not in (site / 'server.log').read_text(),
+          'Failed repair preserves the original canvas and a private source-free failed receipt')
+
+
+def exercise_image_repair_headroom(site, base, first, csrf):
+    calls = (site / 'model-calls').read_text().splitlines()
+    with sqlite3.connect(site / 'fixture.sqlite') as db:
+        original_balance = db.execute('SELECT balance FROM user_token_balances WHERE user_id=1').fetchone()[0]
+        history_before = db.execute('SELECT COUNT(*) FROM agent_scene_history WHERE user_id=1').fetchone()[0]
+        charges_before = db.execute("SELECT COUNT(*) FROM token_ledger WHERE user_id=1 AND entry_type='usage'").fetchone()[0]
+    budget = 30000
+    subprocess.run([PHP, '-r', '''
+        require 'api/bootstrap.php';
+        require_once 'api/image-generation-core.php';
+        sf_image_gen_save_settings(['enabled'=>true,'canvas_listeners_enabled'=>true,'model'=>'gpt-image-2.5-flare','daily_cap'=>5]);
+        sf_token_adjust(1, (int)$argv[1] - sf_token_balance(1), 'admin_grant', 'image-headroom-fixture');
+    ''', str(budget)], cwd=site, check=True)
+    payload = {'canvas_kind': 'custom', 'brief': 'Create one image of an amber observatory in the desert at twilight.',
+               'image_count': 1, 'request_id': '85' * 16}
+    try:
+        (site / 'model-mode').write_text('stream-image-headroom')
+        with open_response(first, base, SCENE, method='POST', csrf=csrf, accept=NDJSON, data=payload) as response:
+            events = [json.loads(line) for line in response]
+        terminal = events[-1]
+        text_budget = json.loads((site / 'image-headroom-text.json').read_text())
+        image_budget_path = site / 'image-headroom-provider.json'
+        check(text_budget['balance'] == 8000 and 1600 <= text_budget['request']['max_output_tokens'] < 8192
+              and image_budget_path.exists(),
+              'Optional repair feedback preserves the entire requested image allowance under a constrained coding budget')
+        image_budget = json.loads(image_budget_path.read_text())
+        holds = {row['source']: int(row['reserved']) for row in image_budget['holds']}
+        check(image_budget['balance'] == 0 and holds.get('image-generation') == 8000
+              and holds.get('agent-listening-room') == budget - 8000
+              and terminal['type'] == 'error' and terminal['data'].get('reason') == 'image_generation_failed'
+              and sum(event['type'] == 'image' and event['state'] == 'generating' for event in events) == 1,
+              'The actual image provider boundary is reached with both coding and image holds fully funded')
+
+        (site / 'model-mode').write_text('stream-attribute-low-budget')
+        with open_response(first, base, SCENE, method='POST', csrf=csrf, accept=NDJSON,
+                           data={**payload, 'request_id': '86' * 16}) as response:
+            failed_events = [json.loads(line) for line in response]
+        initial = json.loads((site / 'model-attribute-request-1.json').read_text())
+        retried = json.loads((site / 'model-attribute-request-2.json').read_text())
+        check(initial['input'] == retried['input']
+              and 'validation_feedback' not in json.loads(retried['input'][0]['content'][0]['text'])
+              and sum(event['type'] == 'retry' for event in failed_events) == 1
+              and failed_events[-1]['data'].get('reason') == 'invalid_markup'
+              and (site / 'model-calls').read_text().splitlines() == calls + ['stream-image-headroom'] + ['stream-attribute-low-budget'] * 2,
+              'When optional feedback cannot be funded, the original bounded retry still runs without taking image credits')
+        with sqlite3.connect(site / 'fixture.sqlite') as db:
+            check(db.execute('SELECT balance FROM user_token_balances WHERE user_id=1').fetchone()[0] == budget
+                  and db.execute('SELECT COUNT(*) FROM agent_scene_history WHERE user_id=1').fetchone()[0] == history_before
+                  and db.execute("SELECT COUNT(*) FROM token_ledger WHERE user_id=1 AND entry_type='usage'").fetchone()[0] == charges_before
+                  and db.execute("SELECT COUNT(*) FROM ai_token_reservations WHERE user_id=1 AND status='held'").fetchone()[0] == 0,
+                  'Constrained failures release both kinds of hold and leave saved canvases and charges unchanged')
+    finally:
+        subprocess.run([PHP, '-r', '''
+            require 'api/bootstrap.php';
+            require_once 'api/image-generation-core.php';
+            sf_image_gen_save_settings(['enabled'=>false,'canvas_listeners_enabled'=>false,'model'=>'gpt-image-2.5-flare','daily_cap'=>5]);
+            sf_token_adjust(1, (int)$argv[1] - sf_token_balance(1), 'admin_grant', 'restore-image-headroom-fixture');
+        ''', str(original_balance)], cwd=site, check=True)
+
+
 def run(site):
     shutil.copytree(ROOT / 'api', site / 'api')
     shutil.copytree(ROOT / 'assets/vendor/canvas', site / 'assets/vendor/canvas')
@@ -1961,6 +2156,8 @@ def run(site):
         exercise_coding_model_selection(site, base, first, csrf)
         exercise_admin_model_catalog(site, base, first)
         exercise_full_first_pass(site, base, first, csrf)
+        exercise_attribute_validation_repair(site, base, first, second, csrf)
+        exercise_image_repair_headroom(site, base, first, csrf)
 
         image_id = '72' * 16
         with sqlite3.connect(dbpath) as db:

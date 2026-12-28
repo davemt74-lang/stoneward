@@ -178,13 +178,12 @@ function sf_vp3_sync_scan(array $state,array $remote): array {
         $list[]=['id'=>null,'title'=>sf_vp3_music_text($item['title'])?:'Unavailable recording','rid'=>$rid,
             'status'=>!empty($item['key'])?'Original no longer local':'VP3 only','attach'=>null,'eligible'=>false,'revision'=>null,'public'=>false];
     }
-    $links=sf_vp3_music_local_links($state);$local=array_column($catalog['rows'],null,'id');
+    $links=sf_vp3_music_local_links($state,true);$local=array_column($catalog['rows'],null,'id');
     foreach($list as &$r){
         $rid=$r['rid'];$item=$items[$rid]??null;$r['selected']=$item['selected']??false;
         $track=$local[$r['id']]??null;$entry=$state['imports'][$c['installation_id'].':'.$rid]??null;
         $s=$track?($track['audio_source']??sf_vp3_music_linked_source($track,$links)):null;
-        $r['linked']=$r['selected']&&$track&&sf_track_is_public($track)&&($entry['availability']??null)==='ready'
-            &&($s['site_id']??null)===$c['site_id']&&($s['recording_id']??null)===$rid;
+        $r['linked']=$r['selected']&&$track&&sf_track_is_public($track)&&sf_vp3_music_matches_import($track,$s,$entry,$c,$rid);
         $r['ready']=$r['linked']&&$item['status']==='ready';$r['last']=$item['last']??null;
     }
     unset($r);

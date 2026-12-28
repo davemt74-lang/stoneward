@@ -66,6 +66,15 @@ try{
     $page=sf_vp3_music_action(['action'=>'catalog','offset'=>0,'search'=>'Silent Test'],1,$ctx);
     $record=$page['items'][0];
     verify($record['recording_id']===$id&&$record['metadata']['isrc']==='USXYZ2556789'&&$record['metadata']['writers'][0]['name']==='Test writer','Provider catalog returns artist credits and ISRC');
+    verify(!isset($record['origin_sha256'])&&!isset($record['source_key']),'Ordinary catalog rows omit private publication evidence');
+    $audio=SF_ROOT.'/'.$track['audio'];$original=file_get_contents($audio);
+    file_put_contents($audio,substr($original,0,-1)."\1");
+    $status=sf_vp3_music_status();
+    $wrong=$post('import',['request_id'=>'7351bdec-30da-4196-a912-671e0c78e015','catalog_hash'=>$status['catalog_hash'],
+        'expected_selection_revision'=>$status['connection']['selection_revision'],'recording_ids'=>[$id]]);
+    verify($wrong['unavailable_count']===1&&!$wrong['updated_count']&&!sf_vp3_music_source_for_track($track)
+        &&sf_vp3_music_catalog_snapshot()['rows']===[$track],'Same-size replacement before first import preserves local identity, master and sale rights without a stale link');
+    file_put_contents($audio,$original);
     $status=sf_vp3_music_status();
     $post('import',['request_id'=>'7351bdec-30da-4196-a912-671e0c78e016','catalog_hash'=>$status['catalog_hash'],
         'expected_selection_revision'=>$status['connection']['selection_revision'],'recording_ids'=>[$id]]);
@@ -75,6 +84,25 @@ try{
     verify($stream['audio']===''&&$stream['audio_source']['recording_id']===$id,'Streaming library uses VP3');
     $metrics=$post('dashboard')['stats'];
     verify($metrics['linked']===1&&$metrics['ready']===1,'One connected and streamable song on dashboard');
+    $provider=new PDO('sqlite:'.$fx['db_path']);
+    $db=sf_db();
+    $db->exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, role TEXT, status TEXT)");
+    $db->exec("INSERT OR IGNORE INTO users (id,role,status) VALUES (1,'admin','active')");
+    $change=$provider->prepare('UPDATE music_provider_publications_v1 SET audio_sha256=? WHERE site_id=? AND recording_id=?');
+    $change->execute([hash('sha256','different recording'),$fx['site']['site_id'],$id]);
+    $metrics=$post('dashboard')['stats'];
+    verify($metrics['linked']===1&&$metrics['ready']===0&&!sf_vp3_music_source_for_track($track)
+        &&!isset(sf_streaming_catalog(false)['tracks'][0]['audio_source']),'Dashboard preserves the link but stops offering changed VP3 audio for fresh plays');
+    $inventory=array_column($post('sync_inventory')['items'],null,'id')['roundtrip'];
+    verify($inventory['linked']&&!$inventory['ready'],'Inventory and dashboard agree on the unavailable recording');
+    $change->execute([hash('sha256',$original),$fx['site']['site_id'],$id]);
+    verify($post('dashboard')['stats']['ready']===1&&sf_vp3_music_source_for_track($track)['recording_id']===$id,
+        'A fresh verified dashboard restores the original link without another import');
+    verify(!sf_vp3_music_source_for_track(['private_master_audio'=>'/'.$track['audio']]+$track)
+        &&!sf_vp3_music_source_for_track(['public_stream_kind'=>'preview']+$track)
+        &&!sf_vp3_music_source_for_track(['audio_source'=>$stream['audio_source']]+$track),
+        'Preview, master aliases and injected stream references cannot bypass a local pin');
+    unset($change,$provider);
     verify(sf_vp3_music_source_for_track(['audio'=>'uploads/changed.wav']+$track)===null,'Replaced local audio does not resolve to stale VP3 audio');
     require __DIR__.'/vp3-listening-checks.php';
     require __DIR__.'/vp3-catalog-checks.php';

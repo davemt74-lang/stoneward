@@ -1,0 +1,72 @@
+PERSONAL LISTENING IN VP3
+
+This optional connection links one signed-in listener to one VP3 account.
+The artist's publishing, catalog and site-statistics connection is separate.
+Connecting the artist site never enables personal listening access.
+
+SETUP
+
+1. Run the matching VP3 Database Upgrade if Connected Sites reports that
+   Stonefellow connections or Media suggestions are unavailable. Install
+   the Stoneward files at the root of the public HTTPS artist domain.
+   Preserve its database and private files. Use the configured public
+   address on both sites. The web server must report HTTPS to PHP and
+   pass the Authorization header to /api/stoneward-vp3.php.
+
+2. Sign in on the artist site and enable listening history. Open Listening
+   History and choose VP3 Connections. The direct page is
+   /vp3-connections.php. Read the sharing terms and select the checkbox.
+   Choose Create one-time code. Keep this code private.
+
+3. In your own VP3 Agent Chat, open Connected Sites, choose Stonefellow
+   (Stoneward), and enter the artist site's HTTPS address. Check the
+   address, then paste the code and connect within ten minutes. A newly
+   issued code cancels any pending code. Redeeming it replaces any earlier
+   VP3 grant for this listener. If VP3 already lists this site, disconnect
+   that saved entry before pairing again.
+
+4. To allow independent Media & Entertainment reviews, also turn on
+   “Use listening history for proactive suggestions” for that site in VP3.
+   The specialist must have background access. A verified read does not
+   guarantee a suggestion. The current repeat-listening rule requires
+   two plays of the same song, at least 30 measured seconds each, separated
+   by at least six hours within the seven-day review. VP3 checks whether
+   the song can be played before offering it.
+
+WHAT IS SHARED
+
+Only the linked account's measured plays of currently public tracks are
+included. Each request covers at most 31 days and 100 plays. Responses
+contain play and track identifiers, title, artist, UTC start time and
+whole seconds listened. Skipping through a track does not earn listening
+time. Anonymous activity, private releases, account details, private
+scene context and legacy events without measured listening are excluded.
+A result indicates when the requested limit or 500-record scan cap is hit.
+
+Playback and queues use public local MP3 listening copies. Public audio
+honors guest preview limits and checks visibility again on every request.
+Provider-only, remote and WAV files and private masters cannot be served
+by this MP3 endpoint. No personal credentials appear in its URLs.
+
+CONTROL AND STORAGE
+
+Choose Cancel code or Revoke VP3 access and codes on the artist site.
+Clearing listening history or disabling it withdraws the personal grant.
+To remove the stored VP3 connection and its suggestion report, disconnect
+the site in VP3. If VP3 cannot confirm remote revocation, revoke on the
+artist site too. Removing a grant stops future reads. It cannot recall
+information already used in a conversation.
+
+Stoneward creates an installation UUID in app_meta and a vp3_listener_grants
+table on demand. It stores hashes of codes and bearer tokens, the account
+and installation binding, privacy epoch and issue times. No separate
+Stoneward migration is required for this connector. Keep database backups
+private. Never include codes, tokens or cookies in support reports.
+
+CHECKS
+
+GET /api/stoneward-vp3.php should return stoneward-vp3-link-v1, a stable
+installation ID and the same HTTPS origin entered in VP3. No sign-in or
+secret should be needed for discovery. A 421 response indicates an address
+or HTTPS mismatch. If exchange succeeds but reads fail immediately, check
+the web server's Authorization forwarding and the owner's privacy settings.

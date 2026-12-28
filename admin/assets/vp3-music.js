@@ -91,6 +91,7 @@
   }
   function connectionPanel() {
     const c = state.connection;
+    if (state.pending && (!c.configured || state.pending.can_resume === false)) return '';
     if (!c.configured) return connectionForm();
     const labels = { ready: 'Connected', pending_verification: 'Verification needed', unavailable: 'Check connection', disconnected: 'Disconnected' };
     const base = providerBase();
@@ -110,10 +111,12 @@
   }
   function recoveryPanel() {
     if (!state.pending) return '';
+    const resumable = state.connection.configured && state.pending.can_resume !== false;
     return '<section class="panel vp3-recovery" aria-labelledby="vp3RecoveryTitle"><h2 id="vp3RecoveryTitle">Finish the saved import</h2>' +
-      '<p>An import has a saved result or unfinished publication. Resume it to keep the same request and selection.</p>' +
+      (resumable ? '<p>Resume this import to keep the same request and selection.</p>' :
+        '<p>The original connection changed. Discard this saved request before reconnecting and reviewing the current selection.</p>') +
       '<p class="hint">If the local catalog changed, discard the pending import and review a fresh selection. The VP3 selection may already have been saved; discarding does not undo that remote change.</p>' +
-      '<div class="actions"><button class="primary" id="vp3Resume" type="button">Resume saved import</button>' +
+      '<div class="actions">' + (resumable ? '<button class="primary" id="vp3Resume" type="button">Resume saved import</button>' : '') +
       '<button class="secondary" id="vp3Discard" type="button">Discard pending import</button></div></section>';
   }
   function trackCard(item) {

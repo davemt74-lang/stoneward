@@ -220,18 +220,28 @@
     let c;
     panel.innerHTML = '<p role="status">Checking VP3…</p>';
     try {
-      c = (await api('vp3-music.php?action=status')).connection;
+      const status = await api('vp3-music.php?action=status');
+      c = status.connection;
       if (!panel.isConnected) return;
       let returning;
       try{
         returning=JSON.parse(sessionStorage.getItem('vp3-return')||'null');
         sessionStorage.removeItem('vp3-return');
       }catch{}
-      if(returning && returning.revision===c.revision && returning.expires*1000>Date.now()){
+      if(!status.pending && returning && returning.revision===c.revision && returning.expires*1000>Date.now()){
         const confirmed=await post(c,'pair_poll',{pair_id:returning.id});
         if(confirmed.connection)c=confirmed.connection;
       }
-      if(c.configured){
+      if(status.pending){
+        const recoverable = c.configured && status.pending.can_resume !== false;
+        panel.innerHTML = '<h2>Saved VP3 import</h2><p role="status">'+
+          (recoverable ? 'Resume or discard the saved import before changing the connection.' :
+            'The previous connection changed. Review and discard its unfinished import before connecting again.')+
+          ' Discarding here does not undo any selection already saved on VP3.</p>'+
+          '<footer><button class="primary" type="button" data-vpc="import">Review saved import</button>'+
+          '<button class="secondary" type="button" data-vpc="refresh">Refresh</button></footer>';
+      }
+      else if(c.configured){
         const data=await post(c,'dashboard');
         if(!panel.isConnected)return;
         c=data.connection||c;
@@ -265,7 +275,11 @@
           try {
             await post(c,'disconnect',{ request_id:crypto.randomUUID() });
             await mount(panel);
-          } catch (error) { button.disabled = false; ctx.say(error.message); }
+          } catch (error) {
+            button.disabled = false;
+            if (error.payload?.code === 'import_pending') await mount(panel);
+            ctx.say(error.message);
+          }
       }
     };
   }

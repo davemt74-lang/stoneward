@@ -194,6 +194,10 @@ function sf_listening_playback_forget(int $uid,?string $track=null,bool $private
         if(!$privateOnly){$sql="DELETE FROM fan_crm_events WHERE user_id=? AND event_type IN ('listen_start','listen_complete')".($track!==null?' AND entity_id=?':'');$db->prepare($sql)->execute($track!==null?[$uid,$track]:[$uid]);}
         $q=$db->prepare('SELECT play_id FROM listening_playbacks WHERE user_id=?');$q->execute([$uid]);$ids=$q->fetchAll(PDO::FETCH_COLUMN);$q->closeCursor();
         foreach($ids as $id){$db->prepare('DELETE FROM listening_playback_receipts WHERE play_id=?')->execute([$id]);$db->prepare('DELETE FROM listening_playbacks WHERE play_id=?')->execute([$id]);}
+        // Withdraw all personal VP3 grants atomically with history removal or consent changes.
+        require_once __DIR__.'/migrations.php';
+        if(sf_migration_table_exists('vp3_listener_grants'))
+            $db->prepare('DELETE FROM vp3_listener_grants WHERE user_id=?')->execute([$uid]);
         $epoch=sf_listening_playback_epoch($uid);$db->prepare('DELETE FROM listening_account_state WHERE user_id=?')->execute([$uid]);$db->prepare('INSERT INTO listening_account_state(user_id,epoch) VALUES(?,?)')->execute([$uid,$epoch+1]);
         }
         if($owns)$db->commit();return $count;

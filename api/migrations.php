@@ -11,7 +11,8 @@ function sf_migration_table_exists(string $table): bool {
     if($driver==='sqlite'){
         $q=$pdo->prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=? LIMIT 1");$q->execute([$table]);return (bool)$q->fetchColumn();
     }
-    $q=$pdo->query("SHOW TABLES LIKE ".$pdo->quote($table));return (bool)$q->fetchColumn();
+    $q=$pdo->prepare('SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? LIMIT 1');
+    $q->execute([$table]);return (bool)$q->fetchColumn();
 }
 function sf_migration_columns(string $table): array {
     if(!sf_migration_table_exists($table)) return [];
@@ -753,6 +754,7 @@ function sf_migration_status(): array {
     $applied=sf_migration_applied_map();$rows=[];$pending=0;$drift=0;
     foreach(sf_migration_definitions() as $m){
         $id=(string)$m['id'];$expected=sf_migration_checksum($m);$old=$applied[$id]??null;
+        unset($applied[$id]);
         $status='pending';
         if($old){
             $status=hash_equals($expected,(string)$old['checksum'])?'applied':'drift';
@@ -763,8 +765,40 @@ function sf_migration_status(): array {
             'status'=>$status,'applied_at'=>$old['applied_at']??null,'execution_ms'=>(int)($old['execution_ms']??0),
         ];
     }
+    // Keep history from newer or parallel releases intact for reconciliation.
+    foreach($applied as $id=>$old){
+        ++$drift;
+        $rows[]=['id'=>$id,'app_version'=>$old['app_version'],'description'=>'Unknown migration in this build. Verify the source release before upgrading.',
+            'checksum'=>null,'status'=>'unrecognized','applied_at'=>$old['applied_at'],'execution_ms'=>(int)$old['execution_ms']];
+    }
     return ['target'=>SF_DB_SCHEMA_TARGET,'pending'=>$pending,'drift'=>$drift,'current'=>$pending===0&&$drift===0,'migrations'=>$rows];
 }
+// On-demand storage stays outside the historical migration ledger. A check
+// must never create a campaign, copy history or grant a listener access.
+function sf_migration_optional_storage(): array {
+    $sets=[
+        'listener_likenesses'=>'user_id revision consent_at photo1 photo2 photo3',
+        'video_partner_images'=>'id image_data',
+        'video_partners'=>'id revision payload active any_song expires created_at updated_at',
+        'video_vouchers'=>'id user_id partner_id revision job_id code track_id details issued_at expires seen redeemed_at redeemed_by',
+        'video_partner_costs'=>'partner_id render_id created state runway remaining_hold input_count output_count writing estimated',
+        'video_partner_usage'=>'render_key partner_id revision audience created_at did_brief did_image did_video did_ready did_shown did_failed',
+        'video_partner_image_usage'=>'render_key photo_id',
+        'video_partner_performance'=>'render_key render_id track_id time_slot script_style choice_kind outcome',
+        'video_partner_steps'=>'render_id partner_id revision audience chapter finale deadline shown_at skipped',
+        'vp3_listener_grants'=>'fingerprint user_id kind origin instance_id privacy_epoch connection_id issued_at',
+    ];
+    $checks=[];$errors=[];
+    foreach($sets as $table=>$fields){
+        $columns=sf_migration_columns($table);
+        $missing=$columns?array_diff(explode(' ',$fields),$columns):[];
+        $detail=!$columns?'Created when first used':($missing?'Missing '.implode(', ',$missing):'Columns verified');
+        $checks[]=['name'=>$table,'ok'=>!$missing,'detail'=>$detail];
+        if($missing)$errors[]=$table.' — '.$detail;
+    }
+    return ['ok'=>!$errors,'checks'=>$checks,'errors'=>$errors];
+}
+
 function sf_migration_core_preflight(): array {
     $checks=[];$errors=[];$cfg=sf_db_config();$driver=(string)($cfg['driver']??'');
     $checks[]=['name'=>'Database driver','ok'=>in_array($driver,['sqlite','mysql'],true),'detail'=>$driver?:'missing'];
@@ -777,6 +811,9 @@ function sf_migration_core_preflight(): array {
         $ok=!$missing;$checks[]=['name'=>'Base account schema','ok'=>$ok,'detail'=>$ok?'Ready':'Missing: '.implode(', ',$missing)];
         if(!$ok)$errors[]='Base account schema is incomplete: '.implode(', ',$missing);
     }
+    $optional=sf_migration_optional_storage();
+    array_push($checks,...$optional['checks']);
+    array_push($errors,...$optional['errors']);
     $backupDir=SF_ROOT.'/storage/backups';
     if(!is_dir($backupDir))@mkdir($backupDir,0770,true);
     $writable=is_dir($backupDir)&&is_writable($backupDir);
@@ -913,8 +950,11 @@ function sf_migration_apply_one(array $m): array {
     }
 }
 function sf_migration_run_all(int $adminUserId,string $backupFile): array {
-    sf_migration_registry_ensure();$status=sf_migration_status();
+    $status=sf_migration_status();
     if($status['drift']>0)throw new RuntimeException('Migration checksum drift was detected. Do not continue until the changed migration is reviewed.');
+    $optional=sf_migration_optional_storage();
+    if(!$optional['ok'])throw new RuntimeException(implode(' / ',$optional['errors']));
+    sf_migration_registry_ensure();
     $pdo=sf_db();$started=gmdate('c');
     $q=$pdo->prepare('INSERT INTO schema_upgrade_runs(app_version,status,backup_file,admin_user_id,started_at,completed_at,error_text) VALUES(?,?,?,?,?,NULL,?)');
     $q->execute([SF_DB_SCHEMA_TARGET,'running',$backupFile,$adminUserId,$started,'']);$runId=(int)$pdo->lastInsertId();

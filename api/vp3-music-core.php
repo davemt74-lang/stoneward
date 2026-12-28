@@ -246,6 +246,7 @@ function sf_vp3_music_connection_projection(array $state): array {
 function sf_vp3_music_pending_projection(array $state): ?array {
     $p=$state['pending']??null;
     return is_array($p)?['request_id'=>$p['request_id'],'state'=>$p['phase'],
+        'can_resume'=>is_array($state['connection']??null)&&($p['connection_revision']??null)===$state['revision'],
         'recording_ids'=>$p['input']['recording_ids'],'remote_selection_may_have_changed'=>true]:null;
 }
 function sf_vp3_music_status(): array {
@@ -299,6 +300,16 @@ function sf_vp3_music_ids(mixed $raw): array {
     $ids=array_map('sf_vp3_music_uuid',$raw);
     if(count($ids)!==count(array_unique($ids)))sf_vp3_music_fail('invalid_selection','Choose each recording only once.');
     sort($ids,SORT_STRING);return $ids;
+}
+/** Called under the writer lock, after validating the site and connection revision.
+ * A late catalog page must never restore a removed song or its recovery grant. */
+function sf_vp3_music_apply_selection(array &$connection,int $revision,array $ids): void {
+    if(($connection['selection_revision']??0)>$revision)
+        sf_vp3_music_fail('provider_conflict','The VP3 selection changed. Refresh before continuing.',409);
+    $connection['selection_revision']=$revision;
+    $connection['recording_ids']=$ids;
+    if(isset($connection['recovery']))$connection['recovery']=array_intersect_key($connection['recovery'],array_flip($ids));
+    if(isset($connection['unavailable_ids']))$connection['unavailable_ids']=array_values(array_intersect($connection['unavailable_ids'],$ids));
 }
 function sf_vp3_music_public_item(array $item,array $connection): array {
     $id=sf_vp3_music_uuid($item['recording_id']??null);
@@ -401,8 +412,8 @@ function sf_vp3_music_catalog(array $input,array $context): array {
     $next=$raw['next_offset']??null;if($next!==null&&(!is_int($next)||$next!==$offset+50))sf_vp3_music_fail('provider_response_invalid','VP3 catalog pagination is invalid.',502);
     return sf_vp3_music_mutate(function(array &$latest)use($revision,$site,$ids,$items,$next):array{
         sf_vp3_music_expect_revision($latest,$revision);
-        $latest['connection']['state']='ready';$latest['connection']['selection_revision']=$site['selection_revision'];
-        $latest['connection']['recording_ids']=$ids;$latest['connection']['environment']=$site['environment']??null;
+        sf_vp3_music_apply_selection($latest['connection'],$site['selection_revision'],$ids);
+        $latest['connection']['state']='ready';$latest['connection']['environment']=$site['environment']??null;
         $latest['connection']['last_checked_at']=gmdate('c');
         return ['ok'=>true,'protocol'=>SF_VP3_MUSIC_PROTOCOL,'connection'=>sf_vp3_music_connection_projection($latest),
             'items'=>$items,'recording_ids'=>$ids,'selection_revision'=>$site['selection_revision'],'next_offset'=>$next,
@@ -430,10 +441,15 @@ function sf_vp3_music_managed_fields(array $item): array {
             'language'=>$m['language'],'composition_copyright'=>$m['copyright_notice'],'master_copyright'=>$m['phonogram_notice']]];
 }
 function sf_vp3_music_stage(array $catalog,array $imports,array $items,array $c,array $ids): array {
-    $index=[];foreach($catalog as $i=>$track){if(!is_array($track)||!is_string($track['id']??null))sf_vp3_music_fail('catalog_unavailable','The local catalog contains an invalid track.',503);$index[$track['id']]=$i;}
+    $index=[];
+    foreach($catalog as $i=>$track){
+        if(!is_array($track)||!is_string($track['id']??null))sf_vp3_music_fail('catalog_unavailable','The local catalog contains an invalid track.',503);
+        if(isset($index[$track['id']]))sf_vp3_music_fail('catalog_identity_conflict','Multiple local songs share the same identity. Review the catalog.',409);
+        $index[$track['id']]=$i;
+    }
     $originals=[];
     foreach($index as $id=>$i)$originals[hash('sha256','stoneward-track:'.$id)]=$i;
-    $added=0;$updated=0;$unavailable=0;$tracks=[];
+    $added=0;$updated=0;$unavailable=0;$tracks=[];$claimed=[];
     foreach($catalog as &$track){$s=$track['audio_source']??null;if(is_array($s)&&($s['kind']??null)==='vp3'&&($s['installation_id']??null)===$c['installation_id'])
         $track['vp3_availability']=in_array($s['recording_id']??null,$ids,true)?'pending_refresh':'not_selected';}unset($track);
     foreach($items as $item){
@@ -443,6 +459,11 @@ function sf_vp3_music_stage(array $catalog,array $imports,array $items,array $c,
             $i=$originals[$item['source_key']??'']??null;
             $original=$i===null?null:$catalog[$i];
             $local=$original['id']??null;
+            if($local!==null){
+                if(isset($claimed[$local])||(!empty($known['local_stream'])&&$known['track_id']!==$local))
+                    sf_vp3_music_fail('catalog_identity_conflict','The returned recording does not identify a unique local song.',409);
+                $claimed[$local]=true;
+            }
             $ready=$local!==null&&!empty($original['audio'])&&!isset($original['audio_source'])
                 &&$item['availability']==='ready'&&$item['asset_id']===$item['origin_asset_id'];
             $digest=$item['origin_sha256']??'';
@@ -453,7 +474,11 @@ function sf_vp3_music_stage(array $catalog,array $imports,array $items,array $c,
                     'audio_sha256'=>$digest,'stamp'=>$stamp,'audio_ref'=>hash('sha256',$original['audio']),'availability'=>'ready','updated_at'=>gmdate('c')];
                 $updated++;
             }else{
-                unset($imports[$key]);$unavailable++;
+                // A missing fingerprint must not turn a known local return into
+                // a new stream-only catalog row on the next legacy import.
+                if(!empty($known['local_stream']))$imports[$key]['availability']='unavailable';
+                else unset($imports[$key]);
+                $unavailable++;
             }
             $tracks[]=['id'=>$local,'recording_id'=>$recording,'status'=>$ready?'linked':'unavailable'];
             continue;
@@ -569,6 +594,7 @@ function sf_vp3_music_continue_import(string $request,int $revision,array $conte
         sf_vp3_music_expect_revision($latest,$revision);$p=$latest['pending']??null;
         if(!is_array($p)||$p['request_id']!==$request)sf_vp3_music_fail('import_conflict','The pending import changed.',409);
         if($p['phase']!=='staged')sf_vp3_music_fail('import_pending','The import is still pending. Retry the saved request.',409,true);
+        sf_vp3_music_apply_selection($latest['connection'],$p['selection']['site']['selection_revision'],$p['input']['recording_ids']);
         $stage=$p['stage'];$snapshot=sf_vp3_music_catalog_snapshot();
         if(!in_array($snapshot['hash'],[$stage['source_hash'],$stage['target_hash']],true))
             sf_vp3_music_fail('catalog_conflict','The local catalog changed. Discard this pending import, then refresh and review again.',409);
@@ -582,8 +608,8 @@ function sf_vp3_music_continue_import(string $request,int $revision,array $conte
         if(sf_vp3_music_catalog_snapshot()['hash']!==$stage['target_hash']
             ||hash_file('sha256',SF_ROOT.'/assets/js/catalog.js')!==$stage['public_hash'])
             sf_vp3_music_fail('import_pending','Catalog publication needs recovery. Retry the saved import.',503,true);
-        $latest['imports']=$stage['imports'];$latest['connection']['recording_ids']=$p['input']['recording_ids'];
-        $latest['connection']['selection_revision']=$p['selection']['site']['selection_revision'];$latest['connection']['state']='ready';
+        $latest['imports']=$stage['imports'];$latest['connection']['state']='ready';
+        unset($latest['connection']['unavailable_ids']); // This import just verified every selected recording.
         $result=['ok'=>true,'protocol'=>SF_VP3_MUSIC_PROTOCOL,'status'=>'complete','request_id'=>$request,
             'connection'=>sf_vp3_music_connection_projection($latest),'catalog_hash'=>$stage['target_hash'],
             'selection_revision'=>$p['selection']['site']['selection_revision']]+$stage['result'];
@@ -642,7 +668,9 @@ function sf_vp3_music_action(array $input,int $actorId,array $context=[]): array
         return sf_vp3_music_mutate(function(array &$state)use($id,$expected,$hash,$actorId):array{
             if($prior=sf_vp3_music_receipt($state,$id,$hash,$actorId))return $prior;
             if(($state['pending']['request_id']??null)===$id)sf_vp3_music_fail('request_conflict','Use a new request identifier to disconnect.',409);
-            sf_vp3_music_expect_revision($state,$expected);$state['connection']=null;unset($state['pairing']);$state['revision']++;
+            sf_vp3_music_expect_revision($state,$expected);
+            if($state['pending'])sf_vp3_music_fail('import_pending','Resume or explicitly discard the saved import in VP3 Music before disconnecting.',409);
+            $state['connection']=null;unset($state['pairing']);$state['revision']++;
             $result=['ok'=>true,'protocol'=>SF_VP3_MUSIC_PROTOCOL,'connection'=>sf_vp3_music_connection_projection($state),
                 'remote_revoked'=>false,'message'=>'Disconnected on this site. Revoke its registration in VP3 to stop all existing remote grants.'];
             $state['receipts'][$id]=['hash'=>$hash,'actor_id'=>$actorId,'result'=>$result];return $result;
@@ -671,13 +699,16 @@ function sf_vp3_music_site_proof(): ?array {
         'challenge'=>$c['verification']['challenge']]:null;
 }
 // Index selected local-to-provider links once per streaming catalog, never for downloads.
-function sf_vp3_music_local_links(array $state): array {
-    $c=$state['connection']??null;$links=[];
+function sf_vp3_music_local_links(array $state,bool $includeUnavailable=false): array {
+    $c=$state['connection']??null;$links=[];$seen=[];
     if(($c['state']??null)!=='ready')return [];
+    $blocked=$includeUnavailable?[]:array_flip($c['unavailable_ids']??[]);
     foreach($c['recording_ids']??[] as $recording){
         $entry=$state['imports'][$c['installation_id'].':'.$recording]??null;
         if(empty($entry['local_stream'])||$entry['site_id']!==$c['site_id']||$entry['availability']!=='ready')continue;
-        if(empty($entry['audio_sha256']))continue;
+        if(empty($entry['audio_sha256'])||isset($blocked[$recording]))continue;
+        if(isset($seen[$entry['track_id']])){unset($links[$entry['track_id']]);continue;}
+        $seen[$entry['track_id']]=true;
         $links[$entry['track_id']]=['audio_sha256'=>$entry['audio_sha256'],'stamp'=>$entry['stamp']??null,'ref'=>$entry['audio_ref'],'source'=>['kind'=>'vp3',
             'installation_id'=>$c['installation_id'],'site_id'=>$c['site_id'],'recording_id'=>$recording]];
     }
@@ -686,7 +717,12 @@ function sf_vp3_music_local_links(array $state): array {
 // Recheck bytes on import and actual resolution. A bulk library projection
 // may reuse a prior verification only while the file attributes still match.
 function sf_vp3_audio_pin(array $track,string $digest,?string $prior=null): ?string {
-    if(!preg_match('/^[a-f0-9]{64}$/D',$digest))return null;
+    $audio=$track['audio']??null;
+    if(!is_string($audio)||$audio===''||isset($track['audio_source'])||!sf_track_is_public($track)
+        ||($track['state']??'published')!=='published'||!in_array($track['public_stream_kind']??'',['','full'],true)
+        ||($track['audio_publishing_mode']??'')==='preview_only'||!preg_match('/^[a-f0-9]{64}$/D',$digest))return null;
+    $canonical=static fn(string $ref)=>str_replace('&variant=original','',rawurldecode(ltrim($ref,'/')));
+    if($canonical($audio)===$canonical((string)($track['private_master_audio']??'')))return null;
     require_once __DIR__.'/vp3-music-export-source.php';
     try{
         clearstatcache(true);
@@ -699,22 +735,28 @@ function sf_vp3_audio_pin(array $track,string $digest,?string $prior=null): ?str
 }
 function sf_vp3_music_linked_source(array $track,array $links,bool $bulk=false): ?array {
     $link=$links[$track['id']??'']??null;
-    if(!$link||empty($track['audio'])||isset($track['audio_source'])||($track['audio']===($track['private_master_audio']??null))
-        ||($track['public_stream_kind']??'')==='preview'||($track['audio_publishing_mode']??'')==='preview_only'
-        ||!sf_vp3_audio_pin($track,$link['audio_sha256']??'',$bulk?($link['stamp']??null):null))return null;
+    if(!$link||!sf_vp3_audio_pin($track,$link['audio_sha256']??'',$bulk?($link['stamp']??null):null))return null;
     return $link['source'];
+}
+/** A local return needs the verified pin. A stream-only import needs its original provider identity. */
+function sf_vp3_music_matches_import(array $track,mixed $source,mixed $entry,array $connection,string $recording): bool {
+    $local=!isset($track['audio_source']);
+    return is_array($entry)&&is_array($source)&&$local===!empty($entry['local_stream'])
+        &&($entry['availability']??null)==='ready'&&($track['vp3_availability']??'ready')==='ready'
+        &&($entry['track_id']??null)===($track['id']??null)&&($entry['site_id']??$connection['site_id'])===$connection['site_id']
+        &&($source['kind']??null)==='vp3'&&($source['installation_id']??null)===$connection['installation_id']
+        &&($source['site_id']??null)===$connection['site_id']&&($source['recording_id']??null)===$recording;
 }
 /** Called after normal catalog/canvas scope authorization. A private snapshot belongs to one enclosing read only. */
 function sf_vp3_music_source_for_track(array $track,?array $stateSnapshot=null): ?array {
     if(!function_exists('sf_track_is_public')||!sf_track_is_public($track))return null;
     $state=$stateSnapshot??sf_vp3_music_read_state();$c=$state['connection']??null;
     $s=$track['audio_source']??sf_vp3_music_linked_source($track,sf_vp3_music_local_links($state));
-    if(!is_array($s)||($s['kind']??null)!=='vp3')return null;
-    if(!is_array($c)||($c['state']??null)!=='ready'||($s['installation_id']??null)!==$c['installation_id']
-        ||($s['site_id']??null)!==$c['site_id']||!in_array($s['recording_id']??null,(array)($c['recording_ids']??[]),true))return null;
-    $import=$state['imports'][$c['installation_id'].':'.($s['recording_id']??'')]??null;
-    if(!is_array($import)||($import['track_id']??null)!==($track['id']??null)||($import['availability']??null)!=='ready'
-        ||($track['vp3_availability']??'ready')!=='ready')return null;
+    $recording=$s['recording_id']??null;
+    if(!is_string($recording)||($c['state']??null)!=='ready'||!in_array($recording,(array)($c['recording_ids']??[]),true)
+        ||in_array($recording,$c['unavailable_ids']??[],true))return null;
+    $import=$state['imports'][$c['installation_id'].':'.$recording]??null;
+    if(!sf_vp3_music_matches_import($track,$s,$import,$c,$recording))return null;
     try{
         $api=sf_vp3_music_provider_url($c['provider_url']??null);
         if($api!==($c['provider_url']??null))return null;
