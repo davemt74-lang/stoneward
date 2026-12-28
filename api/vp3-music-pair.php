@@ -13,7 +13,7 @@ if(($_SERVER['REQUEST_METHOD']??'GET')!=='GET'||$_GET){
 }else{
     try{
         $state=sf_vp3_music_read_state();$pending=$state['pairing']??null;
-        if($pending&&$pending['revision']===$state['revision']&&$pending['proof']['expires_at']>time()&&!$state['pending']){
+        if($pending&&!isset($pending['security'])&&$pending['revision']===$state['revision']&&$pending['proof']['expires_at']>time()&&!$state['pending']){
             $body=sf_vp3_music_json($pending['proof']);
             $status=200;
         }

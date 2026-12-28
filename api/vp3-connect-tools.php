@@ -25,11 +25,13 @@ function sf_vp3_health(array $ctx):array {
     $r=['ok'=>true,'build'=>'1.3.394','events'=>array_reverse($s['connect_events']??[]),'checked'=>gmdate('c'),
         'listener_setup'=>sf_vp3_listener_preflight(),'catalog'=>false,'access'=>$c?'unchecked':'disconnected','publishing'=>null,'schema'=>false,'compatible'=>false,
         'tools'=>false,'import_pending'=>!empty($s['pending']),'remote_revocation'=>!empty($s['vp3_revoke_pending'])];
+    if($c)$r+=sf_vp3_v2_projection($c);
     try{sf_vp3_music_catalog_snapshot();$r['catalog']=true;}catch(Throwable){}
     try{
         $url=$c['provider_url']??sf_vp3_music_provider_url('https://vp3.me');
         $info=sf_vp3_music_transport($url,'GET',null,null,$ctx);
-        $r['schema']=($info['connection_ready']??false)===true;
+        $r['schema']=($info['connection_ready']??false)===true&&($info['connection_v2_ready']??true)===true;
+        $r['outbound_available']=in_array('connect.prepare',(array)($info['capabilities']??[]),true);
         $r['tools']=($info['connect_tools_ready']??false)===true;
         $r['compatible']=($info['connection_profile']??'')==='stoneward_connect_v1'
             &&($info['connection_site_format']??'')==='hostname'&&($info['api_url']??null)===$url;
@@ -37,7 +39,9 @@ function sf_vp3_health(array $ctx):array {
         if($c){
             if($c['installation_id']!==($info['installation_id']??null)||$c['origin']!==sf_vp3_music_origin($ctx['site_base_url']??''))
                 sf_vp3_music_fail('origin_changed','Reconnect the correct artist site.',409);
+            if(isset($c['security']))sf_vp3_v2_require_origin($c['origin'],$ctx);
             $report=sf_vp3_connect_provider($c,['action'=>'connect.status'],$ctx);
+            if(isset($c['security']))sf_vp3_v2_confirm($c,$report);
             $r['access']='verified';
             $r['publishing']=($report['enabled']??false)===true;
             $r['selected']=count(sf_vp3_music_ids($report['recording_ids']??[]));
@@ -94,6 +98,7 @@ function sf_vp3_tools_dispatch(array $input,int $actor,array $ctx):array {
             sf_vp3_music_expect_revision(sf_vp3_music_read_state(),$rev);
         }else $data=sf_vp3_music_action($input,$actor,$ctx);
         $result=$action==='pair_poll'?($data['phase']??(!empty($data['waiting'])?'pending':'connected')):'ok';
+        if($action==='disconnect'&&!empty($data['remote_revoked']))$result='revoked';
         return $data;
     }catch(SfVp3MusicException $e){$result=$e->publicCode;throw $e;}
     finally{

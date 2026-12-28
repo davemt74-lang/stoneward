@@ -6,9 +6,9 @@ header('Cache-Control: no-store, private');header('X-Content-Type-Options: nosni
 try{
     $method=$_SERVER['REQUEST_METHOD']??'GET';
     if($method==='GET'){
-        sf_admin_require_auth(false);
+        $me=sf_admin_require_auth(false);
         if(array_diff(array_keys($_GET),['action'])||($_GET['action']??'status')!=='status')sf_vp3_music_fail('unsupported_action','Use the connection status request.');
-        sf_json_response(sf_vp3_music_status());
+        sf_json_response(sf_vp3_music_status((int)$me['id'],sf_public_base_url()));
     }
     if($method!=='POST')sf_json_response(['ok'=>false,'code'=>'method_not_allowed','message'=>'Use GET or POST.'],405);
     $me=sf_admin_require_auth(true);
@@ -22,7 +22,7 @@ try{
     // Explicit trusted PHP dependency for the isolated integration fixture; never supplied by HTTP or environment.
     $context=function_exists('sf_vp3_music_runtime_context')?sf_vp3_music_runtime_context():[];
     $context=is_array($context)?$context:[];
-    if(in_array($body['action']??null,['connect','pair_start','pair_poll','dashboard','publish_catalog','publish',
+    if(in_array($body['action']??null,['connect','pair_start','pair_poll','pair_cancel','disconnect','dashboard','publish_catalog','publish','catalog','import','resume',
         'sync_inventory','sync_preview','sync_configure','sync_run','sync_retry','sync_attach','connect_health','artist_preview','artist_submit',
         'artist_withdraw','edition_pilot','listening_report','recovery_policy','selection_patch'],true))
         $context['site_base_url']=sf_public_base_url();

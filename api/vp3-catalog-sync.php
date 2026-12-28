@@ -398,9 +398,14 @@ function sf_vp3_catalog_action(array $input,int $actor,array $ctx):array {
     return sf_vp3_sync_execute($state,$j,$ctx);
 }
 
-function sf_vp3_catalog_worker():array {
+function sf_vp3_catalog_worker(array $ctx=[]):array {
     $state=sf_vp3_music_read_state();
     if(empty($state['connection']))return ['processed'=>0];
+    if(isset($state['connection']['security'])){
+        // Renewal is independent of publishing opt-in. Cron must have a configured public origin.
+        $ctx['site_base_url']??=sf_public_base_url();
+        $state=sf_vp3_v2_renew($state,$ctx);
+    }
     $j=sf_vp3_sync_file($state,static fn($j)=>$j);
     if($j['mode']==='manual')return ['processed'=>0];
     $result=sf_vp3_catalog_action(['action'=>'sync_run','expected_revision'=>$state['revision'],'version'=>$j['version']],

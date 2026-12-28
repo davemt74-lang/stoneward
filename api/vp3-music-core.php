@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/vp3-connect-v2.php';
 
 /** ML2C: one private VP3 provider connection and recoverable explicit catalog imports. */
 const SF_VP3_MUSIC_PROTOCOL = 'stoneward_vp3_music_v1';
@@ -161,6 +162,14 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
             sf_vp3_music_fail($code,'VP3 could not identify its HTTPS address. Install the VP3 Connect Cloud update or set the canonical site URL in VP3.',409);
         if($code==='schema_unavailable')
             sf_vp3_music_fail($code,'Run Database Upgrade on VP3 Cloud to finish installing VP3 Connect.',409);
+        if(in_array($body['action']??null,['connect.prepare','connect.cancel','connect.revoke','connect.renew'],true)){
+            if(in_array($code,['verification_failed','verification_unavailable'],true))
+                sf_vp3_music_fail($code,'VP3 could not revalidate this domain. Check the verification settings and reconnect.',409);
+            if(in_array($code,['connection_inactive','invalid_credential'],true))
+                sf_vp3_music_fail('connection_unavailable','Reconnect in VP3 to restore access for this installation.',409);
+            if(in_array($code,['connection_conflict','request_conflict','expired','renewal_early'],true))
+                sf_vp3_music_fail($code,'Refresh VP3 Connect and check the authorization and expiry before trying again.',409);
+        }
         if($publishing){
             $explanation=match($code){
                 'publishing_disabled'=>'Enable publishing in Sites & streaming for this site in VP3.',
@@ -239,9 +248,9 @@ function sf_vp3_music_connection_projection(array $state): array {
     return ['configured'=>true,'revision'=>(int)$state['revision'],'state'=>(string)($c['state']??'pending_verification'),
         'provider_url'=>(string)$c['provider_url'],'installation_id'=>(string)$c['installation_id'],
         'site_id'=>(string)$c['site_id'],'origin'=>(string)$c['origin'],'credential_saved'=>true,
-        'verification_url'=>(string)$c['origin'].'/api/vp3-music-site.php',
+        'verification_url'=>isset($c['security'])?null:(string)$c['origin'].'/api/vp3-music-site.php',
         'selection_revision'=>(int)($c['selection_revision']??0),'environment'=>$c['environment']??null,
-        'last_checked_at'=>$c['last_checked_at']??null];
+        'last_checked_at'=>$c['last_checked_at']??null]+sf_vp3_v2_projection($c);
 }
 function sf_vp3_music_pending_projection(array $state): ?array {
     $p=$state['pending']??null;
@@ -249,10 +258,11 @@ function sf_vp3_music_pending_projection(array $state): ?array {
         'can_resume'=>is_array($state['connection']??null)&&($p['connection_revision']??null)===$state['revision'],
         'recording_ids'=>$p['input']['recording_ids'],'remote_selection_may_have_changed'=>true]:null;
 }
-function sf_vp3_music_status(): array {
+function sf_vp3_music_status(int $actor=0,string $origin=''): array {
     $state=sf_vp3_music_read_state();
     try{$catalogHash=sf_vp3_music_catalog_snapshot()['hash'];}catch(SfVp3MusicException){$catalogHash=null;}
     return ['ok'=>true,'protocol'=>SF_VP3_MUSIC_PROTOCOL,'connection'=>sf_vp3_music_connection_projection($state),
+        'managed_available'=>sf_vp3_v2_managed_available($origin),'pending_pair'=>sf_vp3_v2_pending($state,$actor),
         'catalog_hash'=>$catalogHash,'pending'=>sf_vp3_music_pending_projection($state),
         'last_import'=>$state['last_import']??null];
 }
@@ -277,6 +287,7 @@ function sf_vp3_music_active_connection(array $state): array {
     return $c;
 }
 function sf_vp3_music_backend(array $connection,array $body,array $context=[]): array {
+    sf_vp3_v2_require_binding($connection,$context);
     require_once __DIR__.'/ai.php';
     try{$credential=sf_ai_decrypt((string)$connection['credential_payload']);}
     catch(Throwable){sf_vp3_music_fail('credential_unavailable','The saved connection cannot be unlocked. Reconnect to VP3.',503);}
@@ -285,10 +296,14 @@ function sf_vp3_music_backend(array $connection,array $body,array $context=[]): 
 }
 function sf_vp3_music_validate_site(array $result,array $connection): array {
     $site=$result['site']??null;
+    $standard=($connection['security']??null)==='standard';
+    $identity=$standard
+        ? (array_key_exists('verified_ms',(array)$site)&&$site['verified_ms']===null&&($site['domain_verified']??null)===false)
+        : (is_int($site['verified_ms']??null)&&$site['verified_ms']>0&&($site['domain_verified']??true)===true);
     if(($result['installation_id']??$connection['installation_id'])!==$connection['installation_id']
         ||!is_array($site)||($site['site_id']??null)!==$connection['site_id']||($site['origin']??null)!==$connection['origin']
         ||($site['status']??null)!=='active'||!is_int($site['selection_revision']??null)||$site['selection_revision']<0
-        ||!is_int($site['revision']??null)||$site['revision']<1||!is_int($site['verified_ms']??null)||$site['verified_ms']<1
+        ||!is_int($site['revision']??null)||$site['revision']<1||!$identity
         ||!in_array($site['environment']??null,['production','staging'],true))
         sf_vp3_music_fail('provider_identity_mismatch','The VP3 response does not match this verified site.',502);
     return ['site_id'=>$connection['site_id'],'origin'=>$connection['origin'],'status'=>'active',
@@ -655,6 +670,10 @@ function sf_vp3_music_action(array $input,int $actorId,array $context=[]): array
         return sf_vp3_connect_action($input,$actorId,$context);
     }
     if($action==='connect')return sf_vp3_music_connect($input,$actorId,$context);
+    if(in_array($action,['catalog','import','resume'],true)){
+        $current=sf_vp3_music_read_state()['connection']??null;
+        if(isset($current['security']))sf_vp3_v2_require_origin($current['origin'],$context);
+    }
     if($action==='catalog')return sf_vp3_music_catalog($input,$context);
     if($action==='import')return sf_vp3_music_import($input,$actorId,$context);
     if($action==='resume'){
@@ -665,16 +684,30 @@ function sf_vp3_music_action(array $input,int $actorId,array $context=[]): array
         sf_vp3_music_fields($input,['action','request_id','expected_revision']);
         $id=sf_vp3_music_uuid($input['request_id']??null);$expected=sf_vp3_music_int($input['expected_revision']??null);
         $hash=hash('sha256',sf_vp3_music_json(['action'=>'disconnect','expected_revision'=>$expected]));
-        return sf_vp3_music_mutate(function(array &$state)use($id,$expected,$hash,$actorId):array{
+        $priorState=null;
+        $result=sf_vp3_music_mutate(function(array &$state)use($id,$expected,$hash,$actorId,&$priorState):array{
             if($prior=sf_vp3_music_receipt($state,$id,$hash,$actorId))return $prior;
             if(($state['pending']['request_id']??null)===$id)sf_vp3_music_fail('request_conflict','Use a new request identifier to disconnect.',409);
             sf_vp3_music_expect_revision($state,$expected);
             if($state['pending'])sf_vp3_music_fail('import_pending','Resume or explicitly discard the saved import in VP3 Music before disconnecting.',409);
+            if(isset($state['connection']['security'])||isset($state['pairing']['security']))$priorState=$state;
             $state['connection']=null;unset($state['pairing']);$state['revision']++;
             $result=['ok'=>true,'protocol'=>SF_VP3_MUSIC_PROTOCOL,'connection'=>sf_vp3_music_connection_projection($state),
                 'remote_revoked'=>false,'message'=>'Disconnected on this site. Revoke its registration in VP3 to stop all existing remote grants.'];
             $state['receipts'][$id]=['hash'=>$hash,'actor_id'=>$actorId,'result'=>$result];return $result;
         });
+        if($priorState!==null){
+            if(isset($priorState['pairing']))sf_vp3_v2_cancel($priorState,$priorState['pairing'],$context);
+            if(sf_vp3_v2_revoke($priorState,$context)){
+                $result['remote_revoked']=true;
+                $result['message']='Disconnected and revoked in VP3.';
+                sf_vp3_music_mutate(static function(&$s)use($id,$result){
+                    $s['receipts'][$id]['result']=$result;
+                    if(empty($s['connection'])&&$s['revision']===$result['connection']['revision'])unset($s['vp3_revoke_pending']);
+                });
+            }
+        }
+        return $result;
     }
     if($action==='discard'){
         sf_vp3_music_fields($input,['action','request_id','expected_revision','confirmed']);

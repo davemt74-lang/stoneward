@@ -107,7 +107,9 @@
       '</dd></div><div><dt>Artist site</dt><dd>' + esc(c.origin || '') + '</dd></div>' +
       '<div><dt>Credential</dt><dd>' + (c.credential_saved ? 'Saved privately' : 'Not configured') + '</dd></div></dl>' +
       (c.state === 'pending_verification' ? '<p class="notice">The verification response is ready on this site. Choose <strong>Verify site</strong> in VP3, then use <strong>Check connection</strong> here.</p>' : '') +
-      '<p class="hint">Disconnecting removes this installation’s saved connection. Revoke the site in VP3 to stop existing provider grants.</p></section>' + connectionForm();
+      '<p class="hint">Disconnecting removes this installation’s saved connection. '+
+      (c.security ? 'Stoneward also requests revocation on VP3.' : 'Revoke the site in VP3 to stop existing provider grants.')+
+      '</p></section>' + connectionForm();
   }
   function recoveryPanel() {
     if (!state.pending) return '';
@@ -510,7 +512,8 @@
   }
   async function disconnect() {
     if (!await confirm({ title: 'Disconnect this VP3 connection?',
-      description: 'New VP3 playback from this installation will stop. Imported track identities remain. Revoke the site in VP3 to stop existing provider grants.',
+      description: 'New VP3 playback from this installation will stop. Imported track identities remain. '+
+        (state.connection.security ? 'Stoneward will also request revocation on VP3.' : 'Revoke the site in VP3 to stop existing provider grants.'),
       actionLabel: 'Disconnect', danger: true })) return;
     await mutate({ action: 'disconnect', request_id: uuid(), expected_revision: state.connection.revision }, 'disconnect');
   }
@@ -536,7 +539,9 @@
         ' refreshed, ' + Number(result.unavailable_count || 0) + ' unavailable. Open Catalog to review your songs.';
       else if (result.status === 'discarded') state.notice = 'Pending local import discarded. The VP3 selection may already have changed. Check the connection and review its current selection.';
       else if (success === 'connect') state.notice = 'Connection saved. Verify this site in VP3, then check the connection here.';
-      else if (success === 'disconnect') state.notice = 'This installation is disconnected. Imported track identities are preserved.';
+      else if (success === 'disconnect') state.notice = result.remote_revoked === true ?
+        'Disconnected. VP3 confirmed revocation. Imported track identities are preserved.' :
+        'Disconnected locally. Check Sites & streaming in VP3 and revoke the registration there. Imported track identities are preserved.';
       else state.notice = 'The saved operation has been confirmed. Check the connection to review the current selection.';
       state.loaded = false; state.items = []; state.pending = null;
       try {

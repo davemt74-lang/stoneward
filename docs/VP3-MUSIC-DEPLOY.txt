@@ -1,6 +1,7 @@
 STONEWARD 1.3.394 — VP3 CONNECT
 
-Use this build with VP3 Cloud c4a23aa6d121c9b896ef3c74157dcb448731266b.
+Use this build with VP3 Cloud Connect 2.0. The paired update is based on
+Cloud 789f8521b02f and Stoneward ac2be586328a.
 For personal history and playback, follow docs/VP3-LISTENER.txt.
 Artist sign-in never authorizes a personal account. Resume an interrupted
 import from Settings before replacing the selection or disconnecting.
@@ -18,11 +19,12 @@ Stoneward creates its campaign tables on demand. Preserve the database and priva
    again even if you upgraded the previous release. The provider discovery
    response should now show connect_tools_ready as true. VP3 recognizes https://vp3.me automatically on the official
    host. For other hosts set the canonical HTTPS address explicitly.
-   Stoneward must be at its own HTTPS domain root. Its /api/vp3-music-pair.php
-   returns 404 unless an admin is connecting. Both servers need outbound
-   HTTPS and PHP cURL. The VP3 endpoint /api/music-provider-v1.php should
-   report connection_ready as true and connection_site_format as hostname.
-2. In Stoneward Admin choose Settings → VP3 Connect → Log in with VP3.
+   Set the public site address to the exact HTTPS domain root. Stoneward
+   needs outbound HTTPS and PHP cURL. Check /api/music-provider-v1.php on
+   VP3 for connection_ready and connection_v2_ready, both true.
+2. In Stoneward Admin open Settings → VP3 Connect. Choose Standard for a
+   new installation. Use Enhanced for independent domain verification
+   or when reconnecting an existing verified site. Choose Log in with VP3.
    VP3 opens automatically and uses your existing session. If your browser
    blocks the window, choose Use this tab or Open VP3. Sign in on VP3 only if prompted.
    VP3 selects the workspace for this site when it can. If more than one
@@ -53,30 +55,37 @@ Stoneward creates its campaign tables on demand. Preserve the database and priva
    accepted minutes and the latest playback. These are streaming signals.
    Royalty payments and ad partnerships require separate arrangements.
 6. To disable new uploads, turn off publishing in VP3 Sites & streaming.
-   Disconnect clears Stoneward's access locally. Revoke the site on VP3
-   to invalidate remote access. Already published songs stay in VP3.
+   Disconnect tries to revoke Connect 2.0 access remotely and clears local
+   access. If remote revocation is unconfirmed, revoke in VP3 as well.
+   Already published songs stay in VP3.
 
-TROUBLESHOOTING ARTIST APPROVAL
+SECURITY AND RENEWAL
 
-If the VP3 review opens and approval fails, keep the VP3 error window open.
-Record the UTC time, HTTP status and Ray ID if present. Do not share the
-approval link, verification code, credentials, cookies or proof contents.
-Connection health checks the provider from Stoneward. Approval also needs a
-separate GET from VP3 to the exact artist host at /api/vp3-music-pair.php.
-The endpoint returns JSON 404 outside a pending request. A later 404 does
-not establish what happened during approval.
+Standard connects a single installation without a request from VP3 back to
+the artist site. An interactive browser challenge on the old pairing endpoint
+does not affect this path. The domain remains unverified. Personal listener
+pairing, consent and audio are separate flows.
 
-For a challenge, check the event for the VP3 request in Cloudflare Security
-Events. For a hosting rejection, check the matching entry in the host log.
-Ask the operator to review only the rule affecting that HTTPS GET on the
-exact artist host and path without a query string. Verify the VP3 outbound
-address with its host. Do not trust a User-Agent alone or disable site-wide
-protections. For a redirect, check Customer Lifecycle > Public base URL.
-The exact hostname must serve the verification file directly.
+Enhanced is required for public artist details, campaigns, the edition pilot
+and verified domain attribution. HTTPS uses /api/vp3-connect-domain.php.
+Choose DNS if the host requires browser verification. Keep the displayed TXT
+record in place. When DNS updates take longer than ten minutes start a fresh
+approval after the record is visible. Managed requires prior provisioning by
+the host. See VP3 docs/music-listening/CONNECT-DOMAIN.md for operator setup.
 
-Close old approval windows. Start one fresh login, confirm the site, code
-and workspace, and check that Stoneward confirms the connection. The patch
-requires no additional database upgrade over the paired December 28 build.
+Standard grants last 90 days. Enhanced grants last 30, 60 or 90 days. In
+the last seven days Stoneward renews on dashboard refresh or a catalog worker
+run. Enhanced repeats its proof. For unattended renewal, set the public HTTPS
+address and schedule php cron-vp3-catalog.php from the site root at a supported
+interval, for example daily. Automatic song publishing can stay off. If access
+expires or the hostname changes, approve a new connection. Revoke any access
+left at an old address in Sites & streaming.
+
+If approval fails, close old windows, check Connection health and compare the
+exact site and code on a new request. Keep approval URLs, codes, credentials
+and proof records private. For HTTPS verification failures, record the UTC
+time, HTTP status and Ray ID when available. Check for redirects and hosting
+security events. Keep site protections enabled.
 
 CONNECT TOOLS
 
