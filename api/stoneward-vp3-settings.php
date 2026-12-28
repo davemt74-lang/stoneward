@@ -39,6 +39,23 @@ if($user)try{
                 break;
             default:http_response_code(400);exit('Invalid action.');
         }
+        // WebKit can repeat a POST on reload even after history.replaceState().
+        // Show the result once, on a clean GET, without putting a code in the URL.
+        $_SESSION['sf_vp3_listener_result']=['uid'=>$uid,'code'=>$code,'message'=>$message,'until'=>time()+60];
+        session_write_close();
+        header('Location: /vp3-connections.php',true,303);
+        exit;
+    }
+    if(!$checking){
+        $result=$_SESSION['sf_vp3_listener_result']??null;
+        unset($_SESSION['sf_vp3_listener_result']);
+        if($result&&$result['uid']===$uid&&$result['until']>=time()){
+            $message=$result['message'];
+            if($identity&&$result['code']!==null)try{
+                $grant=sf_vp3_listener_grant($identity,$result['code'],'code');
+                if((int)$grant['user_id']===$uid)$code=$result['code'];
+            }catch(SfVp3ListenerError){} // Canceled, replaced or redeemed before the redirect.
+        }
     }
     $enabled=sf_vp3_listener_enabled($uid);
     $q=sf_db()->prepare('SELECT kind,issued_at,connection_id FROM vp3_listener_grants WHERE user_id=?');

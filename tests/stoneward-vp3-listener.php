@@ -154,6 +154,12 @@ function listener_json(?array $body=null,?string $token=null,int $expected=200):
 function listener_settings(array $fields=[],int $expected=200):string {
     global $cookie;
     [$status,$html,$head]=listener_http(LISTENER_PAGE,$fields?http_build_query($fields):null,['Cookie: '.$cookie]);
+    if($fields&&$expected===200){
+        listener_check($status===303&&preg_match('~^Location: /vp3-connections\.php\r?$~mi',$head)
+            &&str_contains($head,'no-store')&&!str_contains($head.$html,'swlink_'),
+            'Successful settings POST redirects to a clean GET without exposing a code');
+        [$status,$html,$head]=listener_http(LISTENER_PAGE,null,['Cookie: '.$cookie]);
+    }
     if($status!==$expected||!str_contains($head,'no-store'))throw new RuntimeException('settings HTTP '.$status.' expected '.$expected);
     if(preg_match('/Set-Cookie: (stonefellow_session=[^;]+)/i',$head,$m))$cookie=explode(';',$cookie)[0].'; '.$m[1];
     return $html;

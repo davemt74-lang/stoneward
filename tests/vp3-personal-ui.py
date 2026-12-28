@@ -84,7 +84,7 @@ def check(browser, base, site, width):
 
     # Reload must never repeat a POST, show the same code or silently replace it.
     pending = issue()
-    page.reload()
+    assert page.reload().request.method == 'GET'
     expect(page.locator('#code')).to_have_count(0)
     expect(page.locator('#pending')).to_be_visible()
     with sqlite3.connect(site/'fixture.sqlite') as db:
@@ -111,7 +111,9 @@ def check(browser, base, site, width):
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     expect(page.locator('#code')).to_have_count(0)
     expect(page.locator('#issue')).to_be_disabled()
-    assert all('swlink_' not in url and url.startswith(base + '/') for url in requests)
+    # WebKit also reports local object URLs when the player reads media.
+    assert all('swlink_' not in url and url.startswith((base + '/', 'blob:' + base + '/'))
+               for url in requests)
     assert not errors, errors
     ctx.close()
     print('PASS', width, 'account link, login, privacy, consent, copy, pending, activation, revoke, expiry')

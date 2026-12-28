@@ -18,14 +18,14 @@ jobs:
     env:
       SF_TEST_PHP: php
       VP3_TEST_REPOSITORY: ${{ github.workspace }}/software-provider-reference
-      VP3_TEST_REVISION: 6110268dcdddf2807c4709d0d662c1fece0f7ce2
+      VP3_TEST_REVISION: f8e7a22397684120f9b08d23693add69efc24a76
     steps:
       - uses: actions/checkout@v4
       - name: Checkout the accepted VP3 provider contract
         uses: actions/checkout@v4
         with:
           repository: davemt74-lang/software
-          ref: 6110268dcdddf2807c4709d0d662c1fece0f7ce2
+          ref: f8e7a22397684120f9b08d23693add69efc24a76
           path: software-provider-reference
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -76,7 +76,7 @@ jobs:
       SF_TEST_PHP: php
       SF_AUDIO_BROWSER: ${{ matrix.browser }}
       VP3_TEST_REPOSITORY: ${{ github.workspace }}/software-provider-reference
-      VP3_TEST_REVISION: 6110268dcdddf2807c4709d0d662c1fece0f7ce2
+      VP3_TEST_REVISION: f8e7a22397684120f9b08d23693add69efc24a76
       VP3_MUSIC_ARTIFACT_DIR: artifacts/vp3-music-${{ matrix.browser }}
     steps:
       - uses: actions/checkout@v4
@@ -84,7 +84,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: davemt74-lang/software
-          ref: 6110268dcdddf2807c4709d0d662c1fece0f7ce2
+          ref: f8e7a22397684120f9b08d23693add69efc24a76
           path: software-provider-reference
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -113,3 +113,31 @@ jobs:
           path: artifacts/vp3-music-${{ matrix.browser }}/
           if-no-files-found: warn
           retention-days: 14
+
+  vp3-connections-browser:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SF_WEBKIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, sqlite3, fileinfo, mbstring, curl, gd
+          coverage: none
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare Chromium, WebKit and silent test media
+        run: |
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          python3 -m pip install playwright==1.62.0
+          python3 -m playwright install --with-deps chromium webkit
+      - name: Verify account pairing, reload, consent and artist settings
+        run: |
+          python3 tests/vp3-personal-ui.py
+          python3 tests/vp3-connect-ui.py
