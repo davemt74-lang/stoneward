@@ -18,14 +18,14 @@ jobs:
     env:
       SF_TEST_PHP: php
       VP3_TEST_REPOSITORY: ${{ github.workspace }}/software-provider-reference
-      VP3_TEST_REVISION: f8e7a22397684120f9b08d23693add69efc24a76
+      VP3_TEST_REVISION: c4a23aa6d121c9b896ef3c74157dcb448731266b
     steps:
       - uses: actions/checkout@v4
       - name: Checkout the accepted VP3 provider contract
         uses: actions/checkout@v4
         with:
           repository: davemt74-lang/software
-          ref: f8e7a22397684120f9b08d23693add69efc24a76
+          ref: c4a23aa6d121c9b896ef3c74157dcb448731266b
           path: software-provider-reference
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -76,7 +76,7 @@ jobs:
       SF_TEST_PHP: php
       SF_AUDIO_BROWSER: ${{ matrix.browser }}
       VP3_TEST_REPOSITORY: ${{ github.workspace }}/software-provider-reference
-      VP3_TEST_REVISION: f8e7a22397684120f9b08d23693add69efc24a76
+      VP3_TEST_REVISION: c4a23aa6d121c9b896ef3c74157dcb448731266b
       VP3_MUSIC_ARTIFACT_DIR: artifacts/vp3-music-${{ matrix.browser }}
     steps:
       - uses: actions/checkout@v4
@@ -84,7 +84,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: davemt74-lang/software
-          ref: f8e7a22397684120f9b08d23693add69efc24a76
+          ref: c4a23aa6d121c9b896ef3c74157dcb448731266b
           path: software-provider-reference
           persist-credentials: false
       - uses: actions/setup-node@v4
