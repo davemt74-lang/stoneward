@@ -61,6 +61,9 @@ function sf_vp3_activate_hosting(array $state,array $input,array $ctx,int $actor
         'site_revision'=>$site['revision'],'selection_revision'=>$site['selection_revision'],
         'verified_ms'=>sf_vp3_music_int($proof['verified_ms']??null,1),'byte_size'=>sf_vp3_music_int($proof['byte_size']??null,1,67108864),
         'mime'=>$proof['mime'],'duration_ms'=>sf_vp3_music_int($proof['duration_ms']??null,1),'preview_ready'=>true,'actor_id'=>$actor];
+    $excluded=null;
+    foreach(sf_vp3_music_export_entries($id,$excluded,true) as [, $file])$marker['mapping_binding']=$file['binding'];
+    $marker['mapping_binding']??=$track['vp3_hosted']['mapping_binding']??$sha;
     $hash=sf_vp3_music_mutate(static function(&$latest)use($state,$key,$marker,$snap,$i,$rid,$id){
         sf_vp3_music_expect_revision($latest,$state['revision']);
         if($latest['pending']||($latest['imports'][$key]??null)!==$state['imports'][$key]||

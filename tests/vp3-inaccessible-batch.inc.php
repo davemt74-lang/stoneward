@@ -23,6 +23,7 @@ try{
 echo "TRACE START HOSTED AUDIO\n";
 $stats=$post('dashboard')['stats'];
 $inventory=$post('publish_catalog');
+if(!empty($mapping))require __DIR__.'/vp3-catalog-mapping.inc.php';
 $sync=$post('sync_inventory');
 managedCheck($stats['linked']===43&&$stats['ready']===43&&count($inventory['hosting'])===43&&
     count(array_filter($sync['items'],static fn($r)=>$r['ready']&&$r['linked']&&!$r['eligible']))===43,

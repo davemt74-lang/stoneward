@@ -20,7 +20,10 @@ test('Catalog inventory, exclusions, opt-in and stop on narrow and desktop scree
             if(body.action==='sync_configure')mode=body.mode;
             return {mode,enabled:true,version:++version,review:body.action==='sync_preview'?'review':null,
               time:Date.now(),ready:0,selected:0,pending:0,failed:0,
-              items:Array.from({length:32},(_,index)=>({id:'local'+index,title:'Demo '+index,status:'Local only',eligible:true}))};
+              items:Array.from({length:32},(_,index)=>({id:'local'+index,title:'Demo '+index,
+                mapping:{local_album:'Local release',local_number:32-index,local_key:'first',artist:'A sample artist',
+                    album:'Provider release',album_id:9,artwork:'album',local_source:'song',track_number:32-index,changed:index===25},
+                status:'Local only',eligible:true}))};
           }
         };
       });
@@ -29,6 +32,14 @@ test('Catalog inventory, exclusions, opt-in and stop on narrow and desktop scree
       const click=k=>p.locator('[data-sync="'+k+'"]').first().click({timeout:2500});
       await click('refresh');await click('next');
       assert.equal(await p.locator('.vpsync-item').count(),12);
+      await click('albums');
+      assert.match(await p.locator('h4').first().innerText(),/Local release · 32 songs/);
+      assert.match(await p.locator('.vpsync-item strong').first().innerText(),/Demo 31/);
+      await p.locator('[data-filter]').selectOption('changed');
+      assert.equal(await p.locator('.vpsync-item').count(),1);
+      assert.match(await p.locator('.vpsync-item').first().innerText(),/VP3 album #9/);
+      await p.locator('[data-filter]').selectOption('');
+      await click('songs');
       await p.locator('[data-search]').fill('Demo 25');
       await click('inspect');assert.match(await p.locator('dialog').innerText(),/Demo 25/);await click('close');
       await p.locator('[data-mode]').selectOption('all');

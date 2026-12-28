@@ -1,4 +1,5 @@
-.vp3-music{min-width:0;max-width:100%;padding-bottom:24px}
+/* Add clearance to the workspace footer inset for the floating Admin Agent. */
+.vp3-music{min-width:0;max-width:100%;padding-bottom:calc(92px + env(safe-area-inset-bottom,0px))}
 .vp3-music h2,.vp3-music h3,.vp3-music p,.vp3-music dd{overflow-wrap:anywhere}
 .vp3-music .actions{display:flex;flex-wrap:wrap;gap:10px}
 .vp3-music button{min-height:44px;white-space:normal}
@@ -31,8 +32,6 @@
 .vp3-track:has(input:checked){border-color:var(--accent);background:var(--panel2)}
 .vp3-track:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 .vp3-track input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
-.vp3-track img,.vp3-art-placeholder{width:56px;height:56px;object-fit:cover;border-radius:4px}
-.vp3-art-placeholder{display:grid;place-items:center;background:var(--panel2);color:var(--accent);font-size:1.5rem}
 .vp3-track-text{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
 .vp3-track-text strong{font-size:.87rem;line-height:1.4}
 .vp3-track-text span,.vp3-track-text small{font-size:.73rem;line-height:1.5;color:var(--muted)}
@@ -57,7 +56,6 @@
 }
 @media(max-width:420px){
  .vp3-track{grid-template-columns:18px 44px minmax(0,1fr);gap:9px;padding:12px}
- .vp3-track img,.vp3-art-placeholder{width:44px;height:44px}
  .vp3-search{flex-direction:column;align-items:stretch}
  .vp3-album-heading{align-items:flex-start}
  .vp3-selection-summary button{margin-left:0}
@@ -70,12 +68,12 @@
 .vp3-modes button:hover{color:var(--ink)}
 .vp3-manual{margin-top:22px;color:var(--muted);font-size:.86rem}
 .vp3-manual summary{cursor:pointer;padding:14px 0;color:var(--ink)}
-.vp3-outbound{margin-top:0;border-top:0;padding-bottom:72px}
+.vp3-outbound{margin-top:0;border-top:0;padding-bottom:12px}
 .vp3-outbound p,.vp3-connection-form>p{line-height:1.55;color:var(--muted);font-size:.86rem}
 .vp3-outbound strong{color:var(--ink)}
 .vp3-outbound a{font-size:.8rem;color:var(--accent);text-underline-offset:4px;line-height:1.6}
 .vp3-modes{scroll-margin-top:90px}
-.vp3-outbound button,.vp3-outbound input{scroll-margin:100px 0 190px}
+.vp3-music button,.vp3-music input{scroll-margin:100px 0 min(250px,32vh)}
 .vp3-destinations{display:flex;flex-wrap:wrap;gap:10px 24px}
 .vp3-outgoing-tools{display:flex;align-items:end;justify-content:space-between;flex-wrap:wrap;gap:16px;margin:22px 0 14px}
 .vp3-outgoing-tools .field{flex:1 0 min(240px,100%);max-width:550px}
@@ -92,9 +90,7 @@
 .vp3-excluded-song p{margin:0}
 .vp3-outbound [hidden]{display:none}
 .vp3-outgoing-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.vp3-outgoing{display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:16px 18px;border:1px solid var(--line);background:var(--panel)}
-label.vp3-outgoing{cursor:pointer}
-label.vp3-outgoing:hover,label.vp3-outgoing:has(input:checked){border-color:var(--accent);background:var(--panel2)}
+.vp3-outgoing{display:flex;flex-wrap:wrap;align-items:center;min-width:0;align-content:space-between;border:1px solid var(--line);background:var(--panel)}
 .vp3-outgoing .vp3-track-text{flex:1;gap:2px}
 .vp3-outbound input[type=checkbox]{width:20px;height:20px;flex:none;margin:1px 0 0;accent-color:var(--accent)}
 .vp3-publication{font-size:.76rem;color:var(--muted);line-height:1.45;overflow-wrap:anywhere;max-width:46%;text-align:right}
@@ -142,14 +138,12 @@ label.vp3-outgoing:hover,label.vp3-outgoing:has(input:checked){border-color:var(
 @media(max-width:600px){
  .vp3-modes{gap:12px}
  .vp3-modes button{flex:1;padding:6px 0;font-size:.78rem}
- .vp3-outgoing{padding:12px}
  .vp3-authorize button,.vp3-outgoing-tools .vp3-selection-summary{width:100%}
  .vp3-authorize p{margin-left:0}
  .vp3-outgoing-tools .vp3-selection-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  .vp3-outgoing-tools .vp3-selection-summary :is(div,.primary){grid-column:1/-1}
  .vp3-outgoing-tools .vp3-selection-summary button{padding:10px 8px;line-height:1.4}
  .vp3-excluded-song{grid-template-columns:minmax(0,1fr);gap:6px}
- .vp3-check-copy{flex-basis:100%;max-width:100%;text-align:left;padding-left:32px}
  .vp3-outgoing-tools .field{min-width:0}
  .vp3-destinations{gap:12px 16px}
 }
@@ -173,3 +167,68 @@ label.vp3-outgoing:hover,label.vp3-outgoing:has(input:checked){border-color:var(
  #vp3HostReport{scroll-margin-bottom:min(32vh,232px)}
  .vp3-host-actions button{width:100%}
 }
+
+/* The Songs and Albums tabs share one selection, independently of the upload direction. */
+.vp3-catalog-tabs,.vp3-sync-mode{display:flex;flex-wrap:wrap;gap:6px;margin:20px 0 12px}
+.vp3-catalog-tabs{border-bottom:1px solid var(--line)}
+.vp3-catalog-tabs button,.vp3-sync-mode button,.vp3-music .vp3-art-action{font:600 .83rem/1.35 system-ui;color:var(--muted);background:none;border:0;cursor:pointer}
+.vp3-catalog-tabs button{display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:2px solid transparent}
+.vp3-catalog-tabs button span{padding:2px 7px;background:var(--panel2);font-size:.72rem;border-radius:20px}
+.vp3-catalog-tabs [aria-selected=true]{color:var(--accent);border-color:var(--accent)}
+.vp3-sync-mode button{border:1px solid var(--line);padding:8px 12px;border-radius:5px}
+.vp3-sync-mode [aria-pressed=true]{color:var(--ink);background:var(--panel2);border-color:var(--accent)}
+.vp3-outbound .vp3-art-guide{font-size:.8rem;line-height:1.5}
+.vp3-cover{position:relative;display:grid;place-items:center;width:var(--cover-size,56px);height:var(--cover-size,56px);background:var(--panel2);color:var(--accent);border-radius:5px;overflow:hidden;flex:none}
+.vp3-cover img{width:100%;height:100%;position:absolute;inset:0;object-fit:cover}
+.vp3-cover svg{width:58%;height:58%}
+.vp3-cover img+svg{display:none}
+.vp3-art-pair{display:block;position:relative;flex:none}
+.vp3-art-pair .vp3-cover+.vp3-cover{position:absolute;bottom:-4px;right:-4px;width:48%;height:48%;border:2px solid var(--panel)}
+.vp3-track .vp3-art-pair{width:56px}
+#vp3HostTitle{scroll-margin-top:96px}
+.vp3-album-heading{flex-wrap:wrap;gap:12px;padding:16px;border:1px solid var(--line);background:var(--panel)}
+.vp3-release-info,.vp3-release-actions,.vp3-cover-tools,.vp3-song-face,.vp3-host-song{display:flex;align-items:center;min-width:0;gap:12px}
+.vp3-release-info{flex:1 1 18rem;--cover-size:92px}
+.vp3-release-info .vp3-track-text small{color:var(--accent)}
+.vp3-release-info .vp3-track-text h3{font-size:1.35rem;line-height:1.15}
+.vp3-release-info details{font-size:.76rem}
+.vp3-release-info summary{cursor:pointer}
+.vp3-release-info details p{margin:6px 0 0}
+.vp3-release-actions,.vp3-cover-tools{flex-wrap:wrap;gap:0 14px}
+.vp3-release-actions{gap:6px 16px}
+.vp3-music .vp3-art-action{padding:4px 0;color:var(--accent);font-size:.75rem}
+.vp3-music .vp3-art-action:hover{text-decoration:underline;text-underline-offset:3px}
+.vp3-music .vp3-art-action:disabled{cursor:wait}
+.vp3-outgoing:has(input:checked){border-color:var(--accent);background:var(--panel2)}
+.vp3-outgoing:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.vp3-song-face{width:100%;padding:14px;--cover-size:68px}
+label.vp3-song-face{cursor:pointer}
+label.vp3-song-face:hover{background:var(--panel2)}
+.vp3-outgoing .vp3-track-text .vp3-publication{max-width:100%;padding:0;text-align:left;color:var(--accent)}
+.vp3-outgoing .vp3-track-text .vp3-publication.published{color:var(--good)}
+.vp3-cover-tools{width:100%;border-top:1px solid var(--line);padding:0 14px;font-size:.76rem;color:var(--muted);line-height:1.5}
+.vp3-cover-tools>span{margin-right:auto;padding:8px 0}
+.vp3-art-status{width:100%;padding:4px 0 8px;overflow-wrap:anywhere;color:var(--good)}
+.vp3-art-status[role=alert]{color:var(--bad)}
+.vp3-cover-tools .vp3-missing,.vp3-outbound .vp3-art-warning{color:var(--warn,#f3c584)}
+.vp3-outbound .vp3-art-warning{border-left:3px solid currentColor;padding:10px 15px;background:var(--panel2)}
+.vp3-outgoing .vp3-credits{min-width:0;padding:12px 14px;overflow-wrap:anywhere}
+.vp3-host-song{flex:1 1 16rem;--cover-size:44px}
+.vp3-host-song .vp3-track-text span{flex:auto}
+.vp3-transfer-queue .vp3-track-text{flex:1}
+.vp3-transfer-queue .vp3-cover{--cover-size:44px}
+.vp3-transfer-now .vp3-cover{--cover-size:68px}
+@media(max-width:600px){
+ .vp3-catalog-tabs button{flex:1;justify-content:center;padding:6px}
+ .vp3-sync-mode button{flex:1;padding:6px}
+ .vp3-song-face{--cover-size:52px;gap:10px;padding:12px}
+ .vp3-release-info{--cover-size:70px}
+ .vp3-release-info .vp3-track-text h3{font-size:1.12rem}
+ .vp3-album-heading{padding:12px}
+ .vp3-release-actions{justify-content:space-between;width:100%}
+ .vp3-cover-tools{padding:0 12px}
+ .vp3-transfer-now{gap:10px}
+ .vp3-transfer-now .vp3-cover{--cover-size:46px}
+ .vp3-transfer-now>svg{width:24px;height:24px}
+}
+@media(max-width:420px){.vp3-track .vp3-cover{--cover-size:44px}.vp3-track .vp3-art-pair{width:44px}}

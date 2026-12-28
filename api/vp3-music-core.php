@@ -99,14 +99,25 @@ function sf_vp3_music_resolve(string $host,?callable $lookup=null): array {
     if(!$ips)sf_vp3_music_fail('provider_unreachable','VP3 could not be reached.',503,true);
     return array_keys($ips);
 }
+function sf_vp3_music_multipart(string $encoded,array $upload):array {
+    $fields=['request'=>$encoded];
+    if(isset($upload['path']))$fields['audio_file']=new CURLFile($upload['path'],$upload['mime'],'listening.'.$upload['extension']);
+    foreach(['cover_file','album_cover_file'] as $key){
+        if(isset($upload[$key])){
+            $image=$upload[$key];
+            $fields[$key]=new CURLFile($image['path'],$image['mime'],$key.'.'.$image['extension']);
+        }
+    }
+    return $fields;
+}
 function sf_vp3_music_transport(string $url,string $method,?array $body,?string $bearer,array $context=[]): array {
     if(sf_vp3_music_provider_url($url)!==$url)sf_vp3_music_fail('invalid_provider_url','The saved VP3 address is invalid.');
     if(!in_array($method,['GET','POST'],true))sf_vp3_music_fail('invalid_request','Unsupported provider request.');
     if($bearer!==null&&!preg_match('/^vmp1_[a-f0-9]{64}$/D',$bearer))
         sf_vp3_music_fail('invalid_credential','Reconnect using the VP3 music-site credential.',401);
     // Only these owner-controlled server calls may use the fixed publishing endpoint.
-    $publishing=in_array($body['action']??null,['connect.status','publish.status','publish.create','publish.inventory','publish.attach'],true);
-    $upload=$publishing&&$body['action']==='publish.create'?($context['upload']??null):null;
+    $publishing=in_array($body['action']??null,['connect.status','publish.status','publish.create','publish.sync','publish.inventory','publish.attach'],true);
+    $upload=$publishing&&in_array($body['action'],['publish.create','publish.sync'],true)?($context['upload']??null):null;
     if($publishing)$url=substr($url,0,-strlen('music-provider-v1.php')).'music-provider-publish-v1.php';
     $encoded=$body===null?null:sf_vp3_music_json($body);
     if($encoded!==null&&strlen($encoded)>32768)sf_vp3_music_fail('request_too_large','The selected music request is too large.');
@@ -129,8 +140,7 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
                 if(strlen($bytes)+strlen($chunk)>2097152){$tooLarge=true;return 0;}$bytes.=$chunk;return strlen($chunk);
             }]);
         if($upload){
-            $file=new CURLFile($upload['path'],$upload['mime'],'listening.'.$upload['extension']);
-            curl_setopt($ch,CURLOPT_POSTFIELDS,['request'=>$encoded,'audio_file'=>$file]);
+            curl_setopt($ch,CURLOPT_POSTFIELDS,sf_vp3_music_multipart($encoded,$upload));
         }elseif($encoded!==null)curl_setopt($ch,CURLOPT_POSTFIELDS,$encoded);
         $ok=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
         $contentType=strtolower((string)curl_getinfo($ch,CURLINFO_CONTENT_TYPE));curl_close($ch);
@@ -176,6 +186,8 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
                 'inventory_changed'=>'The VP3 catalog changed while loading. Refresh before continuing.',
                 'duplicate_audio'=>'The same recording already exists in this VP3 workspace.',
                 'duplicate_isrc'=>'A song with this ISRC already exists in this VP3 workspace.',
+                'album_conflict'=>'Review the album in VP3. If you changed its cover or details in Stoneward, sync an already published song first.',
+                'invalid_artwork'=>'VP3 could not validate the artwork. Choose a JPEG, PNG or WebP up to 8 MiB and 40 megapixels.',
                 'invalid_audio'=>'VP3 could not verify this recording. Check the full listening copy.',
                 'invalid_metadata','invalid_request'=>'Check the title, credits, ISRC and VP3 upload limits.',
                 'publication_conflict'=>'This track has changed. Review the original publication in VP3.',
@@ -353,11 +365,15 @@ function sf_vp3_music_public_item(array $item,array $connection): array {
     }
     $metadata['label']=['name'=>sf_vp3_music_text($m['label']['name']??'',160)];
     if($metadata['title']==='')sf_vp3_music_fail('provider_response_invalid','A VP3 recording title is unavailable.',502);
-    $artwork=null;
+    $artwork=null;$albumArt=null;
+    $url=substr($connection['provider_url'],0,-strlen('music-provider-v1.php')).'music-provider-artwork-v1.php?site_id='.rawurlencode($connection['site_id']).'&recording_id='.rawurlencode($id);
     if(is_array($item['artwork']??null)){
-        $url=substr($connection['provider_url'],0,-strlen('music-provider-v1.php')).'music-provider-artwork-v1.php?site_id='.rawurlencode($connection['site_id']).'&recording_id='.rawurlencode($id);
         if(($item['artwork']['url']??null)!==$url)sf_vp3_music_fail('provider_response_invalid','VP3 returned an unexpected artwork address.',502);
         $artwork=['url'=>$url,'alt'=>sf_vp3_music_text($item['artwork']['alt']??'',240)];
+    }
+    if(is_array($item['album_artwork']??null)){
+        if(($item['album_artwork']['url']??null)!==$url.'&kind=album')sf_vp3_music_fail('provider_response_invalid','VP3 returned an unexpected album artwork address.',502);
+        $albumArt=['url'=>$url.'&kind=album','alt'=>sf_vp3_music_text($item['album_artwork']['alt']??'',240)];
     }
     if(!preg_match('/^[a-f0-9]{64}$/D',(string)($item['catalog_revision']??'')))sf_vp3_music_fail('provider_response_invalid','VP3 catalog revision is invalid.',502);
     return $source+['recording_id'=>$id,'work_id'=>sf_vp3_music_uuid($item['work_id']??null),'asset_id'=>sf_vp3_music_uuid($item['asset_id']??null),
@@ -365,6 +381,9 @@ function sf_vp3_music_public_item(array $item,array $connection): array {
         'catalog_revision'=>$item['catalog_revision'],'album_id'=>isset($item['album_id'])?sf_vp3_music_int($item['album_id'],1):null,
         'track_number'=>sf_vp3_music_int($item['track_number']??0,0,100000),'duration_hint_seconds'=>isset($item['duration_hint_seconds'])?sf_vp3_music_int($item['duration_hint_seconds'],1,604800):null,
         'availability'=>$availability,'availability_reason'=>$availability==='ready'?null:'audio_requires_repair',
+        'album_artwork'=>$albumArt,'album_description'=>sf_vp3_music_text($item['album_description']??'',2000),
+        'album_release_date'=>sf_vp3_music_text($item['album_release_date']??'',20),
+        'artwork_source'=>in_array($item['artwork_source']??null,['song','album'],true)?$item['artwork_source']:($artwork?'song':'none'),
         'metadata'=>$metadata,'artwork'=>$artwork,'selected'=>!empty($item['selected'])];
 }
 
@@ -425,7 +444,8 @@ function sf_vp3_music_catalog(array $input,array $context): array {
     if(($raw['installation_id']??null)!==$c['installation_id'])sf_vp3_music_fail('provider_identity_mismatch','The VP3 catalog does not match this installation.',502);
     $site=sf_vp3_music_validate_site($raw,$c);$ids=sf_vp3_music_ids($raw['recording_ids']??null);
     if(!is_array($raw['items']??null)||!array_is_list($raw['items'])||count($raw['items'])>50)sf_vp3_music_fail('provider_response_invalid','VP3 catalog page is invalid.',502);
-    $items=[];foreach($raw['items'] as $item){if(!is_array($item))sf_vp3_music_fail('provider_response_invalid','VP3 catalog entry is invalid.',502);$items[]=sf_vp3_music_public_item($item,$c);}
+    require_once __DIR__.'/vp3-catalog-preview.php';
+    $items=[];foreach($raw['items'] as $item){if(!is_array($item))sf_vp3_music_fail('provider_response_invalid','VP3 catalog entry is invalid.',502);$items[]=sf_vp3_preview_item(sf_vp3_music_public_item($item,$c),$c);}
     $next=$raw['next_offset']??null;if($next!==null&&(!is_int($next)||$next!==$offset+50))sf_vp3_music_fail('provider_response_invalid','VP3 catalog pagination is invalid.',502);
     return sf_vp3_music_mutate(function(array &$latest)use($revision,$site,$ids,$items,$next):array{
         sf_vp3_music_expect_revision($latest,$revision);
@@ -714,7 +734,7 @@ function sf_vp3_music_action(array $input,int $actorId,array $context=[]): array
         require_once __DIR__.'/vp3-catalog-sync.php';
         return sf_vp3_catalog_action($input,$actorId,$context);
     }
-    if(in_array($action,['pair_start','pair_poll','pair_cancel','dashboard','publish_catalog','publish','activate_hosting'],true)){
+    if(in_array($action,['pair_start','pair_poll','pair_cancel','dashboard','publish_catalog','publish','set_artwork','refresh_mapping','activate_hosting'],true)){
         require_once __DIR__.'/vp3-music-connect.php';
         return sf_vp3_connect_action($input,$actorId,$context);
     }

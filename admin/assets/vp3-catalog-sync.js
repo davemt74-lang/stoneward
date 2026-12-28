@@ -16,8 +16,28 @@
     panel.replaceChildren(root);
     const status=root.querySelector('[role=status]'), area=root.querySelector('[data-details]');
     let busy=false, data=null, query='', filter='', page=0, mode='manual', excluded=new Set(), preview='';
-    const rows=()=>data.items.filter(r=>(!query||r.title.toLowerCase().includes(query))&&
-      (!filter||({selected:r.selected, ready:r.ready, local:r.eligible, errors:!!r.error, planned:planned(r), remote:!r.id})[filter]));
+    let byAlbum=false;
+    const art=src=>/^api\/vp3-music\.php\?action=artwork&target=(album|song)&key=[a-f0-9]{64}&v=[a-f0-9]{64}$/.test(src||'')
+      ? '<img loading="lazy" decoding="async" alt="" width="48" height="48" src="'+esc(src)+'">' : '';
+    const describe=(m={},local=false)=>{
+      const title=local?m.local_album:m.album;
+      const track=local?m.local_number:m.track_number;
+      const cover={song:'Song image',album:'Album cover',none:'No cover'}[local?m.local_source:m.artwork];
+      return [title,!local&&m.album_id?'VP3 album #'+m.album_id:'',track?'Track '+track:'',cover].filter(Boolean).join(' · ');
+    };
+    const group=r=>r.mapping?.local_key|| (r.mapping?.album_id?'vp3-'+r.mapping.album_id:'singles');
+    const rows=()=>{
+      const found=data.items.filter(r=>(!query||[r.title,r.mapping?.artist,r.mapping?.local_album,r.mapping?.album].join(' ').toLowerCase().includes(query))&&
+      (!filter||({selected:r.selected, ready:r.ready, local:r.eligible, errors:!!r.error, planned:planned(r), remote:!r.id, changed:r.mapping?.changed})[filter]));
+      if(!byAlbum)return found;
+      const groups=new Map();
+      for(const item of found){
+        if(!groups.has(group(item)))groups.set(group(item),[]);
+        groups.get(group(item)).push(item);
+      }
+      const position=r=>r.mapping?.local_number||r.mapping?.track_number||1e9;
+      return [...groups.values()].flatMap(g=>g.sort((a,b)=>position(a)-position(b)));
+    };
     const planned=r=>!!(mode==='all'&&r.eligible&&!excluded.has(r.id)&&r.job!=='review'&&r.job!=='failed');
     const field=(id)=>area.querySelector('[data-'+id+']');
     const canWrite=()=>data.enabled&&!data.stale;
@@ -44,8 +64,22 @@
     function table(){
       const hits=rows(), pages=Math.max(1,Math.ceil(hits.length/20));
       page=Math.min(pages-1,Math.max(0,page));
-      field('items').innerHTML=hits.slice(page*20,page*20+20).map((row,i)=>
-        '<div class="vpsync-item" data-row="'+i+'"><div><strong>'+esc(row.title)+'</strong><small>'+esc(row.status)+'</small>'+
+      field('views').innerHTML=button('songs','Songs',false,!byAlbum)+button('albums','Albums',false,byAlbum);
+      field('views').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.sync===(byAlbum?'albums':'songs'))));
+      const groups=new Map();
+      if(byAlbum)for(const row of hits)groups.set(group(row),(groups.get(group(row))||0)+1);
+      const subset=hits.slice(page*20,page*20+20);
+      field('items').innerHTML=subset.map((row,i)=>{
+        const m=row.mapping||{}, local=describe(m,true), remote=describe(m);
+        const n=groups.get(group(row));
+        const heading=byAlbum&&(!i||group(subset[i-1])!==group(row))?
+          '<h4 class="vpsync-album">'+art(m.album_image)+esc(m.local_album||m.album||'No album')+' · '+n+(n===1?' song':' songs')+'</h4>':'';
+        return heading+'<div class="vpsync-item" data-row="'+i+'"><div>'+art(m.image)+'<strong>'+esc(row.title)+'</strong>'+
+        (m.artist?'<small>'+esc(m.artist)+'</small>':'')+
+        (local?'<small>Stoneward · '+esc(local)+'</small>':'')+
+        (remote?'<small>VP3 · '+esc(remote)+'</small>':'')+
+        (m.changed?'<small class="vpsync-warn">Review changes in Publish to VP3</small>':'')+
+        '<small>'+esc(row.status)+'</small>'+
         (row.error?'<small class="vpsync-warn">'+esc(row.error)+'</small>':'')+
         (row.job?'<small>Queue · '+esc(row.job)+'</small>':'')+'</div>'+
         '<div><b>'+(row.ready?'Ready to stream':row.linked?'Linked':row.selected?'Selected':row.rid?'Not selected':'Local')+'</b>'+
@@ -54,7 +88,7 @@
         (row.id&&(row.eligible||excluded.has(row.id))&&mode!=='manual'?'<label><input type="checkbox" data-exclude '+(excluded.has(row.id)?'checked ':'')+(preview?'disabled':'')+'> Exclude</label>':'')+
         (row.attach?button('attach','Review match',!canWrite()||!!preview):'')+
         (row.job==='failed'?button('retry','Retry',!canWrite()||!!preview):'')+
-        button('inspect','Details')+'</div></div>').join('')||'<p>No songs in this view.</p>';
+        button('inspect','Details')+'</div></div>';}).join('')||'<p>No songs in this view.</p>';
       field('pager').innerHTML='<small>'+hits.length+' songs · Page '+(page+1)+' of '+pages+'</small>'+
         button('prev','Previous',page===0)+button('next','Next',page+1>=pages);
     }
@@ -62,10 +96,11 @@
       area.innerHTML='<div class="vpsync-brief"><strong>'+modes[data.mode]+'</strong>'+
         '<span>'+data.ready+' ready · '+data.selected+' selected · '+data.pending+' pending · '+data.failed+' failed</span>'+
         '<small>Last pass '+esc(time(data.last_run))+'</small></div><div class="vpsync-head" data-actions></div><div data-proposal></div>'+
-        '<div class="vpsync-head"><input type="search" data-search placeholder="Search songs" aria-label="Search songs">'+
+        '<div class="vpsync-head" role="group" aria-label="Catalog views" data-views></div>'+
+        '<div class="vpsync-head"><input type="search" data-search placeholder="Songs, albums or artists" aria-label="Search songs, albums or artists">'+
         '<select data-filter aria-label="Filter catalog"><option value="">All songs</option><option value="selected">Selected</option>'+
         '<option value="ready">Ready to stream</option><option value="local">Eligible local</option><option value="remote">VP3 only</option>'+
-        '<option value="errors">Needs attention</option>'+(preview?'<option value="planned">Will publish now</option>':'')+
+        '<option value="errors">Needs attention</option><option value="changed">Catalog changes</option>'+(preview?'<option value="planned">Will publish now</option>':'')+
         '</select></div><div data-items></div><div class="vpsync-head" data-pager></div>';
       field('search').value=query;field('filter').value=filter;
       controls(); table();
@@ -73,7 +108,10 @@
     function inspect(row,match){
       const d=document.createElement('dialog');
       d.className='vpc vpc-dialog';
+      const m=row.mapping||{},local=describe(m,true),remote=describe(m);
       d.innerHTML='<h2>'+esc(row.title)+'</h2><p>'+esc(row.status)+'</p>'+
+        (local?'<p>'+art(m.image)+' Stoneward · '+esc(local)+'</p>':'')+
+        (remote?'<p>VP3 · '+esc(remote)+'</p>':'')+
         '<p>Stoneward · '+esc(row.id||'No local track')+'<br>VP3 · '+esc(row.rid||row.attach||'No recording')+'</p>'+
         '<p>'+(row.selected?'Selected':'Not selected')+' · '+(row.linked?'Linked':'Not linked')+' · '+(row.ready?'Ready':'Not ready')+'</p>'+
         '<p>'+esc(activity(row))+'</p>'+
@@ -125,6 +163,9 @@
     root.onclick=e=>{
       const b=e.target.closest('button[data-sync]');if(!b||busy||b.disabled)return;
       const key=b.dataset.sync;
+      if(key==='songs'||key==='albums'){
+        byAlbum=key==='albums';page=0;table();field('views').querySelector('[data-sync='+key+']').focus({preventScroll:true});return;
+      }
       if(key==='refresh')return post('sync_inventory');
       if(key==='preview')return post('sync_preview',{mode,excluded:[...excluded]});
       if(key==='cancel'){preview='';if(filter==='planned')filter='';render();return;}

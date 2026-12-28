@@ -67,6 +67,25 @@ for($n=1;$n<=42;$n++){
         throw new RuntimeException('Unexpected managed single-file intake contract.');
     $singles[]=$single;
 }
+$mapping=in_array('--mapping',$argv,true);
+if($mapping){
+    function managedImage(int $n):string{
+        $chunk=static fn($kind,$data)=>pack('N',strlen($data)).$kind.$data.pack('N',crc32($kind.$data));
+        return "\x89PNG\r\n\x1a\n".$chunk('IHDR',pack('NNCCCCC',8,8,8,2,0,0,0))
+            .$chunk('IDAT',gzcompress(str_repeat("\0".str_repeat(chr($n)."\x34\x56",8),8))).$chunk('IEND','');
+    }
+    mkdir(SF_ROOT.'/assets/images/catalog',0700,true);
+    file_put_contents(SF_ROOT.'/assets/images/catalog/album.png',managedImage(25));
+    file_put_contents(SF_ROOT.'/storage/media/direct.png',managedImage(80));
+    $art=sf_media_register_existing_file('storage/media/direct.png','direct.png');
+    sf_media_attach((int)$art['id'],'track',$singles[0]['id'],'primary_artwork',['public_visible'=>true]);
+    $singles[0]['artwork']=sf_media_managed_url($art,'large');
+    $singles[0]['story']='A public description.';
+    foreach([0,1] as $n)$singles[$n]['release_id']='album-a';
+    $releases=[['id'=>'album-a','title'=>'Mapped release','state'=>'published','public_visible'=>true,
+        'release_date'=>'2024-02-29','description'=>'Our album description','genre'=>'Folk','type'=>'album',
+        'artwork'=>['cover'=>'assets/images/catalog/album.png'],'track_ids'=>[$singles[1]['id'],$singles[0]['id']]]];
+}
 $track=$singles[0];
 $legacy=managedCandidate(43,managedAudio(43,5),managedAudio(143,5));
 $db->prepare('UPDATE media_assets SET duration_seconds=0 WHERE id IN (?,?)')->execute([$legacy['media_primary_asset'],$legacy['media_private_master_asset']]);
@@ -80,7 +99,7 @@ $territory=['territories'=>['US']]+managedCandidate(49,managedAudio(49,5));
 $invalid=[$explicitPreview,$short,$broken,$masterAlias,$embargoed,$territory];
 $catalog=[...$singles,$legacy,...$invalid];
 sf_write_json(SF_ROOT.'/data/catalog.json',$catalog);
-sf_write_json(SF_ROOT.'/data/releases.json',[]);
+sf_write_json(SF_ROOT.'/data/releases.json',$releases??[]);
 managedCheck(count(sf_streaming_catalog(false)['tracks'])>=42,'42 managed single-file songs are published in the public catalog');
 $server=proc_open([PHP_BINARY,$cloud.'/tests/music-provider-publish-v1.php','--serve'],[['pipe','r'],['pipe','w'],STDERR],$pipes);
 try{
@@ -93,8 +112,14 @@ try{
     require_once $cloud.'/includes/music-site-connect-v1.php';
     $pdo=db();
     music_connect_install($pdo);
+    if($mapping){
+        require_once $cloud.'/includes/music-hosting-activity-v1.php';
+        $pdo->exec('CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INT,user_agent_id INT,is_shared INT)');
+        $pdo->exec('INSERT INTO chat_conversations(user_id,user_agent_id,is_shared) VALUES(11,NULL,1),(11,NULL,0)');
+        $pdo->exec('CREATE TABLE chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,conversation_id INT,user_id INT NULL,role TEXT,message TEXT,context_json TEXT,created_at DATETIME)');
+    }
     $origin='https://managed.example.com';
-    $uploads=0;
+    $uploads=0;$albumTransfers=0;
     $http=static function(string $path,?array $body=null,?string $token=null,?array $upload=null,bool $public=false)use($fx,$origin):array {
         $ch=curl_init($fx['base_url'].$path);
         $headers=[];
@@ -104,7 +129,7 @@ try{
             $payload=json_encode($body,JSON_THROW_ON_ERROR);
             if(!$upload)$headers[]='Content-Type: application/json';
             curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$upload?
-                ['request'=>$payload,'audio_file'=>new CURLFile($upload['path'],$upload['mime'],'listening.wav')]:$payload]);
+                sf_vp3_music_multipart($payload,$upload):$payload]);
         }
         curl_setopt_array($ch,[CURLOPT_HTTPHEADER=>$headers,CURLOPT_RETURNTRANSFER=>true,CURLOPT_PROXY=>'',CURLOPT_TIMEOUT=>12]);
         $reply=curl_exec($ch);
@@ -115,13 +140,20 @@ try{
         if($status!==200)throw new RuntimeException(($body['action']??'discovery').' returned HTTP '.$status.' '.($data['code']??''));
         return ['status'=>$status,'body'=>$data];
     };
-    $ctx=['site_base_url'=>$origin,'transport'=>static function($url,$method,$body,$token,$upload)use($http,$fx,&$uploads){
+    $ctx=['site_base_url'=>$origin,'transport'=>static function($url,$method,$body,$token,$upload)use($http,$fx,&$uploads,&$albumTransfers){
         if(!str_starts_with($url,'https://vp3.me/api/'))throw new RuntimeException('Unexpected provider');
-        if($upload)$uploads++;
+        if(isset($upload['path']))$uploads++;
+        if(isset($upload['album_cover_file']))$albumTransfers++;
         $reply=$http(parse_url($url,PHP_URL_PATH),$body,$token,$upload);
         // The disposable provider advertises vp3.example.com. The real Stoneward client pins vp3.me.
         if($method==='GET'&&$reply['body']['api_url']===$fx['canonical_url'].'/api/music-provider-v1.php')
             $reply['body']['api_url']=SF_VP3_CONNECT_PROVIDER;
+        if(isset($reply['body']['items'])){
+            foreach($reply['body']['items'] as &$item)foreach(['artwork','album_artwork'] as $field){
+                if(isset($item[$field]['url']))$item[$field]['url']=str_replace($fx['canonical_url'].'/api/','https://vp3.me/api/',$item[$field]['url']);
+            }
+            unset($item);
+        }
         return $reply;
     }];
     $post=static fn($action,$args=[])=>sf_vp3_music_action(['action'=>$action,
@@ -136,6 +168,12 @@ try{
     $list=$post('publish_catalog');
     managedCheck($site['security']==='standard'&&$list['enabled'],'Standard manager approval permits publishing with no inbound verification');
     $shown=array_column($list['tracks'],null,'track_id');
+    if($mapping){
+        $a=$shown[$singles[0]['id']];$b=$shown[$singles[1]['id']];
+        managedCheck($list['catalog_sync']===1&&$a['track_number']===2&&$b['track_number']===1&&$a['album']===$b['album']
+            &&$a['album']['title']==='Mapped release'&&$a['artwork_source']==='song'&&$b['artwork_source']==='album'
+            &&$b['artwork']===$a['album']['artwork']&&$b['artwork']!==$a['artwork'],'Direct song art and album fallback follow the saved release order');
+    }
     $excluded=array_column($list['excluded']??[],null,'track_id');
     foreach([...$singles,$legacy] as $song){
         $item=$shown[$song['id']]??null;
@@ -186,6 +224,29 @@ try{
         'Approved legacy split is measured from the public file, never the private original');
     $published=$post('publish',$input+['full_copy_confirmed'=>true])['published'];
     $recording=$published['recording_id'];
+    if($mapping){
+        $unselected=sf_vp3_music_action(['action'=>'catalog','offset'=>0,'search'=>'Managed song 1'],1,$ctx);
+        $incoming=array_column($unselected['items'],null,'recording_id')[$recording];
+        $readPreview=static function($url,$bearer)use($fx){
+            if(!str_starts_with($url,'https://vp3.me/api/music-provider-artwork-v1.php?'))throw new RuntimeException('Untrusted image destination');
+            $ch=curl_init($fx['base_url'].substr($url,strlen('https://vp3.me')));
+            curl_setopt_array($ch,[CURLOPT_PROXY=>'',CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>5,
+                CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$bearer]]);
+            $bytes=curl_exec($ch);
+            return [curl_getinfo($ch,CURLINFO_RESPONSE_CODE),curl_getinfo($ch,CURLINFO_CONTENT_TYPE),$bytes];
+        };
+        foreach(['artwork'=>80,'album_artwork'=>25] as $field=>$n){
+            $url=$incoming[$field]['url'];
+            managedCheck(!$incoming['selected']&&str_starts_with($url,'api/vp3-music.php?action=provider_artwork&'),
+                'Unselected artwork previews are private to Admin');
+            parse_str(parse_url($url,PHP_URL_QUERY),$query);
+            $previewContext=$ctx+['preview_transport'=>$readPreview];
+            managedCheck(sf_vp3_preview_read($query,$previewContext)===['image/png',managedImage($n)],'Signed-in preview resolves the exact VP3 image');
+            managedReject(fn()=>sf_vp3_preview_read(['stamp'=>str_repeat('f',64)]+$query,$previewContext),'artwork_missing');
+            managedReject(fn()=>sf_vp3_preview_read($query,['preview_transport'=>fn()=>[200,'image/png','<svg/>']]+$ctx),'artwork_missing');
+            managedReject(fn()=>sf_vp3_preview_read($query+['url'=>'https://invalid.example.test/'],$previewContext),'invalid_request');
+        }
+    }
     managedCheck($uploads===1&&$published['status']==='published'&&$post('dashboard')['stats']['linked']===0
         &&!sf_vp3_music_source_for_track($track),
         'Confirmed full copy uploads by multipart without switching playback');
@@ -235,6 +296,7 @@ try{
     $live=array_filter($reloaded['tracks'],static fn($t)=>($t['published']['status']??'')==='published');
     managedCheck(count(array_unique($batch))===43&&$uploads===43&&count($live)===43,
         '43 distinct recordings published once, stable after reload');
+    if($mapping)managedCheck($albumTransfers===1,'The album cover is sent once across multiple songs');
     $status=sf_vp3_music_status();
     $post('import',['request_id'=>music_song_metadata_v1_uuid(),'catalog_hash'=>$status['catalog_hash'],
         'expected_selection_revision'=>$status['connection']['selection_revision'],'recording_ids'=>array_values($batch)]);

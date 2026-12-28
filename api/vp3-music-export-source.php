@@ -6,6 +6,7 @@ require_once __DIR__.'/streaming-catalog.php';
 require_once __DIR__.'/canvas-audio-core.php';
 require_once __DIR__.'/agent-song-audio-excerpt.php';
 require_once __DIR__.'/song-lyrics-editor.php';
+require_once __DIR__.'/vp3-catalog-mapping.php';
 
 function sf_vp3_sync_embargo(array $record): bool {
     $instant=(int)($record['stream_page']['instant']??0);
@@ -104,7 +105,7 @@ function sf_vp3_music_copy_review(array $track,string $digest): string {
 
 /** Keep automatic publishing strict. Only an admin can review an unclassified, managed public file.
  * preview_only also limits sales and vinyl. Confirming an export never changes those settings. */
-function sf_vp3_music_export_entries(?string $wanted=null,?array &$excluded=null,bool $manual=false): Generator {
+function sf_vp3_music_export_entries(?string $wanted=null,?array &$excluded=null,bool $manual=false,bool $includeHosted=false,?array $preview=null): Generator {
     clearstatcache(true);
     $catalog=sf_catalog(true);
     $ids=[];$private=sf_vp3_music_private_media($catalog);
@@ -113,10 +114,19 @@ function sf_vp3_music_export_entries(?string $wanted=null,?array &$excluded=null
         $ids[$id]=array_key_exists($id,$ids)?null:$row;
     }
     $available=[];$albums=sf_seo_release_rows();
-    foreach(sf_streaming_catalog(false,false)['tracks'] as $song)$available[$song['id']]=$song;
+    $stream=sf_streaming_catalog(false,false);
+    $state=sf_vp3_music_read_state();
+    $mapping=sf_vp3_mapping_context($albums,$stream,$state);
+    $links=$includeHosted?sf_vp3_music_local_links($state):[];
+    foreach($stream['tracks'] as $song)$available[$song['id']]=$song;
     foreach($catalog as $track){
         $id=(string)($track['id']??'');
-        if(isset($track['vp3_hosted'])||($wanted!==null&&$wanted!==$id))continue;
+        $hosted=isset($track['vp3_hosted']);
+        if(($hosted&&!$includeHosted)||($wanted!==null&&$wanted!==$id))continue;
+        if($preview){
+            $key=$preview['target']==='album'?sf_vp3_mapping_album_key($available[$id]??[]):hash('sha256','stoneward-track:'.$id);
+            if($preview['key']!==$key)continue;
+        }
         // This list is a publication inventory, never a private-draft or deleted-song listing.
         if(!sf_track_is_public($track)||($track['state']??'published')!=='published'||!($track['public_visible']??true))continue;
         $reject=static function(string $reason)use(&$excluded,$track,$id):void{
@@ -138,24 +148,38 @@ function sf_vp3_music_export_entries(?string $wanted=null,?array &$excluded=null
         if(!in_array($kind,['','full'],true)){
             $reject('Marked as a preview. Choose a complete recording as Full public stream in Media Health.');continue;
         }
-        if(empty($track['audio'])){$reject('Choose a public listening copy in Media Health.');continue;}
+        if(!$hosted&&empty($track['audio'])){$reject('Choose a public listening copy in Media Health.');continue;}
         $song=$available[$id]??null;
         if(!$song){$reject('Unavailable in the public player. Check release visibility and the listening source.');continue;}
-        $file=sf_vp3_music_export_file($track,$private,$reason);
-        if(!$file){$reject($reason);continue;}
-        $asset=$file['asset'];
-        $masterId=(int)($track['media_private_master_asset']??0);
-        // Read duration metadata only. A missing or uncertain master is never a fallback file.
-        $master=$masterId>0?sf_media_asset($masterId):null;
-        $original=$master&&!sf_song_editor_estimated_mp3($master)?(float)$master['duration_seconds']:0;
-        $seconds=$asset&&!sf_song_editor_estimated_mp3($asset)?(float)$asset['duration_seconds']:0;
-        $needsReview=$mode==='preview_only'||($kind!=='full'&&$mode==='preview_master_split'&&($original<=0||$seconds<=0));
-        if($needsReview&&(!$manual||!$asset)){
-            $reject('The complete listening copy needs confirmation. Review the song in Publish to VP3 or Media Health.');continue;
-        }
-        if($seconds>0&&($original-$seconds>max(2,$original*.02)
-            ||($kind!=='full'&&(int)($track['editorial_duration_seconds']??0)>$seconds+3))){
-            $reject('The listening copy is shorter than the original. Choose the full song in Media Health.');continue;
+        if($hosted){
+            // The retained archive is intentionally inaccessible. Use only the verified
+            // hosting proof, pinned import and active site for a metadata-only change.
+            $h=$track['vp3_hosted'];
+            if(!sf_vp3_music_linked_source($track,$links,true))continue;
+            $seconds=$h['duration_ms']/1000;
+            $needsReview=false;
+            $file=['mime'=>$h['mime'],'size'=>$h['byte_size'],'extension'=>$h['mime']==='audio/mpeg'?'mp3':'wav',
+                'sha256'=>$h['sha256'],'duration_ms'=>$h['duration_ms'],'recording_id'=>$h['recording_id'],'asset_id'=>$h['asset_id'],
+                'binding'=>$h['mapping_binding']??$h['sha256']];
+        }else{
+            $file=sf_vp3_music_export_file($track,$private,$reason);
+            if(!$file){$reject($reason);continue;}
+            $asset=$file['asset'];
+            $masterId=(int)($track['media_private_master_asset']??0);
+            // Read duration metadata only. A missing or uncertain master is never a fallback file.
+            $master=$masterId>0?sf_media_asset($masterId):null;
+            $original=$master&&!sf_song_editor_estimated_mp3($master)?(float)$master['duration_seconds']:0;
+            $seconds=$asset&&!sf_song_editor_estimated_mp3($asset)?(float)$asset['duration_seconds']:0;
+            $needsReview=$mode==='preview_only'||($kind!=='full'&&$mode==='preview_master_split'&&($original<=0||$seconds<=0));
+            if($needsReview&&(!$manual||!$asset)){
+                $reject('The complete listening copy needs confirmation. Review the song in Publish to VP3 or Media Health.');continue;
+            }
+            if($seconds>0&&($original-$seconds>max(2,$original*.02)
+                ||($kind!=='full'&&(int)($track['editorial_duration_seconds']??0)>$seconds+3))){
+                $reject('The listening copy is shorter than the original. Choose the full song in Media Health.');continue;
+            }
+            $file['binding']=hash('sha256',sf_vp3_music_json([$track['audio'],$kind,$mode,$masterId,$original,
+                $track['editorial_duration_seconds']??null,$asset['sha256']??null,$file['device'],$file['inode'],$file['mtime'],$file['ctime']]));
         }
         $m=(array)($track['metadata']??[]);
         $metadata=[];
@@ -169,13 +193,16 @@ function sf_vp3_music_export_entries(?string $wanted=null,?array &$excluded=null
         if($row['title']===''){
             $reject('Add a song title in Catalog.');continue;
         }
-        if($kind!=='full'&&$row['duration']<1&&$original<=0&&!$needsReview){
+        if(!$hosted&&$kind!=='full'&&$row['duration']<1&&$original<=0&&!$needsReview){
             $reject('Check the duration or choose Full public stream in Media Health.');continue;
         }
         if($needsReview)$row['requires_full_confirmation']=true;
-        // A review binds only this track and its file. Another song's edit need not cancel publication.
-        $row['revision']=hash('sha256',sf_vp3_music_json([$row,$track['audio'],$kind,$mode,$masterId,$original,
-            $track['editorial_duration_seconds']??null,$asset['sha256']??null,$file['device'],$file['inode'],$file['mtime'],$file['ctime']]));
+        $row+=sf_vp3_mapping_fields($track,$song,$mapping,$file);
+        // The same approved bytes retain their review when switching hosts. Never
+        // include hosting state, private digests or a storage path in the dashboard.
+        $review=array_diff_key($row,array_flip(['requires_full_confirmation','size','mime','extension']));
+        $row['revision']=hash('sha256',sf_vp3_music_json([$review,$file['binding']]));
+        $row['hosted']=$hosted;
         yield [$row,$file,$track];
     }
 }
@@ -231,5 +258,5 @@ function sf_vp3_music_verify_entry(array $row,array $file,array $track): array {
     $fingerprint=$asset?hash('sha256',json_encode([$asset['uuid'],$track['audio'],$sha],JSON_THROW_ON_ERROR)):'';
     try{sf_song_editor_check_length(['duration_ms'=>$ms,'source_fingerprint'=>$fingerprint],$track);}
     catch(InvalidArgumentException $e){sf_vp3_music_fail('short_audio',$e->getMessage());}
-    return $row+['path'=>$file['path'],'duration_ms'=>$ms,'sha256'=>$sha];
+    return $row+['path'=>$file['path'],'duration_ms'=>$ms,'sha256'=>$sha]+array_intersect_key($file,array_flip(['cover_file','album_cover_file']));
 }

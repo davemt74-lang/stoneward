@@ -22,3 +22,7 @@
  .vpsync .vpsync-brief small{margin-left:0}
  .vpsync [data-filter]{flex:1 1 12rem}
 }
+
+.vpsync .vpsync-album{display:flex;align-items:center;gap:.8rem;padding:.75rem;background:#142540;font-size:1rem;margin:1rem 0 0}
+.vpsync .vpsync-album img,.vpsync .vpsync-item img,.vpc-dialog img[width="48"]{object-fit:cover;border-radius:5px;flex:none}
+.vpsync .vpsync-item img{float:left;margin:0 .75rem .5rem 0}

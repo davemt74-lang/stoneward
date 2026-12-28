@@ -115,7 +115,7 @@ function sf_vp3_sync_scan(array $state,array $remote): array {
     $catalog=sf_vp3_music_catalog_snapshot();
     $eligible=[];$ignored=null;
     // Show the remote status of manually approved songs, without enrolling them in automatic sync.
-    foreach(sf_vp3_music_export_entries(null,$ignored,true) as $entry)$eligible[$entry[0]['track_id']]=$entry;
+    foreach(sf_vp3_music_export_entries(null,$ignored,true,true) as $entry)$eligible[$entry[0]['track_id']]=$entry;
     foreach($catalog['rows'] as $t){
         $id=(string)($t['id']??'');if($id==='')continue;
         $key=sf_vp3_publication_key($id);
@@ -173,6 +173,22 @@ function sf_vp3_sync_scan(array $state,array $remote): array {
         $track=$local[$r['id']]??null;$entry=$state['imports'][$c['installation_id'].':'.$rid]??null;
         $s=$track?($track['audio_source']??sf_vp3_music_linked_source($track,$links)):null;
         $r['linked']=$r['selected']&&$track&&sf_track_is_public($track)&&sf_vp3_music_matches_import($track,$s,$entry,$c,$rid);
+        // Keep display fields separate from eligibility and never expose local paths or audio hashes.
+        $sourceRow=$eligible[$r['id']][0]??null;
+        $provider=$item??($items[$r['attach']]??null);
+        $r['mapping']=[
+            'local_album'=>$sourceRow['album']['title']??'',
+            'local_key'=>$sourceRow['album']['source_key']??'',
+            'local_number'=>$sourceRow['track_number']??0,
+            'local_source'=>$sourceRow['artwork_source']??'',
+            'image'=>$sourceRow['artwork']??'','album_image'=>$sourceRow['album']['artwork']??'',
+            'artist'=>$sourceRow['artist']??sf_vp3_music_text($provider['artist']??'',190),
+            'album'=>sf_vp3_music_text($provider['album']??'',190),
+            'album_id'=>(int)($provider['album_id']??0),
+            'track_number'=>(int)($provider['track_number']??0),
+            'artwork'=>in_array($provider['artwork_source']??null,['album','song','none'],true)?$provider['artwork_source']:'',
+            'changed'=>$rid&&$sourceRow&&isset($provider['revision'])&&$provider['revision']!==$sourceRow['revision']
+        ];
         $r['ready']=$r['linked']&&$item['status']==='ready';$r['last']=$item['last']??null;
     }
     unset($r);
@@ -253,7 +269,12 @@ function sf_vp3_sync_execute(array $state,array $j,array $ctx,?string $attachmen
     try{
         sf_vp3_sync_access($j['actor']);
         $key=sf_vp3_publication_key($id);$base=['site_id'=>$c['site_id']];
-        $proof=sf_vp3_connect_provider($c,$base+['action'=>'publish.status','keys'=>[$key]],$ctx);
+        $hint=[];
+        if($attachment===null){
+            foreach(sf_vp3_music_export_entries($id) as [$candidate,$file])
+                if($candidate['revision']===$job['revision'])$hint=$candidate+$file;
+        }
+        $proof=sf_vp3_mapping_preflight($c,$key,$ctx,$hint);
         if(($proof['grant_id']??null)!==$j['grant']||empty($proof['enabled']))
             sf_vp3_music_fail('publishing_disabled','Publishing permission changed. Review in VP3.',403);
         if(isset($proof['publications'][$key])){
@@ -273,9 +294,11 @@ function sf_vp3_sync_execute(array $state,array $j,array $ctx,?string $attachmen
                 $result=sf_vp3_connect_provider($c,$base+['action'=>'publish.attach','recording_id'=>$job['attach'],
                     'source_key'=>$key,'revision'=>$song['revision'],'sha256'=>$song['sha256'],'isrc'=>$song['isrc']],$ctx);
             }else{
-                $payload=array_intersect_key($song,array_flip(['title','artist','release','metadata','isrc','extension','size','duration_ms','sha256','revision']));
-                $payload+=['source_key'=>$key,'genre'=>sf_vp3_music_text(implode(', ',$song['genres']),120)];
-                $result=sf_vp3_connect_provider($c,$base+['action'=>'publish.create','song'=>$payload],['upload'=>$song]+$ctx);
+                $mapped=($proof['catalog_sync']??null)===1;
+                $payload=sf_vp3_mapping_payload($song,$mapped);
+                $song['album_cover_ready']=($proof['album_cover_ready']??false)===true;
+                $files=sf_vp3_mapping_files($song,$mapped);
+                $result=sf_vp3_connect_provider($c,$base+['action'=>'publish.create','song'=>$payload],['upload'=>$files]+$ctx);
             }
             $receipt=$result['published']??[];
         }
