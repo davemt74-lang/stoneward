@@ -62,7 +62,7 @@ function sf_streaming_catalog(bool $includePlaylists=true,bool $resolveLocalLink
         }
         $album=$published[$rid]??null;
         $audio=(string)($track['audio']??'');
-        if(!sf_track_is_vp3_source($track)){
+        if(!sf_track_has_vp3_playback($track)){
             if($audio===($track['private_master_audio']??null))continue;
             if(preg_match('~^/?(assets|uploads)/.+\.(mp3|wav|wave)$~iD',$audio)){
                 $audio='api/streaming-file.php?file='.rawurlencode(rawurldecode(ltrim($audio,'/')));
@@ -75,7 +75,10 @@ function sf_streaming_catalog(bool $includePlaylists=true,bool $resolveLocalLink
         $t['genres']=sf_stream_tags($m['genre']??'',$track['genre']??'',$m['subgenre']??'',$track['subgenre']??'',$albumGenres[$rid]??'');
         $t['moods']=sf_stream_tags($track['mood']??[]);
         if(count($owners)>1)$t['songArtwork']=sf_stream_art($track['artwork']??'');
-        if(sf_track_is_vp3_source($track))$t['audio_source']=$track['audio_source'];
+        if(sf_track_has_vp3_playback($track)){
+            $t['audio']='';$t['audio_source']=$track['audio_source'];
+            if(sf_track_is_vp3_hosted($track))$t['vp3_hosted']=true;
+        }
         elseif(isset($linked[$id])&&($source=sf_vp3_music_linked_source($track,$linked,true))){
             $t['audio']='';$t['audio_source']=$source;
         }

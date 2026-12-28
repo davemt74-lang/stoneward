@@ -14,7 +14,9 @@
     let mark=null,dismissMoment=null;
     const track = () => order[index];
     const preview = () => !track()?.teaser && needsPreview();
-    const external = () => !!track()?.audio_source || !localSource(track()?.audio);
+    // Hosted guest playback receives a short VP3 rendition, never the full local file.
+    const hosted = () => track()?.vp3_hosted === true;
+    const external = () => !hosted() && (!!track()?.audio_source || !localSource(track()?.audio));
     const position = () => locked ? resumeAt : restore ? resumeAt : audio.currentTime || 0;
     const duration = () => {
       const actual = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : track()?.duration || 0;
@@ -49,6 +51,7 @@
       } catch { return false; }
     }
     function source() {
+      if (hosted() || track()?.audio_source || !track()?.audio) throw new Error('Unavailable recording');
       const url = new URL(track().audio, document.baseURI);
       if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Unsupported audio');
       if (!track().teaser && localSource(url)) url.searchParams.set('listen',preview() ? 'preview' : 'full');
@@ -160,11 +163,14 @@
     }
     function vp3Player() {
       return vp3 ||= provider.create({
-        audio, isActive:() => provider.supports(track()) && !preview(),
+        audio, isActive:() => provider.supports(track()) && (!preview() || hosted()),
         resolveSource:async (song,signal) => {
           const response = await fetch('api/vp3-music-source.php?'+new URLSearchParams({track_id:song.id}),{signal,cache:'no-store'});
           if (!response.ok) throw new Error('Provider unavailable');
-          return response.json();
+          const result = await response.json();
+          if (song.vp3_hosted && result.source?.mode !== (preview() ? 'preview' : 'full'))
+            throw new Error('Playback permission changed');
+          return result;
         },
         recoveryUrl:(track_id,digest,recording)=>new URL('api/vp3-recovery.php?'+new URLSearchParams({track_id,digest,recording}),document.baseURI).href,
         isLooping:() => repeat==='one',
@@ -482,7 +488,13 @@
       wantsPlay=true;waiting=false;publish();
     });
     for (const event of ['pause','loadedmetadata','durationchange','seeked']) audio.addEventListener(event,publish);
-    return {state,startFilm,isFilmPlay:id=>filmPlays.has(id),select,startSession,endSession,discover,clearDiscovery,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,chooseNext,messageSong,pause,
+    function hostingChanged(changed) {
+      if (!changed.has(track()?.id)) return;
+      const at=position();
+      unload(); wantsPlay=false; locked=false; resumeAt=at;
+      publish();
+    }
+    return {state,hostingChanged,startFilm,isFilmPlay:id=>filmPlays.has(id),select,startSession,endSession,discover,clearDiscovery,tune,leaveRadio,clearRadioHistory,step,start,append,remove,shuffle,cycle,seek,changeAccess,publish,playMessage,chooseNext,messageSong,pause,
       toggle:()=>audio.paused && !waiting ? play() : pause()};
   }
   window.StonefellowStreamingPlayer={create};

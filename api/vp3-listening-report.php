@@ -108,7 +108,7 @@ function sf_vp3_listening_action(array $input,int $actor,array $ctx): array {
             $digest=$entry['audio_sha256']??'';
             if($enabled){
                 require_once __DIR__.'/vp3-music-export-source.php';
-                if($state['pending']||!isset($links[$trackId])||$links[$trackId]['source']['recording_id']!==$id||
+                if(sf_track_is_vp3_hosted($tracks[$trackId]??[])||$state['pending']||!isset($links[$trackId])||$links[$trackId]['source']['recording_id']!==$id||
                     sf_vp3_recovery_source($trackId,$entry)['sha256']!==$digest)
                     sf_vp3_music_fail('source_changed','Review this recording before enabling recovery.',409);
             }
@@ -124,7 +124,7 @@ function sf_vp3_listening_action(array $input,int $actor,array $ctx): array {
         }
         $options=[];
         foreach($links as $trackId=>$link){
-            if(empty($link['audio_sha256'])||!isset($tracks[$trackId]))continue;
+            if(empty($link['audio_sha256'])||!isset($tracks[$trackId])||sf_track_is_vp3_hosted($tracks[$trackId]))continue;
             $options[]=['id'=>$link['source']['recording_id'],'title'=>$tracks[$trackId]['title']??$trackId,
                 'enabled'=>sf_vp3_recovery_digest($state,$link['source'],(string)$trackId,$links)!==null];
         }

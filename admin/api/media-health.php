@@ -11,7 +11,9 @@ $admin=sf_admin_require_auth($method!=='GET');
 sf_media_ensure_schema();
 
 /** No URL, catalog field, or stored_path may escape the application's storage root. */
-function sf_media_health_file(array $asset): array {
+function sf_media_health_file(array $asset,?array $archives=null): array {
+    if(($asset['category']??'')==='audio'&&($archives===null?sf_vp3_hosted_local_media($asset):sf_vp3_index_has_media($archives,$asset)))
+        return ['ok'=>false,'status'=>'vp3_archive'];
     $path=(string)($asset['stored_path']??'');
     if(!preg_match('~^storage/media/[a-zA-Z0-9_./-]+$~D',$path)
         ||str_contains('/'.$path.'/','/../')||str_contains('/'.$path.'/','/./'))
@@ -45,9 +47,9 @@ function sf_media_health_track(array $track,array $audio,?array $connection=null
     $public=sf_track_is_public($track);
     $kind=$track['public_stream_kind']??(in_array($track['audio_publishing_mode']??'',['preview_only','preview_master_split'],true)?'preview':'local');
     $base=['id'=>$id,'title'=>(string)($track['title']??'Untitled'),'public'=>$public,'catalog_seconds'=>(float)($track['editorial_duration_seconds']??$track['duration']??0)];
-    if(sf_track_is_vp3_source($track)){
+    if(sf_track_has_vp3_playback($track)){
         $ready=sf_vp3_music_source_for_track($track,$connection)!==null;
-        return $base+['kind'=>'vp3','status'=>$ready?'vp3_ready':'vp3_unavailable','audio'=>'','audio_source'=>$track['audio_source']??null,
+        return $base+['kind'=>'vp3','status'=>$ready?'vp3_ready':'vp3_unavailable','audio'=>'','audio_source'=>sf_public_track_projection($track)['audio_source']??null,
             'asset_seconds'=>null,'master_seconds'=>null,'managed_asset_id'=>0,'media_primary_asset'=>0,'can_relink'=>false];
     }
     $masterId=(int)($track['media_private_master_asset']??0);
@@ -106,8 +108,10 @@ function sf_media_health_track(array $track,array $audio,?array $connection=null
 
 function sf_media_health_audit(): array {
     $all=sf_media_list('','',1000);$audio=[];$candidates=[];$broken=[];
+    $catalog=sf_catalog();$archives=sf_vp3_hosted_media_index($catalog);
     foreach($all as $asset){
-        $status=sf_media_health_file($asset);
+        $status=sf_media_health_file($asset,$archives);
+        if($status['status']==='vp3_archive')continue;
         if(!$status['ok'])$broken[]=['id'=>(int)$asset['id'],'category'=>(string)$asset['category'],
             'name'=>(string)($asset['original_name']??''),'stored_path'=>(string)$asset['stored_path'],'status'=>$status['status']];
         if(($asset['category']??'')!=='audio')continue;
@@ -118,11 +122,11 @@ function sf_media_health_audit(): array {
                 'uuid'=>(string)$asset['uuid'],'seconds'=>(float)($asset['duration_seconds']??0)];
         }
     }
-    $catalog=sf_catalog();$tracks=[];$publicCount=0;$issues=0;$ready=0;
+    $tracks=[];$publicCount=0;$issues=0;$ready=0;
     $connection=null;
     foreach(array_slice($catalog,0,600) as $track){
         if(!is_array($track)||empty($track['id']))continue;
-        if(sf_track_is_vp3_source($track)&&$connection===null){
+        if(sf_track_has_vp3_playback($track)&&$connection===null){
             try{$connection=sf_vp3_music_read_state();}catch(SfVp3MusicException){$connection=[];}
         }
         $row=sf_media_health_track($track,$audio,$connection);

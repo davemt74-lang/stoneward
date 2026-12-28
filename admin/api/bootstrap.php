@@ -86,6 +86,25 @@ function sf_admin_write_catalog(array $catalog,?string $expectedContentHash=null
             ||!hash_equals($expectedContentHash,hash('sha256',$current)))
             throw new RuntimeException('Catalog changed during Agent review; no edit was saved.');
     }
+    // A stale editor or automation must never reset exclusive playback or expose a
+    // retained audio reference. The migration attaches a marker to an existing row.
+    if(is_file($catalogPath)){
+        $prior=json_decode($current??file_get_contents($catalogPath),true);
+        if(!is_array($prior))throw new RuntimeException('Restore the current catalog before writing.');
+        $nextRows=array_column($catalog,null,'id');
+        foreach($prior as $priorTrack){
+            if(!isset($priorTrack['vp3_hosted']))continue;
+            $nextTrack=$nextRows[$priorTrack['id']]??null;
+            if(!is_array($nextTrack)||!isset($nextTrack['vp3_hosted']))
+                throw new RuntimeException('Refresh the catalog before changing a VP3-hosted song.');
+            foreach(['recording_id','site_id','installation_id','source_key','asset_id','sha256'] as $field)
+                if(($priorTrack['vp3_hosted'][$field]??null)!==($nextTrack['vp3_hosted'][$field]??null))
+                    throw new RuntimeException('Verify the original VP3 hosting identity before saving.');
+            foreach(['audio','media_primary_asset','private_master_audio','media_private_master_asset'] as $field)
+                if(($priorTrack[$field]??null)!==($nextTrack[$field]??null))
+                    throw new RuntimeException('The audio archive for a VP3-hosted song must be retained.');
+        }
+    }
     $tmp=$catalogPath.'.tmp.'.bin2hex(random_bytes(3));
     if(file_put_contents($tmp,$json,LOCK_EX)===false) throw new RuntimeException('Could not write catalog.');
     if(!rename($tmp,$catalogPath)){@unlink($tmp);throw new RuntimeException('Could not finalize catalog.');}

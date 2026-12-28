@@ -14,7 +14,8 @@ function render(c,owned,query=''){
     const granted=Math.max(0,Number(rights.granted||0)),reserved=Math.max(0,Number(rights.reserved_or_used||0)),available=Math.max(0,Number(rights.available||0));
     const pkg=Array.isArray(rights.packages)?rights.packages:[];
     const track=c.trackById(id);
-    const play=track?.audio&&t.can_play?`<button class="buy-primary compact" type="button" data-owned-play="${esc(id)}">Play</button>`:'';
+    const canPlay=track?.vp3_hosted ? window.SFVP3Music?.supports(track) : track?.audio;
+    const play=canPlay&&t.can_play?`<button class="buy-primary compact" type="button" data-owned-play="${esc(id)}">Play</button>`:'';
     const download=t.download_ready?`<a class="text-control compact" href="api/fan-owned-download.php?id=${esc(encodeURIComponent(id))}" download>Download master</a>`:'<small class="library-owned-unavailable">Original master not published</small>';
     const art=t.artwork?`<img src="${esc(t.artwork)}" alt="">`:'<span>SF</span>';
     return `<article class="my-library-card library-owned-card">

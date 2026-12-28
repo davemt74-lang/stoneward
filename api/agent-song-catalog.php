@@ -5,6 +5,7 @@ declare(strict_types=1);
  * No model-facing endpoint, no automatic release creation, no master exposure.
  */
 require_once __DIR__.'/agent-song-intake.php';
+require_once __DIR__.'/vp3-music-reference.php';
 
 function sf_agent_song_catalog_track_id(string $key):string {
     if(!preg_match('/^[a-f0-9]{32}$/D',$key))throw new InvalidArgumentException('Invalid song draft identifier.');
@@ -19,6 +20,8 @@ function sf_agent_song_catalog_candidate(array $draft,array $master,array $previ
     $id=sf_agent_song_catalog_track_id((string)($draft['request_key']??''));
     // The preflight may discover an already-published copy of this same stable
     // track ID after a crash. Validate all other ISRC collisions normally.
+    if(sf_vp3_hosted_local_media($master,$catalog)||sf_vp3_hosted_local_media($preview,$catalog))
+        throw new RuntimeException('This recording is already hosted on VP3. Choose a separate recording.');
     $otherTracks=array_values(array_filter($catalog,static fn($t)=>($t['id']??'')!==$id));
     $ready=sf_agent_song_intake_readiness($draft,$master,$cover,$otherTracks);
     if(!$ready['ready'])throw new RuntimeException('Private song readiness changed: '.implode(' ',$ready['blockers']));

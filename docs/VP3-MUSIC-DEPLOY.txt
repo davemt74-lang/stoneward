@@ -65,6 +65,26 @@ Stoneward creates its campaign tables on demand. Preserve the database and priva
    audio with the existing catalog entry. Live Streaming can now serve
    the full song from VP3. Guest preview limits still apply.
 
+   Optional exclusive hosting requires the matching VP3 Cloud release and
+   Database Upgrade on VP3 first. Back up both sites. From Publish to VP3,
+   under Streaming host choose linked originals individually or select all
+   eligible. Use VP3 for streaming verifies each full recording and guest
+   preview before changing the playback source for that song. Try one first.
+   Failed items stay on their previous setting. Retry them separately.
+
+   After the switch the retained copies are excluded from streaming. No
+   local recovery is allowed. Reconnect or repair access on VP3 if needed.
+   Do not roll back to older player code while a site uses this mode.
+   Keep the catalog and private VP3 connection state together on restore.
+   Paid fulfillment remains separate. Rewrites for legacy public audio must
+   be enabled and old cached media purged. A preview on this site does not
+   restrict a separately public full VP3 release.
+
+   The VP3 connection manager can see one evolving Main Feed card per site.
+   Publication, connection, verification and activation are Media & Entertainment
+   history. These events are separate from a visitor's listening activity.
+
+   For songs left on ordinary linked playback, the previous rules still apply.
    Keep the original public files, private masters and a separate backup.
    Stoneward verifies the linked copy against the local file. Guest previews
    and other players may still need local audio. Deleting, replacing or

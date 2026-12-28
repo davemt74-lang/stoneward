@@ -259,6 +259,7 @@ try{
             throw new RuntimeException('Wrong audio in batch');
     }
     managedCheck(true,'43 of 43 VP3 streams matched the approved public audio byte for byte');
+    if(in_array('--hosted',$argv,true))require __DIR__.'/vp3-inaccessible-batch.inc.php';
 }finally{
     fwrite($pipes[0],"\n");fclose($pipes[0]);fclose($pipes[1]);proc_close($server);
 }

@@ -11,6 +11,8 @@ function sf_media_catalog_authorized_asset(?array $asset,int $owner,string $cate
         throw new InvalidArgumentException('Only MP3 and WAV recordings can enter the song catalog.');
     if(!preg_match('/^[a-f0-9]{64}$/D',(string)($asset['sha256']??'')))
         throw new RuntimeException('Media checksum is unavailable.');
+    if($category==='audio'&&function_exists('sf_catalog')&&sf_vp3_hosted_local_media($asset))
+        throw new RuntimeException('This recording is already hosted on VP3. Choose a separate recording.');
     $root=realpath(SF_ROOT.'/storage/media');
     $path=realpath(SF_ROOT.'/'.ltrim((string)($asset['stored_path']??''),'/'));
     if(!$root||!$path||!str_starts_with($path,$root.DIRECTORY_SEPARATOR)

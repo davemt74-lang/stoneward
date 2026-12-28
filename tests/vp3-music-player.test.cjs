@@ -333,3 +333,49 @@ test('a late fallback cannot replace a new song',async()=>{
   f.mode.outage=null;await f.controller.play({...track,id:'other'},{position:0});release();await tick();
   assert.equal(f.controller.state().kind,'vp3');assert.equal(f.controller.state().track_id,'other');assert.equal(f.audio.paused,false);f.controller.dispose();
 });
+
+const hostedTrack={...track,vp3_hosted:true};
+function hostedFixture(mode='full',changes={}){
+  const source={...track.audio_source,provider_api:'https://vp3.example.test/api/music-provider-v1.php',
+    hosted_grant:'mhg1.test.'+'b'.repeat(64),play_id:webcrypto.randomUUID(),asset_id:'44444444-4444-4444-8444-444444444444',
+    mode,sha256:'a'.repeat(64),mime:'audio/mpeg',byte_size:12000,recovery_sha256:'a'.repeat(64),...changes};
+  const f=recoverable({resolveSource:async()=>({source})});
+  f.mode.badReceipt={mode};
+  return {...f,source};
+}
+for(const mode of ['full','preview']){
+  test('a hosted '+mode+' uses its bound play and never recovers to the local archive',async()=>{
+    const f=hostedFixture(mode);
+    await f.controller.play(hostedTrack);await tick();
+    assert.equal(f.begins()[0].body.play_id,f.source.play_id);
+    assert.equal(f.begins()[0].body.hosted_grant,f.source.hosted_grant);
+    assert.equal(JSON.stringify(f.controller.state()).includes(f.source.hosted_grant),false);
+    f.mode.outage='playback.renew';await assert.rejects(f.controller.renew());await tick();
+    assert.equal(f.audio.paused,true);assert.equal(f.controller.state().kind,'vp3');
+    assert.notEqual(f.audio.src,'/api/vp3-recovery.php');f.controller.dispose();
+  });
+}
+test('hosted playback rejects missing or malformed authorization before requesting a session',async()=>{
+  assert.equal(music.hasPlayableSource({vp3_hosted:true,audio:'assets/private.mp3'}),false);
+  for(const f of [recoverable(),hostedFixture('full',{hosted_grant:'invalid'}),hostedFixture('full',{play_id:'invalid'})]){
+    await assert.rejects(f.controller.play(hostedTrack));
+    assert.equal(f.calls.length,0);assert.equal(f.audio.plays,0);f.controller.dispose();
+  }
+});
+for(const [key,field,value] of [['badReceipt','mode','full'],['badReceipt','asset_id',ids.site_id],
+  ['badMedia','etag','"sha256-'+'c'.repeat(64)+'"'],['badMedia','mime','audio/wav'],['badMedia','byte_size',11999]]){
+  test('a hosted preview rejects mismatched '+field+' before playing audio',async()=>{
+    const f=hostedFixture('preview');
+    f.mode[key]={...f.mode[key],[field]:value};await assert.rejects(f.controller.play(hostedTrack));
+    assert.equal(f.audio.src,'');assert.equal(f.audio.plays,0);f.controller.dispose();
+  });
+}
+test('a site throttle waits for explicit retry without local fallback or immediate resends',async()=>{
+  let requests=0;
+  const f=recoverable({fetch:async()=>{
+    requests++;
+    return {ok:false,status:429,json:async()=>({ok:false,protocol:music.protocol,retryable:true,details:{retry_after_seconds:30}})};
+  }});
+  await assert.rejects(f.controller.play(track),/30 seconds/);
+  assert.equal(requests,1);assert.equal(f.audio.plays,0);f.controller.dispose();
+});

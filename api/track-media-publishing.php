@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/vp3-music-reference.php';
 /**
  * Section 85B: finish the EXISTING Media Library track roles. Do not build a
  * parallel uploader or catalog. Audio original and public preview must differ.
@@ -61,11 +62,12 @@ function sf_track_media_publication_status(string $trackId):array {
     $master=sf_track_media_master_reference($track);
     $preview=(string)($track['audio']??'');
     $ready=false;
-    if($master!==''&&function_exists('sf_fan_owned_media_ready'))$ready=sf_fan_owned_media_ready($master);
+    $hosted=sf_track_is_vp3_hosted($track);
+    if(!$hosted&&$master!==''&&function_exists('sf_fan_owned_media_ready'))$ready=sf_fan_owned_media_ready($master);
     return ['mode'=>(string)($track['audio_publishing_mode']??'legacy'),
-        'public_preview'=>$preview!=='' && str_starts_with($preview,'api/media.php?id='),
+        'vp3_hosted'=>$hosted,'public_preview'=>!$hosted&&$preview!=='' && str_starts_with($preview,'api/media.php?id='),
         'master_asset_id'=>(int)($track['media_private_master_asset']??0),
         'master_reference'=>$master,
         'private_master'=>$master!=='','download_ready'=>$ready,
-        'hint'=>!$master?'Choose a separate private MP3/WAV original.':(!$ready?'Private master missing or unavailable.':'Original validated for owned downloads.')];
+        'hint'=>$hosted?'Play this song through VP3. Purchased downloads are checked separately when requested.':(!$master?'Choose a separate private MP3/WAV original.':(!$ready?'Private master missing or unavailable.':'Original validated for owned downloads.'))];
 }

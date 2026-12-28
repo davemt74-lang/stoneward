@@ -22,7 +22,7 @@ try{
     // Explicit trusted PHP dependency for the isolated integration fixture; never supplied by HTTP or environment.
     $context=function_exists('sf_vp3_music_runtime_context')?sf_vp3_music_runtime_context():[];
     $context=is_array($context)?$context:[];
-    if(in_array($body['action']??null,['connect','pair_start','pair_poll','pair_cancel','disconnect','dashboard','publish_catalog','publish','catalog','import','resume',
+    if(in_array($body['action']??null,['connect','pair_start','pair_poll','pair_cancel','disconnect','dashboard','activate_hosting','publish_catalog','publish','catalog','import','resume',
         'sync_inventory','sync_preview','sync_configure','sync_run','sync_retry','sync_attach','connect_health','artist_preview','artist_submit',
         'artist_withdraw','edition_pilot','listening_report','recovery_policy','selection_patch'],true))
         $context['site_base_url']=sf_public_base_url();

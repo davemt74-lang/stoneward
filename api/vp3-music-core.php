@@ -183,6 +183,8 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
                 default=>null};
             if($explanation)sf_vp3_music_fail($code,$explanation,$status===413?413:409);
         }
+        if($code==='hosted_unavailable')sf_vp3_music_fail('hosted_unavailable','Check the selected VP3 recording, its audio and the current site connection.',409);
+        if($code==='preview_unavailable')sf_vp3_music_fail('preview_unavailable','VP3 could not verify a safe preview. Check the audio format and duration.',422);
         if($code==='missing_authorization')sf_vp3_music_fail($code,'The VP3 host did not forward the Authorization header to PHP. Check hosting settings.',502);
         if($code==='artist_conflict')sf_vp3_music_fail($code,'Artist details changed. Refresh the preview first.',409);
         if($code==='unit_conflict')sf_vp3_music_fail($code,'Select the edition again to use a new request.',409);
@@ -479,6 +481,25 @@ function sf_vp3_music_stage(array $catalog,array $imports,array $items,array $c,
                     sf_vp3_music_fail('catalog_identity_conflict','The returned recording does not identify a unique local song.',409);
                 $claimed[$local]=true;
             }
+            // A migrated original stays artist-owned. A refresh checks only the provider identity.
+            if(isset($original['vp3_hosted'])){
+                $host=$original['vp3_hosted'];
+                $ready=is_array($host)&&($host['site_id']??null)===$c['site_id']
+                    &&($host['installation_id']??null)===$c['installation_id']
+                    &&($host['recording_id']??null)===$recording&&$item['availability']==='ready'
+                    &&($host['asset_id']??null)===$item['asset_id']&&$item['asset_id']===$item['origin_asset_id']
+                    &&($host['sha256']??null)===$item['origin_sha256'];
+                if($ready){
+                    $imports[$key]=['track_id'=>$local,'site_id'=>$c['site_id'],'local_stream'=>true,
+                        'asset_id'=>$host['asset_id'],'audio_sha256'=>$host['sha256'],'availability'=>'ready',
+                        'hosted'=>true,'updated_at'=>gmdate('c')];$updated++;
+                }else{
+                    if(!empty($known['local_stream']))$imports[$key]['availability']='unavailable';
+                    $unavailable++;
+                }
+                $tracks[]=['id'=>$local,'recording_id'=>$recording,'status'=>$ready?'linked':'unavailable'];
+                continue;
+            }
             $ready=$local!==null&&!empty($original['audio'])&&!isset($original['audio_source'])
                 &&$item['availability']==='ready'&&$item['asset_id']===$item['origin_asset_id'];
             $digest=$item['origin_sha256']??'';
@@ -492,7 +513,7 @@ function sf_vp3_music_stage(array $catalog,array $imports,array $items,array $c,
             $ready=$stamp!==null;
             if($ready){
                 $imports[$key]=['track_id'=>$local,'site_id'=>$c['site_id'],'local_stream'=>true,
-                    'audio_sha256'=>$digest,'copy_review'=>$approval,'stamp'=>$stamp,'audio_ref'=>hash('sha256',$original['audio']),'availability'=>'ready','updated_at'=>gmdate('c')];
+                    'audio_sha256'=>$digest,'asset_id'=>$item['asset_id'],'copy_review'=>$approval,'stamp'=>$stamp,'audio_ref'=>hash('sha256',$original['audio']),'availability'=>'ready','updated_at'=>gmdate('c')];
                 $updated++;
             }else{
                 // A missing fingerprint must not turn a known local return into
@@ -572,6 +593,20 @@ function sf_vp3_music_continue_import(string $request,int $revision,array $conte
     }
     if($p['connection_revision']!==$revision)sf_vp3_music_fail('connection_conflict','The connection changed. Discard and review the import again.',409);
     $c=sf_vp3_music_active_connection($state);
+    if($p['phase']==='staged'&&array_filter($p['stage']['catalog']??[],static fn($row)=>isset($row['vp3_hosted']))){
+        // A crashed writer can resume after remote selection or visibility changed.
+        $selection=$p['selection'];
+        $fresh=sf_vp3_music_manifest($c,$selection,$context);
+        $ready=[];
+        foreach($fresh as $item)if($item['availability']==='ready')$ready[$item['recording_id']]=$item;
+        foreach($p['stage']['catalog'] as $row){
+            $h=$row['vp3_hosted']??null;
+            if(!$h||!in_array($h['recording_id'],$selection['recording_ids'],true))continue;
+            $item=$ready[$h['recording_id']]??null;
+            if(($item['asset_id']??null)!==$h['asset_id']||($item['origin_sha256']??null)!==$h['sha256'])
+                sf_vp3_music_fail('provider_conflict','VP3 hosting changed. Discard the interrupted import and refresh.',409);
+        }
+    }
     if($p['phase']==='selection_pending'){
         $selection=sf_vp3_music_backend($c,['action'=>'selection.update','request_id'=>$request,
             'expected_selection_revision'=>$p['input']['expected_selection_revision'],'recording_ids'=>$p['input']['recording_ids']],$context);
@@ -679,7 +714,7 @@ function sf_vp3_music_action(array $input,int $actorId,array $context=[]): array
         require_once __DIR__.'/vp3-catalog-sync.php';
         return sf_vp3_catalog_action($input,$actorId,$context);
     }
-    if(in_array($action,['pair_start','pair_poll','pair_cancel','dashboard','publish_catalog','publish'],true)){
+    if(in_array($action,['pair_start','pair_poll','pair_cancel','dashboard','publish_catalog','publish','activate_hosting'],true)){
         require_once __DIR__.'/vp3-music-connect.php';
         return sf_vp3_connect_action($input,$actorId,$context);
     }
@@ -758,7 +793,7 @@ function sf_vp3_music_local_links(array $state,bool $includeUnavailable=false): 
         $seen[$entry['track_id']]=true;
         require_once __DIR__.'/vp3-music-export-source.php';
         $protected??=sf_vp3_music_private_media(sf_catalog());
-        $links[$entry['track_id']]=['protected'=>$protected,'audio_sha256'=>$entry['audio_sha256'],'copy_review'=>$entry['copy_review']??null,'stamp'=>$entry['stamp']??null,'ref'=>$entry['audio_ref'],'source'=>['kind'=>'vp3',
+        $links[$entry['track_id']]=['protected'=>$protected,'audio_sha256'=>$entry['audio_sha256'],'copy_review'=>$entry['copy_review']??null,'stamp'=>$entry['stamp']??null,'asset_id'=>$entry['asset_id']??null,'hosted'=>!empty($entry['hosted']),'ref'=>$entry['audio_ref']??null,'source'=>['kind'=>'vp3',
             'installation_id'=>$c['installation_id'],'site_id'=>$c['site_id'],'recording_id'=>$recording]];
     }
     return $links;
@@ -766,6 +801,7 @@ function sf_vp3_music_local_links(array $state,bool $includeUnavailable=false): 
 // Recheck bytes on import and actual resolution. A bulk library projection
 // may reuse a prior verification only while the file attributes still match.
 function sf_vp3_audio_pin(array $track,string $digest,?string $prior=null,?string $approval=null,?array $protected=null): ?string {
+    if(isset($track['vp3_hosted']))return null;
     $audio=$track['audio']??null;
     if(!is_string($audio)||$audio===''||isset($track['audio_source'])||!sf_track_is_public($track)
         ||($track['state']??'published')!=='published'||!in_array($track['public_stream_kind']??'',['','full'],true)
@@ -786,7 +822,16 @@ function sf_vp3_audio_pin(array $track,string $digest,?string $prior=null,?strin
 }
 function sf_vp3_music_linked_source(array $track,array $links,bool $bulk=false): ?array {
     $link=$links[$track['id']??'']??null;
-    if(!$link||!sf_vp3_audio_pin($track,$link['audio_sha256']??'',$bulk?($link['stamp']??null):null,
+    if(isset($track['vp3_hosted'])){
+        $h=$track['vp3_hosted'];
+        if(!is_array($h)||!$link||!sf_track_is_public($track)||($track['state']??'published')!=='published'
+            ||!preg_match('/^[a-f0-9]{64}$/D',$h['sha256']??'')||$h['sha256']!==$link['audio_sha256']
+            ||empty($h['asset_id'])||(!empty($link['asset_id'])&&$link['asset_id']!==$h['asset_id'])
+            ||($h['source_key']??'')!==hash('sha256','stoneward-track:'.$track['id']))return null;
+        foreach(['installation_id','site_id','recording_id'] as $k)if(($h[$k]??null)!==$link['source'][$k])return null;
+        return $link['source'];
+    }
+    if(!$link||!empty($link['hosted'])||!sf_vp3_audio_pin($track,$link['audio_sha256']??'',$bulk?($link['stamp']??null):null,
         $link['copy_review']??null,$link['protected']??null))return null;
     return $link['source'];
 }
@@ -803,6 +848,7 @@ function sf_vp3_music_matches_import(array $track,mixed $source,mixed $entry,arr
 function sf_vp3_music_source_for_track(array $track,?array $stateSnapshot=null): ?array {
     if(!function_exists('sf_track_is_public')||!sf_track_is_public($track))return null;
     $state=$stateSnapshot??sf_vp3_music_read_state();$c=$state['connection']??null;
+    if(isset($track['vp3_hosted'])&&isset($track['audio_source']))return null;
     $s=$track['audio_source']??sf_vp3_music_linked_source($track,sf_vp3_music_local_links($state));
     $recording=$s['recording_id']??null;
     if(!is_string($recording)||($c['state']??null)!=='ready'||!in_array($recording,(array)($c['recording_ids']??[]),true)

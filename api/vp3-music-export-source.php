@@ -50,6 +50,7 @@ function sf_vp3_music_private_media(array $catalog): array {
 
 /** Only the server selects the listening file. Reasons are safe to display to the artist admin. */
 function sf_vp3_music_export_file(array $track,array $private,?string &$reason=null): ?array {
+    if(isset($track['vp3_hosted']))return null;
     $audio=$track['audio']??'';
     $reason='Choose a local MP3 or PCM WAV listening copy in Media Health.';
     if(!is_string($audio)||$audio===''||str_starts_with($audio,'//')||sf_track_is_vp3_source($track))return null;
@@ -115,7 +116,7 @@ function sf_vp3_music_export_entries(?string $wanted=null,?array &$excluded=null
     foreach(sf_streaming_catalog(false,false)['tracks'] as $song)$available[$song['id']]=$song;
     foreach($catalog as $track){
         $id=(string)($track['id']??'');
-        if($wanted!==null&&$wanted!==$id)continue;
+        if(isset($track['vp3_hosted'])||($wanted!==null&&$wanted!==$id))continue;
         // This list is a publication inventory, never a private-draft or deleted-song listing.
         if(!sf_track_is_public($track)||($track['state']??'published')!=='published'||!($track['public_visible']??true))continue;
         $reject=static function(string $reason)use(&$excluded,$track,$id):void{

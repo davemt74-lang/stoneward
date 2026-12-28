@@ -139,11 +139,11 @@ function sf_vp3_v2_renew(array $state,array $ctx):array {
     if(!isset($c['security']))return $state;
     sf_vp3_v2_require_origin($c['origin'],$ctx);
     if(!isset($c['renewal_payload'])&&$c['expires_ms']>time()*1000+7*86400000)return $state;
-    if(!empty($state['pending'])||($state['pairing']['proof']['expires_at']??0)>time())return $state;
+    if(($state['pairing']['proof']['expires_at']??0)>time())return $state;
     require_once __DIR__.'/ai.php';
     $c=sf_vp3_music_mutate(function(&$s)use($state,$c){
         sf_vp3_music_expect_revision($s,$state['revision']);
-        if(!empty($s['pending'])||($s['pairing']['proof']['expires_at']??0)>time()
+        if(($s['pairing']['proof']['expires_at']??0)>time()
             ||$s['connection']['credential_payload']!==$c['credential_payload'])return null;
         $s['connection']['renewal_payload']??=sf_ai_encrypt('vmp1_'.bin2hex(random_bytes(32)));
         return $s['connection'];

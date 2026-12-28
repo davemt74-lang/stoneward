@@ -19,8 +19,7 @@ if($audioRequest){
     header('Cross-Origin-Resource-Policy: same-origin');
 }
 if(!sf_installed())sf_json_response(['ok'=>false,'message'=>'Stonefellow installation required.'],503);
-if($action==='stream'&&sf_guest_preview_required())
-    sf_json_response(['ok'=>false,'code'=>'sign_in_required','message'=>'Sign in to play this provider recording.'],403);
+$preview=$action==='stream'&&sf_guest_preview_required();
 $hostMode=($_GET['host']??'')==='1';
 $post=$method==='POST';
 $followRequest=$post&&$action==='follow';
@@ -240,7 +239,10 @@ try{
             if(($playable['kind']??null)!=='vp3')throw new OutOfBoundsException('Session audio is unavailable.');
             $db->commit();
             header('Cache-Control: no-store, private');
-            sf_json_response(['ok'=>true,'source'=>$playable['source']]);
+            require_once __DIR__.'/vp3-hosted-playback.php';
+            if($preview&&!sf_track_is_vp3_hosted(sf_canvas_audio_public_track($playable['track_id'])??[]))
+                sf_json_response(['ok'=>false,'code'=>'sign_in_required','message'=>'Sign in to play this provider recording.'],403);
+            sf_json_response(['ok'=>true,'source'=>sf_vp3_authorize_playable($playable,$preview)]);
         }
         if($audioRequest){
             $item=$_GET['item']??null;

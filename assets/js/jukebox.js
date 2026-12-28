@@ -1188,7 +1188,7 @@
       allowed: state.remote_listening === true && phaseOf(state) === 'live',
       online: Boolean(state.online),
       itemId: state.current?.id ?? '',
-      track: state.current ? {id: state.current.track_id, audio_source: state.current.audio_source, audio_publishing_mode: state.current.audio_publishing_mode} : null,
+      track: state.current ? {id: state.current.track_id, vp3_hosted:state.current.vp3_hosted, audio_source: state.current.audio_source, audio_publishing_mode: state.current.audio_publishing_mode} : null,
       generation: Number(transport?.generation ?? -1),
       transport: transport?.status ?? 'offline',
       seconds: Number(transport?.position_ms || 0) / 1000,
@@ -1481,7 +1481,7 @@
       clearHostSource();
       currentItem = String(item.id);
       const seconds = Number(state.transport?.position_ms ?? Number(state.seconds) * 1000) / 1000;
-      hostSourceTrack = {id: item.track_id, audio_source: item.audio_source, audio_publishing_mode: item.audio_publishing_mode};
+      hostSourceTrack = {id: item.track_id, vp3_hosted:item.vp3_hosted, audio_source: item.audio_source, audio_publishing_mode: item.audio_publishing_mode};
       if (window.SFVP3Music?.supports(hostSourceTrack)) {
         const selectedItem = currentItem;
         hostStartPosition = Math.max(0, seconds || 0);

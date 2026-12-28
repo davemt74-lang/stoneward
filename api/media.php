@@ -3,6 +3,10 @@ declare(strict_types=1);require __DIR__.'/bootstrap.php';
 header('Cache-Control: private, no-store, no-transform');
 sf_media_ensure_schema();$id=sf_clean_text($_GET['id']??'',64);$variant=sf_clean_text($_GET['variant']??'original',20);$download=!empty($_GET['download']);$asset=sf_media_asset($id);if(!$asset){http_response_code(404);exit('Media not found.');}
 require_once __DIR__.'/media-stream-range.php';
+// Block legacy bookmarks, variants, HEAD and byte ranges before touching a retained recording.
+if(($asset['category']??'')==='audio'&&sf_vp3_hosted_local_media($asset)){
+    http_response_code(404);exit('Media not available.');
+}
 // A private original must remain closed even if a stale/duplicate public
 // media link exists. The website owned-download endpoint verifies purchase.
 if(sf_media_protected_master_asset((int)$asset['id'])){

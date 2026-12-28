@@ -5,7 +5,7 @@ require_once __DIR__.'/vp3-music-reference.php';
  * 84B7: a read-only, account-scoped native playback contract.
  * Physical vinyl credits never create digital access.
  */
-function sf_hs_music_audio_reference(int $userId,string $trackId,array $owned,array $catalog,bool $download=false):string {
+function sf_hs_music_authorized_track(int $userId,string $trackId,array $owned,array $catalog,bool $download):array {
     if($userId<1||!preg_match('/^[A-Za-z0-9._-]{1,100}$/D',$trackId))
         throw new RuntimeException('Invalid music request.');
     $permitted=false;
@@ -17,12 +17,38 @@ function sf_hs_music_audio_reference(int $userId,string $trackId,array $owned,ar
     $track=$catalog[$trackId]??null;
     if(!is_array($track))throw new RuntimeException('Music master unavailable.');
     if(sf_track_is_vp3_source($track))throw new RuntimeException('VP3 streaming does not grant a local download or HomeServer master.');
+    return $track;
+}
+
+/** An explicit HomeServer opt-in receives the authenticated site player's scoped grant.
+ * The fan bearer stays on this server. Only the artist site's own connection contacts VP3.
+ */
+function sf_hs_music_hosted_source(int $userId,string $trackId,array $owned,array $catalog):array {
+    $track=sf_hs_music_authorized_track($userId,$trackId,$owned,$catalog,false);
+    if(!sf_track_is_vp3_hosted($track)||!function_exists('sf_seo_public_track'))
+        throw new RuntimeException('Hosted stream unavailable.');
+    $public=sf_seo_public_track($trackId);
+    if(!$public||($public['vp3_hosted']??null)!==$track['vp3_hosted'])
+        throw new RuntimeException('Hosted recording changed.');
+    require_once __DIR__.'/vp3-hosted-playback.php';
+    $state=sf_vp3_music_read_state();
+    $descriptor=sf_vp3_music_source_for_track($public,$state);
+    if(!$descriptor)throw new RuntimeException('Hosted stream unavailable.');
+    $source=sf_vp3_hosted_playback_source($public,$state,$descriptor,false);
+    return ['ok'=>true,'protocol'=>SF_VP3_MUSIC_PROTOCOL,'source'=>$source,'origin'=>$state['connection']['origin']];
+}
+
+function sf_hs_music_audio_reference(int $userId,string $trackId,array $owned,array $catalog,bool $download=false):string {
+    $track=sf_hs_music_authorized_track($userId,$trackId,$owned,$catalog,$download);
+    // The legacy HomeServer binary route cannot represent a scoped VP3 session.
+    // A paid download may still resolve its explicitly published private original.
+    if(sf_track_is_vp3_hosted($track)&&!$download)throw new RuntimeException('Play this recording through VP3.');
     $original=(string)($track['private_master_audio']??'');
     if($original!==''&&preg_match('/^api\\/media\\.php\\?id=M[A-F0-9]{20}$/D',$original))
         return $original;
     // Preserve previously issued 84B7 legacy streams only until a song is
     // switched to explicit preview/private-master separation.
-    if(($track['audio_publishing_mode']??'')==='preview_master_split')
+    if(sf_track_is_vp3_hosted($track)||($track['audio_publishing_mode']??'')==='preview_master_split')
         throw new RuntimeException('A private master has not been published.');
     if(!is_string($track['audio']??null)||$track['audio']==='')
         throw new RuntimeException('Music master unavailable.');
@@ -52,6 +78,15 @@ function sf_hs_music_rights(array $tracks,array $balances,array $catalog):array 
             $track['can_stream']=false;$track['can_download']=false;
             $track['vinyl_print_rights']=['granted'=>0,'reserved_or_used'=>0,'available'=>0,'packages'=>[]];
             continue;
+        }
+        if(sf_track_is_vp3_hosted($t)){
+            // Legacy clients may only use the binary audio_path. New clients must ask for JSON explicitly.
+            $track['can_stream_vp3']=!empty($track['can_stream'])&&function_exists('sf_track_is_public')
+                &&sf_track_is_public($t)&&sf_track_has_playable_source($t)&&preg_match('/^[A-Za-z0-9._-]{1,100}$/D',$id)===1;
+            if($track['can_stream_vp3'])$track['vp3_source_path']='/api/homeserver-audio.php?id='.rawurlencode($id).'&source=vp3';
+            $track['can_stream']=false;
+            $track['stream_provider']='vp3';
+            if(empty($t['private_master_audio']))$track['can_download']=false;
         }
         $packages=[];
         if(!empty($t['podEligible']))

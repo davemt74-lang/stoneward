@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/vp3-music-reference.php';
 
 function sf_media_json(array $v): string {return json_encode($v,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)?:'{}';}
 function sf_media_decode(mixed $v,array $fallback=[]): array {$d=is_array($v)?$v:json_decode((string)$v,true);return is_array($d)?$d:$fallback;}
@@ -311,7 +312,10 @@ function sf_media_list(string $category='',string $q='',int $limit=300,array $ma
 }
 function sf_media_public_links(string $entityType,string $entityId): array {
     $rows=sf_media_links($entityType,$entityId);$out=[];
-    foreach($rows as $r)if(!empty($r['public_visible'])&&!sf_media_protected_master_asset((int)$r['asset_id']))$out[]=[
+    foreach($rows as $r)if(!empty($r['public_visible'])&&
+        (($r['category']??'')!=='audio'||!function_exists('sf_vp3_hosted_local_media')||
+            !sf_vp3_hosted_local_media(['id'=>$r['asset_id'],'uuid'=>$r['uuid']]))&&
+        !sf_media_protected_master_asset((int)$r['asset_id']))$out[]=[
         'uuid'=>(string)$r['uuid'],'category'=>(string)$r['category'],'role'=>(string)$r['role'],'title'=>(string)$r['title'],'caption'=>(string)$r['caption'],'alt_text'=>(string)$r['alt_text'],'credit'=>(string)$r['credit'],'copyright'=>(string)$r['copyright_text'],'featured'=>!empty($r['featured']),'download_allowed'=>!empty($r['download_allowed']),'duration'=>(float)$r['duration_seconds'],'width'=>(int)$r['width'],'height'=>(int)$r['height'],'url'=>'api/media.php?id='.rawurlencode((string)$r['uuid']),'thumb_url'=>!empty($r['variants']['thumb'])?'api/media.php?id='.rawurlencode((string)$r['uuid']).'&variant=thumb':'api/media.php?id='.rawurlencode((string)$r['uuid']),'download_url'=>!empty($r['download_allowed'])?'api/media.php?id='.rawurlencode((string)$r['uuid']).'&download=1':''
     ];
     return $out;
@@ -327,7 +331,8 @@ function sf_media_publish_track_audio(string $trackId,int $linkId,?string $expec
     if(sf_media_protected_master_asset((int)$r['asset_id'])||$r['role']==='master_audio')
         throw new RuntimeException('A private master cannot also become the public preview.');
     $catalog=sf_catalog();$idx=null;foreach($catalog as $i=>$t)if((string)($t['id']??'')===$trackId){$idx=$i;break;}if($idx===null)throw new InvalidArgumentException('Track not found.');
-    if(function_exists('sf_track_is_vp3_source')&&sf_track_is_vp3_source($catalog[$idx]))throw new RuntimeException('Use the VP3 connection for this recording.');
+    if(sf_track_has_vp3_playback($catalog[$idx])||sf_vp3_hosted_local_media(['id'=>$r['asset_id'],'uuid'=>$r['uuid']],$catalog))
+        throw new RuntimeException('Use the VP3 connection for this recording.');
     if(!in_array($kind,['full','preview'],true))throw new InvalidArgumentException('Invalid public stream kind.');
     if(!array_key_exists('editorial_duration_seconds',$catalog[$idx]))$catalog[$idx]['editorial_duration_seconds']=(int)($catalog[$idx]['duration']??0);
     $catalog[$idx]['public_stream_kind']=$kind;
@@ -389,8 +394,11 @@ function sf_media_completeness(array $referencedAudioIds=[]): array {
     if($referencedAudioIds)$sql.=" AND NOT (a.category='audio' AND a.id IN (".implode(',',array_map('intval',$referencedAudioIds)).'))';
     $unused=(int)$pdo->query($sql)->fetchColumn();
     $broken=0;$brokenRows=[];
-    foreach($pdo->query('SELECT id,uuid,title,original_name,stored_path FROM media_assets')->fetchAll() as $a){$abs=SF_ROOT.'/'.ltrim((string)$a['stored_path'],'/');if(!is_file($abs)){$broken++;if(count($brokenRows)<100)$brokenRows[]=['asset_id'=>(int)$a['id'],'uuid'=>$a['uuid'],'title'=>$a['title']?:$a['original_name'],'path'=>$a['stored_path']];}}
-    $catalog=sf_catalog();$missingTrackAudio=[];$missingTrackArt=[];foreach($catalog as $t){$id=(string)($t['id']??'');if($id==='')continue;if(trim((string)($t['audio']??''))===''&&!(function_exists('sf_track_has_playable_source')&&sf_track_has_playable_source($t)))$missingTrackAudio[]=['id'=>$id,'title'=>(string)($t['title']??$id)];if(trim((string)($t['artwork']??''))===''&&!sf_media_has_link('track',$id,['primary_artwork','artwork']))$missingTrackArt[]=['id'=>$id,'title'=>(string)($t['title']??$id)];}
+    $catalog=sf_catalog();$archives=sf_vp3_hosted_media_index($catalog);
+    foreach($pdo->query('SELECT id,uuid,title,original_name,stored_path FROM media_assets')->fetchAll() as $a){
+        if(sf_vp3_index_has_media($archives,$a))continue;
+        $abs=SF_ROOT.'/'.ltrim((string)$a['stored_path'],'/');if(!is_file($abs)){$broken++;if(count($brokenRows)<100)$brokenRows[]=['asset_id'=>(int)$a['id'],'uuid'=>$a['uuid'],'title'=>$a['title']?:$a['original_name'],'path'=>$a['stored_path']];}}
+    $missingTrackAudio=[];$missingTrackArt=[];foreach($catalog as $t){$id=(string)($t['id']??'');if($id==='')continue;if(trim((string)($t['audio']??''))===''&&!(function_exists('sf_track_has_playable_source')&&sf_track_has_playable_source($t)))$missingTrackAudio[]=['id'=>$id,'title'=>(string)($t['title']??$id)];if(trim((string)($t['artwork']??''))===''&&!sf_media_has_link('track',$id,['primary_artwork','artwork']))$missingTrackArt[]=['id'=>$id,'title'=>(string)($t['title']??$id)];}
     $rp=SF_ROOT.'/data/releases.json';$rels=is_file($rp)?json_decode((string)file_get_contents($rp),true):[];$missingRelease=[];foreach((array)$rels as $x){$id=(string)($x['id']??'');$cover=(string)($x['artwork']['cover']??'');if($id!==''&&$cover===''&&!sf_media_has_link('release',$id,['cover']))$missingRelease[]=['id'=>$id,'title'=>(string)($x['title']??$id)];}
     $sp=SF_ROOT.'/data/shows.json';$shows=is_file($sp)?json_decode((string)file_get_contents($sp),true):[];$missingShow=[];foreach((array)$shows as $x){$id=(string)($x['id']??'');if($id!==''&&trim((string)($x['poster']??''))===''&&!sf_media_has_link('show',$id,['poster']))$missingShow[]=['id'=>$id,'title'=>(string)($x['title']??$x['venue']??$id)];}
     $missingCampaign=[];try{$q=$pdo->query("SELECT id,name,status,artwork FROM campaigns WHERE status IN ('published','scheduled')");foreach($q->fetchAll() as $x){$id=(string)$x['id'];if(trim((string)$x['artwork'])===''&&!sf_media_has_link('campaign',$id,['hero']))$missingCampaign[]=['id'=>$id,'title'=>(string)$x['name']];}}catch(Throwable $e){}

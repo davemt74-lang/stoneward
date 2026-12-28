@@ -176,8 +176,11 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
     if($state['pending'])sf_vp3_music_fail('import_pending','Finish the pending import before publishing.',409);
     if(($c['state']??'')!=='ready')sf_vp3_music_fail('connection_unavailable','Check the connection first.',409);
     require_once __DIR__.'/vp3-music-export-source.php';
+    require_once __DIR__.'/vp3-hosting.php';
+    if($action==='activate_hosting')return sf_vp3_activate_hosting($state,$input,$ctx,$actor);
     $scope=['site_id'=>$c['site_id']];
     if($action==='publish_catalog'){
+        sf_vp3_hosting_retry($state,$ctx);
         sf_vp3_music_fields($input,['action','expected_revision']);
         $excluded=[];$tracks=sf_vp3_music_export_candidates($excluded,true);$receipts=[];
         $keys=array_map('sf_vp3_publication_key',array_column($tracks,'track_id'));
@@ -190,7 +193,7 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
             if($receipt)$row['published']=sf_vp3_publication_view($receipt,$row['revision']);
         }unset($row);
         $workspace=$data['site']['workspace_id'];
-        return ['ok'=>true,'tracks'=>$tracks,'excluded'=>$excluded,'enabled'=>$data['enabled']===true,'workspace_id'=>$workspace]+sf_vp3_connect_links($c,$workspace);
+        return ['ok'=>true,'tracks'=>$tracks,'hosting'=>sf_vp3_hosting_inventory($state),'excluded'=>$excluded,'enabled'=>$data['enabled']===true,'workspace_id'=>$workspace]+sf_vp3_connect_links($c,$workspace);
     }
     sf_vp3_music_fields($input,['action','expected_revision','track_id','revision','confirmed','full_copy_confirmed']);
     if(($input['confirmed']??null)!==true||!is_string($input['track_id']??null)||!is_string($input['revision']??null))
@@ -213,7 +216,14 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
     }
     $song=array_intersect_key($source,array_flip(['title','artist','release','metadata','isrc','extension','size','duration_ms','sha256','revision']));
     $song+=['source_key'=>$key,'genre'=>sf_vp3_music_text(implode(', ',$source['genres']),120)];
-    $data=sf_vp3_connect_provider($c,$scope+['action'=>'publish.create','grant_id'=>sf_vp3_music_uuid($grant['grant_id']),
-        'song'=>$song,'confirmed'=>true],['upload'=>$source]+$ctx);
+    $progress=$scope+['action'=>'hosted.progress','source_key'=>$key,'title'=>$song['title']];
+    // Reporting is independent of an approved transfer, including on older provider installations.
+    try{sf_vp3_connect_provider($c,$progress+['phase'=>'uploading'],$ctx);}catch(Throwable){}
+    try{$data=sf_vp3_connect_provider($c,$scope+['action'=>'publish.create','grant_id'=>sf_vp3_music_uuid($grant['grant_id']),
+        'song'=>$song,'confirmed'=>true],['upload'=>$source]+$ctx);}
+    catch(Throwable $error){
+        try{sf_vp3_connect_provider($c,$progress+['phase'=>'stopped'],$ctx);}catch(Throwable){}
+        throw $error;
+    }
     return ['ok'=>true,'published'=>sf_vp3_publication_view($data['published'],$source['revision'])];
 }

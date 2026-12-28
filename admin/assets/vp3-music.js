@@ -270,6 +270,98 @@
       (status ? '<span class="vp3-publication ' + (status === 'published' ? 'published' : '') + '">' + esc(result) + '</span>' : '') +
       (outgoing.review && credits ? '<dl class="vp3-credits">' + credits + '</dl>' : '') + '</' + tag + '>';
   }
+  const validTime = value => Number.isSafeInteger(value) && value > 0 && Number.isFinite(new Date(value).getTime());
+  function hostingPanel(rows) {
+    if (!rows?.length) return '';
+    const verified=rows.filter(row=>row.hosted).length;
+    const unavailable=rows.filter(row=>!row.available).length;
+    const available=rows.filter(row=>!row.hosted&&row.available);
+    return '<section class="vp3-hosting" aria-labelledby="vp3HostTitle"><h3 id="vp3HostTitle">Streaming host</h3>'+
+      '<p>'+verified+' of '+rows.length+' linked songs use VP3 exclusively. '+
+      (unavailable?unavailable+' unavailable. Check the connection. ':'')+
+      (available.length?'Choose songs to verify and switch. ':'')+'Stoneward keeps your originals and sales settings.</p>'+
+      (available.length?'<div class="vp3-host-actions"><button type="button" class="secondary" id="vp3HostAll">Select all eligible</button>'+
+      '<button type="button" class="primary" id="vp3HostSwitch" disabled>Use VP3 for streaming</button></div>':'')+
+      '<p role="status" id="vp3HostReport">'+esc(outgoing.hostReport||'')+'</p>'+
+      '<div class="vp3-host-list" tabindex="0" role="group" aria-labelledby="vp3HostTitle">'+
+      rows.map((row,i)=>'<label class="vp3-host-row"><input type="checkbox" data-host-row="'+i+'" '+
+        (row.hosted||!row.available?'disabled ':'')+(row.hosted?'checked':'')+'><span>'+esc(row.title)+'</span><small>'+
+        esc(row.error||(!row.available?'Unavailable · check connection':row.hosted?'VP3 only'+
+          (validTime(row.verified_ms)?' · verified '+new Date(row.verified_ms).toLocaleString():''):'Linked · ready to verify'))+'</small></label>').join('')+'</div></section>';
+  }
+
+  function bindHosting() {
+    const submit=$('#vp3HostSwitch'), all=$('#vp3HostAll');
+    if (!submit||!all) return;
+    const choices=Array.from(canvas.querySelectorAll('[data-host-row]:not([disabled])'));
+    const selected=()=>choices.filter(box=>box.checked);
+    const update=()=>{
+      const n=selected().length;
+      submit.disabled=!n; submit.textContent='Use VP3 for streaming'+(n?' ('+n+')':'');
+      all.textContent=n===choices.length?'Clear selection':'Select all eligible';
+    };
+    choices.forEach(box=>{
+      box.onchange=update;
+      box.checked=!!outgoing.retryHosting?.has(box.dataset.hostRow);
+    });
+    outgoing.retryHosting=null;
+    update();
+    all.onclick=()=>{const value=selected().length!==choices.length;choices.forEach(box=>box.checked=value);update();};
+    submit.onclick=async()=>{
+      const epoch=state.epoch, batch=outgoing, picked=selected();
+      if(state.busy||!picked.length||!await confirm({title:'Stream '+songCount(picked.length)+' only from VP3?',
+        description:'Each song switches after verification. If VP3 becomes unavailable, streaming stops for that song. Stoneward keeps the files and never falls back to them.',
+        actionLabel:'Verify and switch'})||!active(epoch)||batch!==outgoing||state.busy)return;
+      state.busy=true;
+      batch.retryHosting=new Set();
+      const controls=canvas.querySelectorAll('.vp3-music button,.vp3-music input,#vp3BackCatalog');
+      controls.forEach(el=>{el.disabled=true;});
+      let done=0, pending=0;
+      const report=$('#vp3HostReport');
+      try{
+        for(const [n,box] of picked.entries()){
+          if(!active(epoch)||batch!==outgoing)return;
+          const row=batch.data.hosting[Number(box.dataset.hostRow)];
+          const status=box.closest('label').querySelector('small');
+          report.textContent='Checking '+(n+1)+' of '+picked.length+' · '+row.title;
+          status.textContent='Verifying audio and guest preview…';status.classList.add('checking');
+          const list=box.closest('.vp3-host-list'), label=box.closest('label');
+          if(label.offsetTop<list.scrollTop||label.offsetTop+label.offsetHeight>list.scrollTop+list.clientHeight)
+            list.scrollTop=label.offsetTop;
+          if(!n)report.scrollIntoView({block:'nearest'});
+          try{
+            const reply=await api('vp3-music.php',{action:'activate_hosting',confirmed:true,expected_revision:state.connection.revision,
+              track_id:row.track_id,recording_id:row.recording_id});
+            if(!active(epoch)||batch!==outgoing)return;
+            if(reply.hosted!==true||reply.recording_id!==row.recording_id||!validTime(reply.verified_ms))
+              throw new Error('Refresh to confirm hosting.');
+            done++;if(reply.activity_pending)pending++;
+            row.hosted=true;row.error='';row.verified_ms=reply.verified_ms;
+            batch.data.tracks=batch.data.tracks.filter(t=>t.track_id!==row.track_id);
+            batch.ids.delete(row.track_id);batch.recent.delete(row.recording_id);
+            state.needsReload=true;status.textContent='Streaming from VP3';
+          }catch(error){
+            batch.retryHosting.add(box.dataset.hostRow);
+            row.error=error.message||'Check the connection and retry.';status.textContent=row.error;
+          }
+          finally{status.classList.remove('checking');}
+        }
+        if(done && active(epoch)){
+          try{const catalog=await api('catalog.php');if(active(epoch))ctx.app.catalog=catalog.catalog||[];}catch(_){}
+        }
+      }finally{
+        if(active(epoch)&&batch===outgoing){
+          batch.hostReport=done+' of '+picked.length+' switched to VP3.'+(done<picked.length?' Review the remaining songs and retry.':'')+
+            (pending?' Chat updates are pending.':'');
+          state.busy=false;paint();
+          const firstRetry=$('[data-host-row]:checked:not([disabled])');
+          if(firstRetry)firstRetry.closest('.vp3-host-list').scrollTop=firstRetry.closest('label').offsetTop;
+          $('#vp3HostReport')?.scrollIntoView({block:'nearest'});
+        }
+      }
+    };
+  }
+
   function publishPanel() {
     if (state.pending || state.showConnection || !state.connection.configured) return '';
     if (state.connection.state !== 'ready') return '<p class="notice">Verify and check this connection before publishing songs.</p>';
@@ -280,7 +372,7 @@
     const settings = destination(data.site_url, 'Sites &amp; streaming');
     if (!data.enabled) return '<section class="panel vp3-outbound"><div class="panel-title"><h2>Enable publishing in VP3</h2>' + refresh +
       '</div><p>In ' + workspace + ', open Sites &amp; streaming → Site settings for <strong>' + esc(state.connection.origin) +
-      '</strong>. Allow song publishing there, then refresh songs here.</p>' + settings + '</section>';
+      '</strong>. Allow song publishing there, then refresh songs here.</p>' + settings + hostingPanel(data.hosting) + '</section>';
     const { ids, review, progress, report } = outgoing;
     if (progress) return uploadPanel(progress);
     const songs = review ? data.tracks.filter(track => !track.published && ids.has(track.track_id)) : data.tracks;
@@ -289,7 +381,7 @@
       '"><strong>' + (report.stopped ? 'Upload stopped' : 'Upload complete') + '</strong> · ' + esc(report.message) + '</p>' : '') +
       (outgoing.recent.size ? '<div class="vp3-playback-next"><p>To use the ' + songCount(outgoing.recent.size) +
         ' confirmed on VP3 for site playback, choose <strong>Review for site playback</strong>, then <strong>Import selected songs</strong>. ' +
-        'Stoneward keeps your original recordings, song IDs and store settings.</p>' +
+        'For exclusive VP3 hosting, return here and choose <strong>Use VP3 for streaming</strong>. Stoneward keeps your original recordings, song IDs and store settings.</p>' +
         '<button type="button" id="vp3UsePublished" class="primary">Review for site playback</button></div>' : '');
     const links = '<div class="vp3-destinations">' + destination(data.catalog_url, 'VP3 catalog') +
       destination(data.analytics_url, 'Listening analytics') + destination(data.earnings_url, 'Earnings') +
@@ -312,8 +404,8 @@
       '<button class="primary" id="vp3PublishConfirm" type="button" disabled>Publish ' + songCount(songs.length) + '</button></div>';
     return '<section id="vp3PublishPane" class="panel vp3-outbound"><div class="panel-title"><h2 tabindex="-1" id="vp3PublishHeading">' +
       (review ? 'Review songs' : 'Stoneward songs') + '</h2>' + (review ? back : refresh) + '</div>' + result + summary +
-      (review ? '' : links) +
-      (review ? '' : publishInventory(songs,excluded)) +
+      (review ? '' : links + hostingPanel(data.hosting)) +
+      (review || (!songs.length && !excluded.length && data.hosting?.length) ? '' : publishInventory(songs,excluded)) +
       (!review && (songs.length || excluded.length) ? '<div class="vp3-outgoing-tools">' + pick + '</div>' : '') +
       '<div class="vp3-outgoing-list">' + songs.map(publishSong).join('') + '</div>' +
       excludedSongs(excluded) + '<p id="vp3PublishNoMatch" role="status" hidden>No songs match your search.</p>' +
@@ -387,6 +479,7 @@
     }
   }
   function bindPublish(bind) {
+    bindHosting();
     bind('#vp3PublishRefresh', loadPublish);
     bind('#vp3UsePublished', async () => {
       if (state.busy || !outgoing?.recent.size) return;
@@ -658,7 +751,7 @@
       updateStatus(result);
       state.showConnection = false;
       if (result.status === 'complete') state.notice = 'Import complete: ' + Number(result.imported_count || 0) + ' added, ' + Number(result.updated_count || 0) +
-        ' refreshed, ' + Number(result.unavailable_count || 0) + ' unavailable. Open Catalog to review your songs.';
+        ' refreshed, ' + Number(result.unavailable_count || 0) + ' unavailable. For linked originals, open Publish to VP3 and choose Use VP3 for streaming.';
       else if (result.status === 'discarded') state.notice = 'Pending local import discarded. The VP3 selection may already have changed. Check the connection and review its current selection.';
       else if (success === 'connect') state.notice = 'Connection saved. Verify this site in VP3, then check the connection here.';
       else if (success === 'disconnect') state.notice = result.remote_revoked === true ?
@@ -671,6 +764,7 @@
         if (active(epoch)) updateStatus(fresh);
       } catch (_) { /* Acknowledged write stays acknowledged; status can be reloaded. */ }
       if (result.status === 'complete') {
+        outgoing = null;
         try { const catalog = await api('catalog.php'); if (active(epoch)) ctx.app.catalog = catalog.catalog || []; } catch (_) {}
       }
     } catch (error) {

@@ -10,7 +10,7 @@
     let current=null,level=0.7,lastAudible=0.7,speaking=false,conversation=false,probe=false,generation=0,provider=null;
     const isProvider=track=>window.SFVP3Music?.supports(track)===true;
     const resolveSource=track=>{
-      if(track?.audio_source?.kind==='vp3'||track?.audio_publishing_mode==='vp3_stream_only')return null;
+      if(track?.vp3_hosted||track?.audio_source?.kind==='vp3'||track?.audio_publishing_mode==='vp3_stream_only')return null;
       const raw=String(track?.audio||'').trim();if(!raw||raw.startsWith('//'))return null;
       try{
         const reference=raw.startsWith('/')?new URL(raw,new URL(baseUrl).origin):

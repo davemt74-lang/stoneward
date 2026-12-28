@@ -50,7 +50,7 @@ function sf_agent_release_tracks(string $query,array $catalog): array {
     $groups=[];$labels=[];
     foreach($catalog as $t){
         $title=trim((string)($t['release']??''));$id=(string)($t['id']??'');
-        if($title===''||$id===''||empty($t['audio']))continue;
+        if($title===''||$id===''||!(function_exists('sf_track_has_playable_source')?sf_track_has_playable_source($t):!empty($t['audio'])))continue;
         $key=sf_agent_track_words($title);if($key==='')continue;
         $groups[$key][]=$t;$labels[$key]=$title;
     }

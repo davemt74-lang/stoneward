@@ -415,13 +415,13 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
   <?php if(is_file(__DIR__.'/assets/js/releases.js')): ?>
   <script src="assets/js/releases.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <?php endif; ?>
-  <script src="assets/js/owned-music.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
+  <script src="assets/js/owned-music.js?v=<?=rawurlencode(SF_BUILD)?>-hosted1"></script>
   <script src="assets/js/library.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/agent-brain.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/agent-song-experience-ui.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/listening-telemetry.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/vp3-music-player.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-audio-sdk.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
+  <script src="assets/js/vp3-music-player.js?v=<?=rawurlencode(SF_BUILD)?>-hosted1"></script>
+  <script src="assets/js/canvas-audio-sdk.js?v=<?=rawurlencode(SF_BUILD)?>-hosted1"></script>
   <script src="assets/js/canvas-location.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/vendor/canvas/color-thief.js?v=<?=rawurlencode(SF_BUILD)?>" integrity="sha256-9KjGmp30P1mNciedabWfLZ0pVho0/pmxF0ktvJCBY+4="></script>
   <script src="assets/js/media-artwork-palette.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
@@ -445,7 +445,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
   <script src="assets/js/canvas-image-analysis.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/canvas-music-picker.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/agent-chat-canvas.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/artist-home-renderer.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
+  <script src="assets/js/artist-home-renderer.js?v=<?=rawurlencode(SF_BUILD)?>-hosted1"></script>
   <script src="assets/js/turntable-parts.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/fan-discovery.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/conversation-barge-in.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
@@ -455,7 +455,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
   <script src="assets/js/fan-vocal-studio.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/agent-song-catalog-listening.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/player-playback-lifecycle.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/app.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
+  <script src="assets/js/app.js?v=<?=rawurlencode(SF_BUILD)?>-hosted1"></script>
   <script src="assets/js/account-voice-engine.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/speech-engine-conversation.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
   <script src="assets/js/build-integrity.js?v=<?=rawurlencode(SF_BUILD)?>"></script>

@@ -141,7 +141,7 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
       :['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-radio','streaming-banners','runway-speech','runway-video','streaming-video-library','streaming-journey','streaming-conversation','streaming-stage','streaming-plans','streaming-shop','streaming-listener','streaming'];
   if(isset($stageTest)): ?><script defer src="admin/assets/runway-stage-test.js?v=<?=SF_BUILD?>"></script><?php endif; ?>
   <?php foreach($scripts as $script): ?>
-  <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>"></script>
+  <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>-hosted1"></script>
   <?php endforeach; ?>
 </body>
 </html>

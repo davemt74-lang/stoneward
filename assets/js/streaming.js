@@ -1468,6 +1468,8 @@
   async function refreshViewer(){
     if(document.hidden)return;
     try{
+      const update=window.SFVP3Music?.refreshHosted?.(data.tracks);
+      if(update)void update.then(changed=>player.hostingChanged(changed)).catch(()=>{});
       const result=await request();
       if(result.user?.id!=data.viewer?.id)setViewer(result.user);
       else{

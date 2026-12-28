@@ -4,6 +4,15 @@ require_once SF_ROOT.'/api/song-lyrics-editor.php';
 
 function sf_admin_editor_track(array $track): array {
     $track['edit_revision']=hash('sha256',json_encode($track,JSON_THROW_ON_ERROR));
+    // Keep editor fields and revisions bound to the original catalog, expose only a typed stream for playback.
+    if(sf_track_is_vp3_hosted($track)){
+        $projection=sf_public_track_projection($track);
+        $track['audio_source']=$projection['audio_source'];
+        $track['vp3_availability']=$projection['vp3_availability'];
+        $track['private_master_audio']=!empty($track['private_master_audio']);
+        $track['audio']='';
+        $track['vp3_hosted']=true;
+    }
     foreach($track['lyrics_translations']??[] as $i=>$row){
         $track['lyrics_translations'][$i]['approved']=sf_songbook_approved_version($track,$row);
     }
@@ -39,7 +48,7 @@ if(($body['action']??'')==='lifecycle'){
   // "Delete" is a recoverable Trash state, never an unguarded file removal.
   sf_admin_write_catalog($catalog);
   sf_log_admin_action((int)$me['id'],'song_lifecycle_changed','track',$id,['from'=>$before,'to'=>$next]);
-  sf_json_response(['ok'=>true,'track'=>$track]);
+  sf_json_response(['ok'=>true,'track'=>sf_admin_editor_track($track)]);
 }
 try{
     if(array_key_exists('lyrics',$patch)){

@@ -119,6 +119,15 @@ function sf_vp3_sync_scan(array $state,array $remote): array {
     foreach($catalog['rows'] as $t){
         $id=(string)($t['id']??'');if($id==='')continue;
         $key=sf_vp3_publication_key($id);
+        if(isset($t['vp3_hosted'])){
+            $h=$t['vp3_hosted'];
+            $rid=is_array($h)&&($h['site_id']??null)===$c['site_id']&&($h['installation_id']??null)===$c['installation_id']?($h['recording_id']??null):null;
+            if($rid)$matched[$rid]=true;
+            $healthy=$rid&&($items[$rid]['status']??'')==='ready'&&($items[$rid]['sha']??null)===$h['sha256'];
+            $list[]=['id'=>$id,'title'=>sf_vp3_music_text($t['title']??$id),'rid'=>$rid,'attach'=>null,
+                'status'=>$healthy?'VP3 hosted':'VP3 hosting needs review','eligible'=>false,'public'=>false,'revision'=>null];
+            continue;
+        }
         $provider=isset($t['audio_source'])||isset($t['vp3_import']);
         $s=$t['audio_source']??[];
         $rid=$provider?(($s['site_id']??null)===$c['site_id']&&($s['installation_id']??null)===$c['installation_id']?($s['recording_id']??null):null):($source[$key]??null);
@@ -386,6 +395,8 @@ function sf_vp3_catalog_worker(array $ctx=[]):array {
         $ctx['site_base_url']??=sf_public_base_url();
         $state=sf_vp3_v2_renew($state,$ctx);
     }
+    require_once __DIR__.'/vp3-hosting.php';
+    sf_vp3_hosting_retry($state,$ctx);
     $j=sf_vp3_sync_file($state,static fn($j)=>$j);
     if($j['mode']==='manual')return ['processed'=>0];
     $result=sf_vp3_catalog_action(['action'=>'sync_run','expected_revision'=>$state['revision'],'version'=>$j['version']],

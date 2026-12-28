@@ -14,4 +14,4 @@ header('X-Robots-Tag: noindex, nofollow');
 <label>Feedback <textarea id="comment" maxlength="1000" required></textarea></label>
 <button type="submit">Send feedback</button></form></main>
 <?php foreach(['vp3-music-player','canvas-gallery','vendor/acorn','canvas-preview-guard','canvas-audio-sdk','canvas-library-runtime','public-agent-canvas','checkpoint-review'] as $script): ?>
-<script src="assets/js/<?=$script?>.js?v=1.3.394"></script><?php endforeach; ?></body></html>
+<script src="assets/js/<?=$script?>.js?v=1.3.394-hosted1"></script><?php endforeach; ?></body></html>

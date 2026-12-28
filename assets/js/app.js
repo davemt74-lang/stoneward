@@ -7,7 +7,7 @@
   const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
   const orb=$('#agentOrb'),msg=$('#agentMessage'),status=$('#agentState'),agentInterrupt=$('#agentInterrupt'),chatFooter=$('.chat-footer'),mainCanvas=$('#dynamicCanvas'),starters=$('#starterActions'),input=$('#chatInput'),form=$('#chatForm'),voice=$('#voiceButton'),menu=$('#menuPanel'),splash=$('#splashScreen'),footerPlayer=$('#footerPlayer'),audio=$('#persistentAudio'),playerArtwork=$('#playerArtwork'),playerTitle=$('#playerTitle'),playerRelease=$('#playerRelease'),playerPlaybackStatus=$('#playerPlaybackStatus'),playerToggle=$('#playerToggle'),playerPrev=$('#playerPrev'),playerNext=$('#playerNext'),playerSeek=$('#playerSeek'),playerCurrent=$('#playerCurrent'),playerDuration=$('#playerDuration'),playerClose=$('#playerClose'),notificationButton=$('#notificationButton'),notificationBadge=$('#notificationBadge'),notificationDrawer=$('#notificationDrawer'),notificationBackdrop=$('#notificationBackdrop'),notificationClose=$('#notificationClose'),drawerContent=$('#drawerContent'),drawerUnreadCount=$('#drawerUnreadCount'),playerQueueButton=$('#playerQueueButton'),playerQueueCount=$('#playerQueueCount'),queueDrawer=$('#queueDrawer'),queueBackdrop=$('#queueBackdrop'),queueClose=$('#queueClose'),queueContent=$('#queueContent'),queueDrawerCount=$('#queueDrawerCount'),queueClear=$('#queueClear'),quickButton=$('#chatQuickButton'),quickMenu=$('#chatQuickMenu'),chatPopup=$('#agentChatPopup'),chatToggle=$('#agentChatToggle'),chatPopupClose=$('#agentChatClose'),chatPopupNew=$('#agentChatNew'),chatPopupMessages=$('#agentChatPopupMessages'),chatPopupState=$('#agentChatPopupState');
   const playbackLifecycle=window.StonefellowPlaybackLifecycle.create();
-  const hasPlayableAudio=track=>window.SFVP3Music?.hasPlayableSource(track)??(!!track&&track.audio_source?.kind!=='vp3'&&track.audio_publishing_mode!=='vp3_stream_only'&&typeof track.audio==='string'&&track.audio!=='');
+  const hasPlayableAudio=track=>window.SFVP3Music?.hasPlayableSource(track)??(!!track&&!track.vp3_hosted&&track.audio_source?.kind!=='vp3'&&track.audio_publishing_mode!=='vp3_stream_only'&&typeof track.audio==='string'&&track.audio!=='');
   let vp3Main=null;
   let playbackWantsAudio=false,playbackBufferTimer=null,pendingNetworkRecovery=null,queueAdvancePending=false;
   let canvas=mainCanvas;
@@ -4203,6 +4203,16 @@
   async function activatePlan(id){const p=st.plans.find(x=>Number(x.id)===Number(id));if(!p)return;try{const j=await secureJsonPost('subscription.php',{action:'choose_package',package_id:id});if(j.checkout_url){location.href=j.checkout_url;return}if(j.portal_url){location.href=j.portal_url;return}say((j.simulated?'Test subscription activated. ':'')+p.name+' is now active.',()=>navigate('account'))}catch(e){say(e.message)}}
   async function loadStore(){if(st.store)return st.store;try{const health=await fetch((cfg.apiBase||'api')+'/health.php',{cache:'no-store'}).then(r=>r.json());st.store={mode:health.mode||'test',currency:'USD'};return st.store}catch(_){st.store={mode:'offline',currency:'USD'};return st.store}}
   async function refreshSiteData(){try{const r=await fetch((cfg.apiBase||'api')+'/site-data.php',{cache:'no-store'});const j=await r.json();if(r.ok&&j.ok){if(Array.isArray(j.catalog))catalog=j.catalog.map(x=>({...x,mood:x.mood||[],themes:x.themes||[],credits:x.credits||[]}));if(Array.isArray(j.releases))releases=j.releases;if(Array.isArray(j.shows))shows=j.shows;return true}}catch(_){}return false}
+  function refreshHosting(){
+    if(document.hidden||!window.SFVP3Music?.refreshHosted)return;
+    void window.SFVP3Music.refreshHosted(catalog).then(changed=>{
+      if(!changed.has(st.track?.id))return;
+      invalidatePlayback();vp3Main?.stop();audio.pause();audio.removeAttribute('src');audio.load();
+      st.track=trackById(st.track.id);st.playing=false;updateFooterPlayer();
+    }).catch(()=>{});
+  }
+  document.addEventListener('visibilitychange',refreshHosting);
+  window.addEventListener('pageshow',e=>{if(e.persisted)refreshHosting();});
   function publicRouteUrl(view,params={}){
     const id=encodeURIComponent(String(params.id||'')),slug=encodeURIComponent(String(params.slug||'')),base=document.baseURI,finish=u=>{if(window.STONEFELLOW_THEME_PREVIEW)u.searchParams.set('theme_preview','1');return u};
     if(!view||view==='home')return finish(new URL(streamingAgent?'?view=agent':'./',base));
@@ -4332,7 +4342,8 @@
   }
   async function homepageEvent(event_type,section_key='',entity_type='',entity_id='',detail={}){if(window.STONEFELLOW_THEME_PREVIEW)return;try{await api('artist-home.php',{event_type,section_key,entity_type,entity_id,detail})}catch(_){}}
   function homepageMoney(c){return new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format((Number(c)||0)/100)}
-  function homepageTrackObject(t){const base=trackById(t.id)||{id:t.id,title:t.title,release:t.release||'',duration:t.duration||0,mood:[],themes:[],credits:[]};return {...base,audio:t.audio?.url||'',artwork:t.artwork?.url||base.artwork||''}}
+  function homepageTrackObject(t){const base=trackById(t.id)||{id:t.id,title:t.title,release:t.release||'',duration:t.duration||0,mood:[],themes:[],credits:[]};return {...base,audio_source:t.audio_source||base.audio_source,vp3_hosted:t.vp3_hosted||base.vp3_hosted,
+    audio:t.audio_source||base.audio_source?'':t.audio?.url||'',artwork:t.artwork?.url||base.artwork||''}}
   function artistHomeSection(s){return window.SFArtistHomeRenderer.renderSection(s,{esc,time,homepageMoney,newsletterSignupHtml,homeTrackCard});}
   async function renderArtistHomepage(){
     starters.hidden=true;document.body.classList.add('artist-home-active');let data;try{data=await api('artist-home.php')}catch(e){document.body.classList.remove('artist-home-active');return false}const home=data.homepage||{};if(!home.enabled){document.body.classList.remove('artist-home-active','artist-home-chat-hidden');return false}
@@ -5332,6 +5343,8 @@
     return true;
   }
   function play(t,resumeAt=0,source='player',keepPlaylist=false,onFailure=null,listeningContext=null){
+    const latest=t?.id&&trackById(t.id);
+    if(latest?.vp3_hosted)t=latest;
     if(!hasPlayableAudio(t))return Promise.resolve(false);
     const provider=window.SFVP3Music?.supports(t)===true;
     const changing=!st.track||String(st.track.id)!==String(t.id)||(provider?!vp3Main?.matches(t):audio.getAttribute('src')!==String(t.audio));

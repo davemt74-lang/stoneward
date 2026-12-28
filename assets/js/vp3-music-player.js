@@ -17,7 +17,7 @@
       ? { kind: 'vp3', installation_id: value.installation_id, site_id: value.site_id, recording_id: value.recording_id } : null;
   }
   function supports(track) { return reference(track) !== null; }
-  function isProviderSource(track) { return track?.audio_source?.kind === 'vp3' || track?.audio_publishing_mode === 'vp3_stream_only'; }
+  function isProviderSource(track) { return track?.vp3_hosted === true || track?.audio_source?.kind === 'vp3' || track?.audio_publishing_mode === 'vp3_stream_only'; }
   function hasPlayableSource(track) { return isProviderSource(track) ? supports(track) : !!track && typeof track.audio === 'string' && track.audio.trim() !== ''; }
   function sourceDescriptor(value, expected) {
     const supplied = reference({ audio_source: value });
@@ -26,6 +26,15 @@
     try { url = new URL(value.provider_api); } catch (_) { throw failure(); }
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
         !/\/api\/music-provider-v1\.php$/.test(url.pathname)) throw failure();
+    if ('hosted_grant' in value || 'mode' in value) {
+      if (!/^mhg1\.[A-Za-z0-9_-]{1,1600}\.[a-f0-9]{64}$/.test(value.hosted_grant || '') ||
+          !uuidPattern.test(value.play_id || '') || !uuidPattern.test(value.asset_id || '') ||
+          !['preview','full'].includes(value.mode) || !/^[a-f0-9]{64}$/.test(value.sha256 || '') ||
+          !Number.isSafeInteger(value.byte_size) || value.byte_size < 1 || value.byte_size > 64 * 1024 * 1024 ||
+          !['audio/mpeg','audio/wav','audio/x-wav','audio/vnd.wave'].includes(value.mime)) throw failure();
+      return Object.freeze({ ...supplied, provider_api:url.href, play_id:value.play_id, asset_id:value.asset_id,
+        hosted_grant:value.hosted_grant, mode:value.mode, sha256:value.sha256, byte_size:value.byte_size, mime:value.mime });
+    }
     const digest=value.recovery_sha256;
     return Object.freeze({ ...supplied, provider_api: url.href,
       ...(typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest)?{recovery_sha256:digest}:{}) });
@@ -88,7 +97,7 @@
     const looping = () => !!audio.loop || options.isLooping?.() === true;
     const active = () => !disposed && options.isActive?.() !== false;
     const same = (p, track) => p && p.trackId === String(track?.id ?? track?.track_id ?? '') &&
-      JSON.stringify(p.reference) === JSON.stringify(reference(track));
+      (!track?.vp3_hosted || !!p.source?.hosted_grant) && JSON.stringify(p.reference) === JSON.stringify(reference(track));
     const clearRenew = () => { if (renewTimer !== null) unschedule(renewTimer); renewTimer = null; };
     function safeState() {
       const p = current;
@@ -142,7 +151,18 @@
             cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer', keepalive: true,
             headers: { 'Content-Type': 'application/json', ...(body.action === 'playback.begin' ? {} : { Authorization: 'Bearer ' + p.key }) },
             body: serialized, signal: request.signal });
-          let result; try { result = await response.json(); } catch (_) { throw failure('audio_network_error', true); }
+          let result; try { result = await response.json(); } catch (_) {
+            if (response.status !== 429) throw failure('audio_network_error', true);
+          }
+          // Site throttles require a later user retry. Never issue three immediate
+          // attempts or treat a capacity limit as local-recovery authorization.
+          if (response.status === 429) {
+            const retryable = result?.retryable !== false;
+            const wait = result?.details?.retry_after_seconds === 30 ? 30 : 60;
+            const error = failure(retryable ? 'audio_network_error' : 'audio_source_unavailable', retryable);
+            if (retryable) error.message = 'VP3 is busy. Try Play again in ' + wait + ' seconds.';
+            throw Object.assign(error,{status:429});
+          }
           if (!response.ok || result?.ok !== true || result?.protocol !== protocol) {
             const retryable = result?.retryable === true || response.status >= 500;
             throw Object.assign(failure(retryable ? 'audio_network_error' : 'audio_source_unavailable', retryable), { status: response.status,
@@ -152,7 +172,7 @@
         } catch (error) {
           if (signal?.aborted) throw interrupted();
           last = typeof error?.retryable === 'boolean' ? error : failure('audio_network_error', true);
-          if (!last.retryable) throw last;
+          if (!last.retryable || last.status === 429) throw last;
           if (!last.outage) outage=false;
         } finally { unschedule(timeout); signal?.removeEventListener('abort', abort); }
         if (attempt < 2) await new Promise(resolve => schedule(resolve, options.retryDelayMs ?? 300 * (attempt + 1)));
@@ -163,12 +183,13 @@
       if (result?.protocol !== protocol || result?.ok !== true || !uuidPattern.test(result.session_id || '') ||
           result.play_id !== p.playId || result.site_id !== p.reference.site_id || result.recording_id !== p.reference.recording_id ||
           !uuidPattern.test(result.asset_id || '') || result.identity?.provider_id !== p.reference.installation_id ||
+          (p.source.hosted_grant && (result.asset_id !== p.source.asset_id || result.mode !== p.source.mode)) ||
           (p.sessionId && result.session_id !== p.sessionId) || (p.assetId && result.asset_id !== p.assetId) ||
           !Number.isInteger(result.accepted_seq) || result.accepted_seq < 0 || result.accepted_seq > 10000 ||
           !Number.isInteger(result.accepted_played_ms) || result.accepted_played_ms < 0 || result.accepted_played_ms > maximumMs ||
           (result.accepted_seq >= p.acceptedSeq && result.accepted_played_ms < p.acceptedMs) ||
           (seq !== null && result.accepted_seq !== seq)) throw failure();
-      if (result.coverage?.duration === 'server_mp3_probe' && Number.isInteger(result.duration_ms) && result.duration_ms > 0) p.durationMs = result.duration_ms;
+      if (['server_mp3_probe','server_preview','server_wave_samples'].includes(result.coverage?.duration) && Number.isInteger(result.duration_ms) && result.duration_ms > 0) p.durationMs = result.duration_ms;
       p.sessionId = result.session_id; p.assetId = result.asset_id;
       if (result.accepted_seq >= p.acceptedSeq) { p.acceptedSeq = result.accepted_seq; p.acceptedMs = result.accepted_played_ms; }
       publish();
@@ -183,6 +204,8 @@
           !Number.isInteger(value.ticket_expires_ms) || !Number.isInteger(value.byte_size) || value.byte_size < 1 || value.byte_size > 64 * 1024 * 1024 ||
           typeof value.etag !== 'string' || !/^"sha256-[0-9a-f]{64}"$/.test(value.etag) ||
           !['audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/wav', 'audio/x-wav', 'audio/vnd.wave', 'audio/ogg', 'application/ogg'].includes(value.mime) ||
+          (p.source.hosted_grant && (value.etag !== '"sha256-'+p.source.sha256+'"' ||
+            value.byte_size !== p.source.byte_size || value.mime !== p.source.mime)) ||
           (p.media && (p.media.etag !== value.etag || p.media.byte_size !== value.byte_size || p.media.mime !== value.mime))) throw failure();
       p.media = { url: url.href, ticket_expires_ms: value.ticket_expires_ms, byte_size: value.byte_size, mime: value.mime, etag: value.etag };
     }
@@ -209,6 +232,7 @@
     // Fallback can only continue an already authorized play. A network
     // exception, blocked response or explicit denial is never permission.
     async function useLocal(p,error,checkpoint=0) {
+      if (p.track.vp3_hosted || p.source.hosted_grant) return false;
       const digest=p.source.recovery_sha256;
       if (!error?.outage||!digest||!p.started||p.closed||p.failed||p.local||!wantsAudio||
           p!==current||!active()||p.media?.etag!=='"sha256-'+digest+'"'||typeof options.recoveryUrl!=='function')return false;
@@ -402,12 +426,15 @@
     async function prepare(track, settings, context, at) {
       const expected = reference(track), result = await options.resolveSource(track, context.signal);
       if (!context.valid()) throw interrupted();
-      const source = sourceDescriptor(result?.source || result, expected), playId = uuid(), playbackKey = key();
+      const source = sourceDescriptor(result?.source || result, expected);
+      if (track.vp3_hosted && !source.hosted_grant) throw failure();
+      const playId = source.play_id || uuid(), playbackKey = key();
       const surface = ['player', 'agent', 'embed', 'canvas'].includes(settings.sourceSurface || options.sourceSurface) ? settings.sourceSurface || options.sourceSurface : 'player';
       return { track, trackId: String(track.id ?? track.track_id), reference: expected, source, playId, key: playbackKey,
         created: clock(), started: false, state: 'pending', closed: false, failed: null, played: 0, seq: 0,
         acceptedSeq: 0, acceptedMs: 0, lastElapsed: 0, lastClock: clock(), lastPosition: milliseconds(at * 1000), lastRate: rate(), lastReport: clock(), partial: false,
         beginBody: Object.freeze({ protocol, action: 'playback.begin', site_id: source.site_id, recording_id: source.recording_id,
+          ...(source.hosted_grant ? {hosted_grant:source.hosted_grant} : {}),
           play_id: playId, playback_key: playbackKey, source_surface: surface, source_url: page((typeof options.sourceUrl==='function'?options.sourceUrl():options.sourceUrl) || root.location?.href),
           position_ms: milliseconds(at * 1000), playback_rate: rate(), muted: !!audio.muted, loop: looping() }) };
     }
@@ -535,7 +562,25 @@
         root.removeEventListener?.('pagehide', flush); for (const [name, handler] of Object.entries(handlers)) audio.removeEventListener(name, handler); }
     });
   }
-  const exported = Object.freeze({ protocol, supports, isProviderSource, hasPlayableSource, reference, sourceDescriptor, safeSourcePage: page, readDuration, create });
+  // A resumed tab may hold local song URLs from before the artist changed hosting.
+  // Only upgrade routing. Missing metadata or an outage must never reverse the switch.
+  async function refreshHosted(catalog) {
+    const response = await root.fetch('api/site-data.php?playback=hosted',{cache:'no-store',credentials:'same-origin'});
+    if (!response.ok) return new Set();
+    const data=await response.json(), changed=new Set();
+    if (!data.ok || !Array.isArray(data.hosted)) return changed;
+    const byId=new Map(data.hosted.map(row=>[row.id,row]));
+    for (const track of catalog) {
+      const found=byId.get(track.id);
+      if (!found || (track.vp3_hosted && JSON.stringify(reference(track))===JSON.stringify(reference(found)))) continue;
+      track.audio='';
+      track.vp3_hosted=true;
+      track.audio_source=found.audio_source;
+      changed.add(track.id);
+    }
+    return changed;
+  }
+  const exported = Object.freeze({ protocol, refreshHosted, supports, isProviderSource, hasPlayableSource, reference, sourceDescriptor, safeSourcePage: page, readDuration, create });
   root.SFVP3Music = exported;
   if (typeof module !== 'undefined' && module.exports) module.exports = exported;
 })(typeof window === 'undefined' ? globalThis : window);
