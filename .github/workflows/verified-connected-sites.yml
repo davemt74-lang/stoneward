@@ -1,0 +1,35 @@
+name: Deliver verified site intelligence ZIP
+on:
+  push:
+    branches: [downloads/site-intelligence-0215b000dd18]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    if: github.repository == 'davemt74-lang/stoneward' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: davemt74-lang/stoneward
+      SOURCE: 0215b000dd1852712777638630b69c3bd8fa00fc
+      PACKAGE: Stoneward-Full-Deploy-Site-Intelligence-0215b000dd18.zip
+      DIGEST: 27230ccfa5b07e8a4c470d689235c50a801abba82888bf796cba918207c5619c
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Restore the tested development archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          gh auth setup-git
+          git fetch --depth=1 --quiet "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          for n in {1..1}; do
+            git show "FETCH_HEAD:archive-$n.part" >> "$PACKAGE"
+          done
+          echo "$DIGEST  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish full development ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create stoneward-intelligence-0215b000dd18 "$PACKAGE" --repo "$GH_REPO" --prerelease --target "$SOURCE" --title "Stoneward · Site intelligence · 0215b000dd18" --notes "Full development ZIP for fix/connect-artist-verification, no wrapper folder. Back up both installations and databases. Extract VP3 82b6afcd7f23 at the VP3 site root and run Database Upgrade. Then extract Stoneward 0215b000dd18 at the artist site root. Existing reporting approvals continue. For initial setup, enable reporting in Stoneward Admin > Settings > VP3 Connect and approve in VP3 Chat > Connected Sites. Keep the existing catalog and VP3 cloud workers enabled. These are locally tested development packages. No live payment, vendor or device certification. SHA-256 27230ccfa5b07e8a4c470d689235c50a801abba82888bf796cba918207c5619c."
