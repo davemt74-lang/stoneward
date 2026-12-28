@@ -58,7 +58,13 @@ $transport=static function(string $url,string $method,?array $body,?string $bear
         if($remote['fault'])return $reply(['ok'=>false,'code'=>$remote['fault'],'message'=>'PRIVATE-DETAIL'],503);
         return $reply(['ok'=>true,'installation_id'=>$install,'api_url'=>$remote['url']??$api,
             'connection_profile'=>$remote['profile'],'connection_ready'=>$remote['ready']??true,
-            'connection_site_format'=>$remote['site_format']??null]);
+            'connection_site_format'=>$remote['site_format']??null,'capabilities'=>$remote['capabilities']??[]]);
+    }
+    if(($body['action']??'')==='connect.progress'){
+        requireConnect($url===$api&&$method==='POST'&&$bearer===null&&$upload===null
+            &&$body===['protocol'=>SF_VP3_PROVIDER_PROTOCOL,'action'=>'connect.progress','progress_key'=>$remote['progress_key']],
+            'progress request carries only a private progress reference');
+        return $reply(['ok'=>true,'message'=>'PRIVATE-DETAIL']+$remote['progress']);
     }
     requireConnect($url==='https://vp3.me/api/music-provider-publish-v1.php'&&$method==='POST','fixed publication URL');
     requireConnect($bearer!==null&&hash_equals($remote['hash'],hash('sha256',$bearer)),'server-only scoped credential');
@@ -148,6 +154,31 @@ $run('pair_cancel',0,$pair);
 rejectConnect(fn()=>$run('pair_poll',0,$pair),'expired');
 requireConnect(!isset(sf_vp3_music_read_state()['pairing']),'cancel clears the pairing');
 echo "PASS pinned discovery, actual encryption, private verification proof, wait and cancel\n";
+
+$remote['capabilities']=['connect.progress'];
+$diagnostic=$run('pair_start',0);
+$diagnosticPair=['pair_id'=>$diagnostic['pair_id']];
+parse_str(parse_url($diagnostic['approval_url'],PHP_URL_QUERY),$diagnosticQuery);
+$remote['progress_key']=hash('sha256','progress:'.$diagnosticQuery['request']);
+$remote['hash']=sf_vp3_music_read_state()['pairing']['proof']['credential_hash'];
+$waiting=['ok'=>true,'waiting'=>true];
+foreach(['challenge','blocked','redirect','missing','dns','tls','timeout','transport','response','mismatch','busy'] as $reason){
+    $remote['progress']=['phase'=>'proof_failed','proof_reason'=>$reason];
+    requireConnect($run('pair_poll',0,$diagnosticPair)===$waiting+$remote['progress'],'safe proof reason '.$reason);
+}
+foreach([null,[],true,'PRIVATE-DETAIL','tls '.str_repeat('a',64)] as $unknown){
+    $remote['progress']=['phase'=>'proof_failed','proof_reason'=>$unknown];
+    requireConnect($run('pair_poll',0,$diagnosticPair)===$waiting+['phase'=>'proof_failed'],'unknown reason suppressed');
+}
+foreach(['review','approved','PRIVATE-DETAIL'] as $phase){
+    $remote['progress']=['phase'=>$phase,'proof_reason'=>'tls'];
+    requireConnect($run('pair_poll',0,$diagnosticPair)===$waiting+['phase'=>$phase==='PRIVATE-DETAIL'?'unconfirmed':$phase],
+        'non-failure phase carries no proof reason');
+}
+requireConnect(!sf_vp3_music_status()['connection']['configured'],'diagnostics never grant site access');
+$run('pair_cancel',0,$diagnosticPair);
+unset($remote['capabilities'],$remote['progress'],$remote['progress_key']);
+echo "PASS proof reason whitelist, privacy, compatibility and isolation from consent\n";
 
 $first=$run('pair_start',0);
 $second=$run('pair_start',0);

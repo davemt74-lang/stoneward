@@ -1,4 +1,5 @@
 """VP3 Connect in the real Settings workspace. Simulate approvals locally on both engines."""
+import json
 import os
 import re
 import runpy
@@ -22,6 +23,38 @@ ready = dict(configured=True, state='ready', revision=1, site_id='c6ca7bec-4385-
 off = dict(configured=False, revision=0, state='disconnected', credential_saved=False)
 
 
+def check_proof(site, base):
+    client = app['Client'](base)
+    endpoint = 'api/vp3-music-pair.php'
+    def request(status, expected=None, path=endpoint, method='GET'):
+        code, headers, data = client.get(path, method=method)
+        assert code == status and json.loads(data) == (expected or {'ok': False})
+        assert headers.get_content_type() == 'application/json' and 'no-store' in headers['Cache-Control']
+        assert int(headers['Content-Length']) == len(data)
+    request(404)
+    path = site / 'storage/vp3-music/state.json'
+    path.parent.mkdir(exist_ok=True)
+    assert not path.exists()
+    proof = dict(ok=True, protocol='vp3_music_pair_v1', origin=origin, request_hash='a'*64,
+                 credential_hash='b'*64, provider_url=provider+'/api/music-provider-v1.php', expires_at=int(time.time())+500)
+    state = dict(schema='stoneward_vp3_music_v1', revision=0, imports=[], receipts=[], pending=None,
+                 pairing=dict(revision=0, proof=proof, credential_payload='PRIVATE-DETAIL'))
+    try:
+        path.write_text(json.dumps(state))
+        request(200, proof)
+        request(405, path=endpoint+'?extra=1')
+        request(405, method='POST')
+        for change in (dict(pending={'import': True}), dict(revision=1)):
+            path.write_text(json.dumps({**state, **change}))
+            request(404)
+        proof['expires_at'] = 1
+        path.write_text(json.dumps(state))
+        request(404)
+    finally:
+        path.unlink(missing_ok=True)
+    print('PASS pending verification, expiry, revision, method, privacy and HTTP length')
+
+
 def check(browser, base, width):
     mobile = width < 600
     page = browser.new_page(viewport=dict(width=width, height=844), is_mobile=mobile, has_touch=mobile, service_workers='block')
@@ -32,6 +65,7 @@ def check(browser, base, width):
     page.route('**/admin/api/ai-providers.php?coding_catalog=*', lambda r: r.fulfill(json=dict(ok=True, models=[])))
     connection, approved, enabled, pairing, approval = off, False, False, '', ''
     pending = None
+    proof_failure = None
     # Intercept first navigation of a new tab in the context, including on WebKit.
     page.context.route('https://vp3.me/music-site-connect.php*', lambda r: r.fulfill(
         content_type='text/html', body='<title>VP3</title><h1>VP3 approval</h1>'))
@@ -60,6 +94,9 @@ def check(browser, base, width):
         if action in ('pair_poll', 'pair_cancel'):
             assert pairing and data == dict(allowed, pair_id=pairing)
             if action == 'pair_poll':
+                if proof_failure is not None:
+                    return route.fulfill(json=dict(ok=True, waiting=True, phase='proof_failed',
+                                                   proof_reason=proof_failure, message='PRIVATE-DETAIL'))
                 if not approved:
                     return route.fulfill(json=dict(ok=True, waiting=True))
                 connection = ready
@@ -122,6 +159,40 @@ def check(browser, base, width):
         dialog.get_by_role('button', name=re.compile('^Cancel', re.I)).click()
     expect(sign_in).to_be_enabled()
     assert 'pair_cancel' in actions and 'dashboard' not in actions
+
+    # A failed proof must invalidate the pending credential without hiding the provider's explanation.
+    previous = None
+    for reason, expected, launch in [('redirect', 'verification address redirected', sign_in),
+                                     ('PRIVATE-DETAIL', 'Check the public HTTPS address', dialog.get_by_role('button', name='Try again'))]:
+        proof_failure = reason
+        cancels = actions.count('pair_cancel')
+        with page.context.expect_page() as opened:
+            launch.click()
+        popup = opened.value
+        expect(popup.get_by_role('heading')).to_have_text('VP3 approval')
+        if previous:
+            assert previous != popup and popup.url == approval+'&popup=1'
+            # Browsers can refuse a cross-origin close after the opener was detached.
+            if not previous.is_closed():
+                previous.close()
+        with page.expect_response(lambda r: r.url.endswith('/vp3-music.php') and
+                                  r.request.post_data_json.get('action') == 'pair_cancel'):
+            dialog.get_by_role('button', name='Check now').click()
+        expect(dialog).to_contain_text(expected)
+        expect(dialog).to_contain_text('Review the VP3 window and close it')
+        expect(dialog).not_to_contain_text('PRIVATE-DETAIL')
+        expect(dialog.locator('a, .vpc-code strong')).to_have_count(0)
+        assert not popup.is_closed() and not connection['configured']
+        assert actions.count('pair_cancel') == cancels+1 and 'dashboard' not in actions
+        layout('proof-failure', dialog)
+        previous = popup
+    proof_failure = None
+    dialog.get_by_role('button', name='Cancel').click()
+    if not popup.is_closed():
+        popup.close()
+    expect(sign_in).to_be_enabled()
+    assert actions.count('pair_cancel') == cancels+1
+    print('PASS', width, 'proof failure details, privacy, cancellation and popup lifetime')
 
     with page.context.expect_page() as opened:
         sign_in.click()
@@ -207,6 +278,7 @@ if __name__ == '__main__':
         site = Path(temp)
         app['seed'](site)
         with app['server'](site) as address:
+            check_proof(site, address)
             for engine, viewport in [('chromium',1440), ('webkit',375)]:
                 instance = app['launch'](pw,engine)
                 try:

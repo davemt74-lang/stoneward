@@ -37,6 +37,22 @@
       return null;
     }
   }
+  function proofFailure(reason) {
+    switch (reason) {
+      case 'challenge': return 'A browser challenge stopped VP3 from verifying Stoneward. Ask your host to review GET /api/vp3-music-pair.php.';
+      case 'blocked': return 'The host declined the verification request. Check the security log for GET /api/vp3-music-pair.php.';
+      case 'redirect': return 'The verification address redirected. Check that the Public base URL in Customer Lifecycle uses the final HTTPS hostname, including www if required.';
+      case 'missing': return 'No active verification was found. Check that /api/vp3-music-pair.php is installed at the public site root and start a fresh connection.';
+      case 'dns': return 'VP3 could not confirm a public address for Stoneward. Check the Public base URL in Customer Lifecycle and the domain’s DNS records.';
+      case 'tls': return 'VP3 could not establish a trusted HTTPS connection. Check the certificate for the exact Stoneward hostname.';
+      case 'timeout': return 'The verification request timed out. Retry after checking that Stoneward responds promptly over HTTPS.';
+      case 'transport': return 'VP3 could not reach Stoneward. Check outbound HTTPS on VP3 and access to /api/vp3-music-pair.php on Stoneward.';
+      case 'response': return 'Stoneward returned an unexpected verification response. Check the PHP logs and caching for /api/vp3-music-pair.php.';
+      case 'mismatch': return 'The verification did not match this request. Close any older sign-in windows and start one new connection.';
+      case 'busy': return 'The verification service is temporarily busy. Wait a moment and try again.';
+      default: return 'VP3 could not verify the artist site. Check the public HTTPS address.';
+    }
+  }
   function login(panel, connection) {
     if (panel.querySelector('dialog[open]')) return;
     const dialog = document.createElement('dialog');
@@ -58,15 +74,19 @@
     };
     const close = () => dialog.close();
     const dismissPopup = () => {
-      try { popup?.close(); } catch {}
+      // A detached VP3 window is no longer ours to close. A forced close can log
+      // its full sign-in URL in the browser. Close only our own blank launch page.
+      try { if (popup && !popup.closed && popup.location.href === 'about:blank') popup.close(); } catch {}
       popup = null;
     };
-    const restart = message => {
+    const restart = (message, keepPopup = false) => {
       launched = false;
       clearTimeout(timer);
-      dismissPopup();
+      if (!keepPopup) dismissPopup();
       title.textContent = 'VP3 couldn’t connect';
       status.textContent = message;
+      // With opener detached, some browsers only allow the user to close the VP3 window.
+      if (keepPopup && popup && !popup.closed) status.textContent += ' Review the VP3 window and close it before trying again.';
       code.replaceChildren();
       const retry = document.createElement('button');
       retry.type = 'button';
@@ -103,12 +123,16 @@
             review:'Waiting for approval on VP3.',
             approved:'VP3 approved the site. Confirming access…',
             unconfirmed:'VP3 has not confirmed the sign-in window. If it shows a hosting error, check VP3 Connect in DDD.',
-            proof_failed:'VP3 could not verify the artist site. Check the public HTTPS address.',
+            proof_failed:proofFailure(result.proof_reason),
             cancelled:'Approval was cancelled on VP3.',
             failed:'VP3 could not finish approval. Review the error in the other window.'
           }[result.phase];
           if(['cancelled','proof_failed','failed'].includes(result.phase)){
-            cancelRequest(); restart(message); return;
+            // Invalidate the failed pairing, but leave VP3's explanation open until retry or dismissal.
+            cancelRequest();
+            pair = null;
+            restart(message, result.phase !== 'cancelled');
+            return;
           }
           status.textContent=message||'Waiting for approval in the VP3 window. This page will update automatically.';
           schedule(3500);
@@ -124,6 +148,7 @@
     async function start() {
       if (busy || !active()) return;
       busy = true;
+      dismissPopup();
       popup = signInWindow();
       pair = null;
       title.textContent = 'Connecting to VP3';

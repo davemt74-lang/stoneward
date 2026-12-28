@@ -276,7 +276,7 @@ header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
   <script src="assets/runway-debug.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>" data-build="<?=SF_ADMIN_BUILD?>"></script>
   <script src="assets/admin.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>&amp;e5=1"></script>
   <script src="assets/vp3-music.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/vp3-connect.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
+  <script src="assets/vp3-connect.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-proof1"></script>
   <script src="assets/vp3-catalog-sync.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/vp3-listening-report.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/vp3-campaigns.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>

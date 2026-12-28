@@ -56,6 +56,28 @@ Stoneward creates its campaign tables on demand. Preserve the database and priva
    Disconnect clears Stoneward's access locally. Revoke the site on VP3
    to invalidate remote access. Already published songs stay in VP3.
 
+TROUBLESHOOTING ARTIST APPROVAL
+
+If the VP3 review opens and approval fails, keep the VP3 error window open.
+Record the UTC time, HTTP status and Ray ID if present. Do not share the
+approval link, verification code, credentials, cookies or proof contents.
+Connection health checks the provider from Stoneward. Approval also needs a
+separate GET from VP3 to the exact artist host at /api/vp3-music-pair.php.
+The endpoint returns JSON 404 outside a pending request. A later 404 does
+not establish what happened during approval.
+
+For a challenge, check the event for the VP3 request in Cloudflare Security
+Events. For a hosting rejection, check the matching entry in the host log.
+Ask the operator to review only the rule affecting that HTTPS GET on the
+exact artist host and path without a query string. Verify the VP3 outbound
+address with its host. Do not trust a User-Agent alone or disable site-wide
+protections. For a redirect, check Customer Lifecycle > Public base URL.
+The exact hostname must serve the verification file directly.
+
+Close old approval windows. Start one fresh login, confirm the site, code
+and workspace, and check that Stoneward confirms the connection. The patch
+requires no additional database upgrade over the paired December 28 build.
+
 CONNECT TOOLS
 
 Open Connection health in Settings or DDD for a read-only check. Use Song

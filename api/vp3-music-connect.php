@@ -71,6 +71,10 @@ function sf_vp3_connect_pair(array $state,array $input,int $actor,array $ctx,boo
                     try{
                         $res=sf_vp3_music_transport($c['provider_url'],'POST',['protocol'=>SF_VP3_PROVIDER_PROTOCOL,'action'=>'connect.progress','progress_key'=>$p['progress_key']],null,$ctx);
                         if(in_array($res['phase']??null,['arrived','signin','review','failed','cancelled','proof_failed','approved'],true))$reply['phase']=$res['phase'];
+                        // Only pass known categories from a failed proof. Provider text and request details stay private.
+                        if($reply['phase']==='proof_failed'&&in_array($res['proof_reason']??null,[
+                            'challenge','blocked','redirect','missing','dns','tls','timeout','transport','response','mismatch','busy'
+                        ],true))$reply['proof_reason']=$res['proof_reason'];
                     }catch(SfVp3MusicException){}
                 }
                 return $reply;
