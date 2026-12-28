@@ -19,7 +19,7 @@ try{
     $digest=sf_vp3_recovery_digest($state,$source,$id);
     if(!$digest||$digest!==($_GET['digest']??null))throw new RuntimeException();
     // Same listening-copy and private-master checks as a new publication.
-    $local=sf_vp3_music_export_source($id);
+    $local=sf_vp3_recovery_source($id,$state['imports'][$source['installation_id'].':'.$source['recording_id']]??[]);
     if(!hash_equals($digest,$local['sha256']))throw new RuntimeException();
     $s=stat($local['path']);
     if(!$s||$s['nlink']!==1)throw new RuntimeException();

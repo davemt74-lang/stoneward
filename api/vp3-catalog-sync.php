@@ -74,33 +74,10 @@ function sf_vp3_sync_access(int $actor): void {
     if(!$query->fetchColumn())sf_vp3_music_fail('forbidden','An active Stoneward administrator must authorize publishing.',403);
 }
 
-function sf_vp3_sync_embargo(array $record): bool {
-    $instant=(int)($record['stream_page']['instant']??0);
-    if($instant>time())return true;
-    $date=trim((string)($record['release_date']??$record['metadata']['release_date']??''));
-    if($date==='')return false;
-    try{
-        $zone=new DateTimeZone((string)($record['stream_page']['zone']??$record['timezone']??'America/Phoenix'));
-        return (new DateTimeImmutable($date,$zone))->getTimestamp()>time();
-    }catch(Throwable){return true;}
-}
-
 /** The operator's opt-in is additional to the title and release rights gates. */
 function sf_vp3_sync_blocker(array $t,?array $row,array $albums,int $max): string {
-    if(!sf_track_is_public($t)||($t['state']??'published')!=='published')return 'Hidden or unpublished';
-    if(!empty($t['vp3_excluded'])||!empty($t['archived_at']))return 'Excluded in catalog';
-    if(sf_vp3_sync_embargo($t)||!empty($t['territories']))return 'Release date or territory restriction';
-    $rid=(string)($t['release_id']??'');$id=(string)$t['id'];
-    $restricted=[['track',$id]];
-    foreach($albums as $a){
-        if(!is_array($a)||empty($a['id']))continue;
-        if(($rid!==''&&$rid===(string)$a['id'])||in_array($id,array_map('strval',(array)($a['track_ids']??[])),true)
-            ||($rid===''&&($t['release']??'')!==''&&($t['release']===($a['title']??null)))){
-            if(($a['state']??'published')!=='published'||empty($a['public_visible']??true)||sf_vp3_sync_embargo($a)||!empty($a['territories']))
-                return 'Release is private, scheduled or restricted';
-            $restricted[]=['release',$a['id']];
-        }
-    }
+    if($reason=sf_vp3_release_blocker($t,$albums,$restricted))return $reason;
+    $id=(string)$t['id'];
     if(!$row)return 'Needs a full public MP3 or PCM WAV, up to 64 MiB';
     if($row['size']>$max)return 'Exceeds the VP3 upload limit';
     if(mb_strlen((string)($t['title']??''))>190||mb_strlen($row['artist'])>190)return 'Title or artist exceeds 190 characters';
@@ -136,8 +113,9 @@ function sf_vp3_sync_scan(array $state,array $remote): array {
     }
     $list=[];$albums=sf_seo_release_rows();
     $catalog=sf_vp3_music_catalog_snapshot();
-    $eligible=[];
-    foreach(sf_vp3_music_export_entries() as $entry)$eligible[$entry[0]['track_id']]=$entry;
+    $eligible=[];$ignored=null;
+    // Show the remote status of manually approved songs, without enrolling them in automatic sync.
+    foreach(sf_vp3_music_export_entries(null,$ignored,true) as $entry)$eligible[$entry[0]['track_id']]=$entry;
     foreach($catalog['rows'] as $t){
         $id=(string)($t['id']??'');if($id==='')continue;
         $key=sf_vp3_publication_key($id);
@@ -146,6 +124,8 @@ function sf_vp3_sync_scan(array $state,array $remote): array {
         $rid=$provider?(($s['site_id']??null)===$c['site_id']&&($s['installation_id']??null)===$c['installation_id']?($s['recording_id']??null):null):($source[$key]??null);
         $candidate=$eligible[$id][0]??null;
         $block=$provider?'VP3 import':sf_vp3_sync_blocker($t,$candidate,$albums,$remote['max_bytes']);
+        $manual=!empty($candidate['requires_full_confirmation']);
+        if($manual&&!$rid&&!$block)$block='Confirm full recording in Publish to VP3';
         $status=$block===''?'Local only':$block;
         $attach=$sha=null;
         if(!$provider&&$candidate&&($rid||!$block)){
@@ -170,7 +150,7 @@ function sf_vp3_sync_scan(array $state,array $remote): array {
         }
         if($rid)$matched[$rid]=true;
         $list[]=['id'=>$id,'title'=>sf_vp3_music_text($t['title']??$id),'rid'=>$rid,'status'=>$status,'attach'=>$attach,
-            'sha'=>$sha,'eligible'=>!$rid&&!$provider&&$block==='','revision'=>$candidate['revision']??null,
+            'sha'=>$sha,'eligible'=>!$manual&&!$rid&&!$provider&&$block==='','revision'=>$candidate['revision']??null,
             'public'=>!$provider&&sf_track_is_public($t)&&($t['state']??'published')==='published'&&!sf_vp3_sync_embargo($t)
                 &&$block!=='Release is private, scheduled or restricted'];
     }

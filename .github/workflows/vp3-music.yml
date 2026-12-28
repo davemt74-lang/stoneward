@@ -43,6 +43,8 @@ jobs:
       - name: Connection, recovery, commerce isolation and player state
         run: |
           php tests/vp3-music-core.php
+          php tests/vp3-music-export-source.php
+          node --test tests/vp3-publish-announcements.test.cjs
           php tests/vp3-music-playlists.php
           node tests/vp3-music-player.test.cjs
       - name: Verify storage and paired listener, catalog and campaign evidence
@@ -141,3 +143,4 @@ jobs:
         run: |
           python3 tests/vp3-personal-ui.py
           python3 tests/vp3-connect-ui.py
+          python3 tests/vp3-music-publish-ui.py

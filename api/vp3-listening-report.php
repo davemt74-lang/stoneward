@@ -109,7 +109,7 @@ function sf_vp3_listening_action(array $input,int $actor,array $ctx): array {
             if($enabled){
                 require_once __DIR__.'/vp3-music-export-source.php';
                 if($state['pending']||!isset($links[$trackId])||$links[$trackId]['source']['recording_id']!==$id||
-                    sf_vp3_music_export_source($trackId)['sha256']!==$digest)
+                    sf_vp3_recovery_source($trackId,$entry)['sha256']!==$digest)
                     sf_vp3_music_fail('source_changed','Review this recording before enabling recovery.',409);
             }
             sf_vp3_music_mutate(static function(&$s)use($key,$entry,$revision,$id,$trackId,$digest,$enabled){

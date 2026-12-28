@@ -22,7 +22,7 @@ function sf_stream_tags(mixed ...$values): array {
 }
 
 /** Preserve release order and project only public display fields, never production originals. */
-function sf_streaming_catalog(bool $includePlaylists=true): array {
+function sf_streaming_catalog(bool $includePlaylists=true,bool $resolveLocalLinks=true): array {
     $releases=[];$published=[];$byTitle=[];$allTitles=[];$tracks=[];$ids=[];$memberships=[];$albumGenres=[];
     foreach(sf_seo_release_rows() as $row){
         $title=(string)($row['title']??'');
@@ -38,7 +38,7 @@ function sf_streaming_catalog(bool $includePlaylists=true): array {
         foreach($published[$id]['ids'] as $member)$memberships[$member][]=$id;
     }
     $linked=[];
-    if(defined('SF_ROOT')&&is_file(SF_ROOT.'/storage/vp3-music/state.json')){
+    if($resolveLocalLinks&&defined('SF_ROOT')&&is_file(SF_ROOT.'/storage/vp3-music/state.json')){
         require_once __DIR__.'/vp3-music-core.php';
         try{
             if(!function_exists('sf_guest_preview_required')||!sf_guest_preview_required())

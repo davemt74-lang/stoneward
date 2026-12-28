@@ -179,7 +179,7 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
     $scope=['site_id'=>$c['site_id']];
     if($action==='publish_catalog'){
         sf_vp3_music_fields($input,['action','expected_revision']);
-        $tracks=sf_vp3_music_export_candidates();$receipts=[];
+        $excluded=[];$tracks=sf_vp3_music_export_candidates($excluded,true);$receipts=[];
         $keys=array_map('sf_vp3_publication_key',array_column($tracks,'track_id'));
         foreach(array_chunk($keys,250)?:[[]] as $page){
             $data=sf_vp3_connect_provider($c,$scope+['action'=>'publish.status','keys'=>$page],$ctx);
@@ -190,17 +190,27 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
             if($receipt)$row['published']=sf_vp3_publication_view($receipt,$row['revision']);
         }unset($row);
         $workspace=$data['site']['workspace_id'];
-        return ['ok'=>true,'tracks'=>$tracks,'enabled'=>$data['enabled']===true,'workspace_id'=>$workspace]+sf_vp3_connect_links($c,$workspace);
+        return ['ok'=>true,'tracks'=>$tracks,'excluded'=>$excluded,'enabled'=>$data['enabled']===true,'workspace_id'=>$workspace]+sf_vp3_connect_links($c,$workspace);
     }
-    sf_vp3_music_fields($input,['action','expected_revision','track_id','revision','confirmed']);
+    sf_vp3_music_fields($input,['action','expected_revision','track_id','revision','confirmed','full_copy_confirmed']);
     if(($input['confirmed']??null)!==true||!is_string($input['track_id']??null)||!is_string($input['revision']??null))
         sf_vp3_music_fail('confirmation_required','Review and confirm the song before publishing.');
-    $source=sf_vp3_music_export_source($input['track_id']);
+    $source=sf_vp3_music_export_source($input['track_id'],($input['full_copy_confirmed']??false)===true);
     if(!hash_equals($source['revision'],$input['revision']))sf_vp3_music_fail('song_changed','This song has changed. Review it again.',409);
     $key=sf_vp3_publication_key($input['track_id']);
     $grant=sf_vp3_connect_provider($c,$scope+['action'=>'publish.status','keys'=>[$key]],$ctx);
     if($grant['enabled']!==true)sf_vp3_music_fail('publishing_disabled','Enable publishing for this site in VP3.',403);
     sf_vp3_music_expect_revision(sf_vp3_music_read_state(),$revision);
+    if(isset($source['copy_review'])){
+        // Record the admin's confirmation before sending. If the HTTP reply is lost, an
+        // authenticated VP3 return can still link only the approved song and identical audio.
+        sf_vp3_music_mutate(static function(array &$latest)use($revision,$input,$source,$c):void{
+            sf_vp3_music_expect_revision($latest,$revision);
+            if($latest['pending']||($latest['connection']['site_id']??null)!==$c['site_id'])
+                sf_vp3_music_fail('connection_conflict','Review the connection before publishing.',409);
+            $latest['connection']['full_copy_reviews'][$input['track_id']]=$source['copy_review'];
+        });
+    }
     $song=array_intersect_key($source,array_flip(['title','artist','release','metadata','isrc','extension','size','duration_ms','sha256','revision']));
     $song+=['source_key'=>$key,'genre'=>sf_vp3_music_text(implode(', ',$source['genres']),120)];
     $data=sf_vp3_connect_provider($c,$scope+['action'=>'publish.create','grant_id'=>sf_vp3_music_uuid($grant['grant_id']),

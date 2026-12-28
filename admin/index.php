@@ -68,7 +68,7 @@ header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
   <link rel="stylesheet" href="assets/songbook.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
   <link rel="stylesheet" href="assets/theme.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
   <link rel="stylesheet" href="assets/agent-mesh-theme.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/vp3-music.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
+  <link rel="stylesheet" href="assets/vp3-music.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-vp3publish2">
   <link rel="stylesheet" href="assets/vp3-connect.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-connect2">
   <link rel="stylesheet" href="assets/vp3-catalog-sync.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
   <link rel="stylesheet" href="assets/ai-providers.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
@@ -274,8 +274,8 @@ header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
   <script src="assets/runway-voices.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/runway-listener.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/runway-debug.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>" data-build="<?=SF_ADMIN_BUILD?>"></script>
-  <script src="assets/admin.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>&amp;e5=1"></script>
-  <script src="assets/vp3-music.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-connect2"></script>
+  <script src="assets/admin.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-vp3publish2&amp;e5=1"></script>
+  <script src="assets/vp3-music.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-vp3publish2"></script>
   <script src="assets/vp3-connect.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-connect2"></script>
   <script src="assets/vp3-catalog-sync.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
   <script src="assets/vp3-listening-report.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>

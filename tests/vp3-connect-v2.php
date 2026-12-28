@@ -3,7 +3,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli')exit;
 // Exercise the real admin dispatch, encrypted storage and local media. Optionally pass a VP3 Cloud checkout for the real provider and approval flow.
 define('SF_ROOT',sys_get_temp_dir().'/stoneward-connect-'.bin2hex(random_bytes(8)));
-foreach(['data','config','assets/audio','storage/media'] as $dir)mkdir(SF_ROOT.'/'.$dir,0700,true);
+foreach(['data','config','assets/audio','assets/js','storage/media'] as $dir)mkdir(SF_ROOT.'/'.$dir,0700,true);
 register_shutdown_function(static function(): void {
     $files=new RecursiveIteratorIterator(new RecursiveDirectoryIterator(SF_ROOT,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
     foreach($files as $file)if($file->isLink()||!$file->isDir())unlink($file->getPathname());else rmdir($file->getPathname());
@@ -46,6 +46,8 @@ $pdo=null;$installation=uuidV2(1);
 if(isset($argv[1])){
     $cloud=realpath($argv[1]);
     checkV2($cloud!==false,'Cloud checkout');
+    foreach(['api','admin'] as $dir)symlink(dirname(__DIR__).'/'.$dir,SF_ROOT.'/'.$dir);
+    define('STONEFELLOW_ROOT',SF_ROOT.'/cloud-fixture');
     define('MUSIC_PROVIDER_MANAGEMENT_TEST_LIBRARY_ONLY',true);
     require $cloud.'/tests/music-provider-management-v1.php';
     require_once $cloud.'/includes/music-site-connect-v1.php';
@@ -106,6 +108,9 @@ $transport=static function($url,$method,$body,$bearer,$upload)use(
             $data=match($action){
                 'connect.status'=>music_provider_publish_action($pdo,$bearer,$body,[]),
                 'connect.progress'=>music_connect_progress($pdo,$body),
+                'catalog.read','selection.update','import.manifest'=>music_provider_v1_backend_action(
+                    $pdo,music_provider_v1_authenticate($pdo,$bearer,music_provider_v1_now()),$body
+                ),
                 default=>music_connect_v2_action($pdo,$bearer??'',$body,$providerCtx)
             };
         }catch(MusicProviderV1Exception $e){
@@ -195,6 +200,52 @@ foreach(['standard'=>90,'https'=>30,'dns'=>60,'managed'=>90] as $security=>$days
     foreach([$control,$managed,$secret] as $private)checkV2(!str_contains($outputs,$private),'no plaintext site secret');
     if($security!=='standard')rejectV2(fn()=>$act('pair_start',['security'=>'standard','ttl_days'=>90]),'verification_required');
 
+    if($pdo&&in_array($security,['standard','https'],true)){
+        $page=sf_vp3_tools_dispatch(['action'=>'catalog'],9,$ctx);
+        $recording=$pdo->query('SELECT recording_id FROM music_recordings_v1 WHERE catalog_track_id=10')->fetchColumn();
+        checkV2(in_array($recording,array_column($page['items'],'recording_id'),true),'public recording in catalog');
+        $select=static fn(int $n)=>['request_id'=>uuidV2($n),'catalog_hash'=>sf_vp3_music_status()['catalog_hash'],
+            'expected_selection_revision'=>sf_vp3_music_status()['connection']['selection_revision'],'recording_ids'=>[$recording]];
+        $import=$act('import',$select($security==='standard'?51:52));
+        $row=sf_catalog(true)[0];
+        $source=sf_vp3_music_source_for_track($row);
+        checkV2($import['status']==='complete'&&count(sf_catalog())===1&&$row['audio']===''
+            &&$source['recording_id']===$recording,'stream-only import '.$security);
+        $play=music_provider_v1_playback_action($pdo,['protocol'=>SF_VP3_PROVIDER_PROTOCOL,'action'=>'playback.begin',
+            'site_id'=>$source['site_id'],'recording_id'=>$source['recording_id'],'play_id'=>music_song_metadata_v1_uuid(),
+            'playback_key'=>'mps1_'.bin2hex(random_bytes(32)),'source_url'=>$origin.'/music'],['origin'=>$origin]);
+        checkV2($play['source']['verified_origin']===($security==='standard'?null:$origin),'source attribution '.$security);
+        parse_str(parse_url($play['media']['url'],PHP_URL_QUERY),$params);
+        $media=music_provider_v1_media($pdo,$params['ticket'],['origin'=>$origin,'range'=>'bytes=0-3']);
+        try{
+            checkV2($media['range']['status']===206&&fread($media['handle'],4)==='RIFF','VP3 audio range '.$security);
+        }finally{fclose($media['handle']);}
+        music_provider_v1_delivery_record($pdo,$media,'GET',206,4);
+        if($security==='standard'){
+            // Simulate a previous build's interrupted selection. Only the saved receipt omitted the flag.
+            $incomplete=static function($url,$method,$body,$bearer,$upload)use($transport){
+                $reply=$transport($url,$method,$body,$bearer,$upload);
+                if($body['action']==='import.manifest')unset($reply['body']['site']['domain_verified']);
+                return $reply;
+            };
+            $retry=$select(53);
+            rejectV2(fn()=>$act('import',$retry,9,['transport'=>$incomplete]),'provider_identity_mismatch');
+            sf_vp3_music_mutate(static function(&$state){
+                $site=&$state['pending']['selection']['site'];
+                checkV2($state['pending']['phase']==='selected'&&$site['domain_verified']===false
+                    &&array_key_exists('verified_ms',$site)&&$site['verified_ms']===null,'journal preserves Standard identity');
+                unset($site['domain_verified']);
+            });
+            $resume=['request_id'=>$retry['request_id']];
+            rejectV2(fn()=>$act('resume',$resume,9,['transport'=>$incomplete]),'provider_identity_mismatch');
+            $before=count(array_keys($calls,'selection.update',true));
+            $resumed=$act('resume',$resume);
+            checkV2($resumed['status']==='complete'&&sf_vp3_music_status()['pending']===null
+                &&count(array_keys($calls,'selection.update',true))===$before&&count(sf_catalog(true))===1,
+                'resume without repeating selection or duplicating a track');
+        }
+    }
+
     $callsBefore=count($calls);
     checkV2(sf_vp3_catalog_worker($ctx)===['processed'=>0]&&count($calls)===$callsBefore,'no early rotation or implicit publishing');
     $due=(time()+3600)*1000;
@@ -224,3 +275,4 @@ checkV2($revoked&&$disconnect['remote_revoked']&&!sf_vp3_health($ctx)['remote_re
 if($pdo)checkV2($pdo->query("SELECT status FROM music_provider_sites_v1")->fetchColumn()==='revoked','VP3 revoked');
 checkV2(!sf_vp3_music_read_state()['connection']&&isset(sf_vp3_music_read_state()['connect_control']),'retain installation identity');
 echo 'PASS Stoneward Connect v2 '.($pdo?'with VP3 Cloud':'with isolated transport').' including approval, proof, rotation, retry and revocation'.PHP_EOL;
+if($pdo)echo "PASS Standard and HTTPS catalog selection, manifest, playback range and saved Standard import recovery\n";

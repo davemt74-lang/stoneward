@@ -37,20 +37,39 @@ Stoneward creates its campaign tables on demand. Preserve the database and priva
    starting a fresh connection. If the new window shows a hosting error,
    record the time, time zone, domain and path for the host's security log.
    Omit the query string and verification code. Leave ModSecurity enabled.
-3. To publish, choose Publish songs, select full public MP3 or WAV listening
-   copies and review the credits. Confirm you have permission. Each song
-   is published publicly in the approved workspace. The site sends no
-   listening history, customer data, lyrics or private masters. The maximum
-   file size is 64 MiB and both hosts' upload and request limits apply.
-   Retry interrupted transfers using the same song. A changed or duplicate
-   recording requires review in VP3. Changes and withdrawals are independent
-   on the two sites.
-4. Choose Review for site playback after publishing, or Import songs later.
-   Review the entire site selection, then choose Import selected songs.
-   Returning songs use VP3 in the streaming library and retain local
-   identities, purchase settings and masters. Guest preview limits still
-   apply. Incremental changes preserve playback of unrelated songs. Removing
-   a song ends access on revalidation.
+3. Open Catalog → Publish to VP3. Choose individual tracks or Select all.
+   Filtering limits Select all to matching eligible songs and retains
+   earlier choices. Check the selected total and choose Review selection.
+   Confirm you have permission to publish the selected recordings publicly.
+   For marked songs, verify each public listening file contains the whole
+   song before confirming it. Single-file catalog entries can have a full
+   recording without a separate sales master. This confirmation covers the
+   specific public audio and leaves all purchase and vinyl rights unchanged.
+   Automatic publishing skips recordings that require manual confirmation.
+
+   Keep the page open. Stoneward sends one full MP3 or PCM WAV at a time.
+   The maximum file size is 64 MiB and both hosts' upload limits apply.
+   VP3 receives the selected listening copies and public credits. Private
+   masters, lyrics, customer data and listening history stay out of the
+   upload. Check excluded songs for individual reasons. A marked preview
+   requires a complete listening copy in Media Health.
+
+   The Admin Agent shows batch start and outcome and can speak them using
+   an available local voice when voice replies are on. The upload meter
+   counts songs confirmed by VP3. If interrupted, refresh songs to check
+   receipts before retrying. Resolve changes and duplicates in VP3.
+
+4. Choose Review for site playback, then Import selected songs. After a
+   reload, use Import from VP3 to review the site selection. Check that
+   Song status reports Linked and Ready. This associates the VP3-hosted
+   audio with the existing catalog entry. Live Streaming can now serve
+   the full song from VP3. Guest preview limits still apply.
+
+   Keep the original public files, private masters and a separate backup.
+   Stoneward verifies the linked copy against the local file. Guest previews
+   and other players may still need local audio. Deleting, replacing or
+   moving a reviewed copy can prevent playback. Local recovery after a
+   provider outage needs its own separate approval.
 5. Refresh VP3 Connect to see site-specific song counts, playback starts,
    accepted minutes and the latest playback. These are streaming signals.
    Royalty payments and ad partnerships require separate arrangements.

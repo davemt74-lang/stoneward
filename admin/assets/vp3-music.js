@@ -186,6 +186,65 @@
     return href ? '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + label + ' ↗</a>' : '';
   }
   const songCount = count => count + (count === 1 ? ' song' : ' songs');
+  const needsFullCopyCheck = track => !track.published && track.requires_full_confirmation === true;
+  function publishInventory(tracks, excluded) {
+    const ready = tracks.filter(t => !t.published).length;
+    const published = tracks.filter(t => t.published?.status === 'published').length;
+    const check = tracks.length - ready - published;
+    const total = tracks.length + excluded.length;
+    const summary = ['<strong>' + songCount(total) + ' checked</strong>', ready + ' eligible to publish',
+      published + ' published on VP3', check ? check + ' to review in VP3' : '',
+      excluded.length ? excluded.length + ' excluded' : ''].filter(Boolean).join(' · ');
+    const help = !total ? 'No eligible songs returned. Check your Stoneward catalog and refresh songs here.' :
+      !ready && excluded.length ? 'No songs are ready to publish. Check the reasons below, then refresh after making changes.' :
+      !ready && published ? 'Use Import from VP3 to choose published songs for site playback.' : '';
+    return '<div class="vp3-publish-summary"><p>' + summary + '</p>' + (help ? '<p>' + help + '</p>' : '') +
+      (tracks.some(needsFullCopyCheck) ? '<p>Listen to each marked recording before you confirm it includes the complete song.</p>' : '') +
+      (tracks.length && excluded.length ? '<button class="secondary" type="button" id="vp3ShowExcluded">Review excluded songs</button>' : '') +
+      '</div>';
+  }
+  function excludedSongs(tracks) {
+    if (!tracks.length) return '';
+    return '<section class="vp3-excluded" aria-labelledby="vp3ExcludedHeading">' +
+      '<h3 id="vp3ExcludedHeading" tabindex="-1">Excluded from publishing</h3><ul>' +
+      tracks.map(track => '<li class="vp3-excluded-song"><div class="vp3-track-text"><strong>' +
+        esc(track.title || track.track_id || 'Untitled song') + '</strong>' +
+        (track.release ? '<span>' + esc(track.release) + '</span>' : '') +
+        '</div><p>' + esc(track.reason) + '</p></li>').join('') + '</ul></section>';
+  }
+  function uploadPanel({tracks, total}) {
+    return '<section id="vp3PublishPane" class="panel vp3-outbound"><h2 id="vp3PublishHeading" tabindex="-1">Publishing songs</h2>' +
+      '<div class="vp3-progress"><div class="vp3-transfer-now" role="status" aria-live="polite" aria-atomic="true"></div>' +
+      '<div class="vp3-transfer-route" aria-hidden="true">Stoneward<i></i>VP3</div>' +
+      '<progress aria-label="Songs confirmed by VP3" max="' + total + '" value="0"></progress>' +
+      '<small>Keep this page open while Stoneward sends each recording.</small></div>' +
+      '<ol class="vp3-transfer-queue">' + tracks.map(track => '<li><strong>' + esc(track.title) +
+        '</strong><span>Waiting</span></li>').join('') + '</ol></section>';
+  }
+  function announceUpload(progress, phase) {
+    window.dispatchEvent(new CustomEvent('sf:vp3-publish-batch', {
+      detail:{phase,total:progress.total,done:progress.done}
+    }));
+  }
+  // VP3 acknowledges whole songs. Only advance the meter after a server receipt.
+  function showUpload({done, total}, track) {
+    $('.vp3-transfer-now').innerHTML = '<svg aria-hidden="true" viewBox="0 0 40 40" fill="none" stroke="currentColor" ' +
+      'stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 26v4a4 4 0 004 4h20a4 4 0 004-4v-4"/>' +
+      '<path class="vp3-transfer-arrow" d="M20 26V8m-8 8 8-8 8 8"/></svg>' +
+      '<div><small>Uploading song ' + (done + 1) + ' of ' + total + '</small><strong>' + esc(track.title) + '</strong>' +
+      '<span>' + done + ' of ' + total + ' confirmed on VP3</span></div>';
+    $('.vp3-progress progress').value = done;
+    const queue = $('.vp3-transfer-queue');
+    const row = queue.children[done];
+    if (done) {
+      const previous = queue.children[done-1];
+      previous.className = 'vp3-confirmed';
+      previous.lastElementChild.textContent = 'Confirmed';
+    }
+    row.className = 'vp3-sending';
+    row.lastElementChild.textContent = 'Uploading';
+    queue.scrollTop = row.offsetTop;
+  }
   function publishSong(track) {
     const details = [track.artist, track.release, track.isrc && 'ISRC ' + track.isrc].filter(Boolean);
     const seconds = Math.round(Number(track.duration));
@@ -197,7 +256,7 @@
     const creditLabels = { genres:'Genres', words_by:'Words', music_by:'Music', performing_artist:'Performer', publisher:'Publisher',
       label:'Label', language:'Language', composition_copyright:'Composition', master_copyright:'Master',
       explicit:'Explicit content', release_date:'Release date' };
-    const credits = Object.entries(creditLabels).map(([key, label]) => {
+    const credits = !outgoing.review ? '' : Object.entries(creditLabels).map(([key, label]) => {
       const value = key === 'genres' ? track.genres?.join(', ') : track.metadata?.[key];
       return value == null || value === '' ? '' : '<div><dt>' + label + '</dt><dd>' + esc(value) + '</dd></div>';
     }).join('');
@@ -207,6 +266,7 @@
     return '<' + tag + ' class="vp3-outgoing">' + (tag === 'label' ? input : '') +
       '<div class="vp3-track-text"><strong>' + esc(track.title) + '</strong><span>' + esc(details.join(' · ')) +
       '</span><small>' + esc(audio.join(' · ')) + '</small></div>' +
+      (needsFullCopyCheck(track) ? '<span class="vp3-publication vp3-check-copy">Confirm full recording</span>' : '') +
       (status ? '<span class="vp3-publication ' + (status === 'published' ? 'published' : '') + '">' + esc(result) + '</span>' : '') +
       (outgoing.review && credits ? '<dl class="vp3-credits">' + credits + '</dl>' : '') + '</' + tag + '>';
   }
@@ -222,33 +282,42 @@
       '</div><p>In ' + workspace + ', open Sites &amp; streaming → Site settings for <strong>' + esc(state.connection.origin) +
       '</strong>. Allow song publishing there, then refresh songs here.</p>' + settings + '</section>';
     const { ids, review, progress, report } = outgoing;
-    const songs = progress?.tracks || (review ? data.tracks.filter(track => ids.has(track.track_id)) : data.tracks);
-    const result = report ? '<p role="status" class="notice">' + esc(report) + '</p>' +
-      (outgoing.recent.size ? '<p>Use these recordings for streaming and listening reports on this site. Your local song IDs and store settings stay in place.</p><button type="button" id="vp3UsePublished" class="primary">Review for site playback</button>' : '') : '';
+    if (progress) return uploadPanel(progress);
+    const songs = review ? data.tracks.filter(track => !track.published && ids.has(track.track_id)) : data.tracks;
+    const excluded = review ? [] : data.excluded || [];
+    const result = review ? '' : (report ? '<p role="status" class="vp3-transfer-result ' + (report.stopped ? 'stopped' : 'complete') +
+      '"><strong>' + (report.stopped ? 'Upload stopped' : 'Upload complete') + '</strong> · ' + esc(report.message) + '</p>' : '') +
+      (outgoing.recent.size ? '<div class="vp3-playback-next"><p>To use the ' + songCount(outgoing.recent.size) +
+        ' confirmed on VP3 for site playback, choose <strong>Review for site playback</strong>, then <strong>Import selected songs</strong>. ' +
+        'Stoneward keeps your original recordings, song IDs and store settings.</p>' +
+        '<button type="button" id="vp3UsePublished" class="primary">Review for site playback</button></div>' : '');
     const links = '<div class="vp3-destinations">' + destination(data.catalog_url, 'VP3 catalog') +
       destination(data.analytics_url, 'Listening analytics') + destination(data.earnings_url, 'Earnings') +
       destination(data.ads_url, 'Ad partnerships') + settings + '</div>';
     const back = '<button class="secondary" type="button" id="vp3PublishBack">Keep choosing</button>';
     const summary = review ? '<p>Publish ' + songCount(songs.length) + ' with full audio and credits publicly to <strong>' + esc(providerBase()) +
       '</strong> in ' + workspace + '. Stoneward keeps its original recordings, playback and store settings.</p>' :
-      '<p>Send full listening copies to ' + workspace + ' for public streaming. Your masters stay in Stoneward.</p>';
-    const pick = '<label class="field">Find local songs<input type="search" id="vp3PublishSearch" placeholder="Title, artist, release or ISRC"></label>' +
-      '<div class="vp3-selection-summary"><strong id="vp3PublishCount">' + ids.size + ' selected</strong>' +
-      '<button type="button" id="vp3PublishReview" class="primary"' + (!ids.size ? ' disabled' : '') + '>Review selection</button></div>';
-    const authorize = '<div class="vp3-authorize"><label><input type="checkbox" id="vp3PublishRights">' +
+      '<p>Publish to ' + workspace + ' for public streaming. Stoneward keeps your originals.</p>';
+    const pick = '<label class="field">Find songs<input type="search" id="vp3PublishSearch" placeholder="Title, artist, release or ISRC" value="' + esc(outgoing.query) + '"></label>' +
+      (songs.some(t => !t.published) ? '<div class="vp3-selection-summary"><div aria-live="polite"><strong id="vp3PublishCount">' + ids.size + ' selected</strong>' +
+        '<span id="vp3PublishHidden"></span></div><button type="button" id="vp3PublishAll" class="secondary">Select all</button>' +
+        '<button type="button" id="vp3PublishClear" class="secondary">Clear selection</button>' +
+        '<button type="button" id="vp3PublishReview" class="primary">Review selection</button></div>' : '');
+    const authorize = '<div class="vp3-authorize">' +
+      (songs.some(needsFullCopyCheck) ? '<label><input type="checkbox" id="vp3PublishFullCopy">' +
+        '<span>I checked that every recording marked “Confirm full recording” includes the complete song.</span></label>' : '') +
+      '<label><input type="checkbox" id="vp3PublishRights">' +
       '<span>I have permission to publish the selected recordings and credits publicly on VP3.</span></label>' +
       '<p>Ad partnerships and royalty payments require separate arrangements.</p>' +
       '<button class="primary" id="vp3PublishConfirm" type="button" disabled>Publish ' + songCount(songs.length) + '</button></div>';
     return '<section id="vp3PublishPane" class="panel vp3-outbound"><div class="panel-title"><h2 tabindex="-1" id="vp3PublishHeading">' +
-      (progress ? 'Publishing songs' : review ? 'Review songs' : 'Stoneward songs') + '</h2>' + (review ? back : refresh) + '</div>' + summary +
-      (review ? '' : links) + result +
-      (progress ? '<div class="vp3-progress" role="status"><strong>' + esc(progress.label) + '</strong>' +
-        '<progress aria-label="Songs published" max="' + progress.total + '" value="' + progress.done + '"></progress></div>' : '') +
-      (!review && songs.length ? '<div class="vp3-outgoing-tools">' + pick + '</div>' : '') +
+      (review ? 'Review songs' : 'Stoneward songs') + '</h2>' + (review ? back : refresh) + '</div>' + result + summary +
+      (review ? '' : links) +
+      (review ? '' : publishInventory(songs,excluded)) +
+      (!review && (songs.length || excluded.length) ? '<div class="vp3-outgoing-tools">' + pick + '</div>' : '') +
       '<div class="vp3-outgoing-list">' + songs.map(publishSong).join('') + '</div>' +
-      (songs.length ? '<p id="vp3PublishNoMatch" hidden>No songs match your search.</p>' :
-        '<p class="empty">No eligible songs yet. Publish a full listening copy in your local catalog first.</p>') +
-      (review && !progress ? authorize : '') + '</section>';
+      excludedSongs(excluded) + '<p id="vp3PublishNoMatch" role="status" hidden>No songs match your search.</p>' +
+      (review ? authorize : '') + '</section>';
   }
   function publishFocus() {
     const heading = $('#vp3PublishHeading');
@@ -258,12 +327,20 @@
   async function loadPublish() {
     if (!state.publishing || state.busy || state.pending || state.retry || state.connection.state !== 'ready') return;
     const epoch = state.epoch;
+    const previous = outgoing?.recent;
     state.busy = true; state.error = ''; state.notice = ''; outgoing = null; paint();
     try {
       const data = await api('vp3-music.php', { action:'publish_catalog', expected_revision:state.connection.revision });
       if (!active(epoch)) return;
-      if (!Array.isArray(data.tracks) || typeof data.enabled !== 'boolean') throw new Error('Check the VP3 publishing service.');
-      outgoing = { data, ids:new Set(), recent:new Map(), review:false, report:'', progress:null };
+      if (!Array.isArray(data.tracks) || !Array.isArray(data.excluded ?? []) || typeof data.enabled !== 'boolean')
+        throw new Error('Check the VP3 publishing service.');
+      // Keep only this session's acknowledgements that VP3 still reports as published.
+      const recent = new Map();
+      if (previous) data.tracks.forEach(track => {
+        if (track.published?.status === 'published' && previous.has(track.published.recording_id))
+          recent.set(track.published.recording_id, track.title);
+      });
+      outgoing = { data, ids:new Set(), recent, review:false, report:'', progress:null, query:'' };
     } catch (error) {
       if (active(epoch)) state.error = error.message || 'Could not load songs for publishing.';
     } finally {
@@ -275,31 +352,36 @@
     const epoch = state.epoch;
     const {data, ids} = outgoing;
     const tracks = data.tracks.filter(t => !t.published && ids.has(t.track_id));
-    if (!tracks.length) return;
-    const progress = outgoing.progress = {done:0, total:tracks.length, tracks, label:''};
+    if (!tracks.length || (tracks.some(needsFullCopyCheck) && !$('#vp3PublishFullCopy')?.checked)) return;
+    const progress = outgoing.progress = {done:0, total:tracks.length, tracks};
     state.busy = true; state.error = ''; outgoing.report = '';
     // One request per recording. Acknowledged songs drop out of every retry.
     try {
+      announceUpload(progress,'start');
+      paint();
+      publishFocus();
       for (const track of tracks) {
-        progress.label = 'Publishing ' + (progress.done + 1) + ' of ' + progress.total + ' · ' + track.title;
-        paint();
-        if (!progress.done) publishFocus();
+        showUpload(progress, track);
         const reply = await api('vp3-music.php', { action:'publish', expected_revision:state.connection.revision,
-          track_id:track.track_id, revision:track.revision, confirmed:true });
-        if (!active(epoch)) return;
+          track_id:track.track_id, revision:track.revision, confirmed:true,
+          ...(needsFullCopyCheck(track) ? {full_copy_confirmed:true} : {}) });
         if (reply.published?.status !== 'published') throw new Error('Refresh songs to check the publication in VP3.');
+        progress.done++;
+        if (!active(epoch)) return;
         track.published = reply.published;
         outgoing.recent.set(track.published.recording_id, track.title);
         if (state.loaded) { state.needsReload = true; state.review = false; }
-        ids.delete(track.track_id); progress.done++;
+        ids.delete(track.track_id);
       }
     } catch (error) {
       if (active(epoch)) state.error = tracks[progress.done].title + ' · ' + (error.message || 'Check the VP3 result before retrying.');
     } finally {
       if (active(epoch)) {
-        state.busy = false; outgoing.progress = null; outgoing.review = false;
-        outgoing.report = progress.done + ' of ' + progress.total + ' confirmed on VP3.' +
-          (ids.size ? ' Review the remaining selection to retry, or refresh for current status.' : '');
+        announceUpload(progress,'end');
+        state.busy = false; outgoing.progress = null; outgoing.review = false; outgoing.query = '';
+        outgoing.report = {stopped:progress.done < progress.total,
+          message:progress.done + ' of ' + progress.total + ' confirmed on VP3.' +
+            (ids.size ? ' Review the remaining selection to retry, or refresh for current status.' : '')};
         paint(); publishFocus();
       }
     }
@@ -339,22 +421,62 @@
     });
     bind('#vp3PublishBack', () => { outgoing.review = false; paint(); publishFocus(); });
     bind('#vp3PublishConfirm', publishSelected);
-    const rights = $('#vp3PublishRights'), search = $('#vp3PublishSearch');
-    if (rights) rights.onchange = () => { $('#vp3PublishConfirm').disabled = !rights.checked; };
-    if (search) search.oninput = () => {
+    const rights = $('#vp3PublishRights'), full = $('#vp3PublishFullCopy'), search = $('#vp3PublishSearch');
+    const consent = () => { $('#vp3PublishConfirm').disabled = !rights.checked || (full && !full.checked); };
+    if (rights) rights.onchange = consent;
+    if (full) full.onchange = consent;
+    if (!search) return;
+    const rows = Array.from(canvas.querySelectorAll('.vp3-outgoing,.vp3-excluded-song'));
+    const inputs = Array.from(canvas.querySelectorAll('[data-vp3-song]'));
+    const excluded = $('.vp3-excluded');
+    const visible = input => !input.closest('.vp3-outgoing').hidden;
+    function updateSelection() {
+      if (!inputs.length) return;
+      const selected = outgoing.ids.size;
+      const matches = inputs.filter(visible);
+      const hidden = selected - matches.filter(input => input.checked).length;
+      $('#vp3PublishCount').textContent = selected + ' selected';
+      $('#vp3PublishHidden').textContent = hidden ? hidden + ' outside search' : '';
+      $('#vp3PublishAll').textContent = search.value.trim() ? 'Select all matching' : 'Select all';
+      $('#vp3PublishAll').disabled = matches.every(input => input.checked);
+      $('#vp3PublishClear').disabled = $('#vp3PublishReview').disabled = !selected;
+    }
+    function filterSongs() {
+      outgoing.query = search.value;
       const query = search.value.trim().toLowerCase();
-      const rows = canvas.querySelectorAll('.vp3-outgoing');
       rows.forEach(row => { row.hidden = !row.textContent.toLowerCase().includes(query); });
-      $('#vp3PublishNoMatch').hidden = Array.from(rows).some(row => !row.hidden);
-    };
-    canvas.querySelectorAll('[data-vp3-song]').forEach(input => {
+      $('#vp3PublishNoMatch').hidden = rows.some(row => !row.hidden);
+      if (excluded) excluded.hidden = !excluded.querySelector('li:not([hidden])');
+      updateSelection();
+    }
+    search.oninput = filterSongs;
+    bind('#vp3ShowExcluded', () => {
+      search.value = '';
+      filterSongs();
+      const heading = $('#vp3ExcludedHeading');
+      heading.focus({ preventScroll:true });
+      heading.scrollIntoView({ block:'start' });
+    });
+    bind('#vp3PublishAll', () => {
+      inputs.filter(visible).forEach(input => {
+        input.checked = true;
+        outgoing.ids.add(input.dataset.vp3Song);
+      });
+      updateSelection();
+    });
+    bind('#vp3PublishClear', () => {
+      inputs.forEach(input => { input.checked = false; });
+      outgoing.ids.clear();
+      updateSelection();
+    });
+    inputs.forEach(input => {
       input.onchange = () => {
         if (input.checked) outgoing.ids.add(input.dataset.vp3Song);
         else outgoing.ids.delete(input.dataset.vp3Song);
-        $('#vp3PublishCount').textContent = outgoing.ids.size + ' selected';
-        $('#vp3PublishReview').disabled = !outgoing.ids.size;
+        updateSelection();
       };
     });
+    filterSongs();
   }
   function paint() {
     if (ctx.app.view !== 'vp3-music') return;
@@ -366,7 +488,7 @@
       state.publishing ? 'Choose which Stoneward recordings to release on VP3.' :
         'Choose your catalog here. VP3 hosts the audio and receives playback reports.',
       '<button class="secondary" id="vp3BackCatalog" type="button">Back to Catalog</button>') +
-      '<div class="vp3-music" aria-busy="' + state.busy + '">' + mode + messages() +
+      '<div class="vp3-music" aria-busy="' + (state.busy && !outgoing?.progress) + '">' + mode + messages() +
       (state.publishing && connected ? '' : connectionPanel()) + recoveryPanel() +
       (state.publishing ? publishPanel() : catalogPanel()) + '</div>';
     $('#vp3BackCatalog').disabled = !!outgoing?.progress;
@@ -579,6 +701,8 @@
     if (active(epoch) && state.publishing && !state.error) await loadPublish();
   }
   function leave() {
+    // Close this view's batch before a later response can overlap another upload.
+    if (outgoing?.progress) announceUpload(outgoing.progress,'end');
     state.epoch++; state.busy = false; state.review = false;
     outgoing = null;
     if (state.retry?.body?.credential) { state.retry.body.credential = ''; state.retry = null; }

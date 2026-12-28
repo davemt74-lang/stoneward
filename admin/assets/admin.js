@@ -161,6 +161,71 @@
   function agent(mode,text){const orb=$('#adminOrb'), status=$('#agentStatus'), msg=$('#agentMessage');orb.className='admin-orb'+(mode==='listening'?' listening':'');status.textContent=(mode||'idle').toUpperCase();if(text)msg.textContent=text;const float=$('#adminFloatingAgent');if(float){float.dataset.mode=mode||'idle';float.setAttribute('aria-pressed',mode==='listening'?'true':'false');const caption=$('#adminFloatingAgentState');if(caption)caption.textContent=mode==='listening'?'LISTENING':mode==='thinking'?'THINKING':mode==='speaking'?'SPEAKING':'READY';}}
   function say(text){agent('idle',text)}
 
+  // Publish progress belongs to this Admin view only. Never send it to a chat thread.
+  function bindVp3PublishAnnouncements(){
+    let batchSize=0,timer=null,speechSequence=null,uploadText='';
+    const idle=()=>app.view==='vp3-music'&&!adminConversationEnabled&&!adminSpeechPending&&!adminSpeechActive
+      &&$('#adminChatPopup')?.hidden!==false&&$('#adminChatForm')?.getAttribute('aria-busy')!=='true'
+      &&!$('#adminChatInput')?.value?.trim();
+    const reset=()=>{
+      clearTimeout(timer);timer=null;batchSize=0;
+      // A newer private reply owns the speech channel even if our old timer fires.
+      if(adminSpeechPending&&speechSequence===adminSpeechSequence)stopAdminSpeech(false);
+      speechSequence=null;
+      if(uploadText&&$('#agentMessage')?.textContent===uploadText&&!adminSpeechPending&&!adminConversationEnabled
+        &&['IDLE','UPLOADING'].includes($('#agentStatus')?.textContent)){
+        agent('idle','Check VP3 Music for the latest upload status.');
+      }
+      uploadText='';
+    };
+    window.addEventListener?.('sf:vp3-publish-batch',event=>{
+      if(event.target!==window||!(event instanceof CustomEvent)||app.view!=='vp3-music')return;
+      const data=event.detail;
+      if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).length!==3||
+        !['phase','total','done'].every(key=>Object.hasOwn(data,key)))return;
+      const {phase,total,done}=data;
+      if(!Number.isSafeInteger(total)||total<1||!Number.isSafeInteger(done)||done<0||done>total)return;
+      if(phase==='start'){
+        if(done!==0||batchSize!==0)return;
+      }else if(phase!=='end'||batchSize!==total)return;
+      const replacing=adminSpeechPending&&speechSequence===adminSpeechSequence;
+      reset();
+      if(phase==='start')batchSize=total;
+      if(!idle())return;
+      const songs=total===1?'1 song':total+' songs';
+      const text=phase==='start'?'Uploading '+songs+' to VP3.':
+        done===total?'VP3 confirmed publication of '+songs+'.':
+        'VP3 confirmed '+done+' of '+songs+'. Review the remaining uploads.';
+      if(phase==='start'){
+        uploadText=text;
+        agent('uploading',text);
+      }else say(text);
+      if(!adminSpeechEnabled)return;
+      const previous=adminSpeechSequence;
+      let retries=replacing?5:0;
+      const speak=()=>{
+        if(!idle()||document.hidden||!adminSpeechEnabled||previous!==adminSpeechSequence||$('#agentMessage')?.textContent!==text)return;
+        const synth=window.speechSynthesis;
+        // Some browsers finish cancelling the start utterance on the following event loop turns.
+        if((synth?.speaking||synth?.pending)&&retries>0){retries--;timer=setTimeout(speak,80);return;}
+        if(!window.SpeechSynthesisUtterance||synth?.speaking||synth?.pending||synth?.paused||
+          !synth?.getVoices?.().some(voice=>voice.localService===true))return;
+        const spoken=speakAdminReply(text);
+        const current=speechSequence=adminSpeechSequence;
+        if(phase==='start')void spoken.then(()=>{
+          if(current===adminSpeechSequence&&current===speechSequence&&idle()&&$('#agentMessage')?.textContent===uploadText)
+            agent('uploading',uploadText);
+        });
+      };
+      // An instant batch updates the strip twice but speaks only the confirmed outcome.
+      if(phase==='start')timer=setTimeout(speak,250);
+      else speak();
+    });
+    window.addEventListener?.('pagehide',reset);
+    return reset;
+  }
+  const stopVp3Announcements=bindVp3PublishAnnouncements();
+
   async function startApp(){
     if(canvas)canvas.innerHTML='<section class="panel" role="status"><h2>Loading Admin workspace…</h2><p>Loading Stonefellow tools and data.</p></section>';
     try{
@@ -309,6 +374,7 @@
   function openSongTimeline(id){return openCatalogTrack(id);}
   const openExistingImageView=openView;
   openView=function(view,section){
+    if(view!=='vp3-music')stopVp3Announcements();
     window.SFCanvasPermissionsAdmin?.destroy?.();
     window.SFCanvasGalleryAdmin?.destroy?.();
     window.SFSongMomentsAdmin?.stopPreview?.();

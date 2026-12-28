@@ -82,6 +82,19 @@ try{
     verify(sf_vp3_music_source_for_track($track)['recording_id']===$id,'Provider resolver maps the original track');
     $stream=sf_streaming_catalog(false)['tracks'][0];
     verify($stream['audio']===''&&$stream['audio_source']['recording_id']===$id,'Streaming library uses VP3');
+    // A local return cannot be relabeled as a stream-only import if its listening copy goes missing.
+    rename($audio,$audio.'.held');
+    try{
+        $fallback=sf_streaming_catalog(false)['tracks'][0];
+        verify(!sf_vp3_music_source_for_track($track)&&!isset($fallback['audio_source'])
+            &&!str_contains($fallback['audio'],'never-send')&&$post('dashboard')['stats']['ready']===0,
+            'Missing public copy removes the VP3 link and never substitutes a master');
+    }finally{rename($audio.'.held',$audio);}
+    file_put_contents($audio,substr($original,0,-1)."\1");
+    try{
+        verify(!sf_vp3_music_source_for_track($track),'Actual source lookup rejects a same-size replacement after import');
+    }finally{file_put_contents($audio,$original);}
+    verify(sf_vp3_music_source_for_track($track)['recording_id']===$id,'Restoring the exact public copy restores the original link');
     $metrics=$post('dashboard')['stats'];
     verify($metrics['linked']===1&&$metrics['ready']===1,'One connected and streamable song on dashboard');
     $provider=new PDO('sqlite:'.$fx['db_path']);
@@ -91,8 +104,10 @@ try{
     $change=$provider->prepare('UPDATE music_provider_publications_v1 SET audio_sha256=? WHERE site_id=? AND recording_id=?');
     $change->execute([hash('sha256','different recording'),$fx['site']['site_id'],$id]);
     $metrics=$post('dashboard')['stats'];
+    $fallback=sf_streaming_catalog(false)['tracks'][0];
     verify($metrics['linked']===1&&$metrics['ready']===0&&!sf_vp3_music_source_for_track($track)
-        &&!isset(sf_streaming_catalog(false)['tracks'][0]['audio_source']),'Dashboard preserves the link but stops offering changed VP3 audio for fresh plays');
+        &&!isset($fallback['audio_source'])&&$fallback['audio']==='api/streaming-file.php?file='.rawurlencode($track['audio']),
+        'Dashboard preserves the link but selects the local public copy when VP3 audio has changed');
     $inventory=array_column($post('sync_inventory')['items'],null,'id')['roundtrip'];
     verify($inventory['linked']&&!$inventory['ready'],'Inventory and dashboard agree on the unavailable recording');
     $change->execute([hash('sha256',$original),$fx['site']['site_id'],$id]);
