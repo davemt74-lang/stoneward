@@ -1,0 +1,34 @@
+name: Deliver verified Stoneward development ZIP
+on:
+  push:
+    branches: [downloads/catalog-hosting-5be96be63332]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    if: github.repository == 'davemt74-lang/stoneward' && github.event.before == '6a2b880385303622fc3ee8889f0e76a1095af052'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: davemt74-lang/stoneward
+      SOURCE: 5be96be633325a63972569dfd238725d3136c378
+      PACKAGE: Stoneward-Full-Deploy-Catalog-Hosting-5be96be63332.zip
+      DIGEST: a9a2cac8f4bdeb7a4ef2390060630fa17051fb0084ac863ecf80c3d6e332ef65
+    steps:
+      - name: Check the full deployment ZIP against the tested archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          git fetch --depth=1 --quiet "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          git show "FETCH_HEAD:$PACKAGE" > "$PACKAGE"
+          echo "$DIGEST  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Attach Stoneward to the paired development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create stoneward-catalog-5be96be63332 "$PACKAGE" --repo "$GH_REPO" --prerelease --target "$SOURCE" \
+            --title "Stoneward · Catalog and hosting · 5be96be63332" \
+            --notes "Full development ZIP with 1,091 files. Back up both sites. Install [VP3 Cloud](https://github.com/davemt74-lang/software/releases/tag/vp3-cloud-catalog-7065c6003bee) and run its Database Upgrade before extracting the named Stoneward ZIP in the Stoneward web root. Preserve all private storage and media. SHA-256 is $DIGEST."
