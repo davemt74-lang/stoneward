@@ -73,6 +73,13 @@ function sf_partner_details(array $row): array {
         'anySong'=>(bool)$row['any_song'],'expires'=>$row['expires']]+$details+['genres'=>[],'dayparts'=>[],'budget'=>1000];
 }
 
+/** Exclude inactive approvals from new decisions, never from previously earned rewards. */
+function sf_partner_funding_filter(): string {
+    if(!sf_migration_table_exists('video_vp3_funding'))return '';
+    return ' AND NOT EXISTS (SELECT 1 FROM video_vp3_funding f
+        WHERE f.partner_id=p.id AND (f.enabled=0 OR f.revision<>p.revision))';
+}
+
 /** Targeted tags take priority over ANY SONG. Only server-supplied catalog
  * and playback identity can select a reward. Never return voucher codes here. */
 function sf_partner_find(int $uid,string $trackId,string $id='',string $revision='',string $jobId='',string $matchedDaypart='',int $minimum=1,array $context=[]): ?array {
@@ -92,7 +99,7 @@ function sf_partner_find(int $uid,string $trackId,string $id='',string $revision
     if($id!==''){
         $sql.=' AND p.id=? AND p.revision=?';
         array_push($args,$id,$revision);
-    }
+    }else $sql.=sf_partner_funding_filter();
     $q=sf_db()->prepare($sql.' ORDER BY p.any_song ASC,p.created_at ASC,p.id ASC');
     $q->execute($args);
     $rows=$q->fetchAll();$q->closeCursor();
@@ -110,8 +117,8 @@ function sf_partner_find(int $uid,string $trackId,string $id='',string $revision
 /** Admin simulator. Checks eligibility without an account, reservation or award. */
 function sf_partner_preview_track(array $track,string $daypart='',int $minimum=1,array $context=[]): ?array {
     if(!isset($track['id'])||!sf_migration_table_exists('video_vouchers'))return null;
-    $q=sf_db()->prepare("SELECT * FROM video_partners WHERE active=1 AND (expires='' OR expires>=?)
-        ORDER BY any_song ASC,created_at ASC,id ASC");
+    $q=sf_db()->prepare("SELECT p.* FROM video_partners p WHERE active=1 AND (expires='' OR expires>=?)".
+        sf_partner_funding_filter()." ORDER BY any_song ASC,created_at ASC,id ASC");
     $q->execute([gmdate('Y-m-d')]);
     $matchedDaypart=in_array($daypart,SF_PARTNER_DAYPARTS,true)?$daypart:sf_partner_daypart();
     return sf_partner_select($q->fetchAll(),$track,$matchedDaypart,$minimum,$context);

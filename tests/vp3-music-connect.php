@@ -168,6 +168,11 @@ rejectConnect(fn()=>$run('pair_poll',0,$pair),'connection_conflict');
 sf_vp3_music_mutate(static function(&$state)use($install,$recording,$siteId){
     $state['imports'][$install.':'.$recording]=['site_id'=>$siteId,'availability'=>'ready','track_id'=>'local-song','local_stream'=>true,'audio_ref'=>hash('sha256','assets/audio/full.wav')];
 });
+$legacy=$run('dashboard',1);
+requireConnect($legacy['stats']['linked']===0&&$legacy['stats']['ready']===0,'A path alone cannot prove a recording match');
+sf_vp3_music_mutate(static function(&$state)use($install,$recording){
+    $state['imports'][$install.':'.$recording]['audio_sha256']=hash_file('sha256',SF_ROOT.'/assets/audio/full.wav');
+});
 $dashboard=$run('dashboard',1);
 requireConnect($dashboard['stats']===['published'=>0,'selected'=>1,'starts'=>3,'played_ms'=>5400,'last_playback_ms'=>1800000001000,'linked'=>1,'ready'=>1]
     &&!$dashboard['enabled']&&$dashboard['workspace_id']===7&&$dashboard['site_url']==='https://vp3.me/music-sites.php?workspace=7','current site metrics');

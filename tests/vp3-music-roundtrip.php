@@ -76,6 +76,9 @@ try{
     $metrics=$post('dashboard')['stats'];
     verify($metrics['linked']===1&&$metrics['ready']===1,'One connected and streamable song on dashboard');
     verify(sf_vp3_music_source_for_track(['audio'=>'uploads/changed.wav']+$track)===null,'Replaced local audio does not resolve to stale VP3 audio');
+    require __DIR__.'/vp3-listening-checks.php';
+    require __DIR__.'/vp3-catalog-checks.php';
+    require __DIR__.'/vp3-connect-tools.php';
     $post('disconnect',['request_id'=>'7351bdec-30da-4196-a912-671e0c78e017']);
     verify(!isset(sf_streaming_catalog(false)['tracks'][0]['audio_source'])&&!sf_vp3_music_source_for_track($track),'Disconnect restores local playback');
 }finally{

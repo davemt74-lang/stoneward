@@ -25,6 +25,7 @@
       getTrack:()=>track()?.teaser?null:track(), getContext:()=>({app:true}), method:'main',
       // Bind credit-free replays to the exact local playback, even if the film
       // window closes, a consent epoch rolls over or telemetry arrives late.
+      getProviderPlay:()=>vp3?.matches(track())?vp3.state()?.play_id:null,
       onBegin(id){
         if(!filmReplay)return;
         filmPlays.add(id);
@@ -165,6 +166,7 @@
           if (!response.ok) throw new Error('Provider unavailable');
           return response.json();
         },
+        recoveryUrl:(track_id,digest,recording)=>new URL('api/vp3-recovery.php?'+new URLSearchParams({track_id,digest,recording}),document.baseURI).href,
         isLooping:() => repeat==='one',
         onError:error => {
           if (provider.supports(track()) && error.retryable===false) fail('This recording is unavailable. Try another song.');

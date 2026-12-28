@@ -31,6 +31,7 @@ function fixture(options={}){
       await (held.honorAbort?Promise.race([held.promise,new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(Object.assign(Error('aborted'),{name:'AbortError'})),{once:true}))]):held.promise);
     }
     if(mode.opaque===true||mode.opaque===b.action)throw new TypeError('opaque network or CORS denial');
+    if(mode.outage===b.action)return {ok:false,status:503,json:async()=>({ok:false,protocol:music.protocol,code:'temporarily_unavailable',retryable:true})};
     if(mode.revoked)return {ok:false,status:404,json:async()=>({ok:false,protocol:music.protocol,code:'unavailable',retryable:false})};
     let result;
     if(b.action==='playback.begin'){
@@ -285,4 +286,50 @@ test('automatic renewal revalidates access and retains a fully buffered tail',as
   assert.equal(f.audio.loads,loads);assert.equal(f.audio.paused,false);
   assert.equal(f.controller.state().session_id,session);
   f.controller.dispose();
+});
+function recoverable(options={}){
+  return fixture({
+    resolveSource:async()=>({source:{...track.audio_source,provider_api:'https://vp3.example.test/api/music-provider-v1.php',recovery_sha256:'a'.repeat(64)}}),
+    recoveryUrl:()=>'/api/vp3-recovery.php',...options
+  });
+}
+for(const action of ['playback.renew','playback.events']){
+  test('confirmed '+action+' outage at 76 seconds continues one original play locally',async()=>{
+    const f=recoverable();f.audio.playbackRate=1.25;f.audio.volume=.4;
+    await f.controller.play(track);await tick();const before=f.controller.state();
+    f.mode.outage=action;
+    f.advance(60800,76);
+    if(action==='playback.renew')await f.controller.renew();
+    await tick();const after=f.controller.state();
+    assert.equal(after.play_id,before.play_id);assert.equal(after.kind,'local');
+    assert.equal(f.audio.currentTime,76);assert.equal(f.audio.paused,false);assert.equal(f.audio.src,'/api/vp3-recovery.php');
+    assert.equal(f.audio.playbackRate,1.25);assert.equal(f.audio.volume,.4);
+    const requests=f.calls.length;
+    f.advance(11000);f.controller.pause();await f.controller.play(track);f.advance(10000);await tick();
+    assert.equal(f.calls.length,requests);
+    const next={...track,id:'second'};
+    await f.controller.play(next,{position:0});await tick();
+    assert.equal(f.begins().length,2);f.controller.dispose();
+  });
+}
+for(const scenario of ['changed','denied','opaque','no permission']){
+  test('recovery fails closed on '+scenario,async()=>{
+    const f=scenario==='no permission'?fixture():scenario==='changed'?
+      recoverable({resolveSource:async()=>({...track.audio_source,provider_api:'https://vp3.example.test/api/music-provider-v1.php',recovery_sha256:'b'.repeat(64)})}):recoverable();
+    await f.controller.play(track);await tick();f.advance(5000);
+    if(scenario==='denied')f.mode.revoked=true;
+    else if(scenario==='opaque')f.mode.opaque=true;
+    else f.mode.outage='playback.renew';
+    await assert.rejects(f.controller.renew());await tick();
+    assert.equal(f.audio.paused,true);assert.equal(f.controller.state().kind,'vp3');assert.match(f.audio.src,/vp3\.example/);
+    f.controller.dispose();
+  });
+}
+test('a late fallback cannot replace a new song',async()=>{
+  let release;const gate=new Promise(resolve=>{release=resolve});let resolves=0;
+  const f=recoverable({resolveSource:async()=>{if(++resolves===2)await gate;
+    return {...track.audio_source,provider_api:'https://vp3.example.test/api/music-provider-v1.php',recovery_sha256:'a'.repeat(64)};}});
+  await f.controller.play(track);await tick();f.mode.outage='playback.events';f.advance(15000);await tick();
+  f.mode.outage=null;await f.controller.play({...track,id:'other'},{position:0});release();await tick();
+  assert.equal(f.controller.state().kind,'vp3');assert.equal(f.controller.state().track_id,'other');assert.equal(f.audio.paused,false);f.controller.dispose();
 });

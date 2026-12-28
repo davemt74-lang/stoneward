@@ -4,6 +4,7 @@ if(!defined('SF_ROOT'))exit;
 require_once __DIR__.'/listener-likeness.php';
 require_once __DIR__.'/partnerships.php';
 require_once __DIR__.'/partner-insights.php';
+require_once __DIR__.'/vp3-campaigns.php';
 require_once __DIR__.'/runway-gift-art.php';
 
 /** Freeze only server-selected revisions. Neither image data nor voucher codes belong in jobs. */
@@ -21,6 +22,7 @@ function sf_runway_experience(array $play,array $state,string $format,array $con
     $offer=sf_partner_match($uid,$play['track_id'],$minimum,$context);
     if($offer&&!sf_runway_unsafe_text($offer['brand'])&&!sf_runway_unsafe_text($offer['product'])){
         $x['offer']=array_intersect_key($offer,array_flip(['id','revision','matchedDaypart','decision']))+['track'=>$play['track_id']];
+        if($funding=sf_film_bridge_config($offer['id']))$x['offer']['funding']=$funding['grant_id'];
         $x['audience']=hash_hmac('sha256','partnership-listener|'.$uid,sf_ai_secret_key());
     }
     return $x;

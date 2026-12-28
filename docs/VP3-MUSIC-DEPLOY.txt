@@ -1,14 +1,14 @@
-STONEWARD 1.3.391 — VP3 CONNECT
+STONEWARD 1.3.392 — VP3 CONNECT
 
 This update supports both directions. The existing VP3 Music Provider import
 still works. Sign-in, publishing and connection statistics require the matching
 VP3 Cloud Connect update and Database Upgrade on VP3 first. Back up both sites
 before installing. Keep configuration, app secrets, audio and private storage.
-Stoneward adds no database migration for this feature.
+Stoneward creates its campaign tables on demand. Preserve the database and private connection journal together.
 
-1. Install the VP3 Cloud Connect update on VP3 first. If you completed
-   Database Upgrade for the previous Connect release, no new upgrade is
-   required. VP3 recognizes https://vp3.me automatically on the official
+1. Install the VP3 Cloud Connect update on VP3 first. Run Database Upgrade
+   again even if you upgraded the previous release. The provider discovery
+   response should now show connect_tools_ready as true. VP3 recognizes https://vp3.me automatically on the official
    host. For other hosts set the canonical HTTPS address explicitly.
    Stoneward must be at its own HTTPS domain root. Its /api/vp3-music-pair.php
    returns 404 unless an admin is connecting. Both servers need outbound
@@ -16,7 +16,7 @@ Stoneward adds no database migration for this feature.
    report connection_ready as true and connection_site_format as hostname.
 2. In Stoneward Admin choose Settings → VP3 Connect → Log in with VP3.
    VP3 opens automatically and uses your existing session. If your browser
-   blocks the window, use Open VP3. Sign in on VP3 only if prompted.
+   blocks the window, choose Use this tab or Open VP3. Sign in on VP3 only if prompted.
    VP3 selects the workspace for this site when it can. If more than one
    workspace could apply, confirm the correct one. Existing registrations
    require the original manager. Check the site address and eight-character
@@ -39,13 +39,46 @@ Stoneward adds no database migration for this feature.
    Review the entire site selection, then choose Import selected songs.
    Returning songs use VP3 in the streaming library and retain local
    identities, purchase settings and masters. Guest preview limits still
-   apply. A changed selection ends existing provider sessions.
+   apply. Incremental changes preserve playback of unrelated songs. Removing
+   a song ends access on revalidation.
 5. Refresh VP3 Connect to see site-specific song counts, playback starts,
    accepted minutes and the latest playback. These are streaming signals.
    Royalty payments and ad partnerships require separate arrangements.
 6. To disable new uploads, turn off publishing in VP3 Sites & streaming.
    Disconnect clears Stoneward's access locally. Revoke the site on VP3
    to invalidate remote access. Already published songs stay in VP3.
+
+CONNECT TOOLS
+
+Open Connection health in Settings or DDD for a read-only check. Use Song
+status to inspect recording matches, exclusions and proposed changes. Start
+with a single public recording. Automatic publishing starts off. If you opt
+in, set your public HTTPS site address and schedule php cron-vp3-catalog.php
+from the site root at a host-supported interval. Each pass can publish one
+song and reconcile pending film receipts. Replacements, withdrawals and
+ambiguous matches require review.
+
+Listening separates accepted VP3 time and local recovery. Only enable a
+recording when you can stream the identical local file independently.
+An unknown network failure or access denial cannot authorize local recovery.
+
+Artist details submits selected public fields. The owner reviews each
+submission in VP3 under Sites & streaming. The existing account identity
+and privacy settings are unchanged. Withdraw all stops sharing. Reviewed
+sections disappear if the source changes until they are approved again.
+
+DDD → Campaign rehearsal uses simulated funds without generating films or
+issuing rewards. Production funding requires separate approval. Keep
+automatic provider features off for zero-spend testing. Real provider usage
+still bills the configured provider account.
+
+Editions is an offline pilot. Keep the reader, file and a separate key.
+A rehearsal sends only a file fingerprint plus connection and request
+references to VP3. No live product, payment or delivery entitlement is created.
+
+Before rollback, stop sync and pause allocations. Check pending receipts
+and active payments. Preserve all original obligations. Use a compatible
+backup of both application versions and data.
 
 LEGACY MANUAL SETUP AND IMPORT REFERENCE
 

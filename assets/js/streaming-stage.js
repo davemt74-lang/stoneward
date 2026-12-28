@@ -450,6 +450,7 @@
       if(!owner||!job.id||job.gift!==true||gifts.has(job.id)||
         !(session.replay?job.personal===true:session.request?.owner===owner))return;
       const receipts=gifts;
+      let next=0,watch='',busy=false;
       video.addEventListener('timeupdate',function offerVoucher(){
         if(session!==turn||session.node!==node||!session.player||!node.isConnected||
           session.signal.aborted||owner!==view.owner()||receipts!==gifts||document.hidden||
@@ -457,15 +458,23 @@
         // Count the picture actually played. A seek, elapsed wall time or voice-only
         // playback during a blocked start must never hand out a voucher.
         const ranges=video.played;
-        let elapsed=0;
-        for(let i=0;i<ranges.length;i++)elapsed+=ranges.end(i)-ranges.start(i);
+        if(!ranges.length||ranges.start(0)>.15||busy)return;
+        const elapsed=ranges.end(0);
+        const progress=Math.floor(1000*elapsed);
+        if(job.handoff&&next<2){
+          if(next===1&&elapsed<video.duration*.2)return;
+          busy=true;
+          void send({action:'gift_watch',id:job.id,owner,step:next,watch,elapsed:progress}).then(data=>{
+            if(data?.step===next&&data.watch){watch=data.watch;next++;}
+          }).catch(()=>video.removeEventListener('timeupdate',offerVoucher)).finally(()=>{busy=false;});
+          return;
+        }
         if(elapsed<video.duration*.4)return;
         video.removeEventListener('timeupdate',offerVoucher);
         if(receipts.has(job.id))return;
         receipts.add(job.id);
-        // Issuance is idempotent on the server. Do not hold the song queue while
-        // the receipt arrives. A failed request can be retried on a later replay.
-        void send({action:'gift',id:job.id,owner}).then(({voucher})=>{
+        const proof=job.handoff?{watch,step:2,elapsed:progress}:{};
+        void send({action:'gift',id:job.id,owner,...proof}).then(({voucher})=>{
           if(!voucher?.id){receipts.delete(job.id);return;}
           if(owner===view.owner()&&receipts===gifts){
             issued.add(job.id);
@@ -522,6 +531,12 @@
         if(shot===undefined){session.engage?.('shown');session.syncStory?.();}
         void send({action:'played',id:job.id,owner,shot}).catch(()=>{});
       },view.icon,playbackSettings,session.mark);
+      if(job.sponsored){
+        const label=document.createElement('small');
+        label.textContent='Sponsored';
+        label.style.cssText='position:absolute;top:12px;right:12px;color:white;background:#080a12bb;padding:4px 10px;border-radius:1rem;z-index:2;pointer-events:none';
+        node.append(label);
+      }
       interactions(session,job,panel,owner);
       conversation(session,job,panel,owner);
       storyEnding(session,job,panel,owner,seen);

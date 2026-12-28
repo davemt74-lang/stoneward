@@ -97,7 +97,20 @@
           await mount(panel);
         } else if (result.waiting === true) {
           failures = 0;
-          status.textContent = 'Waiting for approval in the VP3 window. This page will update automatically.';
+          const message={
+            arrived:'VP3 received the request. Waiting for sign-in…',
+            signin:'Sign in to VP3 in the other window. This page will update automatically.',
+            review:'Waiting for approval on VP3.',
+            approved:'VP3 approved the site. Confirming access…',
+            unconfirmed:'VP3 has not confirmed the sign-in window. If it shows a hosting error, check VP3 Connect in DDD.',
+            proof_failed:'VP3 could not verify the artist site. Check the public HTTPS address.',
+            cancelled:'Approval was cancelled on VP3.',
+            failed:'VP3 could not finish approval. Review the error in the other window.'
+          }[result.phase];
+          if(['cancelled','proof_failed','failed'].includes(result.phase)){
+            cancelRequest(); restart(message); return;
+          }
+          status.textContent=message||'Waiting for approval in the VP3 window. This page will update automatically.';
           schedule(3500);
         } else throw new Error('VP3 did not confirm the connection. Check again.');
       } catch (error) {
@@ -148,7 +161,18 @@
             schedule(1800);
           } catch { dismissPopup(); }
         }
-        if (!launched) status.textContent = 'The sign-in window didn’t open. Use Open VP3 to continue in a new tab.';
+        if(!launched){
+          status.textContent='The sign-in window didn’t open. Choose Open VP3 or Use this tab.';
+          const same=document.createElement('button');
+          same.type='button'; same.className='secondary'; same.textContent='Use this tab';
+          same.onclick=()=>{
+            try{
+              sessionStorage.setItem('vp3-return',JSON.stringify({id:pair.pair_id,revision:connection.revision,expires:pair.expires_at}));
+              location.assign(open.href);
+            }catch{status.textContent='Open VP3 in another window to finish signing in.';}
+          };
+          footer.append(same);
+        }
       } catch (error) {
         if (active()) restart(error.message);
         else dismissPopup();
@@ -198,7 +222,22 @@
     try {
       c = (await api('vp3-music.php?action=status')).connection;
       if (!panel.isConnected) return;
-      if (c.configured) panel.innerHTML = dashboard(await post(c,'dashboard'));
+      let returning;
+      try{
+        returning=JSON.parse(sessionStorage.getItem('vp3-return')||'null');
+        sessionStorage.removeItem('vp3-return');
+      }catch{}
+      if(returning && returning.revision===c.revision && returning.expires*1000>Date.now()){
+        const confirmed=await post(c,'pair_poll',{pair_id:returning.id});
+        if(confirmed.connection)c=confirmed.connection;
+      }
+      if(c.configured){
+        const data=await post(c,'dashboard');
+        if(!panel.isConnected)return;
+        c=data.connection||c;
+        panel.innerHTML=dashboard(data);
+        window.SFVP3Tools?.mount(panel,c,data.enabled);
+      }
       else panel.innerHTML = '<div class="vpc-start">'+mark+'<div><h2>Connect to VP3</h2><p>Bring your catalog, streaming and listening reports together.</p></div>'+
         '<button type="button" class="primary" data-vpc="login">Log in with VP3</button></div>';
     } catch (error) {
@@ -206,6 +245,12 @@
         '<footer><button class="secondary" type="button" data-vpc="refresh">Refresh</button>'+
         (c?.configured ? '<button class="primary" type="button" data-vpc="login">Reconnect</button><button class="secondary" type="button" data-vpc="import">VP3 Music</button><button class="danger" type="button" data-vpc="disconnect">Disconnect</button>':'')+'</footer>';
     }
+    const tools=document.createElement('div');
+    tools.className='vc-tools';
+    tools.innerHTML='<button type="button" class="secondary" data-vp3-health aria-haspopup="dialog">Connection health</button>'+
+      '<button type="button" class="secondary" data-vp3-campaigns aria-haspopup="dialog">Campaign rehearsal</button>'+
+      '<a class="secondary" href="../vp3-edition.html" target="_blank" rel="noopener noreferrer">Offline edition studio ↗</a>';
+    panel.append(tools);
     panel.onclick = async event => {
       const button = event.target.closest('[data-vpc]');
       if (!button || button.disabled) return;
@@ -223,6 +268,18 @@
           } catch (error) { button.disabled = false; ctx.say(error.message); }
       }
     };
+  }
+  if(location.hash==='#vp3-return'){
+    window.addEventListener('load',()=>{
+      let attempt=0;
+      const resume=()=>{
+        if(document.querySelector('[data-settings-tab="vp3"]')){
+          history.replaceState(null,'',location.pathname+location.search);
+          window.SFSettingsTabs.open('vp3');
+        }else if(++attempt<100)setTimeout(resume,100);
+      };
+      resume();
+    },{once:true});
   }
   window.SFVP3Connect = { mount, async open() {
     if (ctx.app.view !== 'settings') await ctx.openView('settings');

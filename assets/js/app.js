@@ -1,5 +1,5 @@
 (() => {
-  window.STONEFELLOW_APP_BUILD='1.3.391';
+  window.STONEFELLOW_APP_BUILD='1.3.392';
   const streamingSite=!!window.STONEFELLOW_SITE?.streamingSite,agentAvailable=window.STONEFELLOW_SITE?.agentAvailable!==false;
   const streamingAgent=streamingSite&&agentAvailable;
   const backToMusic=()=>location.replace(new URL('?view=home',document.baseURI));
@@ -1675,6 +1675,7 @@
       },
     });
     listeningTelemetryMain.current=window.SFListeningTelemetry.observeMain(audio,{getTrack:()=>st.track,getContext:()=>({app:true}),method:'main',
+      getProviderPlay:()=>vp3Main?.matches(st.track)?vp3Main.state()?.play_id:null,
       isRecovering:()=>!!pendingNetworkRecovery||!!vp3Main?.isRenewing(),canComplete:()=>!playbackEndedEarly()});
     return listeningTelemetryMain.current;
   }
@@ -5279,6 +5280,7 @@
     if(!window.SFVP3Music)throw new Error('The VP3 music player is unavailable.');
     vp3Main=window.SFVP3Music.create({audio,
       resolveSource:async(track,signal)=>api('vp3-music-source.php?'+new URLSearchParams({track_id:String(track.id)}),undefined,signal),
+      recoveryUrl:(track_id,digest,recording)=>new URL((cfg.apiBase||'api')+'/vp3-recovery.php?'+new URLSearchParams({track_id,digest,recording}),document.baseURI).href,
       isActive:()=>!!st.track&&window.SFVP3Music.supports(st.track),
       canComplete:()=>!playbackEndedEarly(),
       onTransport:event=>playbackLifecycle.note?.(event,audio.currentTime,st.track?.id),

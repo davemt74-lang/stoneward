@@ -239,7 +239,9 @@
   window.SFListeningTelemetry?.create({
     getOwner:()=>String(owner()||''),
     readProtocol:signal=>json('api/listening.php?protocol=2',null,null,signal),
-    post:async(payload,csrf,signal)=>{
+    post:async(payload,csrf,signal,receiptRetry=false)=>{
+      // A prior page's receipt cannot trigger a new song message.
+      if(receiptRetry)return json('api/listening.php',payload,csrf,signal);
       const listener=owner();
       const film=player.isFilmPlay(payload.play_id);
       const point=!film&&checkpoint(payload.play_id,payload.duration_seconds);

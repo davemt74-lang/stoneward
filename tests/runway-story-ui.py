@@ -20,7 +20,7 @@ def verify(site, base, browser, mobile):
     if mobile: page.set_viewport_size({'width':355,'height':760})
     page.set_default_timeout(8500)
     choices, grants, reports, starts = [], [], [], []
-    episode=dict(id='testEpisode',personal=True,gift=True,state='ready',title='The record shop',
+    episode=dict(id='testEpisode',personal=True,gift=True,handoff=True,sponsored=True,state='ready',title='The record shop',
                  video='test.mp4',audio='',poster='assets/images/streaming-sunset.webp',
                  line='I left a little thanks in your inbox. What should we listen to next?',
                  story=dict(title='First take · The record shop',place='The record shop',
@@ -32,12 +32,19 @@ def verify(site, base, browser, mobile):
     auto={**episode,'id':'secondEpisode','gift':False,'personal':False,
           'story':dict(title='Second take',question='Where should we go next?',
                        choices=[dict(id='stay',label='Stay here'),dict(id='surprise',label='Surprise me')])}
+    checkpoints=[]
     def stage(route):
         body = route.request.post_data_json
         action=body.get('action')
         if action=='library': return route.fulfill(json=dict(ok=True,items=[episode]))
         if action=='played': return route.fulfill(json=dict(ok=True))
+        if action=='gift_watch':
+            assert body['step']==len(checkpoints) and body['watch']==('fixture' if checkpoints else '')
+            checkpoints.append(body['elapsed'])
+            return route.fulfill(json=dict(ok=True,watch='fixture',step=body['step']))
         if action=='gift':
+            assert body['step']==len(checkpoints)==2 and body['watch']=='fixture'
+            assert checkpoints[0]<checkpoints[1]<body['elapsed']
             grants.append(storage['issue'](site))
             return route.fulfill(json=dict(ok=True,voucher=grants[-1]))
         if action=='story_choice':

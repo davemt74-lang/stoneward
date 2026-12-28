@@ -63,11 +63,23 @@ try{
         $draft=sf_streaming_agent_allowed($user)?sf_runway_agent_draft($body['ticket']??null,$uid,$token):null;
         sf_json_response(['ok'=>true,'draft'=>$draft]);
     }
-    if(($body['action']??null)==='gift'){
+    if(in_array($body['action']??null,['gift_watch','gift'],true)){
         $id=$body['id']??'';
         $row=$uid&&is_string($id)?(sf_runway_library_records(sf_runway_read(),$user,$id)[$id]??null):null;
         $offer=$row['record']['experience']['offer']??null;
         if(!sf_partner_reward_now($offer)||$row['bucket']!=='jobs'||empty($row['record']['auto']))sf_json_response(['ok'=>false],404);
+        require_once __DIR__.'/partner-watch.php';
+        $last=$body['action']==='gift';
+        $progress=null;
+        if($last=== (($body['step']??null)===2)){
+            $seconds=sf_runway_timing($row['record'])['seconds'];
+            $progress=sf_runway_update(static function(&$state)use($uid,$id,$seconds,$body){
+                $state['giftProgress']??=[];
+                return sf_partner_watch($state['giftProgress'],$uid,$id,$seconds,$body,(int)round(microtime(true)*1000));
+            });
+        }
+        if(!$progress)sf_json_response(['ok'=>false,'message'=>'Watch this film from the beginning to unlock the offer.'],409);
+        if(!$last)sf_json_response(['ok'=>true]+$progress);
         $voucher=sf_partner_issue($uid,$row['track'],$offer['id'],$offer['revision'],$id,$offer['matchedDaypart']??'');
         if(!$voucher)sf_json_response(['ok'=>false],409);
         sf_json_response(['ok'=>true,'voucher'=>$voucher]);

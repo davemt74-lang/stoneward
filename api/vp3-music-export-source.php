@@ -101,36 +101,40 @@ function sf_vp3_music_export_candidates(): array {
 
 /** Server-only source. Verify the current asset, playable duration and bytes for the chosen song. */
 function sf_vp3_music_export_source(string $trackId): array {
-    foreach(sf_vp3_music_export_entries($trackId) as [$row,$file,$track]){
-        $asset=$file['asset'];
-        try{
-            $handle=sf_song_audio_open($file['path'],$file['extension']);
-            try{
-                $stat=fstat($handle);
-                if(!$stat||$stat['dev']!==$file['device']||$stat['ino']!==$file['inode']||$stat['size']!==$file['size'])
-                    throw new RuntimeException();
-                if($file['extension']==='wav'){
-                    $wav=sf_song_audio_wav_info($handle);
-                    $ms=intdiv($wav['samples']*1000,$wav['rate']);
-                }else{
-                    $mp3=sf_media_mp3_samples($handle);
-                    $ms=(int)round(($mp3['duration']??0)*1000);
-                }
-                if($ms<1||!rewind($handle))throw new RuntimeException();
-                $digest=hash_init('sha256');
-                if(hash_update_stream($digest,$handle)!==$file['size'])throw new RuntimeException();
-                $sha=hash_final($digest);
-            }finally{fclose($handle);}
-        }catch(Throwable){
-            sf_vp3_music_fail('invalid_audio','Choose a complete, readable MP3 or PCM WAV listening copy.');
-        }
-        if($asset&&!hash_equals($asset['sha256'],$sha))
-            sf_vp3_music_fail('audio_changed','The listening file changed. Verify it in Media Health before publishing.',409);
-        // Reuse the whole-song length checks, including corrections for older VBR duration estimates.
-        $fingerprint=$asset?hash('sha256',json_encode([$asset['uuid'],$track['audio'],$sha],JSON_THROW_ON_ERROR)):'';
-        try{sf_song_editor_check_length(['duration_ms'=>$ms,'source_fingerprint'=>$fingerprint],$track);}
-        catch(InvalidArgumentException $e){sf_vp3_music_fail('short_audio',$e->getMessage());}
-        return $row+['path'=>$file['path'],'duration_ms'=>$ms,'sha256'=>$sha];
-    }
+    foreach(sf_vp3_music_export_entries($trackId) as [$row,$file,$track])
+        return sf_vp3_music_verify_entry($row,$file,$track);
     sf_vp3_music_fail('song_unavailable','Choose a published local song with a full public listening copy in Media Health.',409);
+}
+
+/** Called only with the server's entries. This lets a scan walk the library once. */
+function sf_vp3_music_verify_entry(array $row,array $file,array $track): array {
+    $asset=$file['asset'];
+    try{
+        $handle=sf_song_audio_open($file['path'],$file['extension']);
+        try{
+            $stat=fstat($handle);
+            if(!$stat||$stat['dev']!==$file['device']||$stat['ino']!==$file['inode']||$stat['size']!==$file['size'])
+                throw new RuntimeException();
+            if($file['extension']==='wav'){
+                $wav=sf_song_audio_wav_info($handle);
+                $ms=intdiv($wav['samples']*1000,$wav['rate']);
+            }else{
+                $mp3=sf_media_mp3_samples($handle);
+                $ms=(int)round(($mp3['duration']??0)*1000);
+            }
+            if($ms<1||!rewind($handle))throw new RuntimeException();
+            $digest=hash_init('sha256');
+            if(hash_update_stream($digest,$handle)!==$file['size'])throw new RuntimeException();
+            $sha=hash_final($digest);
+        }finally{fclose($handle);}
+    }catch(Throwable){
+        sf_vp3_music_fail('invalid_audio','Choose a complete, readable MP3 or PCM WAV listening copy.');
+    }
+    if($asset&&!hash_equals($asset['sha256'],$sha))
+        sf_vp3_music_fail('audio_changed','The listening file changed. Verify it in Media Health before publishing.',409);
+    // Reuse the whole-song length checks, including corrections for older VBR duration estimates.
+    $fingerprint=$asset?hash('sha256',json_encode([$asset['uuid'],$track['audio'],$sha],JSON_THROW_ON_ERROR)):'';
+    try{sf_song_editor_check_length(['duration_ms'=>$ms,'source_fingerprint'=>$fingerprint],$track);}
+    catch(InvalidArgumentException $e){sf_vp3_music_fail('short_audio',$e->getMessage());}
+    return $row+['path'=>$file['path'],'duration_ms'=>$ms,'sha256'=>$sha];
 }

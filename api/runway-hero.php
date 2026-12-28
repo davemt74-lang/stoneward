@@ -20,6 +20,7 @@ require_once __DIR__.'/runway-song-film.php';
 require_once __DIR__.'/runway-collection.php';
 require_once __DIR__.'/runway-surprises.php';
 require_once __DIR__.'/runway-schedule.php';
+require_once __DIR__.'/vp3-campaigns.php';
 
 const SF_RUNWAY_DIR=SF_ROOT.'/storage/runway';
 const SF_RUNWAY_COST=26; // Five-second studio samples and pre-upgrade accounting.
@@ -367,6 +368,10 @@ function sf_runway_save_job(array &$job,bool $rejected=false): void {
         return $amount;
     });
     if(!empty($job['experience']['offer'])){
+        if(isset($job['experience']['offer']['funding'])&&in_array($job['state'],['ready','failed'],true)){
+            try{sf_film_bridge_reconcile($job['id']);}
+            catch(Throwable){sf_runway_log('budget','warning','Campaign receipt pending reconciliation.');}
+        }
         if($job['stage']==='video'&&$job['state']==='pending'&&isset($job['task']))sf_runway_gift_record($job,'video');
         if(in_array($job['state'],['ready','failed'],true))sf_runway_gift_record($job,$job['state']);
     }
@@ -375,6 +380,7 @@ function sf_runway_save_job(array &$job,bool $rejected=false): void {
 
 function sf_runway_fail(array &$job,string $message,bool $rejected=false): void {
     sf_runway_problem($job['stage']==='writing'?'script':($job['designStage']??$job['stage']),new SfRunwayError($message));
+    if(!$rejected&&$job['state']==='sending'&&isset($job['experience']['offer']['funding']))$job['vendorUncertain']=true;
     $unsent=$job['state']==='queued'||$job['stage']==='writing';
     $job['state']='failed';
     $job['message']=$message;
@@ -416,6 +422,7 @@ function sf_runway_advance(array &$job,array $source,?string $image,?string $tes
             throw new SfRunwayRejected('The private scene or offer is no longer available.');
         if(isset($offer)&&in_array($job['state'],['queued','preparing'],true)&&!sf_partner_budget_approved($offer,$job['id']))
             throw new SfRunwayRejected('The campaign no longer covers this production.');
+        if(isset($offer)&&in_array($job['state'],['queued','preparing'],true))sf_film_bridge_authorize($job);
         if($job['stage']==='writing'){
             $job['state']='sending';
             sf_runway_save_job($job);

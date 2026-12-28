@@ -76,7 +76,7 @@ function sf_streaming_catalog(bool $includePlaylists=true): array {
         $t['moods']=sf_stream_tags($track['mood']??[]);
         if(count($owners)>1)$t['songArtwork']=sf_stream_art($track['artwork']??'');
         if(sf_track_is_vp3_source($track))$t['audio_source']=$track['audio_source'];
-        elseif(isset($linked[$id])&&($source=sf_vp3_music_linked_source($track,$linked))){
+        elseif(isset($linked[$id])&&($source=sf_vp3_music_linked_source($track,$linked,true))){
             $t['audio']='';$t['audio_source']=$source;
         }
         $tracks[]=$t;$ids[$id]=true;

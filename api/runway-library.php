@@ -41,7 +41,15 @@ function sf_runway_library_records(array $state,?array $user,?string $only=null)
         if(!$play||$job['id']!==$id||isset($job['testOwner'])||isset($job['catalogOwner'])||
             !sf_runway_finished($play,$job['duration'])||!sf_runway_complete($job))continue;
         if(isset($job['recipient'])&&!hash_equals($job['recipient'],hash('sha256',$job['play'].'|'.$play['first'])))continue;
-        if(!empty($job['experience'])&&!sf_runway_experience_current($job['experience'],$uid,$play['track_id'],$id))continue;
+        if(!empty($job['experience'])&&!sf_runway_experience_current($job['experience'],$uid,$play['track_id'],$id)){
+            // Earned films can outlive the campaign. Never bypass likeness or listening permission.
+            $x=$job['experience'];
+            if(empty($x['offer'])||!sf_migration_table_exists('video_vouchers'))continue;
+            $q=sf_db()->prepare('SELECT 1 FROM video_vouchers WHERE user_id=? AND partner_id=? AND job_id=? AND revision=?');
+            $q->execute([$uid,$x['offer']['id'],$id,$x['offer']['revision']]);
+            unset($x['offer']);
+            if(!$q->fetchColumn()||!sf_runway_experience_current($x,$uid,$play['track_id'],$id))continue;
+        }
         $rows[$id]=['bucket'=>'jobs','record'=>$job,'track'=>$play['track_id'],
             'line'=>sf_runway_narration($play['first'],$job['line'])];
     }
@@ -134,7 +142,7 @@ function sf_runway_library(?array $user): array {
         $actions=$tracks?sf_runway_stage_actions($record,$track,$tracks):[];
         $story=sf_story_view($state,$record);
         $saved=($state['savedVideos'][$id]??null)===$key;
-        $items[]=($saved?['saved'=>true]:[])+($story?['story'=>$story]:[])+(sf_partner_reward_now($record['experience']['offer']??null)?['gift'=>true]:[])+['id'=>$id,'personal'=>true,'created'=>$record['created'],'line'=>$row['line'],
+        $items[]=($saved?['saved'=>true]:[])+($story?['story'=>$story]:[])+(!empty($record['experience']['offer'])?['sponsored'=>true]:[])+(sf_partner_reward_now($record['experience']['offer']??null)?['gift'=>true,'handoff'=>true]:[])+['id'=>$id,'personal'=>true,'created'=>$record['created'],'line'=>$row['line'],
             'actions'=>$actions,
             'title'=>sf_runway_library_title($row),'video'=>$url,'audio'=>$record['audio']!==''?$url.'&part=audio':'',
             'poster'=>$row['bucket']==='catalog'?$url.'&part=poster':sf_runway_library_poster($record,$banners)

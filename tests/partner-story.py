@@ -226,6 +226,9 @@ def render_series(site,base):
             user.json(stage,dict(msg,action='story_choice',choice='open'),422)
             assert not user.json(m['inbox'])['vouchers']
         else:
+            import runpy
+            from pathlib import Path
+            runpy.run_path(str(Path(__file__).with_name('runway-gifts.py')))['watch'](user,stage,gift,ready)
             voucher=user.json(stage,gift)['voucher']
             assert voucher['reward']=='Save 10%' and user.json(stage,gift)['voucher']==voucher
             assert user.json(m['inbox'])['vouchers']==[voucher]

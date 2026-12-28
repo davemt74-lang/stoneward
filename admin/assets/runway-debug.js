@@ -26,6 +26,8 @@
       <header class="rd-head">
         <div><div class="rd-kicker">Stonefellow Admin &nbsp; / &nbsp; DDD</div><h1 id="runwayDebugTitle">Video production</h1></div>
         <div class="rd-tools">
+          <button type="button" data-vp3-health aria-haspopup="dialog">VP3 Connect</button>
+          <button type="button" data-vp3-campaigns aria-haspopup="dialog">Campaign rehearsal</button>
           <button id="runwayDebugDirector" aria-haspopup="dialog">Smart Video Director</button>
           <button id="runwayDebugConnection" aria-haspopup="dialog">Connection</button>
           <button id="runwayDebugLive" aria-pressed="true">Live</button>

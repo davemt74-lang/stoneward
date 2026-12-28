@@ -9,6 +9,17 @@ p=load('partnerships')
 l=load('listener-likeness')
 Client,server,cli,api,check=[m[k] for k in ('Client','server','cli','api','check')]
 
+def watch(user,stage,gift,ready):
+    import time
+    user.json(stage,gift,409)
+    seconds=ready.get('seconds',5)
+    first=user.json(stage,dict(gift,action='gift_watch',step=0,elapsed=15))
+    user.json(stage,dict(gift,step=2,watch=first['watch'],elapsed=400*seconds),409)
+    time.sleep(seconds*.105)
+    user.json(stage,dict(gift,action='gift_watch',step=1,watch=first['watch'],elapsed=200*seconds))
+    time.sleep(seconds*.105)
+    gift.update(step=2,watch=first['watch'],elapsed=400*seconds)
+
 def test(site,base,mode):
     admin=Client(base);admin.login('artist')
     user=Client(base);user.login('listener')
@@ -81,6 +92,7 @@ def test(site,base,mode):
     assert ready['gift'] and 'inbox' in ready['line'].lower(),ready
     assert '10%' in ready['line'],ready['line']
     admin.json(api,dict(gift,owner=1),404)
+    watch(user,api,gift,ready)
     first=user.json(api,gift)['voucher']
     assert user.json(api,gift)['voucher']['id']==first['id']
     assert len(user.json(p['inbox'])['vouchers'])==1

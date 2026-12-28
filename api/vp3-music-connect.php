@@ -16,7 +16,7 @@ function sf_vp3_connect_start(array $input,int $actor,array $ctx,int $revision,s
     $discovery=sf_vp3_music_transport($url,'GET',null,null,$ctx);
     if(($discovery['api_url']??null)!==$url)
         sf_vp3_music_fail('provider_origin_mismatch','The VP3 music service is configured for a different address. Check the VP3 Cloud site URL.',409);
-    if(($discovery['connection_ready']??true)===false)
+    if(($discovery['connection_ready']??true)===false||($discovery['connect_tools_ready']??true)===false)
         sf_vp3_music_fail('schema_unavailable','Run Database Upgrade on VP3 Cloud to finish installing VP3 Connect.',409);
     if(($discovery['connection_profile']??null)!=='stoneward_connect_v1')
         sf_vp3_music_fail('upgrade_required','Install the VP3 Connect update on VP3 and run Database Upgrade before signing in.',409);
@@ -28,10 +28,12 @@ function sf_vp3_connect_start(array $input,int $actor,array $ctx,int $revision,s
         'request_hash'=>hash('sha256',$request),'credential_hash'=>hash('sha256',$secret),'expires_at'=>time()+600];
     require_once __DIR__.'/ai.php';
     $encrypted=sf_ai_encrypt($secret);
-    sf_vp3_music_mutate(function(&$state)use($revision,$proof,$actor,$encrypted,$installation){
+    sf_vp3_music_mutate(function(&$state)use($revision,$proof,$actor,$encrypted,$installation,$request,$discovery){
         sf_vp3_music_expect_revision($state,$revision);
         if($state['pending'])sf_vp3_music_fail('import_pending','Finish the saved import before connecting.',409);
         $state['pairing']=['actor'=>$actor,'revision'=>$revision,'proof'=>$proof,'credential_payload'=>$encrypted,'installation_id'=>$installation];
+        if(in_array('connect.progress',(array)($discovery['capabilities']??[]),true))
+            $state['pairing']['progress_key']=hash('sha256','progress:'.$request);
     });
     // The server-validated domain is enough to identify the site. The full
     // HTTPS origin stays bound to the verification proof and credential.
@@ -62,7 +64,17 @@ function sf_vp3_connect_pair(array $state,array $input,int $actor,array $ctx,boo
         $c=['provider_url'=>$p['proof']['provider_url'],'installation_id'=>$p['installation_id'],'credential_payload'=>$p['credential_payload'],'origin'=>$p['proof']['origin']];
         try{$data=sf_vp3_connect_provider($c,['action'=>'connect.status'],$ctx);}
         catch(SfVp3MusicException $error){
-            if($error->publicCode==='connection_unavailable'&&$error->httpStatus===401)return ['ok'=>true,'waiting'=>true];
+            if($error->publicCode==='connection_unavailable'&&$error->httpStatus===401){
+                $reply=['ok'=>true,'waiting'=>true];
+                if(isset($p['progress_key'])){
+                    $reply['phase']='unconfirmed';
+                    try{
+                        $res=sf_vp3_music_transport($c['provider_url'],'POST',['protocol'=>SF_VP3_PROVIDER_PROTOCOL,'action'=>'connect.progress','progress_key'=>$p['progress_key']],null,$ctx);
+                        if(in_array($res['phase']??null,['arrived','signin','review','failed','cancelled','proof_failed','approved'],true))$reply['phase']=$res['phase'];
+                    }catch(SfVp3MusicException){}
+                }
+                return $reply;
+            }
             throw $error;
         }
         $site=$data['site'];

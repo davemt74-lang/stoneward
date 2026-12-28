@@ -13,14 +13,54 @@
     const clock=options.now||(()=>performance.now());
     const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     const diagnostic=code=>options.onDiagnostic?.({event:'listening_telemetry',code});
+    // A final receipt can outlive pagehide. Keep only measured events from
+    // acknowledged VP3 plays for up to two minutes in this tab. No starts,
+    // track labels, source URLs, account tokens or provider credentials.
+    const storageKey='sf.vp3.receipts.v1';
+    const fields=['protocol','action','play_id','event_id','event_type','position_seconds','duration_seconds','elapsed_played_seconds','playback_rate','seek_from_seconds'];
+    let pending=[],expiry=null;
+    function save(rows){
+      clearTimeout(expiry);
+      pending=rows.filter(row=>row.expires>Date.now()).slice(-32);
+      try{
+        if(pending.length){
+          window.sessionStorage.setItem(storageKey,JSON.stringify(pending));
+          expiry=setTimeout(()=>save(pending),Math.max(1,Math.min(...pending.map(r=>r.expires))-Date.now()));
+          expiry?.unref?.();
+        }else window.sessionStorage.removeItem(storageKey);
+      }catch{/* Storage is optional. */}
+    }
+    function backup(task){
+      const {play,body}=task;
+      if(play.provider&&play.ack&&play.auth?.remember&&body.action==='event')
+        save([...pending,{owner,epoch:play.auth.privacy_epoch,expires:Date.now()+120000,body}]);
+    }
+    function restore(auth){
+      let rows;
+      try{rows=JSON.parse(window.sessionStorage.getItem(storageKey)||'[]');}catch{save([]);return;}
+      const now=Date.now();
+      if(!auth.remember||!Array.isArray(rows)){save([]);return;}
+      const plays=new Map(),tasks=[];
+      save(rows.slice(-32).filter(row=>{
+        const b=row?.body;
+        return row?.owner===owner&&row.epoch===auth.privacy_epoch&&Number.isSafeInteger(row.expires)&&row.expires>now&&row.expires<=now+120000&&
+          b?.action==='event'&&b.protocol===2&&/^[a-f0-9]{32}$/.test(b.play_id)&&/^[a-f0-9]{32}$/.test(b.event_id)&&
+          Object.keys(b).every(k=>fields.includes(k));
+      }));
+      for(const {body,expires} of pending){
+        if(!plays.has(body.play_id))plays.set(body.play_id,{valid:true,method:'main',auth});
+        tasks.push({play:plays.get(body.play_id),body,generation,owner,expires});
+      }
+      if(tasks.length){queue.push(...tasks);void drain();}
+    }
     function syncOwner(){
       const next=String(options.getOwner?.()||'');if(next===owner)return false;
-      owner=next;generation++;ready=null;loading=null;queue.length=0;
+      save([]);owner=next;generation++;ready=null;loading=null;queue.length=0;
       for(const request of requests)request.abort();requests.clear();
       for(const observer of observers)observer.reset();return true;
     }
     function privacyChanged(){
-      syncOwner();generation++;ready=null;loading=null;queue.length=0;
+      syncOwner();save([]);generation++;ready=null;loading=null;queue.length=0;
       for(const request of requests)request.abort();requests.clear();
       for(const observer of observers)observer.reset({privacy:true});
       void protocol().catch(()=>{diagnostic('protocol_unavailable');});
@@ -32,7 +72,7 @@
       const task=(async()=>{const result=await options.readProtocol(request.signal);
         if(destroyed||epoch!==generation||request.signal.aborted)throw new DOMException('Listening account changed.','AbortError');
         if(String(result?.user_id||'')!==owner||(result?.user_id!==null&&(!Number.isInteger(result?.user_id)||result.user_id<0))||result?.ok!==true||typeof result.csrf!=='string'||!/^[a-f0-9]{32}$/.test(result.session_token||'')||!Number.isInteger(result.privacy_epoch)||result.privacy_epoch<0)throw Error('Invalid listening protocol');
-        ready={csrf:result.csrf,session_token:result.session_token,privacy_epoch:result.privacy_epoch};return ready;
+        ready={csrf:result.csrf,session_token:result.session_token,privacy_epoch:result.privacy_epoch,remember:!!owner&&result.history_enabled===true};return ready;
       })();loading=task;
       try{return await task;}finally{clearTimeout(timer);requests.delete(request);if(loading===task)loading=null;}
     }
@@ -42,7 +82,7 @@
       try{
         while(queue.length&&!destroyed){
           syncOwner();const task=queue[0];if(!task)break;
-          if(!task.play.valid||task.generation!==generation||task.owner!==owner){queue.shift();continue;}
+          if(!task.play.valid||task.generation!==generation||task.owner!==owner||task.expires<=Date.now()){queue.shift();continue;}
           let delivered=false;
           for(let attempt=0;attempt<3&&!delivered;attempt++){
             const request=new AbortController();requests.add(request);const timer=setTimeout(()=>request.abort(),15000);
@@ -50,11 +90,19 @@
               const auth=task.play.auth||(task.play.auth=await protocol());
               if(!task.play.valid||task.generation!==generation||task.owner!==String(options.getOwner?.()||''))break;
               const payload=task.payload||(task.payload={...task.body,session_token:auth.session_token,privacy_epoch:auth.privacy_epoch});
-              const result=await options.post(payload,auth.csrf,request.signal);
+              const result=await options.post(payload,auth.csrf,request.signal,!!task.expires);
               if(result?.ok!==true)throw Error('Listening report unavailable');
+              if(task.generation===generation&&owner===task.owner){
+                if(task.body.action==='begin'){
+                  task.play.ack=true;
+                  for(const row of queue)if(row.play===task.play)backup(row);
+                }
+                if(pending.length)save(pending.filter(row=>row.body.event_id!==task.body.event_id));
+              }
               delivered=true;
             }catch(error){
               if(task.generation!==generation||task.owner!==String(options.getOwner?.()||''))break;
+              if(error.status>=400&&error.status<500&&pending.length)save(pending.filter(row=>row.body.play_id!==task.body.play_id));
               if(error.status===409||error.status===401||error.status===403){ready=null;invalidate(task.play,error.status===409&&error.payload?.error==='playback_session_changed',task.play.method==='main'&&error.payload?.reason==='privacy_changed'?{app:true}:null);diagnostic('context_expired');break;}
               if(error.status>=400&&error.status<500){invalidate(task.play);diagnostic('report_rejected');break;}
               if(attempt<2)await delay(options.retryDelayMs??(500*(attempt+1)));
@@ -68,11 +116,12 @@
     function enqueue(play,body){
       syncOwner();if(destroyed||!play.valid||play.generation!==generation||play.owner!==owner)return;
       if(queue.length>=256){invalidate(play);diagnostic('report_queue_full');return;}
-      queue.push({play,body:{protocol:2,...body,event_id:id(),play_id:play.id},generation,owner});void drain();
+      const task={play,body:{protocol:2,...body,event_id:id(),play_id:play.id},generation,owner};
+      queue.push(task);backup(task);void drain();
     }
     function observe(audio,settings={}){
       if(!audio?.addEventListener||destroyed)return null;
-      let play=null,prepared=null,continuation=null,disposed=false;
+      let play=null,prepared=null,continuation=null,disposed=false,lastProvider=null;
       const method=settings.method==='independent'?'independent':'main';
       const track=()=>{const value=settings.getTrack?.();const trackId=value?.track_id??value?.id;return typeof trackId==='string'&&/^[A-Za-z0-9_-]{1,180}$/.test(trackId)?{...value,track_id:trackId}:null;};
       const at=()=>number(audio.currentTime),duration=()=>number(audio.duration)||number(track()?.duration_seconds??track()?.duration);
@@ -91,7 +140,12 @@
         if(prepared?.trackId&&prepared.trackId!==selected.track_id)return;
         const context=cloneContext(prepared?.context||settings.getContext?.()||{app:true});if(!context)return;
         const initialEvent=prepared?.resume||number(prepared?.startAt)>0||(prepared?.startAt==null&&at()>.25)?'resume':'start';
-        play={id:id(),owner,generation,valid:true,method,track_id:selected.track_id,context:Object.freeze(context),state:'playing',elapsed:0,position:at(),clock:clock(),rate:rate(),lastReport:clock(),auth:null};
+        // The provider's single-use random play ID is also the site's
+        // observation reference. A privacy rollover must start a fresh ID.
+        const ref=method==='main'?settings.getProviderPlay?.():null;
+        const shared=ref!==lastProvider&&typeof ref==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(ref);
+        if(shared)lastProvider=ref;
+        play={provider:shared,id:shared?ref.replaceAll('-',''):id(),owner,generation,valid:true,method,track_id:selected.track_id,context:Object.freeze(context),state:'playing',elapsed:0,position:at(),clock:clock(),rate:rate(),lastReport:clock(),auth:null};
         prepared=null;continuation=null;
         settings.onBegin?.(play.id);
         enqueue(play,{...(settings.details?.()||{}),action:'begin',event_type:initialEvent,track_id:play.track_id,context:play.context,playback_method:method,
@@ -171,8 +225,8 @@
     const flush=()=>{syncOwner();for(const observer of observers)observer.flush();};
     const visibility=()=>{if(typeof document!=='undefined'&&document.visibilityState==='hidden')flush();};
     window.addEventListener?.('pagehide',flush);if(typeof document!=='undefined')document.addEventListener('visibilitychange',visibility);
-    void protocol().catch(()=>{diagnostic('protocol_unavailable');});
-    return {observe,setOwner:syncOwner,privacyChanged,destroy(){destroyed=true;generation++;queue.length=0;window.removeEventListener?.('pagehide',flush);if(typeof document!=='undefined')document.removeEventListener('visibilitychange',visibility);for(const observer of Array.from(observers))observer.dispose();for(const request of requests)request.abort();requests.clear();ready=null;loading=null;}};
+    void protocol().then(auth=>{if(!destroyed&&auth===ready)restore(auth);}).catch(()=>{diagnostic('protocol_unavailable');});
+    return {observe,setOwner:syncOwner,privacyChanged,destroy(){destroyed=true;clearTimeout(expiry);generation++;queue.length=0;window.removeEventListener?.('pagehide',flush);if(typeof document!=='undefined')document.removeEventListener('visibilitychange',visibility);for(const observer of Array.from(observers))observer.dispose();for(const request of requests)request.abort();requests.clear();ready=null;loading=null;}};
   }
   window.SFListeningTelemetry=Object.freeze({create(options){current?.destroy();main=null;current=create(options);return current;},observeMain(audio,settings){main=current?.observe(audio,settings)||null;return main;},hasMain(){return !!main;},prepareMain(context,settings){return main?.prepare(context,settings);},observe(audio,settings){return current?.observe(audio,settings)||null;},setOwner(){current?.setOwner();},privacyChanged(){current?.privacyChanged();}});
 })();

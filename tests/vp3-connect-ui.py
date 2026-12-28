@@ -142,7 +142,11 @@ def check(browser, base, width):
     panel.get_by_role('button', name='Refresh').click()
     expect(publish).to_be_enabled()
     expect(panel.locator('.vpc-metrics strong')).to_have_text(['6','24','872','31'])
-    assert set(panel.locator('a').evaluate_all('links => links.map(el => el.href)')) == set(links.values())
+    expect(panel.locator('.vc-switch button')).to_have_text(['Song status','Listening','Artist details','Editions'])
+    expect(panel.locator('[data-vp3-health]')).to_be_visible()
+    expect(panel.locator('[data-vp3-campaigns]')).to_be_visible()
+    expect(panel.locator('a[href="../vp3-edition.html"]')).to_have_count(1)
+    assert set(panel.locator('a:not([href="../vp3-edition.html"])').evaluate_all('links => links.map(el => el.href)')) == set(links.values())
     tab.evaluate("el => el.scrollIntoView({block:'start'})")
     layout('connected', panel)
 

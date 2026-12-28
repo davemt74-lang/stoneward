@@ -425,7 +425,8 @@ function sf_runway_message(string $id,int $uid,string $token): array {
     if(!sf_runway_finished($p,$job['duration']))return ['id'=>$id,'state'=>'waiting','progress'=>100,'stage'=>'voice'];
     $status['line']=sf_runway_narration($p['first'],$job['line']);
     $status['engagement']=true;
-    if(sf_partner_reward_now($job['experience']['offer']??null))$status['gift']=true;
+    if(!empty($job['experience']['offer']))$status['sponsored']=true;
+    if(sf_partner_reward_now($job['experience']['offer']??null))$status+=['gift'=>true,'handoff'=>true];
     if(isset($job['bridgeOf']))return $status+['bridge'=>true];
     if($story=sf_story_view($state,$job))$status['story']=$story;
     $status['actions']=sf_runway_stage_actions($job,$p['track_id']);
