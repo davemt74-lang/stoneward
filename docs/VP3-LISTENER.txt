@@ -13,8 +13,8 @@ SETUP
    address on both sites. The web server must report HTTPS to PHP and
    pass the Authorization header to /api/stoneward-vp3.php.
 
-2. Sign in on the artist site and enable listening history. Open Listening
-   History and choose VP3 Connections. The direct page is
+2. Sign in on the artist site. Enable listening history and personalization.
+   Choose VP3 Connections from your profile or Listening History. The direct page is
    /vp3-connections.php. Read the sharing terms and select the checkbox.
    Choose Create one-time code. Keep this code private.
 
@@ -51,7 +51,7 @@ by this MP3 endpoint. No personal credentials appear in its URLs.
 CONTROL AND STORAGE
 
 Choose Cancel code or Revoke VP3 access and codes on the artist site.
-Clearing listening history or disabling it withdraws the personal grant.
+Clearing history or disabling history or personalization revokes access.
 To remove the stored VP3 connection and its suggestion report, disconnect
 the site in VP3. If VP3 cannot confirm remote revocation, revoke on the
 artist site too. Removing a grant stops future reads. It cannot recall
@@ -65,6 +65,10 @@ private. Never include codes, tokens or cookies in support reports.
 
 CHECKS
 
+In Settings → VP3 Connect → Connection health, check Listener setup.
+Set the public HTTPS address in Customer Accounts or finish the artist site
+connection first. The setup check reads local files and the address only.
+Use Test connection in VP3 Chat to verify the network path to the site.
 GET /api/stoneward-vp3.php should return stoneward-vp3-link-v1, a stable
 installation ID and the same HTTPS origin entered in VP3. No sign-in or
 secret should be needed for discovery. A 421 response indicates an address

@@ -1207,7 +1207,7 @@
     const photos=listener?`<button data-action="likeness">${icon('portrait')}Likeness photos</button>`:'';
     const experience=listener?`<button data-action="experience">${icon('agent')}Video preferences</button>`:'';
     const memory=journey?`<button data-action="preferences">${icon('sessions')}Listening preferences</button>`:'';
-    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options">${photos}${experience}${memory}<button data-action="pronunciation">${icon('lyrics')}Name pronunciation</button>${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
+    openSheet('account',data.viewer.display_name,`${appearanceControls()}${videos}<div class="options">${photos}${experience}${memory}<a class="plans-link" href="vp3-connections.php" target="_blank" rel="noopener noreferrer">${icon('launch')}VP3 Connections</a><button data-action="pronunciation">${icon('lyrics')}Name pronunciation</button>${plansLink()}<button data-go="playlists">${icon('list')}Playlists</button><button data-go="history">${icon('clock')}Listening history</button><button data-action="logout">Sign out</button></div>`);
   }
   function tick(s){
     const seek=$('#seek'),max=s.duration||1;

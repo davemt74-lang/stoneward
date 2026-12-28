@@ -12,14 +12,26 @@ const SF_VP3_QUEUE='listening.track.queue';
 
 final class SfVp3ListenerError extends RuntimeException {}
 
-/** No artist credentials or site-publishing permissions participate in listener grants. */
-function sf_vp3_listener_identity():array {
-    sf_site_settings_ensure_schema();
-    try{$origin=sf_vp3_music_origin(sf_public_base_url());}
+/** Read-only preflight. An incoming Host alone cannot establish the site's identity. */
+function sf_vp3_listener_origin():string {
+    $base=sf_migration_table_exists('app_meta')?trim(sf_ai_meta_get('site.base_url')):'';
+    if($base===''){
+        try{$connection=sf_vp3_music_read_state()['connection']??null;}
+        catch(SfVp3MusicException){throw new SfVp3ListenerError('missing_address',421);}
+        if(($connection['state']??null)==='ready')$base=$connection['origin']??'';
+    }
+    if($base==='')throw new SfVp3ListenerError('missing_address',421);
+    try{$origin=sf_vp3_music_origin($base);}
     catch(SfVp3MusicException){throw new SfVp3ListenerError('site_origin_mismatch',421);}
     $host=strtolower((string)($_SERVER['HTTP_HOST']??''));
     if(!sf_cookie_secure()||!in_array('https://'.$host,[$origin,$origin.':443'],true))
         throw new SfVp3ListenerError('site_origin_mismatch',421);
+    return $origin;
+}
+
+/** The public installation ID is separate from artist credentials and permissions. */
+function sf_vp3_listener_identity():array {
+    $origin=sf_vp3_listener_origin();
     $key='vp3.listener.instance.v1';
     $id=sf_meta_get($key);
     if($id===''){
@@ -64,9 +76,12 @@ function sf_vp3_listener_secret(string $prefix):string {
 }
 
 function sf_vp3_listener_enabled(int $uid):bool {
-    $q=sf_db()->prepare("SELECT 1 FROM users WHERE id=? AND status='active'");
+    // Read existing profile defaults without executing schema DDL inside the account lock.
+    $q=sf_db()->prepare("SELECT 1 FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
+        WHERE u.id=? AND u.status='active' AND COALESCE(p.listening_history_enabled,1)=1
+          AND COALESCE(p.personalization_enabled,1)=1");
     $q->execute([$uid]);
-    return $q->fetchColumn()!==false&&sf_listening_playback_enabled($uid);
+    return $q->fetchColumn()!==false;
 }
 
 /** Consent operations and privacy changes use the same account lock. */
@@ -140,18 +155,25 @@ function sf_vp3_listener_metadata(array $track,int $length):?array {
     return ['trackId'=>(string)$track['id'],'title'=>$title,'artist'=>$artist];
 }
 
+/** Exclude private scenes, gallery activity and unattributed legacy plays from both personal reads. */
+function sf_vp3_listener_app_play(array $play):bool {
+    $context=json_decode((string)$play['attribution_json'],true);
+    return ($context['kind']??null)==='app';
+}
+
 /** Only measured listening time from this account and current privacy epoch counts. */
 function sf_vp3_listener_history(array $grant,array $request,int $now):array {
     $days=$request['days']??null;$limit=$request['limit']??null;
     if(!is_int($days)||$days<1||$days>31||!is_int($limit)||$limit<1||$limit>100)
         throw new SfVp3ListenerError('invalid_window',422);
-    $q=sf_db()->prepare("SELECT play_id,track_id,listened_seconds,created_at FROM listening_playbacks
+    $q=sf_db()->prepare("SELECT play_id,track_id,listened_seconds,created_at,attribution_json FROM listening_playbacks
         WHERE user_id=? AND privacy_epoch=? AND listened_seconds>=1 AND created_at BETWEEN ? AND ?
         ORDER BY created_at DESC,play_id DESC LIMIT 501");
     $q->execute([$grant['user_id'],$grant['privacy_epoch'],gmdate('c',$now-$days*86400),gmdate('c',$now)]);
     $plays=[];$lookup=[];$checked=0;$truncated=false;
     while($play=$q->fetch(PDO::FETCH_ASSOC)){
         if(++$checked>500){$truncated=true;break;}
+        if(!sf_vp3_listener_app_play($play))continue;
         $id=$play['track_id'];
         if(!preg_match('/\A[a-zA-Z0-9_-]{1,180}\z/',$id))continue;
         if(!array_key_exists($id,$lookup)){
@@ -161,7 +183,8 @@ function sf_vp3_listener_history(array $grant,array $request,int $now):array {
         $stamp=strtotime($play['created_at']);
         if(!$lookup[$id]||$stamp===false||$stamp<$now-$days*86400||$stamp>$now)continue;
         if(count($plays)===$limit){$truncated=true;break;}
-        $plays[]=$lookup[$id]+['id'=>$play['play_id'],'playedAt'=>gmdate('Y-m-d\TH:i:s\Z',$stamp),
+        $plays[]=$lookup[$id]+['id'=>hash_hmac('sha256',$play['play_id'],$grant['fingerprint']),
+            'playedAt'=>gmdate('Y-m-d\TH:i:s\Z',$stamp),
             'listenedSeconds'=>(int)$play['listened_seconds']];
     }
     $q->closeCursor();
@@ -202,10 +225,16 @@ function sf_vp3_listener_play(array $grant,array $selector,int $now):array {
     }elseif(in_array($key,['trackId','publicTrackId'],true)&&sf_vp3_listener_track_id($selector[$key])){
         $id=$selector[$key];
         if($key==='trackId'){
-            $q=sf_db()->prepare('SELECT track_id FROM listening_playbacks WHERE user_id=? AND privacy_epoch=?
-                AND track_id=? AND listened_seconds>=1 AND created_at BETWEEN ? AND ? LIMIT 1');
+            $q=sf_db()->prepare('SELECT track_id,attribution_json FROM listening_playbacks WHERE user_id=? AND privacy_epoch=?
+                AND track_id=? AND listened_seconds>=1 AND created_at BETWEEN ? AND ?
+                ORDER BY created_at DESC,play_id DESC LIMIT 500');
             $q->execute([$grant['user_id'],$grant['privacy_epoch'],$id,gmdate('c',$now-31*86400),gmdate('c',$now)]);
-            if($q->fetchColumn()!==$id)$id=null;
+            $heard=false;
+            while($play=$q->fetch(PDO::FETCH_ASSOC)){
+                if($play['track_id']===$id&&sf_vp3_listener_app_play($play)){$heard=true;break;}
+            }
+            $q->closeCursor();
+            if(!$heard)$id=null;
         }
     }else throw new SfVp3ListenerError('invalid_selector',422);
     $track=$id!==null?sf_vp3_listener_playable($grant['origin'],$id):null;

@@ -1,4 +1,4 @@
-STONEWARD 1.3.393 — VP3 CONNECT
+STONEWARD 1.3.394 — VP3 CONNECT
 
 Use this build with VP3 Cloud 6110268dcdddf2807c4709d0d662c1fece0f7ce2.
 For personal history and playback, follow docs/VP3-LISTENER.txt.

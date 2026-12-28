@@ -34,13 +34,17 @@
         if(!r.catalog)issues.push('The local catalog cannot be read. Sign-in diagnostics are still available.');
         if(r.import_pending)issues.push('Finish or discard the pending import before reconnecting.');
         if(r.remote_revocation)issues.push('Disconnected locally. Check revocation in VP3 Sites & streaming.');
+        const listener={configured:'Files and address ready',missing_files:'Files missing',wrong_host:'Address mismatch',missing_address:'Set site address'};
+        if(r.listener_setup==='missing_files')issues.push('Install the complete Stoneward update to add personal listening.');
+        if(r.listener_setup==='missing_address')issues.push('Set your public HTTPS base URL in Customer Accounts or finish connecting the artist site.');
+        if(r.listener_setup==='wrong_host')issues.push('Open this site at its configured public HTTPS address.');
         const facts=[['Stoneward','v'+r.build],['VP3 Connect',r.provider||'Unconfirmed'],['API and schema',r.compatible&&r.schema&&r.tools?'Ready':'Check setup'],
           ['Site access',r.access],['Publishing',r.publishing==null?'Unknown':r.publishing?'Allowed':'Off'],
           ['Media availability',r.ready==null?'Unknown':r.ready+' of '+r.selected+' selected'],
-          ['Last stream',time(r.last_stream_ms)],['Check time',r.duration_ms+' ms']];
+          ['Listener setup',listener[r.listener_setup]||'Unchecked'],['Last stream',time(r.last_stream_ms)],['Check time',r.duration_ms+' ms']];
         status.textContent='Checked '+time(r.checked)+' · Read only';
         body.innerHTML='<div class="vc-grid">'+facts.map(([k,v])=>'<div><small>'+safe(k)+'</small><strong>'+safe(v)+'</strong></div>').join('')+'</div>'+
-          issues.map(s=>'<p class="vc-warning">'+safe(s)+'</p>').join('')+'<h3>Recent checks</h3>'+
+          issues.map(s=>'<p class="vc-warning">'+safe(s)+'</p>').join('')+'<p>Listener setup checks local files and the site address. Each listener grants access separately in Account → VP3 Connections. Use Test connection in VP3 Chat to test access from VP3.</p><h3>Recent checks</h3>'+
           (r.events.length?r.events.map(x=>'<div class="vc-row"><span>'+safe(names[x.step]||x.step)+'<small>'+safe(time(x.time))+'</small></span><strong>'+safe(phases[x.result]||x.result.replaceAll('_',' '))+'</strong><small>'+safe(x.ms)+' ms · '+safe(x.ref)+'</small></div>').join(''):'<p>No recent requests. Start in Settings → VP3 Connect.</p>');
         copy.disabled=false;
         copy.onclick=async()=>{

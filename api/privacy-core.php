@@ -76,6 +76,11 @@ function sf_privacy_save_profile(int $userId,array $raw): array {
         $before=sf_listening_playback_enabled($userId);$db->prepare($sql)->execute([$userId,$tz,$country,$locale,$history,$personal,$now]);
         $storyEpoch=(!$history||!$personal)?sf_listening_playback_epoch($userId):null;
         if($before!==((bool)$history))sf_listening_playback_forget($userId);
+        elseif(!$history||!$personal){
+            // Keep local history when only personalization is off. Withdraw both pending and active access.
+            require_once __DIR__.'/migrations.php';
+            if(sf_migration_table_exists('vp3_listener_grants'))sf_privacy_delete_rows('vp3_listener_grants',$userId);
+        }
         $retired=(!$history||!$personal)?sf_likeness_revoke($userId):'';
         if($owns){
             $db->commit();

@@ -29,7 +29,7 @@ try{
 }
 
 // Serve the same listener layout with a read-only, local queue. Never request a remote music session.
-define('SF_BUILD','1.3.393');
+define('SF_BUILD','1.3.394');
 $siteSettings=['guest_song_previews'=>false,'announcement_enabled'=>false];
 $showLaunch=false;
 $initialView='home';

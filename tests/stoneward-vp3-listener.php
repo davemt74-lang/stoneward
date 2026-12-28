@@ -21,6 +21,11 @@ function listener_check(bool $ok,string $label):void {
 }
 symlink($repo.'/api',SF_ROOT.'/api');
 symlink($repo.'/vp3-connections.php',SF_ROOT.'/vp3-connections.php');
+mkdir(SF_ROOT.'/assets/css');
+foreach(['js','css'] as $assetType){
+    $asset='/assets/'.$assetType.'/vp3-connections.'.$assetType;
+    symlink($repo.$asset,SF_ROOT.$asset);
+}
 file_put_contents(SF_ROOT.'/config/database.php',"<?php return ['driver'=>'sqlite','path'=>__DIR__.'/../db.sqlite'];");
 copy($repo.'/config/store.default.php',SF_ROOT.'/config/store.default.php');
 $bytes="ID3\x03\x00\x00\x00\x00\x00\x00".str_repeat("\xff\xfb\x90\x00".str_repeat("\0",413),8);
@@ -45,15 +50,46 @@ file_put_contents(SF_ROOT.'/data/shows.json','[]');
 require $repo.'/api/bootstrap.php';
 require_once $repo.'/api/agent-scene-core.php';
 require_once $repo.'/api/stoneward-vp3-core.php';
+require_once $repo.'/api/vp3-connect-tools.php';
 $db=sf_db();
 $db->exec('CREATE TABLE users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,display_name TEXT,password_hash TEXT,role TEXT,status TEXT,created_at TEXT,updated_at TEXT,last_login_at TEXT)');
 $q=$db->prepare('INSERT INTO users VALUES(?,?,?,?,?,?,?,?,NULL)');
 foreach([1,2] as $uid)$q->execute([$uid,'user'.$uid.'@example.invalid','Listener '.$uid,'','user','active',gmdate('c'),gmdate('c')]);
 sf_migration_run_all(1,'');
 sf_listening_playback_schema();
-sf_meta_set('site.base_url','https://listener.example.com');
 sf_auth_issue_persistent_session(1);
 $cookie=SF_AUTH_COOKIE.'='.$_COOKIE[SF_AUTH_COOKIE];
+$_SERVER['HTTP_HOST']='listener.example.com';
+$_SERVER['HTTPS']='on';
+sf_meta_set('site.base_url','');
+function listener_origin_error():string {
+    try{sf_vp3_listener_origin();}
+    catch(SfVp3ListenerError $error){if($error->getCode()===421)return $error->getMessage();throw $error;}
+    return '';
+}
+listener_check(sf_vp3_listener_preflight()==='missing_address','Listener setup identifies a missing site address');
+listener_check(listener_origin_error()==='missing_address','Host alone cannot establish the listening address');
+mkdir(dirname(sf_vp3_music_state_path()),0700,true);
+$state=sf_vp3_music_empty_state();
+$state['connection']=['state'=>'pending','origin'=>'https://listener.example.com'];
+sf_vp3_music_write_state($state);
+listener_check(listener_origin_error()==='missing_address','An unapproved artist connection cannot establish the address');
+$state['connection']['state']='ready';
+sf_vp3_music_write_state($state);
+$changes=(int)$db->query('SELECT total_changes()')->fetchColumn();
+listener_check(sf_vp3_listener_preflight()==='configured','Listener setup recognizes a confirmed artist site');
+unlink(SF_ROOT.'/assets/css/vp3-connections.css');
+listener_check(sf_vp3_listener_preflight()==='missing_files','Listener setup detects a partial deploy');
+symlink($repo.'/assets/css/vp3-connections.css',SF_ROOT.'/assets/css/vp3-connections.css');
+listener_check(sf_vp3_listener_origin()==='https://listener.example.com'&&
+    (int)$db->query('SELECT total_changes()')->fetchColumn()===$changes&&sf_vp3_music_read_state()===$state
+    &&sf_meta_get('vp3.listener.instance.v1')==='','Ready site preflight is read-only and creates no listener identity');
+sf_meta_set('site.base_url','https://other.example.com');
+listener_check(sf_vp3_listener_preflight()==='wrong_host','Listener setup identifies an address mismatch');
+listener_check(listener_origin_error()==='site_origin_mismatch','Configured address takes precedence over the connected site');
+unlink(sf_vp3_music_state_path());
+sf_meta_set('site.base_url','https://listener.example.com');
+unset($_SERVER['HTTP_HOST'],$_SERVER['HTTPS']);
 function listener_play(int $uid,string $id,int $age,int $seconds):void {
     $start=(time()-$age)*1000;
     $session=['session_token'=>bin2hex(random_bytes(16)),'privacy_epoch'=>sf_listening_playback_epoch($uid),'history_enabled'=>true];
@@ -69,6 +105,11 @@ listener_play(1,'two',100,0);
 listener_play(1,'three',32*86400,45);
 listener_play(2,'two',80,58);
 listener_play(1,'unreleased',90,31);
+listener_play(1,'four',200,50);
+listener_play(1,'five',180,39);
+$context=$db->prepare('UPDATE listening_playbacks SET attribution_json=? WHERE user_id=1 AND track_id=?');
+$context->execute([json_encode(['kind'=>'scene','scene_id'=>42]),'four']);
+$context->execute([json_encode(['kind'=>'gallery','gallery_id'=>23]),'five']);
 
 $router=<<<'ROUTER'
 <?php
@@ -156,7 +197,15 @@ listener_check($row['fingerprint']===hash('sha256',$token)&&!str_contains(json_e
 $history=['action'=>SF_VP3_HISTORY,'days'=>7,'limit'=>100];
 $read=listener_json($history,$token)['data'];
 listener_check(array_column($read['plays'],'listenedSeconds')===[36,42]&&!$read['truncated']&&array_column($read['plays'],'trackId')===['one','one'],
-    'Measured plays only, excluding other owners, zero time, hidden releases and old events');
+    'Measured app plays only, excluding private scenes, galleries, other owners, zero time, hidden releases and old events');
+$ids=array_column($read['plays'],'id');
+listener_check(count(array_unique($ids))===2&&!array_intersect($ids,$db->query('SELECT play_id FROM listening_playbacks')->fetchAll(PDO::FETCH_COLUMN))
+    &&$ids===array_column(listener_json($history,$token)['data']['plays'],'id'),'Play identifiers stay stable within a grant and hide local IDs');
+foreach(['four','five'] as $sceneTrack){
+    listener_check(!listener_json(['action'=>SF_VP3_PLAY,'trackId'=>$sceneTrack],$token,404)['ok']
+        &&listener_json(['action'=>SF_VP3_PLAY,'publicTrackId'=>$sceneTrack],$token)['ok'],
+        'Private context cannot validate personal playback of public track '.$sceneTrack);
+}
 listener_check(listener_json(['limit'=>1]+$history,$token)['data']['truncated'],'History truncation disclosed');
 listener_check(!listener_json(['days'=>32]+$history,$token,422)['ok']&&!listener_json($history+['user_id'=>2],$token,422)['ok'],'No oversized windows or owner overrides');
 listener_check(listener_http(LISTENER_ENDPOINT,json_encode($history),['Cookie: '.$cookie,'Content-Type: application/json'])[0]===403
@@ -190,6 +239,8 @@ $pending=listener_code();
 listener_check(listener_json($history,$token)['ok'],'Creating a code preserves existing grant until successful exchange');
 $replacement=listener_pair($pending)['accessToken'];
 listener_check(!listener_json($history,$token,403)['ok'],'Exchanging a new code rotates the old grant');
+listener_check(!array_intersect($ids,array_column(listener_json($history,$replacement)['data']['plays'],'id')),
+    'A new grant receives fresh opaque identifiers for the same plays');
 listener_settings(['action'=>'revoke','csrf'=>$csrf]);
 listener_check(!listener_json($history,$replacement,403)['ok'],'Owner can revoke locally');
 
@@ -246,6 +297,17 @@ if(isset($argv[1])){
 }else echo "VP3 consumer not requested. Pass the VP3 repository path to test both applications.\n";
 
 $token=listener_pair(listener_code())['accessToken'];
+$pending=listener_code();
+sf_privacy_save_profile(1,['listening_history_enabled'=>true,'personalization_enabled'=>false]);
+listener_check(!listener_json($history,$token,403)['ok']&&!listener_pair($pending,403)['ok']
+    &&!str_contains(listener_settings(),'Create one-time code'),'Personalization off disables pairing and all personal reads');
+listener_settings(['action'=>'issue','consent'=>'yes','csrf'=>$csrf],403);
+sf_privacy_save_profile(1,['listening_history_enabled'=>true,'personalization_enabled'=>true]);
+listener_check(!listener_json($history,$token,403)['ok']&&!listener_pair($pending,403)['ok'],
+    'Re-enabling personalization does not restore pending or active grants');
+$token=listener_pair(listener_code())['accessToken'];
+listener_check(array_column(listener_json($history,$token)['data']['plays'],'listenedSeconds')===[36,42],
+    'Personalization changes preserve local history for a newly approved grant');
 $pending=listener_code();
 sf_listening_playback_forget(1);
 listener_check(!listener_json($history,$token,403)['ok']&&!listener_pair($pending,403)['ok'],'History clear invalidates both pending and active access');

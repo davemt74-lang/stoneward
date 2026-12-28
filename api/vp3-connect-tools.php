@@ -4,10 +4,26 @@ if(!defined('SF_ROOT'))exit;
 require_once __DIR__.'/vp3-music-core.php';
 require_once __DIR__.'/vp3-music-connect.php';
 
+/** Check only the public address and local files. Do not create or inspect any grants. */
+function sf_vp3_listener_preflight():string {
+    foreach(['vp3-connections.php','assets/js/vp3-connections.js','assets/css/vp3-connections.css',
+        'api/stoneward-vp3.php','api/stoneward-vp3-audio.php','api/stoneward-vp3-core.php',
+        'api/stoneward-vp3-settings.php'] as $file){
+        if(!is_readable(SF_ROOT.'/'.$file))return 'missing_files';
+    }
+    try{
+        require_once __DIR__.'/stoneward-vp3-core.php';
+        sf_vp3_listener_origin();
+        return 'configured';
+    }catch(SfVp3ListenerError $e){
+        return $e->getMessage()==='site_origin_mismatch'?'wrong_host':'missing_address';
+    }catch(Throwable){return 'unchecked';}
+}
+
 function sf_vp3_health(array $ctx):array {
     $s=sf_vp3_music_read_state();$c=$s['connection']??null;$start=microtime(true);
-    $r=['ok'=>true,'build'=>'1.3.393','events'=>array_reverse($s['connect_events']??[]),'checked'=>gmdate('c'),
-        'catalog'=>false,'access'=>$c?'unchecked':'disconnected','publishing'=>null,'schema'=>false,'compatible'=>false,
+    $r=['ok'=>true,'build'=>'1.3.394','events'=>array_reverse($s['connect_events']??[]),'checked'=>gmdate('c'),
+        'listener_setup'=>sf_vp3_listener_preflight(),'catalog'=>false,'access'=>$c?'unchecked':'disconnected','publishing'=>null,'schema'=>false,'compatible'=>false,
         'tools'=>false,'import_pending'=>!empty($s['pending']),'remote_revocation'=>!empty($s['vp3_revoke_pending'])];
     try{sf_vp3_music_catalog_snapshot();$r['catalog']=true;}catch(Throwable){}
     try{

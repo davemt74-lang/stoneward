@@ -66,6 +66,9 @@ def check(browser, base, width):
             pairing = ''
             return route.fulfill(json=dict(ok=True, waiting=False, connection=connection))
         assert connection['configured']
+        if action == 'connect_health':
+            return route.fulfill(json=dict(ok=True, compatible=True, schema=True, tools=True, catalog=True,
+                                           events=[], access='verified', duration_ms=45, listener_setup='configured'))
         if action == 'disconnect':
             assert UUID(data['request_id']) and data == dict(allowed, request_id=data['request_id'])
             connection = dict(off, revision=2)
@@ -145,6 +148,11 @@ def check(browser, base, width):
     expect(panel.locator('.vpc-metrics strong')).to_have_text(['6','24','872','31'])
     expect(panel.locator('.vc-switch button')).to_have_text(['Song status','Listening','Artist details','Editions'])
     expect(panel.locator('[data-vp3-health]')).to_be_visible()
+    panel.locator('[data-vp3-health]').click()
+    expect(dialog).to_contain_text('Files and address ready')
+    expect(dialog).to_contain_text('Each listener grants access separately')
+    layout('health', dialog)
+    dialog.get_by_role('button',name='Close').click()
     expect(panel.locator('[data-vp3-campaigns]')).to_be_visible()
     expect(panel.locator('a[href="../vp3-edition.html"]')).to_have_count(1)
     assert set(panel.locator('a:not([href="../vp3-edition.html"])').evaluate_all('links => links.map(el => el.href)')) == set(links.values())

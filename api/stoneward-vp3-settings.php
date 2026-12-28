@@ -3,7 +3,7 @@ declare(strict_types=1);
 require __DIR__.'/bootstrap.php';
 require_once __DIR__.'/stoneward-vp3-core.php';
 
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 header('Referrer-Policy: no-referrer');
 header('X-Robots-Tag: noindex, nofollow');
 header('X-Content-Type-Options: nosniff');
@@ -11,15 +11,17 @@ $method=$_SERVER['REQUEST_METHOD']??'GET';
 if(!in_array($method,['GET','POST'],true)){header('Allow: GET, POST');http_response_code(405);exit;}
 $user=sf_current_user();
 header('Cache-Control: no-store, private');
-if(!$user){http_response_code(401);exit('Sign in on this site, then open VP3 Connections in Listening History.');}
-$uid=(int)$user['id'];
+$checking=$method==='GET'&&($_GET['check']??'')==='1';
+if(!$user&&$checking)sf_json_response(['revision'=>'guest'],401);
+if(!$user)http_response_code(401);
+$uid=(int)($user['id']??0);
 $escape=static fn(string $s):string=>htmlspecialchars($s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 $code=null;$message='';$status=[];$identity=null;
-try{
+if($user)try{
     if($method==='POST'&&(!is_string($_POST['csrf']??null)||!sf_csrf_valid($_POST['csrf']))){
         http_response_code(403);exit('Your session changed. Reopen VP3 Connections.');
     }
-    sf_vp3_listener_schema();
+    if(!$checking)sf_vp3_listener_schema();
     try{$identity=sf_vp3_listener_identity();}catch(SfVp3ListenerError){}
     if($method==='POST'){
         switch($_POST['action']??''){
@@ -39,62 +41,108 @@ try{
         }
     }
     $enabled=sf_vp3_listener_enabled($uid);
-    $q=sf_db()->prepare('SELECT kind,issued_at FROM vp3_listener_grants WHERE user_id=?');
+    $q=sf_db()->prepare('SELECT kind,issued_at,connection_id FROM vp3_listener_grants WHERE user_id=?');
     $q->execute([$uid]);
-    $status=$q->fetchAll(PDO::FETCH_KEY_PAIR);
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        if($row['kind']==='code'&&(int)$row['issued_at']<=time()-600)continue;
+        $status[$row['kind']]=$row;
+    }
+    ksort($status);
 }catch(SfVp3ListenerError $e){
     http_response_code($e->getCode());
-    exit('Open VP3 Connections on the configured HTTPS domain. Enable listening history and confirm sharing before creating a code.');
+    exit('Open VP3 Connections on the configured HTTPS domain. Enable listening history and personalization, then confirm sharing before creating a code.');
 }catch(Throwable){
     http_response_code(503);exit('VP3 Connections is unavailable. Please try again later.');
 }
-$csrf=$escape(sf_user_csrf());
+$csrf=$user?$escape(sf_user_csrf()):'';
+$remaining=isset($status['code'])?max(0,600+(int)$status['code']['issued_at']-time()):0;
+// A status refresh can detect changes even when two codes are issued in the same second.
+// It never returns a user's identity, credentials, pairing code or listening activity.
+$revision=hash('sha256',json_encode([$uid,$csrf,$enabled??false,$status,$identity['origin']??'']));
+if($checking)sf_json_response(['revision'=>$revision]);
 session_write_close();
 ?>
 <!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VP3 Connections</title>
-<style>
-:root{color-scheme:dark;background:#111318;color:#f3f5f8;font:1rem/1.55 system-ui,sans-serif}
-body{max-width:36rem;margin:5vh auto;padding:1.25rem}h1{line-height:1.2}h2{font-size:1.2rem}
-section{margin:1.5rem 0;padding:1.25rem;background:#1d2028;border:1px solid #383c46;border-radius:1rem}
-a,strong{color:#c3ddff}button,input{font:inherit}button{background:#b9d7ff;color:#131f33;border:none;border-radius:2rem;padding:.55rem 1.1rem;cursor:pointer;margin-top:.75rem;font-weight:600}
-button.secondary{background:#343945;color:white}code{display:block;overflow-wrap:anywhere;user-select:all;background:#111318;padding:.75rem;border-radius:.4rem}
-label{display:block}input{accent-color:#b9d7ff}p{overflow-wrap:anywhere}
-</style></head>
-<body><main>
-<a href="/">Return to the listening room</a>
-<h1>VP3 Connections</h1>
-<p>Signed in as <strong><?= $escape((string)$user['display_name']) ?></strong></p>
-<?php if($message!==''): ?><p role="status"><?= $escape($message) ?></p><?php endif; ?>
-<?php if($code!==null): ?>
-<section><h2>Your one-time code</h2>
-<p>In your VP3 account, connect Stonefellow using <strong><?= $escape($identity['origin']) ?></strong> and the code below.</p>
-<code tabindex="0"><?= $escape($code) ?></code>
-<p>Copy it now. It expires in 10 minutes. Anyone with this code can link your listening history.</p></section>
-<?php endif; ?>
-<section><h2>Personal listening history</h2>
-<p><?= isset($status['token'])?'Linked since '.gmdate('M j, Y H:i',(int)$status['token']).' UTC.':'No active VP3 link.' ?></p>
-<?php if(($status['code']??0)>time()-600): ?>
-<form method="post" action="/vp3-connections.php"><input type="hidden" name="csrf" value="<?= $csrf ?>">
-A one-time code is pending. <button class="secondary" name="action" value="cancel">Cancel code</button></form>
-<?php endif; ?>
-<?php if(isset($status['token'])): ?>
-<form method="post" action="/vp3-connections.php"><input type="hidden" name="csrf" value="<?= $csrf ?>">
-<button class="secondary" name="action" value="revoke">Revoke VP3 access and codes</button></form>
-<?php endif; ?>
-<?php if(!$identity): ?><p>Use the configured HTTPS site address to create a code.</p>
-<?php elseif(!$enabled): ?><p>Enable listening history in your privacy settings before connecting.</p>
-<?php elseif($code===null): ?>
-<p>VP3 can read up to 31 days of your public song plays, including titles, artists, play times and seconds listened. It can also find and queue public MP3s. This does not grant artist or publishing access.</p>
-<p>Use a code only in your own VP3 account. A new code replaces any pending code. Redeeming it replaces your existing link. You can revoke access here at any time.</p>
-<form method="post" action="/vp3-connections.php">
-<input type="hidden" name="csrf" value="<?= $csrf ?>">
-<label><input type="checkbox" name="consent" value="yes" required> I allow VP3 to read my listening history on <?= $escape($identity['origin']) ?>.</label>
-<button name="action" value="issue">Create one-time code</button></form>
-<?php endif; ?>
-</section>
-<p>Clearing history or turning it off revokes this connection. Revoke access before sharing this device. Manage separate Media specialist permissions in VP3.</p>
-<a href="/vp3-connections.php">Refresh connection status</a>
-</main></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>VP3 Connections · Stonefellow</title>
+  <link rel="stylesheet" href="/assets/css/vp3-connections.css?v=1.3.394">
+  <script defer src="/assets/js/vp3-connections.js?v=1.3.394"></script>
+</head>
+<body>
+  <header><a class="brand" href="/">Stonefellow</a><a href="/">Back to music</a></header>
+  <main data-revision="<?= $revision ?>" data-remaining="<?= $remaining ?>">
+    <div class="eyebrow">
+      <svg aria-hidden="true" viewBox="0 0 32 32" width="26" height="26"><path d="M16 0 23 7 16 14 9 7Z M7 9 14 16 7 23 0 16Z M25 9 32 16 25 23 18 16Z M16 18 23 25 16 32 9 25Z"/></svg>
+      Listener account
+    </div>
+    <h1>VP3 Connections</h1>
+    <p class="intro">Ask your VP3 agent about songs you’ve heard here, or ask it to play a public track.</p>
+    <?php if(!$user): ?>
+    <section id="guest">
+      <h2>Sign in to Stonefellow</h2>
+      <p>Sign in with the account you listen with, then return to this tab.</p>
+      <a class="primary" href="/?view=login" target="_blank" rel="noopener noreferrer">Sign in</a>
+    </section>
+    <?php else: ?>
+    <div class="identity">
+      <span>Signed in as <strong><?= $escape((string)$user['display_name']) ?></strong></span>
+      <span><?= $escape($identity['origin']??'') ?></span>
+    </div>
+    <?php if($message!==''): ?><p id="status" role="status"><?= $escape($message) ?></p><?php endif; ?>
+    <?php if($remaining>0): ?>
+    <section id="pending">
+      <div class="row"><h2>Pair in VP3</h2><span id="timer"></span></div>
+      <?php if($code!==null): ?>
+      <p>In VP3 Chat, open <strong>Connected Sites</strong> and select <strong>Stonefellow (Stoneward)</strong>. Enter <strong><?= $escape($identity['origin']) ?></strong> and paste this code in the pairing field.</p>
+      <code id="code" tabindex="0"><?= $escape($code) ?></code>
+      <p><small>Copy it now. It expires in 10 minutes. Anyone with the code can connect to your listening history.</small></p>
+      <button class="primary" id="copy" type="button" hidden>Copy code</button>
+      <?php else: ?>
+      <p>A one-time code is pending. If you didn’t copy it, cancel it and create another.</p>
+      <?php endif; ?>
+      <form method="post" action="/vp3-connections.php"><input type="hidden" name="csrf" value="<?= $csrf ?>">
+        <button name="action" value="cancel">Cancel code</button>
+      </form>
+    </section>
+    <?php endif; ?>
+    <?php if(isset($status['token'])): ?>
+    <section id="access">
+      <h2>VP3 is connected</h2>
+      <p>Linked since <?= gmdate('M j, Y H:i',(int)$status['token']['issued_at']) ?> UTC.</p>
+      <small>Revoking access stops future reads. Also choose Disconnect in VP3 to remove its saved connection. Earlier chat messages may remain.</small>
+      <form method="post" action="/vp3-connections.php"><input type="hidden" name="csrf" value="<?= $csrf ?>">
+        <button id="revoke" name="action" value="revoke">Revoke VP3 access and codes</button>
+      </form>
+    </section>
+    <?php endif; ?>
+    <?php if(!$identity): ?>
+    <p>Open this page at the site’s configured HTTPS address. The site administrator can check Listener setup in VP3 Connect.</p>
+    <?php elseif(!$enabled): ?>
+    <section id="privacy">
+      <h2>Listening access is off</h2>
+      <p>Enable listening history and personalization to connect, then return here.</p>
+      <a href="/?view=account-privacy" target="_blank" rel="noopener noreferrer">Review privacy settings</a>
+    </section>
+    <?php elseif(!$remaining): ?>
+    <section id="create">
+      <h2><?= isset($status['token'])?'Replace your connection':'Connect your listening history' ?></h2>
+      <p>VP3 can read up to 31 days of public song plays, including song titles, artists, play times and listening duration. It can also find and queue public MP3s. Publishing and purchases stay separate.</p>
+      <?php if(isset($status['token'])): ?><p>Redeeming a new code replaces the current link. Disconnect the old entry in VP3 before pairing again.</p><?php endif; ?>
+      <form method="post" action="/vp3-connections.php">
+        <input type="hidden" name="csrf" value="<?= $csrf ?>">
+        <label><input id="consent" type="checkbox" name="consent" value="yes" required autocomplete="off">Allow VP3 to read my listening history until I revoke access.</label>
+        <button id="issue" class="primary" name="action" value="issue">Create one-time code</button>
+      </form>
+    </section>
+    <?php endif; ?>
+    <details id="pairing-help"><summary>How to manage access</summary>
+      <p>Clearing history or turning off listening history or personalization revokes this connection. Enable proactive suggestions separately in VP3 if you want them.</p>
+    </details>
+    <?php endif; ?>
+    <p><a href="/vp3-connections.php">Refresh connection status</a></p>
+  </main>
+</body>
+</html>

@@ -3,7 +3,7 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 echo json_encode([
-  'stonefellow'=>'1.3.393',
+  'stonefellow'=>'1.3.394',
   'vp3_connect'=>'Personal listening with consent, checked recording identity and resumable imports',
   'listener_tabs'=>'Upcoming tickets, merchandise and private saved videos with per-clip settings',
   'runway_sync'=>'Hero replays, song endings and previews wait for visible video before starting the voice',
