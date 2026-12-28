@@ -57,6 +57,30 @@ def load(page, base, view):
     page.wait_for_function("!document.body.classList.contains('sf-site-booting')")
 
 
+def generated_catalog(browser, base, site):
+    # A fresh deploy has no generated catalog. Existing sites keep their own.
+    script = site / 'assets/js/catalog.js'
+    previous = script.read_bytes() if script.exists() else None
+    try:
+        for present in (False, True):
+            if present:
+                script.write_text('window.STONEFELLOW_CATALOG=[];window.fixtureCatalogLoaded=true;')
+            else:
+                script.unlink(missing_ok=True)
+            page, counts, errors = client(browser, base)
+            load(page, base, 'about')
+            expect(page.locator('#dynamicCanvas')).to_contain_text('About')
+            check(not errors and counts['/assets/js/catalog.js'] == int(present)
+                  and page.evaluate('window.fixtureCatalogLoaded===true') == present,
+                  'Generated catalog requested only when available, present=' + str(present))
+            page.context.close()
+    finally:
+        if previous is None:
+            script.unlink(missing_ok=True)
+        else:
+            script.write_bytes(previous)
+
+
 def alternate_layout(browser, base):
     for width, denied in [(1440, ''), (375, 'player-playback-lifecycle.js'), (1440, 'turntable-builder.css')]:
         page, counts, errors = client(browser, base, deny=denied, width=width)
@@ -163,6 +187,7 @@ if __name__ == '__main__':
         shutil.copy2(fixture['ROOT'] / 'jukebox.php', site)
         browser = fixture['launch'](playwright, 'chromium')
         with fixture['server'](site) as base:
+            generated_catalog(browser, base, site)
             alternate_layout(browser, base)
             jukebox(browser, base)
         browser.close()

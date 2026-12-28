@@ -421,7 +421,9 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
   <script>window.STONEFELLOW_INITIAL_ROUTE=<?=json_encode($initialRoute,JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;</script>
   <script src="assets/js/config.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/config.js')?>"></script>
   <script>if(window.STONEFELLOW_CONFIG){window.STONEFELLOW_CONFIG.socials=window.STONEFELLOW_CONFIG.socials||{};for(const [k,v] of Object.entries(window.STONEFELLOW_SITE.socials||{})){if(v)window.STONEFELLOW_CONFIG.socials[k]=v;}}</script>
+  <?php if(is_file(__DIR__.'/assets/js/catalog.js') && is_readable(__DIR__.'/assets/js/catalog.js')): ?>
   <script src="assets/js/catalog.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/catalog.js')?>"></script>
+  <?php endif; ?>
   <?php if(is_file(__DIR__.'/assets/js/releases.js')): ?>
   <script src="assets/js/releases.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/releases.js')?>"></script>
   <?php endif; ?>
