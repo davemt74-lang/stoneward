@@ -75,10 +75,29 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
       });
     })();
   </script>
+  <?php if(isset($stageTest)): ?>
   <link rel="stylesheet" href="assets/css/pwa-shell.css?v=<?=SF_BUILD?>">
   <link rel="stylesheet" href="assets/css/streaming.css?v=<?=SF_BUILD?>">
-  <?php if(!isset($stageTest)): ?><link rel="stylesheet" href="assets/css/streaming-listener.css?v=<?=SF_BUILD?>"><?php endif; ?>
-  <?php if(isset($stageTest)): ?><link rel="stylesheet" href="admin/assets/runway-stage-test.css?v=<?=SF_BUILD?>"><?php endif; ?>
+  <link rel="stylesheet" href="admin/assets/runway-stage-test.css?v=<?=SF_BUILD?>">
+  <?php else:
+  // Keep the public player in the HTML response. A denied stylesheet or a
+  // single failed dependency must not leave a partially initialized player.
+  // Only bundled source files are eligible. Never include catalog or media URLs.
+  $streamAsset = static function (string $name, string $type): void {
+      $style = $type === 'css';
+      $tag = $style ? 'style' : 'script';
+      $path = "assets/$type/$name.$type";
+      $bytes = @file_get_contents(SF_ROOT.'/'.$path);
+      if ($bytes === false || $bytes === '' || stripos($bytes, '</'.$tag) !== false) {
+          error_log('Stoneward streaming asset unavailable for embedding: '.$path);
+          return;
+      }
+      // Inline styles resolve relative to the page's installation base.
+      if ($style) $bytes = str_replace('url(../images/', 'url(assets/images/', $bytes);
+      echo '<'.$tag.' data-source="'.$path.'">', "\n", $bytes, "\n</$tag>\n";
+  };
+  foreach (['pwa-shell','streaming','streaming-listener'] as $name) $streamAsset($name, 'css');
+  endif; ?>
   <?php if(!$music['banners']): ?><link rel="preload" as="image" href="assets/images/streaming-sunset.webp"><?php endif; ?>
 </head>
 <body>
@@ -140,7 +159,13 @@ if($initialView==='music'&&isset($_GET['playlist'])&&is_string($_GET['playlist']
       ?['player-playback-lifecycle','vp3-music-player','streaming-player','streaming-banners','runway-speech','runway-video','streaming-stage','streaming']
       :['pwa-shell','player-playback-lifecycle','vp3-music-player','listening-telemetry','streaming-player','streaming-radio','streaming-banners','runway-speech','runway-video','streaming-video-library','streaming-journey','streaming-conversation','streaming-stage','streaming-plans','streaming-shop','streaming-listener','streaming'];
   if(isset($stageTest)): ?><script defer src="admin/assets/runway-stage-test.js?v=<?=SF_BUILD?>"></script><?php endif; ?>
-  <?php foreach($scripts as $script): ?>
+  <?php // The private rehearsal has its own deferred initializer. On the public
+        // page all markup and the escaped library JSON precede these scripts.
+        foreach($scripts as $script):
+          if (!isset($stageTest)) {
+              $streamAsset($script, 'js');
+              continue;
+          } ?>
   <script defer src="assets/js/<?=$script?>.js?v=<?=SF_BUILD?>-hosted1"></script>
   <?php endforeach; ?>
 </body>

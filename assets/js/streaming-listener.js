@@ -64,7 +64,8 @@
     const grid=videos.querySelector('.saved-videos');
     videos.querySelector('.videos-refresh').onclick=loadVideos;
     videos.querySelector('.browse-stage').onclick=showStage;
-    const shop=window.SFStreamingShop.create({panels,json,esc,icon});
+    // Merch and ticketing are optional. Keep the music library usable without them.
+    const shop=window.SFStreamingShop?.create?.({panels,json,esc,icon});
     let uid=null,revision=0,ticket=0,selected='library',items=null,problem='',film=false;
     const inboxOpen=()=>!!uid&&owner()===uid&&selected==='inbox';
     const videosOpen=()=>!!uid&&owner()===uid&&film&&selected==='videos';
@@ -74,7 +75,7 @@
       void refreshCollection();
     }
     function reset(){
-      mountVideos(null);clearCollection();shop.reset();++revision;++ticket;
+      mountVideos(null);clearCollection();shop?.reset();++revision;++ticket;
       uid=null;items=null;problem='';selected='library';film=false;
       panel.replaceChildren();badge.hidden=true;badge.textContent='';
       inboxTab.removeAttribute('aria-label');
@@ -101,13 +102,13 @@
       select(id,true);
       if(id==='inbox')void refresh();
       if(id==='videos')loadVideos();
-      if(id==='tickets'||id==='merch')void shop.show(id);
+      if(id==='tickets'||id==='merch')void shop?.show(id);
     }
     function setFilms(enabled){
       if(!uid||uid!==owner()||enabled===film)return;
       film=enabled;
       if(film){
-        tabs.append(videosTab);panels.merch.after(videos);
+        tabs.append(videosTab);(shop?panels.merch:panels.inbox).after(videos);
         select(selected);
       }else{
         if(selected==='videos')select('library',!sheet.open);
@@ -128,7 +129,7 @@
         reset();uid=owner();
         tabs.append(libraryTab);
         if(uid)tabs.append(inboxTab);
-        tabs.append(ticketsTab,merchTab);
+        if(shop)tabs.append(ticketsTab,merchTab);
       }
       // Keep the hero and the persistent audio element outside all tab panels.
       let libraryPanel=content.querySelector(':scope > .pad');

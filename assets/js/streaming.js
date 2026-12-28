@@ -3,6 +3,14 @@
   const $=s=>document.querySelector(s);
   const data=JSON.parse($('#library').textContent);
   const audio=$('#persistentAudio'), sheet=$('#sheet'), content=$('#content'), search=$('#find');
+  // An interrupted installation must never select a different audio source.
+  if(!window.StonefellowStreamingPlayer?.create || !window.StonefellowPlaybackLifecycle?.create ||
+      !window.SFVP3Music?.create || !window.SFVP3Music?.supports){
+    content.innerHTML='<div class="pad" role="alert"><p>The music player could not load.</p><button class="accent" type="button">Reload player</button></div>';
+    content.querySelector('button').onclick=()=>location.reload();
+    $('#player').hidden=true;
+    return;
+  }
   const rehearsal=data.stageTest?window.SFStageTest.create(data.stageTest,audio):null;
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const icons={
@@ -44,7 +52,7 @@
     more:'M5 12h.1M12 12h.1M19 12h.1',check:'M4 12l5 5L20 6',
     bars:'M4 16v-4m5 4V5m6 11V8m5 8v-6',list:'M3 5h18M3 11h10M3 17h7M18 13v8m-4-4h8'
   };
-  const icon=name=>`<svg aria-hidden="true" viewBox="0 0 24 24" class="i i-${name}"><path d="${icons[name]}"/></svg>`;
+  const icon=name=>`<svg aria-hidden="true" width="21" height="21" fill="none" stroke="currentColor" viewBox="0 0 24 24" class="i i-${name}"><path d="${icons[name]}"/></svg>`;
   document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
   const button=(action,glyph,label,id='',extra='')=>`<button data-action="${action}" data-id="${esc(id)}" aria-label="${esc(label)}" title="${esc(label)}" ${extra}>${icon(glyph)}</button>`;
   const time=s=>`${Math.floor((s||0)/60)}:${String(Math.floor((s||0)%60)).padStart(2,'0')}`;
