@@ -241,6 +241,9 @@ sf_write_json(SF_ROOT.'/data/catalog.json',$rows);
 requireConnect($run('publish_catalog',1)['tracks'][0]['published']['status']==='changed','local changes distinguished from a published revision');
 rejectConnect(fn()=>$run('publish',1,$post),'song_changed');
 $rows[0]=$track;sf_write_json(SF_ROOT.'/data/catalog.json',$rows);
+requireConnect($run('publish',1,$post)['published']===$sent['published']&&$remote['uploads']===1,
+    'reconcile an acknowledged publication without sending the audio again');
+$remote['receipts']=[]; // An unrelated existing recording can still conflict without a matching receipt.
 $remote['fault']='duplicate_audio';
 rejectConnect(fn()=>$run('publish',1,$post),'duplicate_audio');
 echo "PASS consent, source revision, grant checks, payload, redaction, publication and changed receipts\n";

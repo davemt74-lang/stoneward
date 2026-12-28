@@ -38,6 +38,12 @@ function sf_vp3_progress_thumbnail(array $cover):string
     $data=file_get_contents($path);
     if(!$data||!hash_equals((string)($cover['sha256']??''),hash('sha256',$data)))return '';
     if(max($info[0],$info[1])<=128&&strlen($data)<=10000)return base64_encode($data);
+    return base64_encode(sf_vp3_thumbnail_bytes($data,$info,96));
+}
+
+/** Crop a small JPEG after the caller has verified the image bytes. */
+function sf_vp3_thumbnail_bytes(string $data,array $info,int $size):string
+{
     if(!function_exists('imagecreatefromstring')||!function_exists('imagejpeg'))return '';
     $limit=ini_get('memory_limit');
     if($limit&&function_exists('ini_parse_quantity')){
@@ -46,11 +52,24 @@ function sf_vp3_progress_thumbnail(array $cover):string
     }
     $full=@imagecreatefromstring($data);
     if(!$full)return '';
-    $small=imagecreatetruecolor(96,96);
+    $small=imagecreatetruecolor($size,$size);
     $side=min($info[0],$info[1]);
-    imagecopyresampled($small,$full,0,0,intdiv($info[0]-$side,2),intdiv($info[1]-$side,2),96,96,$side,$side);
+    imagecopyresampled($small,$full,0,0,intdiv($info[0]-$side,2),intdiv($info[1]-$side,2),$size,$size,$side,$side);
     ob_start();
     try{imagejpeg($small,null,75);$data=ob_get_contents();}
     finally{ob_end_clean();}
-    return $data&&strlen($data)<=10000?base64_encode($data):'';
+    return $data&&strlen($data)<=($size===96?10000:65536)?$data:'';
+}
+
+
+/** A private preview can fall back to the already validated source on hosts without GD. */
+function sf_vp3_admin_thumbnail(string $mime,string $data):array
+{
+    $info=@getimagesizefromstring($data);
+    if($info&&max($info[0],$info[1])>192&&$info[0]*$info[1]<=6000000){
+        try{$small=sf_vp3_thumbnail_bytes($data,$info,192);}
+        catch(Throwable){$small='';}
+        if($small!=='')return ['image/jpeg',$small];
+    }
+    return [$mime,$data];
 }

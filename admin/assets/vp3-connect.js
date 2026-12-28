@@ -119,6 +119,19 @@
       default: return 'VP3 could not verify the artist site. Check the public HTTPS address.';
     }
   }
+  // All polling paths, including focus/visibility changes and restored approval
+  // pages, must respect the same retry window. Never repeat a pairing write.
+  let nextApprovalCheck=0;
+  function approvalDelay(error) {
+    const seconds=Number(error.retryAfter||error.payload?.provider?.retry_after) || (error.status===429?60:0);
+    if (seconds>0) nextApprovalCheck=Math.max(nextApprovalCheck,Date.now()+seconds*1000);
+  }
+  function waitingForServer(status) {
+    const wait=Math.ceil((nextApprovalCheck-Date.now())/1000);
+    if (!(wait>0)) return false;
+    status.textContent='Wait '+wait+' seconds before checking VP3 again.';
+    return true;
+  }
   function login(panel, connection, options) {
     if (panel.querySelector('dialog[open]')) return;
     const dialog = document.createElement('dialog');
@@ -134,6 +147,7 @@
     const footer = dialog.querySelector('footer');
     const cancel = footer.querySelector('button');
     let pair, popup, timer, busy = false, finished = false, launched = false, failures = 0;
+    let paused=false, retryAt=0;
     const active = () => dialog.open && dialog.isConnected && !finished;
     const cancelRequest = () => {
       if (!finished && pair) post(connection,'pair_cancel',{pair_id:pair.pair_id}).catch(()=>{});
@@ -166,8 +180,11 @@
       clearTimeout(timer);
       timer = setTimeout(poll, delay);
     };
-    async function poll() {
-      if (!active() || !launched || busy || !pair) return;
+    async function poll(manual=false) {
+      if (!active() || !launched || busy || !pair || (!manual && (paused||Date.now()<retryAt))) return;
+      if (waitingForServer(status)) return;
+      if (manual) { paused=false; failures=0; }
+      retryAt=0;
       clearTimeout(timer);
       if (pair.expires_at*1000 <= Date.now()) {
         restart('The sign-in window expired. Start a new request.');
@@ -206,13 +223,26 @@
       } catch (error) {
         if (!active()) return;
         if (error.payload?.code === 'expired') { restart(error.message); return; }
-        status.textContent = error.message;
-        if ((error.payload?.retryable || !error.status) && ++failures <= 3) schedule(4000*failures);
+        approvalDelay(error);
+        const denied=error.denied||[401,403,406,429].includes(error.status)||
+          [401,403,406,429].includes(error.payload?.provider?.status)||error.payload?.provider?.content_type==='text/html';
+        status.textContent = error.message||'VP3 did not return an approval status.';
+        if (!denied && (error.payload?.retryable || !error.status || error.status>=500) && ++failures<=3) {
+          const wait=Math.max(4000*failures,nextApprovalCheck-Date.now());
+          if (Date.now()+wait<pair.expires_at*1000) {
+            retryAt=Date.now()+wait;
+            schedule(wait);
+            return;
+          }
+        }
+        paused=true;
+        status.textContent+=' Automatic checks paused. Choose Check now to resume.';
       } finally { busy = false; }
     }
     const focus = () => { if (launched && !document.hidden) void poll(); };
     async function start() {
-      if (busy || !active()) return;
+      if (busy || !active() || waitingForServer(status)) return;
+      paused=false; retryAt=0; failures=0;
       busy = true;
       dismissPopup();
       // DNS admins need the record before they review the connection.
@@ -242,7 +272,7 @@
           status.textContent = 'Waiting for approval on VP3…';
           schedule(1800);
         };
-        footer.querySelector('button').onclick = () => { launched = true; void poll(); };
+        footer.querySelector('button').onclick = () => { launched = true; void poll(true); };
         if (popup && !popup.closed) {
           url.searchParams.set('popup','1');
           try {
@@ -274,6 +304,7 @@
           footer.append(same);
         }
       } catch (error) {
+        approvalDelay(error);
         if (hex(pair?.pair_id)) cancelRequest();
         pair = null;
         if (active()) restart(error.message);
@@ -333,6 +364,7 @@
     const [check,cancel] = panel.querySelectorAll('footer button');
     const status = panel.querySelector('[role=status]');
     async function request(action) {
+      if (action==='pair_poll' && waitingForServer(status)) return;
       check.disabled = cancel.disabled = true;
       try {
         const result = await post(c,action,{pair_id:pair.pair_id});
@@ -354,7 +386,7 @@
           status.textContent = 'This approval expired. Refresh to start a new request.';
           check.textContent = 'Refresh';
           check.onclick = () => mount(panel);
-        } else status.textContent = error.message;
+        } else { approvalDelay(error); status.textContent = error.message; }
       } finally {
         check.disabled = cancel.disabled = false;
       }
@@ -439,16 +471,16 @@
     if (event.persisted && location.hash==='#vp3-return') location.reload();
   });
   if(location.hash==='#vp3-return'){
-    window.addEventListener('load',()=>{
-      let attempt=0;
-      const resume=()=>{
-        if(document.querySelector('[data-settings-tab="vp3"]')){
-          history.replaceState(null,'',location.pathname+location.search);
-          window.SFSettingsTabs.open('vp3');
-        }else if(++attempt<100)setTimeout(resume,100);
-      };
-      resume();
-    },{once:true});
+    // Settings can now load this module after the document's load event.
+    let attempt=0;
+    const resume=()=>{
+      if(document.querySelector('[data-settings-tab="vp3"]')){
+        history.replaceState(null,'',location.pathname+location.search);
+        window.SFSettingsTabs.open('vp3');
+      }else if(++attempt<100)setTimeout(resume,100);
+    };
+    if(document.readyState==='complete')resume();
+    else window.addEventListener('load',resume,{once:true});
   }
   window.SFVP3Connect = { mount, async open() {
     if (ctx.app.view !== 'settings') await ctx.openView('settings');

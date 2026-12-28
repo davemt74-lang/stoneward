@@ -6,6 +6,19 @@ $method=(string)($_SERVER['REQUEST_METHOD']??'GET');
 if(!in_array($method,['GET','POST'],true))sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);
 $me=sf_admin_require_auth($method==='POST');header('Cache-Control: private, no-store');
 try{
+    if($method==='GET' && session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    if($method==='GET' && isset($_GET['jobs'])){
+        $ids=$_GET['jobs'];
+        if(!is_string($ids)||!preg_match('/^[1-9][0-9]{0,17}(?:,[1-9][0-9]{0,17}){0,19}$/D',$ids))
+            sf_json_response(['ok'=>false,'message'=>'Invalid import selection.'],400);
+        sf_song_lyrics_import_admin((int)$me['id']);
+        sf_song_lyrics_import_schema();sf_song_lyrics_import_recover();
+        $jobs=explode(',',$ids);
+        $slots=implode(',',array_fill(0,count($jobs),'?'));
+        $q=sf_db()->prepare("SELECT * FROM song_lyrics_import_jobs WHERE id IN ($slots) ORDER BY id DESC");
+        $q->execute($jobs);
+        sf_json_response(['ok'=>true,'jobs'=>array_map('sf_song_lyrics_import_job_view',$q->fetchAll(PDO::FETCH_ASSOC))]);
+    }
     if($method==='GET')sf_json_response(['ok'=>true,'jobs'=>sf_song_lyrics_import_jobs((int)$me['id'],sf_clean_text($_GET['track_id']??'',180))]);
     if((int)($_SERVER['CONTENT_LENGTH']??0)>8192)sf_json_response(['ok'=>false,'message'=>'Song import request is too large.'],413);
     $stream=fopen('php://input','rb');if($stream===false)throw new RuntimeException('Request body unavailable.');

@@ -88,7 +88,9 @@ function sf_vp3_connect_pair(array $state,array $input,int $actor,array $ctx,boo
                         if($reply['phase']==='proof_failed'&&in_array($res['proof_reason']??null,[
                             'challenge','blocked','redirect','missing','dns','tls','timeout','transport','response','mismatch','busy','managed'
                         ],true))$reply['proof_reason']=$res['proof_reason'];
-                    }catch(SfVp3MusicException){}
+                    }catch(SfVp3MusicException $progressError){
+                        if($progressError->blocksBatch())throw $progressError;
+                    }
                 }
                 return $reply;
             }
@@ -236,6 +238,12 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
     $mapped=($grant['catalog_sync']??null)===1;
     $request=$scope+['action'=>$sync?'publish.sync':'publish.create',
         'grant_id'=>sf_vp3_music_uuid($grant['grant_id']),'confirmed'=>true];
+    if(!$sync&&isset($grant['publications'][$key])){
+        $prior=$grant['publications'][$key];
+        if(($prior['status']??null)==='published'&&($prior['source_revision']??null)===$source['revision'])
+            return sf_vp3_publication_response($prior,$source['revision']);
+        sf_vp3_music_fail('publication_conflict','Refresh songs and review the existing publication in VP3.',409);
+    }
     if($sync){
         $prior=$grant['publications'][$key]??[];
         if(!$mapped)sf_vp3_music_fail('upgrade_required','Update VP3 and run Database Upgrade for catalog sync.',409);
@@ -267,10 +275,14 @@ function sf_vp3_connect_action(array $input,int $actor,array $ctx): array {
     require_once __DIR__.'/vp3-catalog-progress.php';
     $progress+=sf_vp3_catalog_progress($song,$source);
     // Reporting is independent of an approved transfer, including on older provider installations.
-    try{sf_vp3_connect_provider($c,$progress+['phase'=>$sync?'syncing':'uploading'],$ctx);}catch(Throwable){}
+    try{sf_vp3_connect_provider($c,$progress+['phase'=>$sync?'syncing':'uploading'],$ctx);}catch(SfVp3MusicException $error){
+        if($error->blocksBatch())throw $error;
+    }catch(Throwable){}
     try{$data=sf_vp3_connect_provider($c,$request+['song'=>$song],['upload'=>$files?:null]+$ctx);}
     catch(Throwable $error){
-        try{sf_vp3_connect_provider($c,$progress+['phase'=>'stopped'],$ctx);}catch(Throwable){}
+        if(!($error instanceof SfVp3MusicException&&$error->blocksBatch())){
+            try{sf_vp3_connect_provider($c,$progress+['phase'=>'stopped'],$ctx);}catch(Throwable){}
+        }
         throw $error;
     }
     return sf_vp3_publication_response($data['published'],$source['revision']);

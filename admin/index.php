@@ -9,6 +9,29 @@ if(!$adminUser||($adminUser['role']??'')!=='admin'){header('Location: login.php'
 define('SF_ADMIN_BUILD','1.3.394');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
+if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+
+// Keep the signed-in shell self-contained. Optional features retain their own
+// cache entries and are only requested when that workspace is opened.
+$features=[];
+$scripts=[];
+$asset=static function(string $name,string $group='shell',?string $integrity=null)use(&$features,&$scripts):void{
+    $file=__DIR__.'/'.$name;
+    $css=str_ends_with($name,'.css');
+    if($group==='shell'){
+        if(!$css){$scripts[]=$name;return;}
+        echo '<style data-source="',htmlspecialchars($name),'">';
+        if(is_file($file))readfile($file);
+        echo '</style>',PHP_EOL;
+        return;
+    }
+    $digest=is_file($file)?hash_file('sha256',$file):false;
+    $features[$group][]=[
+        'url'=>$name.'?v='.rawurlencode(SF_ADMIN_BUILD).'-'.($digest?substr($digest,0,16):'missing'),
+        'css'=>$css,
+        'integrity'=>$integrity?:($digest?'sha256-'.base64_encode(hex2bin($digest)):''),
+    ];
+};
 ?>
 <!doctype html>
 <html lang="en">
@@ -18,63 +41,63 @@ header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
   <meta name="theme-color" content="#080d19">
   <meta name="robots" content="noindex,nofollow">
   <title>Stonefellow Admin</title>
-  <link rel="stylesheet" href="assets/admin.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/music-analytics.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/runway.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/runway-debug.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/runway-director.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/runway-catalog.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/runway-simulator.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/runway-quality.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/runway-voices.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/admin-confirm.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/campaigns.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/agent-actions.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/agent-canvas.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/agent-catalog-review.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/production-review.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/story-assembly.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/media.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/pwa-splash.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/image-generation.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/image-mask-editor.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/stem-studio.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/video.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/gallery.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/canvas-gallery.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/canvas-playlists.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/products.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/automations.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/membership.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/ticketing.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/fulfillment.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/operating-calendar.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/rights.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/distribution.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/press.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/inquiries.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/homepage.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/homepage-web-editor.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/stories.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/song-moments.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/settings-tabs.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/streaming-banners.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/stripe-connect.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/commerce-ops.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/partnerships.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/partnership-insights.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/unified-ui.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/catalog-song-editor.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/songbook.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/theme.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/agent-mesh-theme.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
-  <link rel="stylesheet" href="assets/vp3-music.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-vp3catalog1">
-  <link rel="stylesheet" href="assets/vp3-connect.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-connect2">
-  <link rel="stylesheet" href="assets/vp3-catalog-sync.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-catalog2">
-  <link rel="stylesheet" href="assets/ai-providers.css?v=<?=rawurlencode(SF_ADMIN_BUILD)?>">
+  <?php $asset('assets/admin.css'); ?>
+  <?php $asset('assets/music-analytics.css','analytics'); ?>
+  <?php $asset('assets/runway.css','ai'); ?>
+  <?php $asset('assets/runway-debug.css','ai'); ?>
+  <?php $asset('assets/runway-director.css','ai'); ?>
+  <?php $asset('assets/runway-catalog.css','ai'); ?>
+  <?php $asset('assets/runway-simulator.css','ai'); ?>
+  <?php $asset('assets/runway-quality.css','ai'); ?>
+  <?php $asset('assets/runway-voices.css','ai'); ?>
+  <?php $asset('assets/admin-confirm.css'); ?>
+  <?php $asset('assets/campaigns.css','campaigns'); ?>
+  <?php $asset('assets/agent-actions.css'); ?>
+  <?php $asset('assets/agent-canvas.css'); ?>
+  <?php $asset('assets/agent-catalog-review.css'); ?>
+  <?php $asset('assets/production-review.css','production'); ?>
+  <?php $asset('assets/story-assembly.css','production'); ?>
+  <?php $asset('assets/media.css','media'); ?>
+  <?php $asset('assets/pwa-splash.css','pwa-splash'); ?>
+  <?php $asset('assets/image-generation.css','images'); ?>
+  <?php $asset('assets/image-mask-editor.css','images'); ?>
+  <?php $asset('assets/stem-studio.css','stem'); ?>
+  <?php $asset('assets/video.css','library'); ?>
+  <?php $asset('assets/gallery.css','library'); ?>
+  <?php $asset('assets/canvas-gallery.css','canvas'); ?>
+  <?php $asset('assets/canvas-playlists.css','canvas-playlists'); ?>
+  <?php $asset('assets/products.css','products'); ?>
+  <?php $asset('assets/automations.css','automations'); ?>
+  <?php $asset('assets/membership.css','membership'); ?>
+  <?php $asset('assets/ticketing.css','ticketing'); ?>
+  <?php $asset('assets/fulfillment.css','fulfillment'); ?>
+  <?php $asset('assets/operating-calendar.css','operating-calendar'); ?>
+  <?php $asset('assets/rights.css','rights'); ?>
+  <?php $asset('assets/distribution.css','distribution'); ?>
+  <?php $asset('assets/press.css','press'); ?>
+  <?php $asset('assets/inquiries.css','inquiries'); ?>
+  <?php $asset('assets/homepage.css','homepage'); ?>
+  <?php $asset('assets/homepage-web-editor.css','homepage'); ?>
+  <?php $asset('assets/stories.css','stories'); ?>
+  <?php $asset('assets/song-moments.css','moments'); ?>
+  <?php $asset('assets/settings-tabs.css','settings'); ?>
+  <?php $asset('assets/streaming-banners.css','streaming-banners'); ?>
+  <?php $asset('assets/stripe-connect.css','stripe-connect'); ?>
+  <?php $asset('assets/commerce-ops.css','commerce-ops'); ?>
+  <?php $asset('assets/partnerships.css','partnerships'); ?>
+  <?php $asset('assets/partnership-insights.css','partnerships'); ?>
+  <?php $asset('assets/unified-ui.css'); ?>
+  <?php $asset('assets/catalog-song-editor.css','editor'); ?>
+  <?php $asset('assets/songbook.css','editor'); ?>
+  <?php $asset('assets/theme.css','theme'); ?>
+  <?php $asset('assets/agent-mesh-theme.css'); ?>
+  <?php $asset('assets/vp3-music.css','vp3'); ?>
+  <?php $asset('assets/vp3-connect.css','vp3'); ?>
+  <?php $asset('assets/vp3-catalog-sync.css','vp3'); ?>
+  <?php $asset('assets/ai-providers.css','ai'); ?>
 </head>
 <body>
-  <div id="adminApp" class="admin-app">
+  <div id="adminApp" class="admin-app" data-admin-id="<?=(int)$adminUser['id']?>" data-upload-limit="<?=(int)sf_media_upload_limit_bytes()?>">
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-brand"><a href="../" target="_blank" rel="noopener">STONEFELLOW</a><span>ADMIN</span></div>
       <nav id="adminNav" aria-label="Admin navigation">
@@ -245,105 +268,119 @@ header('X-Stonefellow-Build: '.SF_ADMIN_BUILD);
   </div>
 
   <input id="folderInput" type="file" webkitdirectory directory multiple accept=".mp3,.wav,.wave,audio/mpeg,audio/wav" hidden>
-  <script src="assets/analytics.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/music-analytics.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/team-workspace.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/director-capture.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/production-review.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/story-assembly.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/settings-tabs.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/streaming-banners.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/sidebar-accordion.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/conversation-barge-in.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/speech-segments.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/agent-audio-player-skill.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/vp3-music-player.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/agent-music-controller.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/admin-confirm.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/streaming.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/catalog-song-editor.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/runway-speech.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/runway-video.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/runway-compare.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/runway.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/runway-catalog.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/runway-simulator-story.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/runway-director.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/runway-simulator.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/runway-quality.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/runway-voices.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/runway-listener.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/runway-debug.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>" data-build="<?=SF_ADMIN_BUILD?>"></script>
-  <script src="assets/admin.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-vp3host3&amp;e5=1"></script>
-  <script src="assets/vp3-music.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-vp3catalog1"></script>
-  <script src="assets/vp3-connect.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-connect2"></script>
-  <script src="assets/vp3-catalog-sync.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-catalog2"></script>
-  <script src="assets/vp3-listening-report.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/vp3-campaigns.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/vp3-connect-tools.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>-connect2"></script>
-  <script src="assets/song-moment-preview.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/song-moments.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/agent-particle-orb.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/speech-engine-pilot.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/stripe-connect.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/commerce-ops.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/campaigns.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/agent-actions.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/agent-commerce-review.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/agent-catalog-review.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/agent-knowledge-review.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/agent-media-review.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/agent-media-link-review.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/agent-canvas.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/vendor/canvas/color-thief.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>" integrity="sha256-9KjGmp30P1mNciedabWfLZ0pVho0/pmxF0ktvJCBY+4="></script>
-  <script src="../assets/js/media-artwork-palette.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/media.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/pwa-splash.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/image-mask-editor.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/image-moodboards.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/image-generation.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/stem-waveform.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/stem-timeline.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/stem-fx-engine.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/stem-plugin-rack.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/stem-automation.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/stem-mastering.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/stem-intelligence.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/stem-production-advisor.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/stem-alignment.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/stem-studio.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/video.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/gallery.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/canvas-audio-sdk.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/vendor/acorn.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/canvas-preview-guard.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/canvas-library-runtime.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/public-agent-canvas.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/canvas-gallery.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/canvas-permissions.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/canvas-gallery.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/canvas-playlists.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/products.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/partnerships.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/partnership-insights.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/turntable-modules.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/automations.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/membership.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/ticketing.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/fulfillment.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/operating-calendar.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/rights.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/distribution.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/press.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/inquiries.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/homepage-builder.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/homepage.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="../assets/js/artist-home-renderer.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/homepage-visual.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/homepage-web-editor.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/stories.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/songbook.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/theme.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
-  <script src="assets/unified-ui.js?v=<?=rawurlencode(SF_ADMIN_BUILD)?>"></script>
+  <?php $asset('assets/analytics.js','analytics'); ?>
+  <?php $asset('assets/music-analytics.js','analytics'); ?>
+  <?php $asset('assets/team-workspace.js','team'); ?>
+  <?php $asset('assets/director-capture.js','team'); ?>
+  <?php $asset('assets/production-review.js','production'); ?>
+  <?php $asset('assets/story-assembly.js','production'); ?>
+  <?php $asset('assets/settings-tabs.js','settings'); ?>
+  <?php $asset('assets/streaming-banners.js','streaming-banners'); ?>
+  <?php $asset('assets/sidebar-accordion.js'); ?>
+  <?php $asset('../assets/js/conversation-barge-in.js'); ?>
+  <?php $asset('../assets/js/speech-segments.js'); ?>
+  <?php $asset('../assets/js/agent-audio-player-skill.js'); ?>
+  <?php $asset('../assets/js/vp3-music-player.js'); ?>
+  <?php $asset('assets/agent-music-controller.js'); ?>
+  <?php $asset('assets/admin-confirm.js'); ?>
+  <?php $asset('assets/streaming.js','streaming'); ?>
+  <?php $asset('assets/catalog-song-editor.js','editor'); ?>
+  <?php $asset('../assets/js/runway-speech.js','ai'); ?>
+  <?php $asset('../assets/js/runway-video.js','ai'); ?>
+  <?php $asset('assets/runway-compare.js','ai'); ?>
+  <?php $asset('assets/runway.js','ai'); ?>
+  <?php $asset('assets/runway-catalog.js','ai'); ?>
+  <?php $asset('assets/runway-simulator-story.js','ai'); ?>
+  <?php $asset('assets/runway-director.js','ai'); ?>
+  <?php $asset('assets/runway-simulator.js','ai'); ?>
+  <?php $asset('assets/runway-quality.js','ai'); ?>
+  <?php $asset('assets/runway-voices.js','ai'); ?>
+  <?php $asset('assets/runway-listener.js','ai'); ?>
+  <?php $asset('assets/runway-debug.js'); ?>
+  <?php $asset('assets/admin.js'); ?>
+  <?php $asset('assets/vp3-music.js','vp3'); ?>
+  <?php $asset('assets/vp3-connect.js','vp3'); ?>
+  <?php $asset('assets/vp3-catalog-sync.js','vp3'); ?>
+  <?php $asset('assets/vp3-listening-report.js','vp3'); ?>
+  <?php $asset('assets/vp3-campaigns.js','vp3'); ?>
+  <?php $asset('assets/vp3-connect-tools.js','vp3'); ?>
+  <?php $asset('assets/song-moment-preview.js','moments'); ?>
+  <?php $asset('assets/song-moments.js','moments'); ?>
+  <?php $asset('assets/agent-particle-orb.js'); ?>
+  <?php $asset('assets/speech-engine-pilot.js'); ?>
+  <?php $asset('assets/stripe-connect.js','stripe-connect'); ?>
+  <?php $asset('assets/commerce-ops.js','commerce-ops'); ?>
+  <?php $asset('assets/campaigns.js','campaigns'); ?>
+  <?php $asset('assets/agent-actions.js'); ?>
+  <?php $asset('assets/agent-commerce-review.js'); ?>
+  <?php $asset('assets/agent-catalog-review.js'); ?>
+  <?php $asset('assets/agent-knowledge-review.js'); ?>
+  <?php $asset('assets/agent-media-review.js'); ?>
+  <?php $asset('assets/agent-media-link-review.js'); ?>
+  <?php $asset('assets/agent-canvas.js'); ?>
+  <?php $asset('../assets/vendor/canvas/color-thief.js','media','sha256-9KjGmp30P1mNciedabWfLZ0pVho0/pmxF0ktvJCBY+4='); ?>
+  <?php $asset('../assets/js/media-artwork-palette.js','media'); ?>
+  <?php $asset('assets/media.js','media'); ?>
+  <?php $asset('assets/pwa-splash.js','pwa-splash'); ?>
+  <?php $asset('assets/image-mask-editor.js','images'); ?>
+  <?php $asset('assets/image-moodboards.js','images'); ?>
+  <?php $asset('assets/image-generation.js','images'); ?>
+  <?php $asset('assets/stem-waveform.js','stem'); ?>
+  <?php $asset('assets/stem-timeline.js','stem'); ?>
+  <?php $asset('assets/stem-fx-engine.js','stem'); ?>
+  <?php $asset('assets/stem-plugin-rack.js','stem'); ?>
+  <?php $asset('assets/stem-automation.js','stem'); ?>
+  <?php $asset('assets/stem-mastering.js','stem'); ?>
+  <?php $asset('assets/stem-intelligence.js','stem'); ?>
+  <?php $asset('assets/stem-production-advisor.js','stem'); ?>
+  <?php $asset('assets/stem-alignment.js','stem'); ?>
+  <?php $asset('assets/stem-studio.js','stem'); ?>
+  <?php $asset('assets/video.js','library'); ?>
+  <?php $asset('assets/gallery.js','library'); ?>
+  <?php $asset('../assets/js/canvas-audio-sdk.js','canvas'); ?>
+  <?php $asset('../assets/js/vendor/acorn.js','canvas'); ?>
+  <?php $asset('../assets/js/canvas-preview-guard.js','canvas'); ?>
+  <?php $asset('../assets/js/canvas-library-runtime.js','canvas'); ?>
+  <?php $asset('../assets/js/public-agent-canvas.js','canvas'); ?>
+  <?php $asset('../assets/js/canvas-gallery.js','canvas'); ?>
+  <?php $asset('assets/canvas-permissions.js','canvas-permissions'); ?>
+  <?php $asset('assets/canvas-gallery.js','canvas'); ?>
+  <?php $asset('assets/canvas-playlists.js','canvas-playlists'); ?>
+  <?php $asset('assets/products.js','products'); ?>
+  <?php $asset('assets/partnerships.js','partnerships'); ?>
+  <?php $asset('assets/partnership-insights.js','partnerships'); ?>
+  <?php $asset('assets/turntable-modules.js','products'); ?>
+  <?php $asset('assets/automations.js','automations'); ?>
+  <?php $asset('assets/membership.js','membership'); ?>
+  <?php $asset('assets/ticketing.js','ticketing'); ?>
+  <?php $asset('assets/fulfillment.js','fulfillment'); ?>
+  <?php $asset('assets/operating-calendar.js','operating-calendar'); ?>
+  <?php $asset('assets/rights.js','rights'); ?>
+  <?php $asset('assets/distribution.js','distribution'); ?>
+  <?php $asset('assets/press.js','press'); ?>
+  <?php $asset('assets/inquiries.js','inquiries'); ?>
+  <?php $asset('assets/homepage-builder.js','homepage'); ?>
+  <?php $asset('assets/homepage.js','homepage'); ?>
+  <?php $asset('../assets/js/artist-home-renderer.js','homepage'); ?>
+  <?php $asset('assets/homepage-visual.js','homepage'); ?>
+  <?php $asset('assets/homepage-web-editor.js','homepage'); ?>
+  <?php $asset('assets/stories.js','stories'); ?>
+  <?php $asset('assets/songbook.js','editor'); ?>
+  <?php $asset('assets/theme.js','theme'); ?>
+  <?php $asset('assets/unified-ui.js'); ?>
+  <script type="application/json" id="adminFeatureIndex"><?=json_encode($features,JSON_HEX_TAG|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)?></script>
+  <?php foreach(array_merge(['assets/admin-modules.js'],$scripts) as $name):
+      $file=__DIR__.'/'.$name;
+      if(!is_file($file))continue;
+      $code=file_get_contents($file);
+      if($code===false)continue;
+  ?>
+  <script data-build="<?=SF_ADMIN_BUILD?>" data-source="<?=htmlspecialchars($name)?>"><?=str_ireplace('</script','<\/script',$code)?></script>
+  <?php endforeach; ?>
+  <script>
+    if(!window.STONEFELLOW_ADMIN_CONTEXT || !window.SFAdminModules){
+      document.getElementById('adminCanvas').innerHTML='<section class="panel" role="alert"><h2>Admin files unavailable</h2><p>Check the installation and reload this page.</p><a href="">Reload Admin</a></section>';
+    }
+  </script>
 </body>
 </html>

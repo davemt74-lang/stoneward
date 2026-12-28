@@ -24,7 +24,7 @@ def check(browser, base, width, site):
     page.set_default_timeout(9000)
     errors, writes, images = [], [], []
     page.on('pageerror',lambda error: errors.append(str(error)))
-    page.route('**/*',lambda route: route.continue_() if route.request.url.startswith(base+'/') else route.abort())
+    page.route('**/*',lambda route: route.continue_() if route.request.url.startswith((base+'/','blob:'+base+'/')) else route.abort())
     page.route('**/admin/api/ai-providers.php?coding_catalog=*',lambda r:r.fulfill(json=dict(ok=True,models=[])))
     page.route(provider+'/**',lambda r:r.fulfill(body=album_image,content_type='image/webp'))
     album = dict(source_key='b'*64,title='Winter sessions',release_date='2026-03-14',type='EP',genre='Acoustic',
@@ -140,8 +140,9 @@ def check(browser, base, width, site):
     expect(tab('albums')).to_contain_text('2')
     expect(page.locator('.vp3-publish-summary')).to_contain_text('1 published on VP3 (1 with changes)')
     footer_clear('[data-art-target]')
+    page.locator('.vp3-outgoing .vp3-cover').first.scroll_into_view_if_needed()
     expect(page.locator('.vp3-outgoing img')).to_have_count(2)
-    expect(page.locator('.vp3-outgoing img[src*="outside"]')).to_have_count(0)
+    expect(page.locator('.vp3-outgoing img[data-cover-url*="outside"]')).to_have_count(0)
     row(0).check()
     with page.expect_file_chooser() as invalid:
         art(0,'song').click()
@@ -150,20 +151,20 @@ def check(browser, base, width, site):
     assert not images
     upload(art(0,'song'))
     expect(row(0)).to_be_checked()
-    expect(page.locator('.vp3-outgoing img[src*="target=song"]')).to_have_count(1)
+    expect(page.locator('.vp3-outgoing img[data-cover-url*="target=song"]')).to_have_count(1)
     expect(page.locator('.vp3-art-pair img')).to_have_count(2)
-    expect(page.locator('.vp3-art-pair img').first).to_have_js_property('naturalWidth',1672)
+    expect(page.locator('.vp3-art-pair img').first).to_have_js_property('naturalWidth',192)
     layout('song-art')
     art(0,'inherit').click()
     expect(art(0,'inherit')).to_have_count(0)
-    expect(page.locator('.vp3-outgoing img[src*="target=album"]')).to_have_count(2)
+    expect(page.locator('.vp3-outgoing img[data-cover-url*="target=album"]')).to_have_count(2)
     tab('songs').press('ArrowRight')
     expect(tab('albums')).to_be_focused()
     expect(albums).to_have_count(2)
     expect(albums.first.locator('[data-vp3-song]').first).to_have_attribute('data-vp3-song','1')
     expect(albums.first.locator('[data-pick-album]')).to_contain_text('1/2')
     upload(art(1,'album'))
-    expect(albums.first.locator('img[src*="new=1"]')).to_have_count(3)
+    expect(albums.first.locator('img[data-cover-url*="new=1"]')).to_have_count(3)
     expect(albums.first.locator('.vp3-release-info')).to_contain_text('2026-03-14')
     expect(albums.first.locator('img[src="x"]')).to_have_count(0)
     page.locator('#vp3PublishSearch').fill('Second song')
@@ -211,11 +212,13 @@ def check(browser, base, width, site):
     albums.locator('[data-vp3-album]').click()
     expect(albums.locator('[data-vp3-album]')).to_have_text('Clear album')
     expect(albums.locator('[data-vp3-recording]:checked')).to_have_count(2)
-    expect(albums.locator('img[src*="cover-album"]')).to_have_count(1)
-    proxy_image = albums.locator('img[src*="provider_artwork"]')
+    albums.first.scroll_into_view_if_needed()
+    expect(albums.locator('img[data-cover-url*="cover-album"]')).to_have_count(1)
+    proxy_image = albums.locator('img[data-cover-url*="provider_artwork"]')
+    albums.locator('[data-preview*="provider_artwork"]').first.scroll_into_view_if_needed()
     expect(proxy_image).to_have_count(1)
     proxy_image.scroll_into_view_if_needed()
-    expect(proxy_image).to_have_js_property('naturalWidth',2172)
+    expect(proxy_image).to_have_js_property('naturalWidth',192)
     layout('import-album')
     footer_clear('#vp3Review')
     tab('songs').click()
@@ -236,6 +239,7 @@ if __name__=='__main__':
         (site/'admin/api/vp3-music.php').write_text('''<?php
         if(isset($_FILES['artwork']))$_POST['artwork']=base64_encode(file_get_contents($_FILES['artwork']['tmp_name']));
         file_put_contents(dirname(__DIR__,2).'/storage/preview.json',json_encode($_POST));
+        header('Content-Type: application/json');
         echo '{"ok":true}';
         ''')
         with app['server'](site) as base:

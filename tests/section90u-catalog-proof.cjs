@@ -31,8 +31,11 @@ assert(gallery.includes("openView('media')")&&gallery.includes('media-song-focus
   &&catalog.includes('SFMediaAdmin.showUploadedSong(')&&catalog.includes('View in Media Library')
   &&gallery.includes('data-media-add-catalog')&&gallery.includes('await publishedSong('),
   'Private uploads can be found and published on the Media Library card.');
-assert(catalog.includes("api('catalog.php').then")&&catalog.includes('renderCatalogRows()'),
-  'Admin Catalog refreshes public records from the server after navigation.');
+assert(catalog.includes("catalog:['catalog']")&&catalog.includes("entry.pending=api(key+'.php').then")
+  &&catalog.includes('await prepareView(view)')&&catalog.includes('renderCatalogRows()'),
+  'Admin Catalog loads the shared server snapshot before rendering the public rows.');
+assert(!catalog.slice(catalog.indexOf('  function renderCatalog(){'),catalog.indexOf('  function bindSongCredits(')).includes("api('catalog.php')"),
+  'Rendering the Catalog does not request a second copy of the same list.');
 assert(catalog.includes("$$('[data-g-credit]',host).forEach")
   &&catalog.includes("$$('[data-g-title]',host).forEach"),
   'Folder-scan per-song metadata and title bind all inputs rather than a single node.');

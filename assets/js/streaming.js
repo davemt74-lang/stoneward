@@ -94,9 +94,10 @@
   const first=byId.get(data.featured.track);
   const banners=window.SFStreamBanners?.create(data.banners,icon);
   let book=null,shared=null,loadingList=false,epoch=0,reading=0,device=null,likedAlbums=[];
-  let pending=0,refreshTimer;
+  let pending=0,refreshTimer,libraryRequest=null,lastViewerExtras=0;
   const lists=()=>[...local,...data.artist];
   function readLibrary(){
+    clearTimeout(refreshTimer);libraryRequest=null;lastViewerExtras=0;
     book=null;device=null;local=[];liked=[];likedAlbums=[];shared=null;epoch++;reading++;
     try{
       const saved=JSON.parse(localStorage.getItem(storeKey())||'{}');
@@ -163,7 +164,17 @@
       b.setAttribute('aria-pressed',ids.includes(b.dataset.id));
     });
   }
-  async function syncLibrary(older=false){
+  // Share an outstanding snapshot only while its owner and mutation ticket are current.
+  function syncLibrary(older=false){
+    if(!older && libraryRequest?.ticket===reading && libraryRequest.owner===owner())return libraryRequest.promise;
+    const promise=loadLibrary(older);
+    if(!older){
+      const entry=libraryRequest={ticket:reading,owner:owner(),promise};
+      promise.finally(()=>{if(libraryRequest===entry)libraryRequest=null;});
+    }
+    return promise;
+  }
+  async function loadLibrary(older){
     if(!owner()||pending||older&&!book?.before)return;
     const ticket=++reading;
     try{
@@ -267,8 +278,16 @@
       // Never delay the playback observer or its queue on a video request.
       if(!film&&listener===owner()&&songMessages()&&!signal.aborted)films?.listen(payload,result,listener,point);
       if(owner()&&!document.hidden&&['start','resume','pause','complete','skip'].includes(payload.event_type)){
-        clearTimeout(refreshTimer);
-        refreshTimer=setTimeout(()=>{if(page==='home'||page==='radio'||page==='history'&&!book?.before)void syncLibrary();},450);
+        // Keep listening receipts independent of the library UI. Pause/resume does
+        // not add a new Home tile. History still needs the updated position.
+        if(page==='history'||!['pause','resume'].includes(payload.event_type)){
+          clearTimeout(refreshTimer);
+          const startedBy=owner();
+          refreshTimer=setTimeout(()=>{
+            if(owner()!==startedBy||document.hidden)return;
+            if(page==='history'&&!book?.before||page==='radio'||page==='home')void syncLibrary();
+          },450);
+        }
       }
       return result;
     }
@@ -1119,7 +1138,7 @@
       }
     }
     const viewerEpoch=epoch;
-    const response=await fetch('api/auth.php',body?{
+    const response=await fetch(body||!owner()?'api/auth.php':'api/auth.php?entry=agent',body?{
       method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-Token':data.csrf},
       body:JSON.stringify(body)
     }:{cache:'no-store'});
@@ -1512,7 +1531,14 @@
       if(result.user?.id!=data.viewer?.id)setViewer(result.user);
       else{
         if(page==='plans'&&!sheet.open)pricing?.refresh();
-        if(owner()){void syncLibrary();listener?.refresh();}
+        if(owner()){
+          // Several restore/focus events can follow one return from another tab.
+          // Authentication and hosted source validation above remain unconditional.
+          if(typeof result.agentAccess==='boolean')updateAgent(result.agentAccess);
+          // Revalidate privacy on return. Coalesce only optional inbox refreshes.
+          void syncLibrary();
+          if(Date.now()-lastViewerExtras>=3000){lastViewerExtras=Date.now();listener?.refresh();}
+        }
       }
       if(page==='list'&&shared)void fetchShared(detail);
       if(stageOpen)updateFilm();

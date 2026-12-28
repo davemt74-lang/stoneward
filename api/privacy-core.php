@@ -200,7 +200,7 @@ function sf_privacy_clear_agent_history(int $userId): array {
 }
 function sf_privacy_closure_blockers(int $userId,array $user): array {
     $block=[];if(($user['role']??'')==='admin')$block[]='Administrator accounts must be transferred or demoted before closure.';
-    if(function_exists('sf_entitlement_state')){$e=sf_entitlement_state($userId);$s=(array)($e['subscription']??[]);if(in_array((string)($s['status']??''),['active','trialing','past_due'],true)&&!empty($s['provider_subscription_id']))$block[]='Cancel the active paid subscription before closing the account.';}
+    if(function_exists('sf_entitlement_state')){$e=sf_entitlement_state($userId,false);$s=(array)($e['subscription']??[]);if(in_array((string)($s['status']??''),['active','trialing','past_due'],true)&&!empty($s['provider_subscription_id']))$block[]='Cancel the active paid subscription before closing the account.';}
     foreach(sf_privacy_orders_for_user($userId,(string)$user['email']) as $o){if(empty($o['quote']['physical']))continue;$st=(string)($o['fulfillment']['status']??'pending');if(!in_array($st,['delivered','returned','refunded','cancelled','canceled','not_required'],true)){$block[]='A physical order is still in fulfillment. Close the account after delivery or resolution.';break;}}
     $q=sf_db()->prepare("SELECT 1 FROM support_cases WHERE user_id=? AND status NOT IN ('closed','resolved') LIMIT 1");$q->execute([$userId]);if($q->fetchColumn()!==false)$block[]='An open support case must be resolved before account closure.';
     return array_values(array_unique($block));

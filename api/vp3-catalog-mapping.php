@@ -242,10 +242,15 @@ function sf_vp3_mapping_serve(array $query):never {
     foreach(sf_vp3_music_export_entries(null,$ignored,true,true,$query) as [, $file]){
         $image=$file[$target==='album'?'album_cover_file':'cover_file']??null;
         if(!$image||!hash_equals(hash('sha256',$image['sha256']),$query['v']))break;
-        header('Content-Type: '.$image['mime']);
-        header('Content-Length: '.$image['size']);
+        $bytes=@file_get_contents($image['path'],false,null,0,8388609);
+        if(!$bytes||!hash_equals($image['sha256'],hash('sha256',$bytes)))break;
+        require_once __DIR__.'/vp3-catalog-progress.php';
+        [$type,$bytes]=sf_vp3_admin_thumbnail($image['mime'],$bytes);
+        header('Content-Type: '.$type);
+        header('Content-Length: '.strlen($bytes));
         header("Content-Security-Policy: default-src 'none'; sandbox");
-        readfile($image['path']);exit;
+        header('Cross-Origin-Resource-Policy: same-origin');
+        echo $bytes;exit;
     }
     sf_vp3_music_fail('artwork_missing','Refresh the song artwork.',404);
 }

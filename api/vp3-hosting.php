@@ -87,12 +87,18 @@ function sf_vp3_activate_hosting(array $state,array $input,array $ctx,int $actor
         $latest['hosted_activity_pending'][$key]=true;
         return $new['hash'];
     });
-    $reported=sf_vp3_hosting_report($c,$key,$marker,$ctx);
-    return ['ok'=>true,'hosted'=>true,'recording_id'=>$rid,'verified_ms'=>$marker['verified_ms'],
+    // A declined activity report cannot roll back a verified switch. Acknowledge it
+    // and tell the batch to stop before the next recording.
+    $warning=null;
+    $reported=sf_vp3_hosting_report($c,$key,$marker,$ctx,$warning);
+    $result=['ok'=>true,'hosted'=>true,'recording_id'=>$rid,'verified_ms'=>$marker['verified_ms'],
         'catalog_hash'=>$hash,'activity_pending'=>!$reported];
+    if($warning)$result['pause']=['status'=>$warning->httpStatus,'message'=>$warning->getMessage(),
+        'provider'=>$warning->provider];
+    return $result;
 }
 
-function sf_vp3_hosting_report(array $c,string $key,array $marker,array $ctx):bool {
+function sf_vp3_hosting_report(array $c,string $key,array $marker,array $ctx,?SfVp3MusicException &$warning=null):bool {
     try{
         $fields=array_intersect_key($marker,array_flip(['site_id','recording_id','asset_id','source_key','sha256']));
         sf_vp3_connect_provider($c,['action'=>'hosted.active']+$fields,$ctx);
@@ -101,7 +107,10 @@ function sf_vp3_hosting_report(array $c,string $key,array $marker,array $ctx):bo
                 unset($s['hosted_activity_pending'][$key]);
         });
         return true;
-    }catch(Throwable){return false;}
+    }catch(Throwable $error){
+        if($error instanceof SfVp3MusicException&&$error->blocksBatch())$warning=$error;
+        return false;
+    }
 }
 
 function sf_vp3_hosting_retry(array $state,array $ctx):void {
@@ -110,6 +119,9 @@ function sf_vp3_hosting_retry(array $state,array $ctx):void {
     foreach($state['hosted_activity_pending'] as $key=>$_){
         $h=$tracks[$state['imports'][$key]['track_id']??'']['vp3_hosted']??null;
         if(!$h||$h['site_id']!==$c['site_id']||$h['installation_id']!==$c['installation_id'])continue;
-        if(!sf_vp3_hosting_report($c,$key,$h,$ctx)||--$budget===0)break;
+        $warning=null;
+        $reported=sf_vp3_hosting_report($c,$key,$h,$ctx,$warning);
+        if($warning)throw $warning;
+        if(!$reported||--$budget===0)break;
     }
 }

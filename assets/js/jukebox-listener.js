@@ -279,7 +279,7 @@
               blocked = error.retryable ? 'error' : 'terminal'; pause(); showBlocked();
             }
           });
-        } else if (sourceTrack?.audio_source?.kind === 'vp3' || sourceTrack?.audio_publishing_mode === 'vp3_stream_only') {
+        } else if (sourceTrack?.vp3_hosted === true || sourceTrack?.audio_source?.kind === 'vp3' || sourceTrack?.audio_publishing_mode === 'vp3_stream_only') {
           blocked = 'terminal'; showBlocked(); return;
         } else audio.src = urlForItem(itemId);
         lastMediaPosition = 0;

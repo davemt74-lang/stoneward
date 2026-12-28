@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1); require __DIR__.'/bootstrap.php';
-if(($_SERVER['REQUEST_METHOD']??'GET')==='GET'){sf_admin_require_auth(false);sf_json_response(['ok'=>true,'releases'=>sf_admin_releases()]);}
+if(($_SERVER['REQUEST_METHOD']??'GET')==='GET'){sf_admin_require_auth(false);
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    sf_json_response(['ok'=>true,'releases'=>sf_admin_releases()]);}
 if(($_SERVER['REQUEST_METHOD']??'')!=='POST')sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);
 $me=sf_admin_require_auth(true);$b=sf_request_json();$action=(string)($b['action']??'save');
 $releaseLock=sf_admin_release_lock();

@@ -45,10 +45,14 @@ def check(browser, base, width):
         pending.append(route)
 
     def reply(index, outcome='ok'):
+        # The visible progress label may paint just before Playwright receives the route.
+        for _ in range(100):
+            if pending: break
+            page.wait_for_timeout(20)
         assert pending and requests[-1] == index, (index, requests)
         route = pending.pop(0)
         if outcome == 'fail':
-            return route.fulfill(status=503, json=dict(ok=False, message='Verification failed. Try again.'))
+            return route.fulfill(status=409, json=dict(ok=False, code='preview_unavailable', message='Verification failed. Try again.'))
         result = dict(ok=True, hosted=True, verified_ms=1770000000000, recording_id=hosted[index]['recording_id'],
                       activity_pending=outcome == 'pending')
         if outcome == 'wrong':
@@ -115,9 +119,8 @@ def check(browser, base, width):
     reply(20,'fail')
     expect(report).to_contain_text('Checking 3 of 4')
     reply(21,'wrong')
-    expect(report).to_contain_text('Checking 4 of 4')
-    layout('host-running')
-    reply(42,'missing')
+    expect(report).to_contain_text('Paused')
+    assert requests == [0,20,21]
     expect(report).to_contain_text('1 of 4 switched')
     expect(report).to_contain_text('Chat updates are pending')
     expect(panel).to_contain_text('Verification failed')
@@ -130,8 +133,14 @@ def check(browser, base, width):
     accept.click()
     for position,index in enumerate([20,21,42], 1):
         expect(report).to_contain_text('Checking '+str(position)+' of 3')
-        reply(index)
-    expect(report).to_contain_text('3 of 3 switched')
+        reply(index,'missing' if index==42 else 'ok')
+    expect(report).to_contain_text('Paused')
+    expect(selected).to_have_count(1)
+    switch.click()
+    accept.click()
+    expect(report).to_contain_text('Checking 1 of 1')
+    reply(42)
+    expect(report).to_contain_text('1 of 1 switched')
     expect(panel).to_contain_text('43 of 43 linked songs')
     expect(page.locator('.vp3-outbound')).not_to_contain_text('No eligible songs')
     expect(panel).not_to_contain_text('Invalid Date')
@@ -146,7 +155,7 @@ def check(browser, base, width):
     page.locator('#vp3PublishRefresh').click()
     expect(page.locator('.vp3-outbound')).to_contain_text('Enable publishing')
     expect(panel).to_contain_text('43 of 43 linked songs')
-    assert not errors and requests == [0,20,21,42,20,21,42], (errors, requests)
+    assert not errors and requests == [0,20,21,20,21,42,42], (errors, requests)
     page.close()
     print('PASS',width,'43 rows, cancel, select all, progress, partial errors, retry, refresh, publishing disabled')
 

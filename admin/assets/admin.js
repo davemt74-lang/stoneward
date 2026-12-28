@@ -17,7 +17,7 @@
   let adminConversationMonitor=null,adminConversationResume=null,adminConversationEnabled=false;
   const adminSpeechGuard=window.StonefellowBargeIn?.createSpeechGuard({cooldownMs:1100});
   const adminMusic=window.StonefellowAdminMusic?.create({
-    audio:$('#adminAgentMusicAudio'),tracks:()=>app.catalog,baseUrl:window.location.href,
+    audio:$('#adminAgentMusicAudio'),tracks:()=>app.catalog,ensureTracks:()=>readData('catalog'),baseUrl:window.location.href,
     onState(state){
       const bar=$('#adminAgentMusicBar'),title=$('#adminAgentMusicTitle'),toggle=$('#adminAgentMusicToggle'),volume=$('#adminAgentMusicVolume');
       if(bar)bar.hidden=!state.has_track;
@@ -154,10 +154,117 @@
     });
   }
 
-  async function jsonFetch(url,opts={}){opts.credentials='same-origin';const r=await fetch(url,opts);let j={};try{j=await r.json()}catch(_){throw new Error('The server returned an invalid response.')}if(!r.ok||j.ok===false){const e=new Error(j.message||j.errors?.join(' ')||j.error||'Request failed.');e.payload=j;e.status=r.status;throw e}return j}
-  async function refreshAdminAuth(){const j=await jsonFetch('api/auth.php',{cache:'no-store'});if(!j.authenticated){location.href='login.php';throw new Error('Administrator login required.')}app.csrf=j.csrf||null;return j}
-  async function api(path,body,retried=false){const opts={cache:'no-store'};if(body!==undefined){if(!app.csrf)await refreshAdminAuth();opts.method='POST';opts.headers={'Content-Type':'application/json','X-CSRF-Token':app.csrf};opts.body=JSON.stringify(body)}try{const result=await jsonFetch('api/'+path,opts);if(body!==undefined&&/^(?:media-catalog|scan-private|releases|shows|products|catalog|agent-actions|agent-song-catalog)\.php$/.test(path))queueMicrotask(()=>window.SFAdminAgentCanvas?.refreshProofCards?.());return result}catch(e){if(body!==undefined&&!retried&&e.payload?.error==='csrf_failed'){await refreshAdminAuth();return api(path,body,true)}if(e.payload?.error==='authentication_required'||e.payload?.error==='admin_required'){location.href='login.php'}throw e}}
-  async function uploadApi(path,formData,retried=false){if(!app.csrf)await refreshAdminAuth();const r=await fetch('api/'+path,{method:'POST',credentials:'same-origin',headers:{'X-CSRF-Token':app.csrf},body:formData});let j={};try{j=await r.json()}catch(_){throw new Error('The server returned an invalid upload response.')}if(!r.ok||j.ok===false){if(!retried&&j.error==='csrf_failed'){await refreshAdminAuth();return uploadApi(path,formData,true)}const e=new Error(j.message||j.error||'Upload failed.');e.payload=j;throw e}return j}
+  const signedInId = adminApp.dataset?.adminId;
+  let authPending = null, accessLost = false;
+  function loseAccess() {
+    accessLost = true;
+    app.user = null;
+    app.csrf = null;
+    window.SFVP3MusicAdmin?.leave?.();
+    location.replace('login.php');
+  }
+  function retrySeconds(value) {
+    if (!value) return 0;
+    if (/^\d+$/.test(value)) return Number(value);
+    const date = Date.parse(value);
+    return Number.isFinite(date) ? Math.max(0, Math.ceil((date - Date.now()) / 1000)) : 0;
+  }
+  function requestError(url, opts, response, payload, attempt) {
+    const status = response?.status || 0;
+    const header = key => response?.headers?.get(key) || '';
+    const retryAfter = retrySeconds(header('Retry-After'));
+    const rayId = /^[0-9a-f]{10,32}(?:-[A-Za-z]{3})?$/i.test(header('cf-ray')) ? header('cf-ray') : '';
+    const rawType = header('content-type').split(';')[0].trim().toLowerCase();
+    const contentType = /^[\w.+-]+\/[\w.+-]+$/.test(rawType) ? rawType : '';
+    const details = payload?.message || (Array.isArray(payload?.errors) && payload.errors.join(' ')) || payload?.error;
+    const reason = typeof details === 'string' && !/[<>]/.test(details) ? details.slice(0, 480) :
+      !response ? 'Connection interrupted. Check the result before trying again.' :
+      !payload ? 'Admin received an unexpected '+(contentType === 'text/html' ? 'HTML ' : '')+'response.' : 'Request failed.';
+    const message = [reason, status ? 'HTTP '+status+'.' : '', retryAfter ? 'Try again in '+retryAfter+' seconds.' : '',
+      rayId ? 'Ray ID '+rayId : ''].filter(Boolean).join(' ');
+    const requestId = /^[a-zA-Z0-9_-]{8,80}$/.test(header('x-request-id')) ? header('x-request-id') : '';
+    const diagnostic = {at:new Date().toISOString(), path:new URL(url,document.baseURI).pathname,
+      operation:opts.operation || '', requestId,
+      method:opts.method || 'GET', status, contentType, retryAfter, rayId, attempt};
+    // Deliberately omit query strings, request bodies, headers and server responses.
+    console.warn('Stoneward Admin request', diagnostic);
+    return Object.assign(new Error(message), diagnostic, {payload,
+      denied:contentType==='text/html' || [401,403,429].includes(status)});
+  }
+  async function jsonFetch(url, opts={}, attempt=1) {
+    let response, data = null;
+    try {
+      response = opts.transport ? await opts.transport(url,opts) :
+        await fetch(url, {...opts, credentials:'same-origin'});
+      const type = response.headers.get('content-type') || '';
+      if (/^application\/(?:[\w.+-]+\+)?json(?:;|$)/i.test(type)) data = await response.json();
+    } catch (_) { /* Preserve the original response code even if its body is malformed. */ }
+    if (!response?.ok || !data || typeof data !== 'object' || data.ok === false) {
+      throw requestError(url, opts, response, data, attempt);
+    }
+    return data;
+  }
+  async function refreshAdminAuth() {
+    if (authPending) return authPending;
+    authPending = (async () => {
+      const result = await jsonFetch('api/auth.php', {cache:'no-store'});
+      if (result.authenticated!==false && (!result.csrf || !result.user?.id))
+        throw new Error('Admin session check was incomplete. Please retry.');
+      if (!result.authenticated || result.user?.role !== 'admin' ||
+          !signedInId || String(result.user.id) !== signedInId || accessLost) {
+        loseAccess();
+        throw new Error('Administrator session changed. Sign in again.');
+      }
+      app.user = result.user;
+      app.csrf = result.csrf;
+      return result;
+    })();
+    try { return await authPending; } finally { authPending = null; }
+  }
+  async function request(path, body, multipart=false, transport) {
+    const write = body !== undefined;
+    const route = navigation;
+    const opts = {cache:'no-store'};
+    if (accessLost) throw new Error('Sign in to Admin again.');
+    if (write) {
+      if (!app.csrf) await refreshAdminAuth();
+      opts.method = 'POST';
+      const action = multipart ? body.get('action') : body?.action;
+      if (typeof action==='string' && /^[a-z][a-z0-9_]{0,47}$/.test(action)) opts.operation = action;
+      if (typeof transport==='function') opts.transport = transport;
+      opts.headers = {'X-CSRF-Token':app.csrf};
+      // Snapshot the exact target and fields before sending. Never replay a modified form.
+      if (multipart) {
+        opts.body = new FormData();
+        for (const [name,value] of body.entries()) opts.body.append(name,value);
+      } else {
+        opts.headers['Content-Type'] = 'application/json';
+        opts.body = JSON.stringify(body);
+      }
+    }
+    for (let attempt=1; ; attempt++) {
+      try {
+        const result = await jsonFetch('api/'+path, opts, attempt);
+        if (accessLost) throw new Error('Administrator session changed.');
+        if (write) invalidateAfterWrite(path, body);
+        return result;
+      } catch (error) {
+        if (error.payload?.error==='authentication_required' || error.payload?.error==='admin_required') loseAccess();
+        if (!write || attempt !== 1 || error.status!==403 || error.payload?.error!=='csrf_failed' ||
+            error.retryAfter || route !== navigation || accessLost) throw error;
+        await refreshAdminAuth();
+        if (route !== navigation || accessLost) throw error;
+        opts.headers['X-CSRF-Token'] = app.csrf;
+      }
+    }
+  }
+  async function api(path,body){
+    const result=await request(path,body);
+    if(body!==undefined&&/^(?:media-catalog|scan-private|releases|shows|products|catalog|agent-actions|agent-song-catalog)\.php$/.test(path))
+      queueMicrotask(()=>window.SFAdminAgentCanvas?.refreshProofCards?.());
+    return result;
+  }
+  async function uploadApi(path,formData,transport){return request(path,formData,true,transport)}
   function agent(mode,text){const orb=$('#adminOrb'), status=$('#agentStatus'), msg=$('#agentMessage');orb.className='admin-orb'+(mode==='listening'?' listening':'');status.textContent=(mode||'idle').toUpperCase();if(text)msg.textContent=text;const float=$('#adminFloatingAgent');if(float){float.dataset.mode=mode||'idle';float.setAttribute('aria-pressed',mode==='listening'?'true':'false');const caption=$('#adminFloatingAgentState');if(caption)caption.textContent=mode==='listening'?'LISTENING':mode==='thinking'?'THINKING':mode==='speaking'?'SPEAKING':'READY';}}
   function say(text){agent('idle',text)}
 
@@ -227,31 +334,19 @@
   const stopVp3Announcements=bindVp3PublishAnnouncements();
 
   async function startApp(){
+    if(document.readyState==='loading')await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
     if(canvas)canvas.innerHTML='<section class="panel" role="status"><h2>Loading Admin workspace…</h2><p>Loading Stonefellow tools and data.</p></section>';
     try{
       bindShell();
       await refreshAdminAuth();
-      let startupWarning='';
-      try{await reloadCore()}catch(e){startupWarning='Some Admin data could not load: '+(e?.message||'Unknown error')+'. The workspace is still accessible. Retry Refresh after checking Operations.';}
-      // Auth and core data can finish while the parser is still loading the view scripts.
-      if(document.readyState==='loading')
-        await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
       const directStripe=new URLSearchParams(window.location.search).has('stripe');
       const directCommerce=new URLSearchParams(window.location.search).get('commerce')==='ops';
       const deep=new URLSearchParams(window.location.search),directView=deep.get('view');
       const target=directStripe?'payments':directCommerce?'commerce-ops':
         (directView&&Object.prototype.hasOwnProperty.call(titles,directView)?directView:'dashboard');
-      const opened=openView(target);
-      if(target==='catalog'&&deep.has('track'))openCatalogTrack(deep.get('track'));
-      if(target==='releases'&&deep.has('release'))renderReleaseForm(deep.get('release'));
-      if(target==='shows'&&deep.has('show'))renderShowForm(deep.get('show'));
-      if(target==='products'&&deep.has('product')){
-        await opened;await window.SFProductsAdmin?.openProduct?.(deep.get('product'));
-      }
-      if(target==='media'&&deep.has('asset'))window.SFMediaAdmin?.openAsset?.(Number(deep.get('asset')));
+      await openView(target,undefined,deep);
       void refreshAdminNotificationCount();
       if(directStripe||directCommerce)history.replaceState(null,'',window.location.pathname);
-      if(startupWarning)canvas.insertAdjacentHTML('afterbegin','<div class="form-error" role="alert">'+esc(startupWarning)+'</div>');
     }catch(e){
       if(canvas){
         canvas.innerHTML='<section class="panel" role="alert"><h2>Admin workspace could not start</h2><p>'+esc(e?.message||'Unexpected startup error')+'</p><button id="retryAdminLoad" type="button" class="secondary">Retry loading</button></section>';
@@ -342,15 +437,127 @@
     folderInput.addEventListener('change',()=>{const entries=[...folderInput.files].map(f=>({file:f,relativePath:f.webkitRelativePath||f.name,uid:crypto.randomUUID?.()||Math.random().toString(36).slice(2)}));scanEntries(entries,folderInput.files[0]?.webkitRelativePath?.split('/')[0]||'Selected folder');folderInput.value=''});
     updateAdminVoiceControl();bindAgent();
   }
-  async function reloadCore(){const [t,c,s,r,sh,crm,k,u,pkg,a,life]=await Promise.all([api('templates.php'),api('catalog.php'),api('state.php'),api('releases.php'),api('shows.php'),api('crm.php'),api('knowledge.php'),api('users.php'),api('packages.php'),api('ai-providers.php'),api('customer-lifecycle.php')]);app.templates=t.templates||[];app.catalog=c.catalog||[];app.dashboard=s;app.releases=r.releases||[];app.shows=sh.shows||[];app.crm={summary:crm.summary||{},contacts:crm.contacts||[],community_posts:crm.community_posts||[],agent_engagements:crm.agent_engagements||[]};app.knowledge=k.knowledge||{folders:[],files:[]};app.users=u.users||[];app.packages=pkg.packages||[];app.ai={providers:a.providers||{},routing:a.routing||{}};app.lifecycle={email:life.email||{},billing:life.billing||{},outbox:life.outbox||[],webhooks:life.webhooks||[],billing_audit:life.billing_audit||[]};app.site=s.site||app.site;if(s.csrf)app.csrf=s.csrf;if(life.csrf)app.csrf=life.csrf}
-  const titles={'vp3-music':'VP3 Music','commerce-ops':'Commerce Operations',payments:'Payments & Stripe',dashboard:'Dashboard',catalog:'Catalog',media:'Media Library',uploads:'Folder Scan & Upload',templates:'Metadata Templates',releases:'Releases',distribution:'Distribution + Publishing',press:'EPK + Press',shows:'Shows + Live',crm:'Fans + CRM',automations:'Segments + Automations',campaigns:'Campaigns',products:'Merch + Products',partnerships:'Partnerships',knowledge:'Knowledge Base',orders:'Orders',fulfillment:'Fulfillment + Care',pod:'POD Handoffs',users:'Manage Users','user-create':'Create User',team:'Team Workspace','production-review':'AI Production Review','canvas-permissions':'Canvas Permissions','canvas-gallery':'Canvas Catalog','artist-playlists':'Artist Playlists',packages:'Monthly Packages',membership:'Membership + VIP',ticketing:'Tickets + VIP',ai:'AI Providers',brain:'Agent Brain','agent-chat':'Admin Agent Chat',customer:'Customer Lifecycle',analytics:'Performance Intelligence',calendar:'Operating Calendar',rights:'Rights + Licensing',operations:'Operations',settings:'Settings','pwa-splash':'PWA & Splash'};
-  function openView(view,section){if(view!=='vp3-music')window.SFVP3MusicAdmin?.leave?.();if(view==='agent-chat')window.SFAdminAgentCanvas?.togglePopup?.(false);if(view!=='settings')window.SFStoriesAdmin?.close?.(true);app.view=view;adminApp.classList.toggle('admin-agent-chat-active',view==='agent-chat');viewTitle.textContent=titles[view]||'Admin';$$('#adminNav [data-view]').forEach(b=>{const active=b.dataset.view===view;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});$('#sidebar').classList.remove('open');return ({'vp3-music':()=>window.SFVP3MusicAdmin?.render?.(section)||say('VP3 Music module is unavailable.'),dashboard:renderDashboard,catalog:renderCatalog,media:()=>window.SFMediaAdmin?.renderMediaLibrary?.()||say('Media module is unavailable.'),uploads:renderUploads,templates:renderTemplates,releases:renderReleases,distribution:()=>window.SFDistributionAdmin?.renderDistribution?.()||say('Distribution module is unavailable.'),press:()=>window.SFPressAdmin?.renderPress?.()||say('Press module is unavailable.'),shows:renderShows,crm:renderCRM,automations:()=>window.SFAutomationsAdmin?.renderAutomations?.()||say('Automation module is unavailable.'),campaigns:()=>window.SFCampaignAdmin?.renderCampaigns?.()||say('Campaign module is unavailable.'),partnerships:()=>window.SFPartnerships?.render?.()||say('Partnerships module unavailable.'),products:()=>window.SFProductsAdmin?.renderProducts?.()||say('Products module is unavailable.'),payments:()=>window.SFStripeConnectAdmin?.render?.()||say('Stripe connection module is unavailable.'),knowledge:renderKnowledge,orders:renderOrders,'commerce-ops':()=>window.SFCommerceOperations?.render?.()||say('Commerce Operations module unavailable.'),fulfillment:()=>window.SFFulfillmentAdmin?.renderFulfillment?.()||say('Fulfillment module is unavailable.'),pod:renderPod,users:renderUsers,'user-create':renderCreateUser,team:()=>window.SFTeamAdmin?.render?.()||say('Team Workspace unavailable.'),'production-review':()=>window.SFProductionReviewAdmin?.render?.()||say('Production Review unavailable.'),'canvas-permissions':()=>window.SFCanvasPermissionsAdmin?.renderInto?.(canvas)||say('Canvas Permissions unavailable.'),'canvas-gallery':()=>window.SFCanvasGalleryAdmin?.renderInto?.(canvas)||say('Canvas Catalog unavailable.'),'artist-playlists':()=>window.SFCanvasPlaylistsAdmin?.renderInto?.(canvas)||say('Artist Playlists unavailable.'),packages:renderPackages,membership:()=>window.SFMembershipAdmin?.renderMembership?.()||say('Membership module is unavailable.'),ticketing:()=>window.SFTicketingAdmin?.renderTicketing?.()||say('Ticketing module is unavailable.'),ai:renderAIProviders,brain:renderAgentBrain,'agent-chat':()=>window.SFAdminAgentCanvas?.render?.().catch(e=>say('Admin Agent unavailable.')),customer:renderCustomerLifecycle,analytics:renderAnalytics,calendar:()=>window.SFOperatingCalendar?.renderCalendar?.()||say('Operating Calendar module is unavailable.'),rights:()=>window.SFRightsAdmin?.renderRights?.()||say('Rights module is unavailable.'),operations:renderOperations,settings:renderSettings,'pwa-splash':()=>window.SFPwaSplashAdmin?.render?.()||say('PWA & Splash module is unavailable.')}[view]||renderDashboard)()}
+  // Resolve the active route only. A failed list is never a valid empty collection.
+  const routeData = {
+    dashboard:['state'], catalog:['catalog'], uploads:['templates'], templates:['templates'],
+    releases:['releases','catalog'], shows:['shows','catalog'], crm:['crm'], knowledge:['knowledge'],
+    users:['users','packages'], 'user-create':['packages'], team:['users'], packages:['packages'],
+    ai:['ai-providers'], customer:['customer-lifecycle'], settings:['settings'],
+    media:['catalog','templates'], calendar:['releases','catalog','shows'],
+    campaigns:['catalog','shows'], press:['releases'], 'image-generation':['catalog','releases']
+  };
+  const routeFeatures = {
+    analytics:['analytics'], calendar:['operating-calendar'], 'vp3-music':['vp3'],
+    media:['media','library'], uploads:['media'], releases:['media','streaming'], shows:['media'],
+    crm:['inquiries'], automations:['automations'], campaigns:['campaigns','media'],
+    partnerships:['partnerships'], products:['products','media'], payments:['stripe-connect'],
+    'commerce-ops':['commerce-ops'], fulfillment:['fulfillment'], team:['team'],
+    'production-review':['production'], 'canvas-permissions':['canvas-permissions'],
+    'canvas-gallery':['canvas'], 'artist-playlists':['canvas-playlists'],
+    membership:['membership','media'], ticketing:['ticketing'], ai:['ai'], rights:['rights'],
+    'image-generation':['images'], 'song-moderation':['moments'], distribution:['distribution'],
+    press:['press','media'], settings:['settings'], 'pwa-splash':['pwa-splash']
+  };
+  const reads = new Map();
+  function checkSettings(result) {
+    const site=result?.site;
+    const flags=['splash_enabled','artist_homepage_enabled','guest_song_previews','fan_community_enabled',
+      'lyrics_budget_override','announcement_enabled','maintenance_enabled'];
+    const text=['announcement_text','maintenance_message','seo_title','seo_description','social_instagram',
+      'social_youtube','social_bandcamp','social_spotify','privacy_text','terms_text'];
+    if(!/^[a-f0-9]{64}$/.test(result?.revision||'') ||
+       !['classic','agent_canvas','live_streaming'].includes(site?.homepage_template) ||
+       !flags.every(key=>typeof site[key]==='boolean') || !text.every(key=>typeof site[key]==='string'))
+      throw new Error('Public settings are incomplete. Reload Settings to verify the saved values.');
+  }
+  function acceptData(key,result) {
+    const invalid=()=>{throw new Error('Incomplete response for '+key+'. Please retry.')};
+    if(result.ok!==true)invalid();
+    switch(key){
+      case 'settings':
+        checkSettings(result);
+        app.site=result.site; app.siteRevision=result.revision; app.php=result.php;
+        break;
+      case 'state':
+        if(!result.stats||typeof result.stats.users!=='number'||typeof result.stats.tracks!=='number')invalid();
+        app.dashboard=result;
+        break;
+      case 'crm':
+        if(!result.summary||!['contacts','community_posts','agent_engagements'].every(k=>Array.isArray(result[k])))invalid();
+        app.crm=result;
+        break;
+      case 'knowledge':
+        if(!Array.isArray(result.knowledge?.files)||!Array.isArray(result.knowledge?.folders))invalid();
+        app.knowledge=result.knowledge;
+        break;
+      case 'ai-providers':
+        if(!result.providers||!result.routing)invalid();
+        app.ai=result;
+        break;
+      case 'customer-lifecycle':
+        if(!result.email||!result.billing||!Array.isArray(result.outbox)||!Array.isArray(result.webhooks))invalid();
+        app.lifecycle=result;
+        break;
+      default:
+        if(!Array.isArray(result[key]))invalid();
+        app[key]=result[key];
+    }
+  }
+  function readData(key, force=false) {
+    const prior=reads.get(key);
+    if(prior?.pending)return prior.pending;
+    if(!force && prior && Date.now()<prior.until)return Promise.resolve();
+    const entry={};
+    reads.set(key,entry);
+    entry.pending=api(key+'.php').then(result=>{
+      if(reads.get(key)!==entry)throw new Error('Data changed. Please refresh this view.');
+      acceptData(key,result);
+      // Share nearby navigation reads. Settings is always revalidated on entry.
+      entry.until=Date.now()+(key==='settings'?0:15000);
+      entry.pending=null;
+    }).catch(error=>{
+      if(reads.get(key)===entry)reads.delete(key);
+      throw error;
+    });
+    return entry.pending;
+  }
+  function invalidateAfterWrite(path, body) {
+    const key=path.split('.')[0];
+    if(key==='vp3-music' && !['activate_hosting','import','resume'].includes(body?.action))return;
+    reads.delete(key);
+    reads.delete('state');
+    if(['media','media-health','media-catalog','scan-private','vp3-music','agent-song-catalog','agent-actions','releases','catalog'].includes(key))
+      reads.delete('catalog');
+    if(key==='media')for(const related of ['releases','shows','settings'])reads.delete(related);
+    if(key==='agent-actions')reads.delete('knowledge');
+    if(key==='packages')reads.delete('users');
+  }
+  function reloadCore(keys=routeData[app.view]||[]) {
+    return Promise.all(keys.map(key=>readData(key)));
+  }
+  async function prepareView(view) {
+    if(!app.user || accessLost)throw new Error('Sign in to Admin before opening this view.');
+    const groups=[...(routeFeatures[view]||[])];
+    if(view==='settings'&&location.hash==='#vp3-return')groups.push('vp3');
+    await Promise.all([window.SFAdminModules.load(...groups),
+      ...(routeData[view]||[]).map(key=>readData(key))]);
+  }
+  function unavailable(label,error,retry) {
+    canvas.innerHTML='<section class="panel" role="alert"><h2>'+esc(label)+' unavailable</h2><p>'+
+      esc(error?.message||'Check the connection and try again.')+'</p>'+
+      '<button id="retryAdminView" type="button" class="secondary">Retry loading</button></section>';
+    $('#retryAdminView').onclick=retry;
+  }
+  let navigation=0;
+  const titles={'image-generation':'AI Image Studio','song-moderation':'Comment Moderation','song-moments':'Catalog','vp3-music':'VP3 Music','commerce-ops':'Commerce Operations',payments:'Payments & Stripe',dashboard:'Dashboard',catalog:'Catalog',media:'Media Library',uploads:'Folder Scan & Upload',templates:'Metadata Templates',releases:'Releases',distribution:'Distribution + Publishing',press:'EPK + Press',shows:'Shows + Live',crm:'Fans + CRM',automations:'Segments + Automations',campaigns:'Campaigns',products:'Merch + Products',partnerships:'Partnerships',knowledge:'Knowledge Base',orders:'Orders',fulfillment:'Fulfillment + Care',pod:'POD Handoffs',users:'Manage Users','user-create':'Create User',team:'Team Workspace','production-review':'AI Production Review','canvas-permissions':'Canvas Permissions','canvas-gallery':'Canvas Catalog','artist-playlists':'Artist Playlists',packages:'Monthly Packages',membership:'Membership + VIP',ticketing:'Tickets + VIP',ai:'AI Providers',brain:'Agent Brain','agent-chat':'Admin Agent Chat',customer:'Customer Lifecycle',analytics:'Performance Intelligence',calendar:'Operating Calendar',rights:'Rights + Licensing',operations:'Operations',settings:'Settings','pwa-splash':'PWA & Splash'};
+  function openView(view,section){if(view==='agent-chat')window.SFAdminAgentCanvas?.togglePopup?.(false);if(view!=='settings')window.SFStoriesAdmin?.close?.(true);app.view=view;adminApp.classList.toggle('admin-agent-chat-active',view==='agent-chat');viewTitle.textContent=titles[view]||'Admin';$$('#adminNav [data-view]').forEach(b=>{const active=b.dataset.view===view;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});$('#sidebar').classList.remove('open');return ({'vp3-music':()=>window.SFVP3MusicAdmin?.render?.(section)||say('VP3 Music module is unavailable.'),dashboard:renderDashboard,catalog:renderCatalog,media:()=>window.SFMediaAdmin?.renderMediaLibrary?.()||say('Media module is unavailable.'),uploads:renderUploads,templates:renderTemplates,releases:renderReleases,distribution:()=>window.SFDistributionAdmin?.renderDistribution?.()||say('Distribution module is unavailable.'),press:()=>window.SFPressAdmin?.renderPress?.()||say('Press module is unavailable.'),shows:renderShows,crm:renderCRM,automations:()=>window.SFAutomationsAdmin?.renderAutomations?.()||say('Automation module is unavailable.'),campaigns:()=>window.SFCampaignAdmin?.renderCampaigns?.()||say('Campaign module is unavailable.'),partnerships:()=>window.SFPartnerships?.render?.()||say('Partnerships module unavailable.'),products:()=>window.SFProductsAdmin?.renderProducts?.()||say('Products module is unavailable.'),payments:()=>window.SFStripeConnectAdmin?.render?.()||say('Stripe connection module is unavailable.'),knowledge:renderKnowledge,orders:renderOrders,'commerce-ops':()=>window.SFCommerceOperations?.render?.()||say('Commerce Operations module unavailable.'),fulfillment:()=>window.SFFulfillmentAdmin?.renderFulfillment?.()||say('Fulfillment module is unavailable.'),pod:renderPod,users:renderUsers,'user-create':renderCreateUser,team:()=>window.SFTeamAdmin?.render?.()||say('Team Workspace unavailable.'),'production-review':()=>window.SFProductionReviewAdmin?.render?.()||say('Production Review unavailable.'),'canvas-permissions':()=>window.SFCanvasPermissionsAdmin?.renderInto?.(canvas)||say('Canvas Permissions unavailable.'),'canvas-gallery':()=>window.SFCanvasGalleryAdmin?.renderInto?.(canvas)||say('Canvas Catalog unavailable.'),'artist-playlists':()=>window.SFCanvasPlaylistsAdmin?.renderInto?.(canvas)||say('Artist Playlists unavailable.'),packages:renderPackages,membership:()=>window.SFMembershipAdmin?.renderMembership?.()||say('Membership module is unavailable.'),ticketing:()=>window.SFTicketingAdmin?.renderTicketing?.()||say('Ticketing module is unavailable.'),ai:renderAIProviders,brain:renderAgentBrain,'agent-chat':()=>window.SFAdminAgentCanvas?.render?.().catch(e=>say('Admin Agent unavailable.')),customer:renderCustomerLifecycle,analytics:renderAnalytics,calendar:()=>window.SFOperatingCalendar?.renderCalendar?.()||say('Operating Calendar module is unavailable.'),rights:()=>window.SFRightsAdmin?.renderRights?.()||say('Rights module is unavailable.'),operations:renderOperations,settings:renderSettings,'pwa-splash':()=>window.SFPwaSplashAdmin?.render?.()||say('PWA & Splash module is unavailable.')}[view]||renderDashboard)()}
 
   function head(kicker,title,copy,actions=''){return `<div class="canvas-head"><div><div class="eyebrow">${esc(kicker)}</div><h1>${esc(title)}</h1><p>${esc(copy)}</p></div>${actions?`<div class="actions">${actions}</div>`:''}</div>`}
-  function openCatalogTrack(id){
+  async function openCatalogTrack(id){
+    if(app.view!=='catalog'&&!(await openView('catalog')))return false;
     const track=app.catalog.find(item=>String(item.id)===String(id));
     if(!track)return false;
-    openView('catalog');renderCatalogEditor(track.id);return true;
+    await renderCatalogEditor(track.id);return true;
   }
   // Old timeline links lead to Catalog. Keep the separate comment queue.
   const openExistingAdminView=openView;
@@ -374,7 +581,6 @@
   function openSongTimeline(id){return openCatalogTrack(id);}
   const openExistingImageView=openView;
   openView=function(view,section){
-    if(view!=='vp3-music')stopVp3Announcements();
     window.SFCanvasPermissionsAdmin?.destroy?.();
     window.SFCanvasGalleryAdmin?.destroy?.();
     window.SFSongMomentsAdmin?.stopPreview?.();
@@ -384,7 +590,62 @@
     $('#sidebar').classList.remove('open');
     return window.SFImageGenerationAdmin?.open?.()||say('AI Image Studio module unavailable.');
   };
-  window.STONEFELLOW_ADMIN_CONTEXT={app,api,uploadApi,canvas,head,say,esc,slug,money,openView,openCatalogTrack,openSongTimeline,reloadCore,openCatalogPublishReview,openCatalogQuickUpload,bindSongCredits,toggleAdminSpeech,updateAdminVoiceControl};
+  const displayView=openView;
+  openView=async function(view,section,deep){
+    if(view!=='vp3-music')stopVp3Announcements();
+    if(!app.user || accessLost)return false;
+    if(view==='song-moments')view='catalog';
+    const ticket=++navigation;
+    if(app.view==='vp3-music' && view!=='vp3-music')window.SFVP3MusicAdmin?.leave?.();
+    app.view=view;
+    $('#sidebar').classList.remove('open');
+    const label=titles[view]||'Admin tools';
+    viewTitle.textContent=label;
+    canvas.innerHTML='<section class="panel" role="status"><h2>Loading '+esc(label)+'…</h2></section>';
+    try{
+      await prepareView(view);
+      if(ticket!==navigation || accessLost)return false;
+      await displayView(view,section);
+      if(ticket!==navigation || accessLost)return false;
+      if(deep){
+        if(view==='catalog'&&deep.has('track'))await renderCatalogEditor(deep.get('track'));
+        if(view==='releases'&&deep.has('release'))renderReleaseForm(deep.get('release'));
+        if(view==='shows'&&deep.has('show'))renderShowForm(deep.get('show'));
+        if(view==='products'&&deep.has('product'))await window.SFProductsAdmin?.openProduct?.(deep.get('product'));
+        if(view==='media'&&deep.has('asset'))window.SFMediaAdmin?.openAsset?.(Number(deep.get('asset')));
+      }
+      return true;
+    }catch(error){
+      if(ticket===navigation&&!accessLost)unavailable(label,error,()=>openView(view,section,deep));
+      return false;
+    }
+  };
+  // Artwork actions live in several editors and the Agent. Load their tools on use.
+  async function imageTool(method,...args) {
+    try{
+      await window.SFAdminModules.load('images');
+      if(method==='previewByJobId')await Promise.all(['catalog','releases'].map(key=>readData(key)));
+      return await window.SFImageGenerationAdmin[method](...args);
+    }catch(error){say('Image Studio unavailable. '+error.message)}
+  }
+  function renderImageSummary(summary) {
+    const imagePanel = $('#sfImageStudioDashboard');
+    const fmt = n => Number(n).toLocaleString();
+    imagePanel.innerHTML='<div class="panel-title"><div><h2>AI Image Studio</h2><p>Generated artwork and visual concept approvals</p></div>'+
+      '<button type="button" class="secondary" id="imagegenDashboardOpen">Open Image Studio</button></div>'+
+      (summary ? '<div class="imagegen-home-stats"><span><strong>'+fmt(summary.needs_review)+'</strong> images to review</span>'+
+        '<span><strong>'+fmt(summary.approved)+'</strong> prompts approved</span><span><strong>'+fmt(summary.ready)+'</strong> images ready</span>'+
+        '<span><strong>'+fmt(summary.today_attempts)+' / '+(summary.daily_cap===null?'Unlimited':fmt(summary.daily_cap))+'</strong> your paid requests today (UTC)</span></div>' :
+        '<p class="hint">Image summary is temporarily unavailable.</p>');
+    $('#imagegenDashboardOpen').onclick=()=>openView('image-generation');
+  }
+  // Keep existing handoff APIs available before the heavier Image Studio editor loads.
+  window.SFImageGenerationAdmin={
+    dashboard:renderImageSummary,
+    openWithDraft:draft=>imageTool('openWithDraft',draft),
+    previewByJobId:id=>imageTool('previewByJobId',id)
+  };
+  window.STONEFELLOW_ADMIN_CONTEXT={app,api,uploadApi,canvas,renderImageSummary,head,say,esc,slug,money,openView,openCatalogTrack,openSongTimeline,reloadCore,openCatalogPublishReview,openCatalogQuickUpload,bindSongCredits,toggleAdminSpeech,updateAdminVoiceControl};
   function renderDashboard(){
     const d=app.dashboard||{},s=d.stats||{},listening=d.listening||{},notifications=d.notification_analytics||{},search=d.search_analytics||{},library=d.library_analytics||{},crm=d.crm_summary||{},recentNotificationEvents=d.recent_notification_events||[],recentSearchEvents=d.recent_search_events||[],daily=listening.daily||[],topTracks=listening.tracks||[],recentUsers=d.recent_users||[],recentOrders=d.recent_orders||[],recentActivity=d.recent_activity||[],recentListening=d.recent_listening||[],recentBrain=d.recent_brain||[],maxDay=Math.max(1,...daily.map(x=>Number(x.listens||0)));
     canvas.innerHTML=head('STONEFELLOW OPERATIONS','Dashboard','Recent customers, purchases, listening, activity, Agent Brain, catalog health, and launch operations in one place.',`<button class="secondary" id="dashboardRefresh" type="button">Refresh</button>`)+
@@ -505,8 +766,8 @@
       <section class="panel dashboard-panel"><div class="panel-title"><h2>Store status</h2><p>Commerce operations</p></div><div class="notice">Mode: <strong>${esc(d.store?.mode||'unknown')}</strong><br>Payment: <strong>${esc(d.store?.payment_provider||'unknown')}</strong><br>POD: <strong>${esc(d.store?.pod_provider||'unknown')}</strong></div></section>
     </div>`;
     bindViewLinks();
-    window.SFImageGenerationAdmin?.dashboard?.();
-    $('#dashboardRefresh').onclick=async()=>{say('Refreshing dashboard…');await reloadCore();renderDashboard();say('Dashboard refreshed.')};
+    window.SFImageGenerationAdmin?.dashboard?.(d.image_summary);
+    $('#dashboardRefresh').onclick=()=>{reads.delete('state');return openView('dashboard')};
     const isrc=$('[data-action="missing-isrc"]',canvas),writer=$('[data-action="missing-writer"]',canvas);
     if(isrc)isrc.onclick=()=>{app.missingOnly='isrc';openView('catalog')};
     if(writer)writer.onclick=()=>{app.missingOnly='writer';openView('catalog')};
@@ -551,7 +812,6 @@
     $('#catalogTrashToggle').onclick=()=>{app.catalogTrashView=!app.catalogTrashView;app.missingOnly='';renderCatalog()};
     renderCatalogRows();
     void loadCatalogDrafts();
-    void api('catalog.php').then(j=>{if(app.view!=='catalog'||!$('#catalogTable'))return;app.catalog=j.catalog||[];renderCatalogRows()}).catch(e=>say('Catalog refresh unavailable: '+e.message));
   }
   // Explicitly fill blank credits only. Never replace a template credit or a manual edit.
   function bindSongCredits(toggle,artist,credits){
@@ -571,13 +831,17 @@
     return ()=>{toggle.checked=false;copied.clear()};
   }
   function songUploadWarning(file){
-    const limit=Number(app.dashboard?.php?.upload_max_bytes);
+    const limit=Number(adminApp.dataset.uploadLimit ?? app.dashboard?.php?.upload_max_bytes);
     if(!file||!(limit>0)||file.size<=limit)return '';
     const size=n=>n>=1048576?Number((n/1048576).toFixed(2))+' MB':Math.ceil(n/1024)+' KB';
     return file.name+' ('+size(file.size)+') exceeds the server upload limit of '+size(limit)+
       '. Choose a smaller file or check Settings → Upload Limits.';
   }
-  function openCatalogQuickUpload(){
+  async function openCatalogQuickUpload(){
+    const ticket=navigation;
+    try{await Promise.all([window.SFAdminModules.load('media'),readData('templates')])}
+    catch(error){if(ticket===navigation)say('Song upload unavailable. '+error.message);return}
+    if(ticket!==navigation)return;
     document.querySelector('#catalogQuickOverlay')?.remove();
     const previous=document.activeElement;
     const templates=app.templates||[];
@@ -696,7 +960,7 @@
       '</div></article>').join('')+'</div>':q?'<div class="empty compact">No matching private drafts.</div>':'<div class="empty compact">No private song drafts. Published songs appear in the table below.</div>';
     $$('[data-draft-plan]',host).forEach(b=>b.onclick=()=>{
       const draft=drafts.find(d=>d.id===b.dataset.draftPlan);
-      if(draft)window.SFOperatingCalendar.planSingle(draft.title).catch(error=>say(error.message));
+      if(draft)window.SFAdminModules.load('operating-calendar').then(()=>window.SFOperatingCalendar.planSingle(draft.title)).catch(error=>say(error.message));
     });
     $$('[data-draft-review]',host).forEach(b=>b.onclick=()=>window.SFAdminAgentCanvas?.openSongDraft?.(b.dataset.draftReview).catch(e=>say(e.message)));
     $$('[data-draft-publish]',host).forEach(b=>b.onclick=()=>{
@@ -860,7 +1124,15 @@
     finally{if(button.isConnected){button.disabled=false;button.textContent=action}}
   }
   const renderCatalogEditorBase=renderCatalogEditor;
-  renderCatalogEditor=function(id){
+  renderCatalogEditor=async function(id){
+    const ticket=navigation;
+    try{
+      await Promise.all([window.SFAdminModules.load('editor','media','stem'),readData('templates'),readData('settings')]);
+    }catch(error){
+      if(ticket===navigation)unavailable('Song editor',error,()=>renderCatalogEditor(id));
+      return;
+    }
+    if(ticket!==navigation)return;
     renderCatalogEditorBase(id);
     const track=app.catalog.find(row=>row.id===id);
     const form=$('#trackForm',canvas);
@@ -1061,7 +1333,7 @@
     <div class="stats crm-stats"><div class="stat"><strong>${Number(s.contacts||0)}</strong><span>Contacts</span></div><div class="stat"><strong>${Number(s.newsletter||0)}</strong><span>Newsletter</span></div><div class="stat"><strong>${Number(s.customers||0)}</strong><span>Customers / members</span></div><div class="stat"><strong>${Number(s.auto_engagements||0)}</strong><span>Agent engagements</span></div></div>
     <section class="panel"><div class="panel-title"><div><h2>Fan contacts</h2><p>CRM stage, consent and account linkage</p></div><div class="crm-search"><input id="crmSearch" placeholder="Search name, email or stage"><button class="secondary" id="crmSearchButton" type="button">Search</button></div></div><div class="table-scroll">${contacts.length?`<table class="data-table crm-table"><thead><tr><th>Fan</th><th>Stage</th><th>Newsletter</th><th>Agent</th><th>Source</th><th>Last engagement</th><th></th></tr></thead><tbody>${contacts.map(c=>`<tr><td><strong>${esc(c.display_name||'Fan')}</strong><div class="file-list">${esc(c.email)}${c.user_id?' · account #'+c.user_id:' · guest/lead'}</div></td><td><span class="badge">${esc(c.status||'lead')}</span></td><td>${Number(c.marketing_opt_in)?'opted in':'—'}</td><td>${Number(c.agent_auto_engage)?'automatic':'off'}</td><td>${esc(c.source||'')}</td><td>${esc((c.last_engaged_at||c.updated_at||'').replace('T',' ').slice(0,19))}</td><td><button class="secondary" type="button" data-crm-contact="${c.id}">Open</button></td></tr>`).join('')}</tbody></table>`:'<div class="empty">No fan contacts yet.</div>'}</div></section>
     <section class="crm-two-col"><div class="panel"><div class="panel-title"><h2>Community moderation</h2><p>${posts.length} recent posts</p></div>${posts.length?posts.slice(0,15).map(p=>`<article class="crm-feed-row"><div><strong>${esc(p.display_name||p.email||'Fan')}</strong><small>${esc((p.created_at||'').replace('T',' ').slice(0,19))} · ${esc(p.status)}</small><p>${esc(p.body_text)}</p></div><div class="actions"><button class="secondary" type="button" data-crm-post="${p.id}" data-status="published">Publish</button><button class="secondary" type="button" data-crm-post="${p.id}" data-status="hidden">Hide</button></div></article>`).join(''):'<div class="empty">No community posts yet.</div>'}</div>
-    <div class="panel"><div class="panel-title"><h2>Recent Agent outreach</h2><p>Automatic + Admin-approved</p></div>${eng.length?eng.slice(0,15).map(e=>`<article class="crm-feed-row"><div><strong>${esc(e.display_name||e.email||'Fan')}</strong><small>${esc(e.trigger_type||'engagement')} · ${esc((e.created_at||'').replace('T',' ').slice(0,19))}</small><p>${esc(e.message_text||'')}</p><em>${esc(e.reason||'')}</em></div></article>`).join(''):'<div class="empty">No Agent outreach yet.</div>'}</div></section>`;canvas.insertAdjacentHTML('beforeend','<section class="panel" id="professionalInquiriesPanel"><div class="empty compact">Loading professional inquiries…</div></section>');$('#crmRefresh').onclick=async()=>{await reloadCRM();renderCRM()};$('#crmSearchButton').onclick=async()=>{await reloadCRM($('#crmSearch').value.trim());renderCRM()};$$('[data-crm-contact]',canvas).forEach(b=>b.onclick=()=>renderCRMContact(Number(b.dataset.crmContact)));$('[data-crm-post]',canvas).forEach(b=>b.onclick=()=>moderateCRMPost(Number(b.dataset.crmPost),b.dataset.status));window.SFInquiriesAdmin?.renderInto?.('professionalInquiriesPanel')}
+    <div class="panel"><div class="panel-title"><h2>Recent Agent outreach</h2><p>Automatic + Admin-approved</p></div>${eng.length?eng.slice(0,15).map(e=>`<article class="crm-feed-row"><div><strong>${esc(e.display_name||e.email||'Fan')}</strong><small>${esc(e.trigger_type||'engagement')} · ${esc((e.created_at||'').replace('T',' ').slice(0,19))}</small><p>${esc(e.message_text||'')}</p><em>${esc(e.reason||'')}</em></div></article>`).join(''):'<div class="empty">No Agent outreach yet.</div>'}</div></section>`;canvas.insertAdjacentHTML('beforeend','<section class="panel" id="professionalInquiriesPanel"><div class="empty compact">Loading professional inquiries…</div></section>');$('#crmRefresh').onclick=async()=>{await reloadCRM();renderCRM()};$('#crmSearchButton').onclick=async()=>{await reloadCRM($('#crmSearch').value.trim());renderCRM()};$$('[data-crm-contact]',canvas).forEach(b=>b.onclick=()=>renderCRMContact(Number(b.dataset.crmContact)));$$('[data-crm-post]',canvas).forEach(b=>b.onclick=()=>moderateCRMPost(Number(b.dataset.crmPost),b.dataset.status));window.SFInquiriesAdmin?.renderInto?.('professionalInquiriesPanel')}
   async function renderCRMContact(id){try{const j=await api('crm.php?contact_id='+encodeURIComponent(id)),d=j.detail||{},c=d.contact||{},events=d.events||[],brain=d.agent_brain||[],auto=d.agent_engagements||[],activity=d.account_activity||[],merch=d.merch_purchases||[],membership=d.membership||null,tags=crmTags(c),merchSpend=merch.reduce((n,x)=>n+Number(x.subtotal_cents||0),0);canvas.innerHTML=head('FAN CRM','Fan profile','Cross-system relationship timeline with communication consent and Agent history.',`<button class="secondary" id="backCRM" type="button">Back to CRM</button>`)+`<section class="panel"><div class="crm-profile-head"><div><div class="eyebrow">${esc(String(c.status||'lead').toUpperCase())}</div><h2>${esc(c.display_name||'Fan')}</h2><p>${esc(c.email)}${c.user_id?' · linked account #'+c.user_id:' · no linked account'}</p></div><div class="crm-profile-badges"><span class="badge ${Number(c.marketing_opt_in)?'good':''}">Newsletter ${Number(c.marketing_opt_in)?'on':'off'}</span><span class="badge ${Number(c.agent_auto_engage)?'good':''}">Agent ${Number(c.agent_auto_engage)?'auto':'off'}</span>${membership?'<span class="badge '+(membership.active?'good':'')+'">'+esc(membership.active?(membership.badge||membership.package_name||'MEMBER'):'MEMBERSHIP '+membership.status)+'</span>':''}</div></div><form id="crmContactForm" class="form-grid"><label class="field">Stage<select name="status">${['lead','fan','customer','member','inactive'].map(x=>`<option value="${x}" ${c.status===x?'selected':''}>${x}</option>`).join('')}</select></label><div class="crm-consent-readonly"><small>NEWSLETTER CONSENT</small><strong>${Number(c.marketing_opt_in)?'Opted in by fan':'Not opted in'}</strong></div><label class="check-field"><input name="agent_auto_engage" type="checkbox" ${Number(c.agent_auto_engage)?'checked':''}>Allow proactive Agent</label><label class="field span3">Tags<input name="tags" value="${esc(tags.join(', '))}" placeholder="superfan, vinyl, phoenix"></label><label class="field span3">Admin notes<textarea name="notes">${esc(c.notes||'')}</textarea></label><div class="actions span3"><button class="primary" type="submit">Save fan profile</button>${c.user_id?'<button class="secondary" id="crmAgentMessage" type="button">Send Agent message</button>':''}</div></form></section>${membership?'<section class="panel crm-membership"><div class="panel-title"><div><h2>Membership</h2><p>Subscription-backed VIP/member state</p></div><span class="badge '+(membership.active?'good':'')+'">'+esc(membership.status||'none')+'</span></div><div class="stats"><div class="stat"><strong>'+esc(membership.package_name||'—')+'</strong><span>Tier</span></div><div class="stat"><strong>'+esc(membership.badge||'—')+'</strong><span>Badge</span></div><div class="stat"><strong>'+Number(membership.rank||0)+'</strong><span>Rank</span></div><div class="stat"><strong>'+Number(membership.benefits?.merch_discount_percent||0)+'%</strong><span>Merch benefit</span></div></div></section>':''}<section class="panel crm-commerce-history"><div class="panel-title"><div><h2>Merch purchase history</h2><p>${merch.length} line items · ${money(merchSpend)}</p></div></div>${merch.length?'<table class="data-table"><thead><tr><th>Product</th><th>SKU</th><th>Qty</th><th>Spend</th><th>Order</th><th>State</th></tr></thead><tbody>'+merch.map(x=>'<tr><td><strong>'+esc(x.title)+'</strong><div class="file-list">'+esc(x.variant_title||'Base product')+'</div></td><td>'+esc(x.sku||'')+'</td><td>'+Number(x.quantity||0)+'</td><td>'+money(x.subtotal_cents||0)+'</td><td>'+esc(x.order_id)+'</td><td>'+esc(x.inventory_status)+'</td></tr>').join('')+'</tbody></table>':'<div class="empty compact">No merch purchases yet.</div>'}</section><section class="crm-detail-grid"><div class="panel"><div class="panel-title"><h2>CRM timeline</h2><p>${events.length} events</p></div>${events.length?events.map(e=>`<div class="crm-timeline-row"><span></span><div><strong>${esc(e.title||e.event_type)}</strong><small>${esc(e.event_type)} · ${esc((e.created_at||'').replace('T',' ').slice(0,19))}</small></div></div>`).join(''):'<div class="empty">No CRM events.</div>'}</div><div class="panel"><div class="panel-title"><h2>Account activity</h2><p>Canonical account ledger</p></div>${activity.length?activity.slice(0,40).map(e=>`<div class="crm-timeline-row"><span></span><div><strong>${esc(e.title||e.event_type)}</strong><small>${esc((e.created_at||'').replace('T',' ').slice(0,19))}</small></div></div>`).join(''):'<div class="empty">No linked account activity.</div>'}</div><div class="panel"><div class="panel-title"><h2>Agent Brain</h2><p>Decisions + proactive touches</p></div>${auto.length?auto.map(e=>`<div class="crm-agent-row"><strong>${esc(e.trigger_type)}</strong><p>${esc(e.message_text)}</p><small>${esc(e.reason)} · ${esc((e.created_at||'').replace('T',' ').slice(0,19))}</small></div>`).join(''):''}${brain.length?brain.slice(0,30).map(e=>`<div class="crm-agent-row"><strong>${esc(e.route||e.phase)}</strong><p>${esc(e.request_excerpt||e.response_excerpt||'')}</p><small>${esc(e.phase)} · ${esc((e.created_at||'').replace('T',' ').slice(0,19))}</small></div>`).join(''):'<div class="empty">No Agent Brain activity.</div>'}</div></section>`;$('#backCRM').onclick=renderCRM;$('#crmContactForm').onsubmit=e=>saveCRMContact(e,id);const msg=$('#crmAgentMessage');if(msg)msg.onclick=()=>sendCRMAgentMessage(id)}catch(e){canvas.innerHTML=head('FAN CRM','Unavailable',e.message)}}
   async function saveCRMContact(e,id){e.preventDefault();const f=new FormData(e.currentTarget),tags=String(f.get('tags')||'').split(',').map(x=>x.trim()).filter(Boolean);try{await api('crm.php',{action:'update_contact',id,status:f.get('status'),agent_auto_engage:f.get('agent_auto_engage')==='on',tags,notes:f.get('notes')});await reloadCRM();say('Fan CRM profile updated.');renderCRMContact(id)}catch(x){alert(x.message)}}
   async function moderateCRMPost(id,status){try{await api('crm.php',{action:'moderate_post',id,status});await reloadCRM();say('Community post '+status+'.');renderCRM()}catch(e){alert(e.message)}}
@@ -1307,15 +1579,15 @@
     }
   }
   window.SFProviderTabs={
-    open(id){if(!$('#aiProviders',canvas))openView('ai');selectAITab(id,true);},
+    async open(id){if(!$('#aiProviders',canvas)&&!(await openView('ai')))return;selectAITab(id,true);},
     sync(root){
       const page=root.closest('#aiProviders');
       if(!page||!root.isConnected)return;
       selectAITab(page.dataset.tab);
     }
   };
-  function openVideoTest(event){
-    if(!$('#aiProviders',canvas))openView('ai');
+  async function openVideoTest(event){
+    if(!$('#aiProviders',canvas)&&!(await openView('ai')))return;
     const page=$('#aiProviders',canvas);
     if(!page)return;
     page.openComparison=typeof event.detail?.id==='string'?event.detail.id:'';
@@ -1460,17 +1732,52 @@
   async function saveBillingSettings(e){e.preventDefault();const f=new FormData(e.currentTarget),status=$('#billingSettingsStatus');status.textContent='Saving…';try{await api('customer-lifecycle.php',{action:'save_billing',mode:f.get('mode'),provider:f.get('provider'),stripe_enabled:f.get('stripe_enabled')==='on',stripe_secret_key:f.get('stripe_secret_key'),stripe_webhook_secret:f.get('stripe_webhook_secret')});await reloadCustomerLifecycle();status.textContent='Billing settings saved.';say(status.textContent)}catch(x){status.textContent=x.message}}
   async function notifyUser(userId){const title=prompt('Notification title:','Stonefellow update');if(!title)return;const body=prompt('Notification message:','')??'';try{await api('operations.php',{action:'notify_user',user_id:userId,kind:'admin',title,body,link_url:'?view=account'});say('Notification sent.')}catch(e){alert(e.message)}}
   async function renderAnalytics(userId=0){
+    if(!window.StonefellowAdminAnalytics){
+      try{await window.SFAdminModules.load('analytics')}
+      catch(error){unavailable('Performance Intelligence',error,()=>renderAnalytics(userId));return}
+      if(app.view!=='analytics')return;
+    }
     const renderer=window.StonefellowAdminAnalytics;
     if(!renderer?.render){canvas.innerHTML=head('AUDIENCE + CONVERSION','Listening & Conversion Analytics','Analytics renderer is unavailable.')+'<div class="empty">Reload the admin application.</div>';return}
     return renderer.render({canvas,head,api,app,esc,money,time,$,$$},userId)
   }
   async function renderOperations(){canvas.innerHTML=head('PRODUCTION HEALTH + AUDIT','Operations','Provider diagnostics, application events, admin audit history, and catalog publishing readiness.',`<button class="secondary" id="refreshOperations" type="button">Refresh</button>`)+`<section class="panel"><div class="empty">Loading operational status…</div></section>`;try{const j=await api('operations.php');app.operations=j;const health=j.health||{},providers=['openai','anthropic','elevenlabs','jev','stripe','email'],validation=j.catalog_validation||{},summary=validation.summary||{},readiness=j.readiness||{},events=j.events||[],audit=j.audit||[];canvas.innerHTML=head('PRODUCTION HEALTH + AUDIT','Operations','Provider diagnostics, application events, admin audit history, and catalog publishing readiness.',`<button class="secondary" id="refreshOperations" type="button">Refresh</button>`)+`<section class="panel"><div class="panel-title"><h2>Provider health</h2><p>Live connectivity tests run only when you click Test</p></div><div class="provider-health-grid">${providers.map(p=>{const h=health[p]||{};return `<div class="provider-health-card"><span class="badge ${h.status==='healthy'?'good':h.status==='error'?'warn':''}">${esc(h.status||'unknown')}</span><strong>${esc(p)}</strong><small>${esc(h.message||'Not tested yet.')}</small><small>${h.checked_at?esc((h.checked_at||'').replace('T',' ').slice(0,19)):'Never tested'}${h.latency_ms?` · ${h.latency_ms}ms`:''}</small><button class="secondary" type="button" data-provider-test="${esc(p)}">Test</button></div>`}).join('')}</div></section><section class="panel"><div class="panel-title"><h2>Runtime readiness</h2><p>Database, storage, backup path and disk</p></div><div class="stats"><div class="stat"><strong>${esc(readiness.database_driver||'—')}</strong><span>Database</span></div><div class="stat"><strong>${readiness.backup_ready?'Ready':'Attention'}</strong><span>Backup path</span></div><div class="stat"><strong>${readiness.app_secret?'Ready':'Missing'}</strong><span>App secret</span></div><div class="stat"><strong>${readiness.disk_free_bytes?Math.round(readiness.disk_free_bytes/1073741824)+' GB':'—'}</strong><span>Disk free</span></div></div>${readiness.storage?`<table class="data-table"><thead><tr><th>Storage</th><th>Exists</th><th>Writable</th></tr></thead><tbody>${Object.entries(readiness.storage).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v.exists?'yes':'no'}</td><td>${v.writable?'yes':'no'}</td></tr>`).join('')}</tbody></table>`:''}</section><section class="panel"><div class="panel-title"><h2>Catalog publishing readiness</h2><p>${summary.ready||0}/${summary.tracks||0} ready</p></div><div class="stats"><div class="stat"><strong>${summary.ready||0}</strong><span>Ready</span></div><div class="stat"><strong>${summary.warnings||0}</strong><span>Warnings</span></div><div class="stat"><strong>${summary.errors||0}</strong><span>Errors</span></div><div class="stat"><strong>${summary.tracks||0}</strong><span>Total tracks</span></div></div>${(validation.tracks||[]).filter(t=>t.severity!=='ready').length?`<table class="data-table"><thead><tr><th>Track</th><th>Release</th><th>Severity</th><th>Issues</th></tr></thead><tbody>${validation.tracks.filter(t=>t.severity!=='ready').slice(0,100).map(t=>`<tr><td>${esc(t.title)}</td><td>${esc(t.release||'')}</td><td><span class="badge ${t.severity==='error'?'warn':''}">${esc(t.severity)}</span></td><td>${esc((t.issues||[]).join(' · '))}</td></tr>`).join('')}</tbody></table>`:'<div class="notice">Catalog is publish-ready.</div>'}</section><section class="panel"><div class="panel-title"><h2>Application events</h2><p>${events.length} recent</p></div>${events.length?`<table class="data-table"><thead><tr><th>Time</th><th>Severity</th><th>Event</th><th>Message</th></tr></thead><tbody>${events.slice(0,60).map(e=>`<tr><td>${esc((e.created_at||'').replace('T',' ').slice(0,19))}</td><td>${esc(e.severity)}</td><td>${esc(e.event_type)}</td><td>${esc(e.message)}</td></tr>`).join('')}</tbody></table>`:'<div class="empty">No application events.</div>'}</section><section class="panel"><div class="panel-title"><h2>Admin audit</h2><p>${audit.length} recent actions</p></div>${audit.length?`<table class="data-table"><thead><tr><th>Time</th><th>Admin</th><th>Action</th><th>Entity</th></tr></thead><tbody>${audit.slice(0,60).map(e=>`<tr><td>${esc((e.created_at||'').replace('T',' ').slice(0,19))}</td><td>${esc(e.display_name||e.email||'system')}</td><td>${esc(e.action)}</td><td>${esc([e.entity_type,e.entity_id].filter(Boolean).join(' · '))}</td></tr>`).join('')}</tbody></table>`:'<div class="empty">No admin audit entries.</div>'}</section>`;$('#refreshOperations').onclick=renderOperations;$$('[data-provider-test]',canvas).forEach(b=>b.onclick=()=>testProvider(b.dataset.providerTest))}catch(e){canvas.innerHTML=head('PRODUCTION HEALTH + AUDIT','Operations','Provider diagnostics, application events, admin audit history, and catalog publishing readiness.')+`<div class="empty">${esc(e.message)}</div>`}}
   async function testProvider(provider){say('Testing '+provider+'…');try{const j=await api('operations.php',{action:'test_provider',provider});say(`${provider}: ${j.result?.status||'done'}${j.result?.latency_ms?' · '+j.result.latency_ms+'ms':''}`);renderOperations()}catch(e){alert(e.message)}}
-  function renderSettings(){const php=app.dashboard?.php||{},site=app.site||{};canvas.innerHTML=head('SITE + ADMIN OPERATIONS','Settings','Public-site behavior, launch controls, SEO, browser capabilities, and administrative controls.')+`<section class="panel"><div class="panel-title"><h2>Public site controls</h2><p>Splash, announcement, maintenance and metadata</p></div><form id="siteSettingsForm" class="form-grid"><label class="check-field span3"><input name="splash_enabled" type="checkbox" ${site.splash_enabled?'checked':''}> Show the Stonefellow splash page before the public site</label><label class="check-field span3"><input name="artist_homepage_enabled" type="checkbox" ${site.artist_homepage_enabled?'checked':''}> Enable the single-artist Homepage plugin (applies to the existing homepage)</label><label class="field span3">Public landing page template<select name="homepage_template"><option value="classic" ${(site.homepage_template||"classic")==="classic"?"selected":""}>Existing homepage / Agent Home</option><option value="agent_canvas" ${site.homepage_template==="agent_canvas"?"selected":""}>Interactive Agent Canvas · particle orb and lyric capture</option><option value="live_streaming" ${site.homepage_template==="live_streaming"?"selected":""}>Live Streaming · music library and sticky player</option></select><small>Live Streaming opens a music-only home with a persistent player on desktop and mobile.</small></label><label class="check-field span3"><input type="checkbox" name="guest_song_previews" ${site.guest_song_previews?'checked':''}> Limit guests to the first 60 seconds of each song in Live Streaming. Signed-in listeners play full songs.</label><label class="check-field span3"><input name="fan_community_enabled" type="checkbox" ${site.fan_community_enabled?'checked':''}> Enable public Fan Community feed and posting (CRM, newsletter and fan intelligence remain active when off)</label><label class="check-field span3"><input name="lyrics_budget_override" type="checkbox" ${site.lyrics_budget_override?'checked':''}> Override daily lyrics budget</label><p class="hint span3">Allow admins to transcribe full songs beyond the 60-minute limit per 24 hours. Provider charges still apply. Resume paused songs in Catalog.</p><label class="check-field span3"><input name="announcement_enabled" type="checkbox" ${site.announcement_enabled?'checked':''}> Show site announcement banner</label><label class="field span3">Announcement<input name="announcement_text" value="${esc(site.announcement_text||'')}" maxlength="180"></label><label class="check-field span3"><input name="maintenance_enabled" type="checkbox" ${site.maintenance_enabled?'checked':''}> Maintenance mode for public visitors (Administrators bypass)</label><label class="field span3">Maintenance message<textarea name="maintenance_message">${esc(site.maintenance_message||'')}</textarea></label><label class="field span3">SEO title<input name="seo_title" value="${esc(site.seo_title||'Stonefellow — Listening Room')}" maxlength="180"></label><label class="field span3">SEO description<textarea name="seo_description">${esc(site.seo_description||'')}</textarea></label><label class="field span3">Instagram URL<input name="social_instagram" value="${esc(site.social_instagram||'')}" placeholder="https://..."></label><label class="field span3">YouTube URL<input name="social_youtube" value="${esc(site.social_youtube||'')}" placeholder="https://..."></label><label class="field span3">Bandcamp URL<input name="social_bandcamp" value="${esc(site.social_bandcamp||'')}" placeholder="https://..."></label><label class="field span3">Spotify URL<input name="social_spotify" value="${esc(site.social_spotify||'')}" placeholder="https://..."></label><label class="field span3">Privacy page<textarea name="privacy_text" rows="8">${esc(site.privacy_text||'')}</textarea></label><label class="field span3">Terms page<textarea name="terms_text" rows="8">${esc(site.terms_text||'')}</textarea></label><div class="actions span3"><button class="primary" type="submit">Save public-site settings</button></div><p id="siteSettingsStatus" class="status-line span3"></p></form></section><section class="panel vpc"><p class="hint">Checking VP3…</p></section><section class="panel"><p class="hint">Loading streaming banners…</p></section><section class="panel" id="themePanel"><div class="empty compact">Loading Artist Brand & Visual Theme…</div></section><section class="panel" id="artistHomepagePanel"><div class="empty compact">Loading Artist Homepage…</div></section><section class="panel" id="storytellingPanel"><div class="empty compact">Loading Storytelling…</div></section><section class="panel"><div class="panel-title"><div><h2>Site & artist media</h2><p>Logo, hero/background, artist photos, social-share artwork and app icon.</p></div></div>${window.SFMediaAdmin?.entitySection?.('site','public',{roles:['logo','hero','artist_photo','social_share','app_icon'],publishRoles:['logo','hero','artist_photo','social_share','app_icon']})||'<div class="empty compact">Media module loading…</div>'}</section><section class="panel"><div class="panel-title"><h2>Folder access</h2></div><div class="notice"><strong>Choose folder</strong> works through normal browser directory upload. <strong>Attach & remember folder</strong> uses the File System Access API when supported and stores the permission handle in this browser. Browsers still require you to open Admin and explicitly rescan.</div><p class="status-line">Persistent directory handles: <strong>${'showDirectoryPicker' in window?'supported by this browser':'not supported — use Choose folder'}</strong></p></section><section class="panel"><div class="panel-title"><h2>Server upload limits</h2></div><div class="stats"><div class="stat"><strong>${esc(php.upload_max_filesize||'—')}</strong><span>Single file</span></div><div class="stat"><strong>${esc(php.post_max_size||'—')}</strong><span>POST max</span></div><div class="stat"><strong>${esc(php.max_file_uploads||'—')}</strong><span>PHP file count</span></div><div class="stat"><strong>1</strong><span>Files sent per request</span></div></div></section><section class="panel"><div class="panel-title"><h2>Change my password</h2></div><form id="passwordForm" class="form-grid"><label class="field">Current password<input name="current" type="password" autocomplete="current-password" required></label><label class="field">New password<input name="next" type="password" minlength="10" autocomplete="new-password" required></label><label class="field">Confirm new password<input name="confirm" type="password" minlength="10" autocomplete="new-password" required></label><div class="actions span3"><button class="secondary" type="submit">Change password</button></div><p id="passwordError" class="form-error span3"></p></form></section><section class="panel"><div class="panel-title"><h2>Database upgrade</h2><p>Run ordered schema migrations after uploading a Stonefellow update.</p></div><div class="notice">The database upgrader authenticates an Administrator, creates a pre-upgrade database backup, runs only missing migrations, and verifies the final schema.</div><div class="actions"><a class="secondary" href="../upgrade.php">Open database upgrader</a></div></section><section class="panel"><div class="panel-title"><h2>Admin session</h2></div><div class="actions"><a class="secondary" href="../" target="_blank" rel="noopener">Open public site</a><button class="danger" id="logoutButton" type="button">Log out</button></div></section>`;$('#logoutButton').onclick=()=>{location.href='logout.php'};$('#passwordForm').onsubmit=changePassword;$('#siteSettingsForm').onsubmit=saveSiteSettings;window.SFSettingsTabs?.mount?.(canvas).catch(err=>say('Settings tabs unavailable: '+err.message))}
-  async function saveSiteSettings(e){e.preventDefault();const f=new FormData(e.currentTarget),status=$('#siteSettingsStatus');status.textContent='Saving…';try{const j=await api('settings.php',{action:'save_site',splash_enabled:f.get('splash_enabled')==='on',artist_homepage_enabled:f.get('artist_homepage_enabled')==='on',homepage_template:f.get('homepage_template')||'classic',guest_song_previews:f.get('guest_song_previews')==='on',fan_community_enabled:f.get('fan_community_enabled')==='on',lyrics_budget_override:f.get('lyrics_budget_override')==='on',announcement_enabled:f.get('announcement_enabled')==='on',announcement_text:f.get('announcement_text'),maintenance_enabled:f.get('maintenance_enabled')==='on',maintenance_message:f.get('maintenance_message'),seo_title:f.get('seo_title'),seo_description:f.get('seo_description'),social_instagram:f.get('social_instagram'),social_youtube:f.get('social_youtube'),social_bandcamp:f.get('social_bandcamp'),social_spotify:f.get('social_spotify'),privacy_text:f.get('privacy_text'),terms_text:f.get('terms_text')});app.site=j.site||app.site;if(j.csrf)app.csrf=j.csrf;const homeStatus=app.site.homepage_template==='live_streaming'
-      ?'Live Streaming is active. '+(app.site.guest_song_previews?'Guest previews are limited to 60 seconds.':'Guests can play full songs.')
-      :'Artist Homepage is '+(app.site.artist_homepage_enabled?'on.':'off; existing Agent Home remains active.');
-    status.textContent='Public-site settings saved. '+homeStatus+' Fan Community is '+(app.site.fan_community_enabled?'on.':'off; CRM remains active.')+' Daily lyrics budget override is '+(app.site.lyrics_budget_override?'on.':'off.');window.SFArtistHomeAdmin?.renderInto?.('artistHomepagePanel');say(status.textContent)}catch(x){status.textContent=x.message}}
+  function renderSettings(){const php=app.php||{},site=app.site;canvas.innerHTML=head('SITE + ADMIN OPERATIONS','Settings','Public-site behavior, launch controls, SEO, browser capabilities, and administrative controls.')+`<section class="panel"><div class="panel-title"><h2>Public site controls</h2><p>Splash, announcement, maintenance and metadata</p></div><form id="siteSettingsForm" class="form-grid"><label class="check-field span3"><input name="splash_enabled" type="checkbox" ${site.splash_enabled?'checked':''}> Show the Stonefellow splash page before the public site</label><label class="check-field span3"><input name="artist_homepage_enabled" type="checkbox" ${site.artist_homepage_enabled?'checked':''}> Enable the single-artist Homepage plugin (applies to the existing homepage)</label><label class="field span3">Public landing page template<select name="homepage_template"><option value="classic" ${(site.homepage_template||"classic")==="classic"?"selected":""}>Existing homepage / Agent Home</option><option value="agent_canvas" ${site.homepage_template==="agent_canvas"?"selected":""}>Interactive Agent Canvas · particle orb and lyric capture</option><option value="live_streaming" ${site.homepage_template==="live_streaming"?"selected":""}>Live Streaming · music library and sticky player</option></select><small>Live Streaming opens a music-only home with a persistent player on desktop and mobile.</small></label><label class="check-field span3"><input type="checkbox" name="guest_song_previews" ${site.guest_song_previews?'checked':''}> Limit guests to the first 60 seconds of each song in Live Streaming. Signed-in listeners play full songs.</label><label class="check-field span3"><input name="fan_community_enabled" type="checkbox" ${site.fan_community_enabled?'checked':''}> Enable public Fan Community feed and posting (CRM, newsletter and fan intelligence remain active when off)</label><label class="check-field span3"><input name="lyrics_budget_override" type="checkbox" ${site.lyrics_budget_override?'checked':''}> Override daily lyrics budget</label><p class="hint span3">Allow admins to transcribe full songs beyond the 60-minute limit per 24 hours. Provider charges still apply. Resume paused songs in Catalog.</p><label class="check-field span3"><input name="announcement_enabled" type="checkbox" ${site.announcement_enabled?'checked':''}> Show site announcement banner</label><label class="field span3">Announcement<input name="announcement_text" value="${esc(site.announcement_text||'')}" maxlength="180"></label><label class="check-field span3"><input name="maintenance_enabled" type="checkbox" ${site.maintenance_enabled?'checked':''}> Maintenance mode for public visitors (Administrators bypass)</label><label class="field span3">Maintenance message<textarea name="maintenance_message">${esc(site.maintenance_message||'')}</textarea></label><label class="field span3">SEO title<input name="seo_title" value="${esc(site.seo_title)}" maxlength="180"></label><label class="field span3">SEO description<textarea name="seo_description">${esc(site.seo_description||'')}</textarea></label><label class="field span3">Instagram URL<input name="social_instagram" value="${esc(site.social_instagram||'')}" placeholder="https://..."></label><label class="field span3">YouTube URL<input name="social_youtube" value="${esc(site.social_youtube||'')}" placeholder="https://..."></label><label class="field span3">Bandcamp URL<input name="social_bandcamp" value="${esc(site.social_bandcamp||'')}" placeholder="https://..."></label><label class="field span3">Spotify URL<input name="social_spotify" value="${esc(site.social_spotify||'')}" placeholder="https://..."></label><label class="field span3">Privacy page<textarea name="privacy_text" rows="8">${esc(site.privacy_text||'')}</textarea></label><label class="field span3">Terms page<textarea name="terms_text" rows="8">${esc(site.terms_text||'')}</textarea></label><div class="actions span3"><button class="primary" type="submit">Save public-site settings</button></div><p id="siteSettingsStatus" class="status-line span3"></p></form></section><section class="panel vpc"><p class="hint">Checking VP3…</p></section><section class="panel"><p class="hint">Loading streaming banners…</p></section><section class="panel" id="themePanel"><div class="empty compact">Loading Artist Brand & Visual Theme…</div></section><section class="panel" id="artistHomepagePanel"><div class="empty compact">Loading Artist Homepage…</div></section><section class="panel" id="storytellingPanel"><div class="empty compact">Loading Storytelling…</div></section><section class="panel"><div class="panel-title"><div><h2>Site & artist media</h2><p>Logo, hero/background, artist photos, social-share artwork and app icon.</p></div></div>${window.SFMediaAdmin?.entitySection?.('site','public',{roles:['logo','hero','artist_photo','social_share','app_icon'],publishRoles:['logo','hero','artist_photo','social_share','app_icon']})||'<div class="empty compact">Media module loading…</div>'}</section><section class="panel"><div class="panel-title"><h2>Folder access</h2></div><div class="notice"><strong>Choose folder</strong> works through normal browser directory upload. <strong>Attach & remember folder</strong> uses the File System Access API when supported and stores the permission handle in this browser. Browsers still require you to open Admin and explicitly rescan.</div><p class="status-line">Persistent directory handles: <strong>${'showDirectoryPicker' in window?'supported by this browser':'not supported — use Choose folder'}</strong></p></section><section class="panel"><div class="panel-title"><h2>Server upload limits</h2></div><div class="stats"><div class="stat"><strong>${esc(php.upload_max_filesize||'—')}</strong><span>Single file</span></div><div class="stat"><strong>${esc(php.post_max_size||'—')}</strong><span>POST max</span></div><div class="stat"><strong>${esc(php.max_file_uploads||'—')}</strong><span>PHP file count</span></div><div class="stat"><strong>1</strong><span>Files sent per request</span></div></div></section><section class="panel"><div class="panel-title"><h2>Change my password</h2></div><form id="passwordForm" class="form-grid"><label class="field">Current password<input name="current" type="password" autocomplete="current-password" required></label><label class="field">New password<input name="next" type="password" minlength="10" autocomplete="new-password" required></label><label class="field">Confirm new password<input name="confirm" type="password" minlength="10" autocomplete="new-password" required></label><div class="actions span3"><button class="secondary" type="submit">Change password</button></div><p id="passwordError" class="form-error span3"></p></form></section><section class="panel"><div class="panel-title"><h2>Database upgrade</h2><p>Run ordered schema migrations after uploading a Stonefellow update.</p></div><div class="notice">The database upgrader authenticates an Administrator, creates a pre-upgrade database backup, runs only missing migrations, and verifies the final schema.</div><div class="actions"><a class="secondary" href="../upgrade.php">Open database upgrader</a></div></section><section class="panel"><div class="panel-title"><h2>Admin session</h2></div><div class="actions"><a class="secondary" href="../" target="_blank" rel="noopener">Open public site</a><button class="danger" id="logoutButton" type="button">Log out</button></div></section>`;$('#logoutButton').onclick=()=>{location.href='logout.php'};$('#passwordForm').onsubmit=changePassword;$('#siteSettingsForm').dataset.revision=app.siteRevision;$('#siteSettingsForm').onsubmit=saveSiteSettings;window.SFSettingsTabs?.mount?.(canvas).catch(err=>say('Settings tabs unavailable: '+err.message))}
+  async function saveSiteSettings(event){
+    event.preventDefault();
+    const form=event.currentTarget, button=form.querySelector('[type=submit]'), status=$('#siteSettingsStatus');
+    if(button.disabled||!form.dataset.revision||form.dataset.revision!==app.siteRevision)return;
+    const fields=new FormData(form), body={action:'save_site',expected_revision:form.dataset.revision};
+    for(const field of form.elements){
+      if(!field.name)continue;
+      body[field.name]=field.type==='checkbox'?field.checked:fields.get(field.name);
+    }
+    button.disabled=true;
+    status.textContent='Saving…';
+    try{
+      const result=await api('settings.php',body);
+      checkSettings(result);
+      if(!form.isConnected)return;
+      app.site=result.site;
+      form.dataset.revision=app.siteRevision=result.revision;
+      const homeStatus=app.site.homepage_template==='live_streaming'
+        ?'Live Streaming is active. '+(app.site.guest_song_previews?'Guest previews are limited to 60 seconds.':'Guests can play full songs.')
+        :'Artist Homepage is '+(app.site.artist_homepage_enabled?'on.':'off; existing Agent Home remains active.');
+      status.textContent='Public-site settings saved. '+homeStatus+' Fan Community is '+(app.site.fan_community_enabled?'on.':'off; CRM remains active.')+' Daily lyrics budget override is '+(app.site.lyrics_budget_override?'on.':'off.');
+      button.disabled=false;
+      say(status.textContent);
+    }catch(error){
+      if(!form.isConnected)return;
+      status.textContent=error.message+' ';
+      if(error.status===422){button.disabled=false;return}
+      // Unknown results and conflicts require another authoritative read.
+      delete form.dataset.revision;
+      const reload=document.createElement('button');
+      reload.type='button'; reload.className='secondary';reload.textContent='Reload Settings';
+      reload.onclick=()=>openView('settings'); status.append(reload);
+    }
+  }
   async function changePassword(e){e.preventDefault();const f=new FormData(e.currentTarget),err=$('#passwordError');err.textContent='';try{const j=await api('auth.php',{action:'change_password',current_password:f.get('current'),new_password:f.get('next'),confirm:f.get('confirm')});if(j.csrf)app.csrf=j.csrf;e.currentTarget.reset();say('Admin password updated.')}catch(x){err.textContent=x.message}}
 
   function bindAgent(){
@@ -1610,7 +1917,7 @@
     }else{voice.disabled=true;voice.title='Voice input is not supported by this browser';}
     resize();
   }
-  function adminCommand(raw){const q=String(raw||'').trim().toLowerCase();if(!q)return;if((q.includes('agent action')||q.includes('agent proposal')||q.includes('draft approval'))&&/(show|list|review|open|status)/.test(q)){window.SFAgentCampaigns?.showHistory?.().catch(e=>say(e.message));say('Here are your governed Agent campaign actions and their review states.');return;}if(/\b(?:prepare|draft|create|build)\b.*\b(?:campaign|newsletter|vip offer|free download|discount offer)\b|\b(?:campaign|newsletter)\b.*\b(?:prepare|draft|create|build)\b/.test(q)){openView('campaigns');setTimeout(()=>window.SFAgentCampaigns?.open?.(q.includes('vip')?'vip':q.includes('download')?'download':q.includes('discount')?'discount':'newsletter'),0);say('I opened an Agent campaign draft for your review. Nothing will be saved or sent without your exact approval.');return;}if(/photo galler|photo archive|visual archive|gallery photo|gallery image/.test(q)){openView('media');setTimeout(()=>window.SFPhotoGalleriesAdmin?.renderInto?.('photoGalleriesPanel'),0);say('Photo Galleries are inside Media Library. Create the gallery record, reuse managed photos, publish the cover/photos, then publish when readiness is green.');return}if(/missing.*(art|artwork|cover|poster|media)|unused media|broken media|oversized media|media completeness|attach.*(photo|image|artwork|media)|use.*(photo|image|artwork).*for/.test(q)){openView('media');say('Here is Media Library completeness and usage intelligence. I can show missing artwork, broken or unused assets, and reusable media for releases, shows, campaigns, store products, and the site.');return}if(/media library|media asset|song media|audio upload|artwork upload|photo upload|video upload/.test(q)){openView('media');say('Here is the Media Library. Upload assets once, inspect extracted metadata, then attach them to songs, releases, shows or campaigns.');return}if(/scan|folder|upload|import/.test(q)){openView('uploads');say('Attach or rescan a music folder, choose a metadata template, review the detected recordings, then import.');return}if(/distribution|distributor|dsp|spotify|apple music|youtube music|amazon music|bandcamp|release readiness|delivery package|upc|ean|preflight/.test(q)){openView('distribution');say('Here is Distribution + Publishing for release preflight, identifiers, distributor packages, DSP status and live links.');return}if(/professional inquir|booking inquir|booking request|licensing request|sync request|collaboration request|contact inbox|contact request/.test(q)){openView('crm');setTimeout(()=>window.SFInquiriesAdmin?.renderInto?.('professionalInquiriesPanel'),0);say('Professional inquiries are inside Fans + CRM, separate from fan marketing consent.');return}if(/press kit|epk|media relations|press contact|journalist|reviewer|radio contact|podcast contact|press outreach|press coverage/.test(q)){openView('press');say('Here is EPK + Press for electronic press kits, media contacts, governed outreach, coverage, and real EPK engagement.');return}if(/rights|royalt|ownership|split|iswc|pro work|licen[sc]|clearance|ipi|cae|master owner|publishing rights/.test(q)){openView('rights');say('Here is Rights + Licensing for ownership splits, registrations, licenses and release clearance. Stonefellow does not infer ownership percentages from free-text credits.');return}if(/template|songwriting|metadata default/.test(q)){openView('templates');say('Metadata templates hold reusable songwriting, rights, PRO, production and release defaults.');return}if(/missing.*isrc|isrc.*missing/.test(q)){app.missingOnly='isrc';openView('catalog');say('Showing catalog recordings without an ISRC.');return}if(/missing.*writer|writer.*missing/.test(q)){app.missingOnly='writer';openView('catalog');say('Showing catalog recordings missing writer metadata.');return}if(/songbook|publish.*lyrics|lyrics.*publish|verse|chorus|bridge|lyric annotation|annotate.*lyrics/.test(q)){app.missingOnly='';openView('catalog');say('Songbook lives inside each Catalog track. Open the recording to edit canonical lyrics, structure verse/chorus/bridge sections, add line annotations, review readiness, and explicitly publish the public Songbook.');return}if(/catalog|song|track/.test(q)){app.missingOnly='';openView('catalog');say('Here is the master catalog. Click a recording to edit track-specific metadata and its Songbook.');return}if(/knowledge|document|image|folder|reference|notes/.test(q)&&!/scan|upload|import/.test(q)){openView('knowledge');say('Here is the agent knowledge base. Create folders, upload documents or images, and explicitly choose what the public agent may use.');return}if(/merch|product|inventory|sku|shirt|poster|store item/.test(q)){openView('products');if(/create|new|add/.test(q))setTimeout(()=>window.SFProductsAdmin?.openProduct?.(''),0);say('Here is Merch + Products. I can help create products, variants, inventory and product media.');return}if(/ticket|rsvp|guest list|check.?in|meet.?greet/.test(q)){openView('ticketing');say('Here is Tickets + VIP for show offers, reservations, guest lists and check-in.');return}if(/membership|vip|member content|exclusive content|early access|presale/.test(q)){openView('membership');say('Here is Membership + VIP. Membership benefits extend the existing subscription packages and billing lifecycle.');return}if(/segment|lifecycle|automation|journey|win.?back|fan nurture|audience rule/.test(q)){openView('automations');say('Here are dynamic fan segments and lifecycle automations. Build reusable audiences, then publish governed journeys with consent-aware actions.');return}if(/campaign|newsletter signup|free download|vip offer|discount offer|fan acquisition|promotion/.test(q)){openView('campaigns');if(/create|new|build/.test(q))setTimeout(()=>window.SFCampaignAdmin?.openEditor?.(0),0);say('Here is the Campaign Builder. Drag triggers, audience gates, offers, messages and conversion actions onto the canvas.');return}if(/launch plan|release calendar|operating calendar|promotion calendar|milestone|launch readiness|release plan/.test(q)){openView('calendar');say('Here is the Operating Calendar with source dates, launch milestones, dependencies and readiness.');return}if(/release|album|ep|single|publish|artwork|cover/.test(q)){openView('releases');say('Here is the release builder and publishing workflow.');return}if(/support case|customer care|shipment|tracking|return|refund|delivery|fulfillment/.test(q)){openView('fulfillment');say('Here is Fulfillment + Care for shipments, refunds, returns and fan support cases.');return}if(/order|sale/.test(q)){openView('orders');say('Showing direct-sale orders.');return}if(/pod|record press|pressing|manufactur|vinyl|cassette/.test(q)){openView('pod');say('Showing physical manufacturing handoffs.');return}if(/user|account|member|administrator/.test(q)){openView('users');say('Here are Stonefellow user accounts and administrator roles.');return}if(/billing|invoice|receipt|email verification|password reset|webhook/.test(q)){openView('customer');say('Here are customer lifecycle, transactional email and recurring billing controls.');return}if(/package|plan|subscription|monthly|trial/.test(q)){openView('packages');say('Here are the public monthly packages and free-trial settings.');return}if(/analytics|listen|audience|plays|streams|revenue|growth|fan value|top supporters|campaign performance|campaign roi|business performance|conversion/.test(q)){openView('analytics');say('Here is Performance Intelligence across listening, CRM growth, recorded revenue, campaigns, merch, membership, tickets, automations and fan value.');return}if(/health|diagnostic|operations|provider status|audit log/.test(q)){openView('operations');say('Here are provider diagnostics, operational events, audit history and publishing readiness.');return}if(/brain|decision|cognit|route|agent audit/.test(q)){openView('brain');say('Here is the Agent Brain decision ledger. It shows JEV routes, Stonefellow actions, context selection and response evaluations.');return}if(/api key|openai|chatgpt|claude|anthropic|elevenlabs|jev|ai provider|llm|voice provider/.test(q)){openView('ai');say('Here are the server-side AI, JEV cognitive routing and voice provider settings.');return}if(/theme|appearance|visual brand|brand color|site color|typeface|typography|dark mode|light mode|color scheme/.test(q)){openView('settings');say('Artist Brand & Visual Theme lives in Settings. Build a safe draft, check contrast readiness, preview the real public site, then publish when ready.');return}if(/storytelling|artist story|biography|bio|timeline|milestone|editorial|release story|song story|track story|show story/.test(q)){openView('settings');say('Artist Story, Editorial & Timeline lives in Settings. Build Stonefellow About copy, editorial essays, release/song/show stories, and historical milestones around the existing catalog.');return}if(/homepage|home page|landing page|splash page|artist homepage/.test(q)){openView('settings');say('Artist Homepage lives in Settings. You can turn the single-artist homepage plugin on or off, reorder sections, and choose featured music, shows and merch.');return}if(/setting|logout/.test(q)){openView('settings');say('Here are admin and folder-access settings.');return}openView('dashboard');say('I can build campaigns, manage releases and artwork, open the knowledge base, scan a music folder, create metadata templates, find missing ISRCs, or show orders and POD handoffs.')}
+  async function adminCommand(raw){const q=String(raw||'').trim().toLowerCase();if(!q)return;if((q.includes('agent action')||q.includes('agent proposal')||q.includes('draft approval'))&&/(show|list|review|open|status)/.test(q)){window.SFAgentCampaigns?.showHistory?.().catch(e=>say(e.message));say('Here are your governed Agent campaign actions and their review states.');return;}if(/\b(?:prepare|draft|create|build)\b.*\b(?:campaign|newsletter|vip offer|free download|discount offer)\b|\b(?:campaign|newsletter)\b.*\b(?:prepare|draft|create|build)\b/.test(q)){await openView('campaigns');setTimeout(()=>window.SFAgentCampaigns?.open?.(q.includes('vip')?'vip':q.includes('download')?'download':q.includes('discount')?'discount':'newsletter'),0);say('I opened an Agent campaign draft for your review. Nothing will be saved or sent without your exact approval.');return;}if(/photo galler|photo archive|visual archive|gallery photo|gallery image/.test(q)){await openView('media');setTimeout(()=>window.SFPhotoGalleriesAdmin?.renderInto?.('photoGalleriesPanel'),0);say('Photo Galleries are inside Media Library. Create the gallery record, reuse managed photos, publish the cover/photos, then publish when readiness is green.');return}if(/missing.*(art|artwork|cover|poster|media)|unused media|broken media|oversized media|media completeness|attach.*(photo|image|artwork|media)|use.*(photo|image|artwork).*for/.test(q)){await openView('media');say('Here is Media Library completeness and usage intelligence. I can show missing artwork, broken or unused assets, and reusable media for releases, shows, campaigns, store products, and the site.');return}if(/media library|media asset|song media|audio upload|artwork upload|photo upload|video upload/.test(q)){await openView('media');say('Here is the Media Library. Upload assets once, inspect extracted metadata, then attach them to songs, releases, shows or campaigns.');return}if(/scan|folder|upload|import/.test(q)){await openView('uploads');say('Attach or rescan a music folder, choose a metadata template, review the detected recordings, then import.');return}if(/distribution|distributor|dsp|spotify|apple music|youtube music|amazon music|bandcamp|release readiness|delivery package|upc|ean|preflight/.test(q)){await openView('distribution');say('Here is Distribution + Publishing for release preflight, identifiers, distributor packages, DSP status and live links.');return}if(/professional inquir|booking inquir|booking request|licensing request|sync request|collaboration request|contact inbox|contact request/.test(q)){await openView('crm');setTimeout(()=>window.SFInquiriesAdmin?.renderInto?.('professionalInquiriesPanel'),0);say('Professional inquiries are inside Fans + CRM, separate from fan marketing consent.');return}if(/press kit|epk|media relations|press contact|journalist|reviewer|radio contact|podcast contact|press outreach|press coverage/.test(q)){await openView('press');say('Here is EPK + Press for electronic press kits, media contacts, governed outreach, coverage, and real EPK engagement.');return}if(/rights|royalt|ownership|split|iswc|pro work|licen[sc]|clearance|ipi|cae|master owner|publishing rights/.test(q)){await openView('rights');say('Here is Rights + Licensing for ownership splits, registrations, licenses and release clearance. Stonefellow does not infer ownership percentages from free-text credits.');return}if(/template|songwriting|metadata default/.test(q)){await openView('templates');say('Metadata templates hold reusable songwriting, rights, PRO, production and release defaults.');return}if(/missing.*isrc|isrc.*missing/.test(q)){app.missingOnly='isrc';await openView('catalog');say('Showing catalog recordings without an ISRC.');return}if(/missing.*writer|writer.*missing/.test(q)){app.missingOnly='writer';await openView('catalog');say('Showing catalog recordings missing writer metadata.');return}if(/songbook|publish.*lyrics|lyrics.*publish|verse|chorus|bridge|lyric annotation|annotate.*lyrics/.test(q)){app.missingOnly='';await openView('catalog');say('Songbook lives inside each Catalog track. Open the recording to edit canonical lyrics, structure verse/chorus/bridge sections, add line annotations, review readiness, and explicitly publish the public Songbook.');return}if(/catalog|song|track/.test(q)){app.missingOnly='';await openView('catalog');say('Here is the master catalog. Click a recording to edit track-specific metadata and its Songbook.');return}if(/knowledge|document|image|folder|reference|notes/.test(q)&&!/scan|upload|import/.test(q)){await openView('knowledge');say('Here is the agent knowledge base. Create folders, upload documents or images, and explicitly choose what the public agent may use.');return}if(/merch|product|inventory|sku|shirt|poster|store item/.test(q)){await openView('products');if(/create|new|add/.test(q))setTimeout(()=>window.SFProductsAdmin?.openProduct?.(''),0);say('Here is Merch + Products. I can help create products, variants, inventory and product media.');return}if(/ticket|rsvp|guest list|check.?in|meet.?greet/.test(q)){await openView('ticketing');say('Here is Tickets + VIP for show offers, reservations, guest lists and check-in.');return}if(/membership|vip|member content|exclusive content|early access|presale/.test(q)){await openView('membership');say('Here is Membership + VIP. Membership benefits extend the existing subscription packages and billing lifecycle.');return}if(/segment|lifecycle|automation|journey|win.?back|fan nurture|audience rule/.test(q)){await openView('automations');say('Here are dynamic fan segments and lifecycle automations. Build reusable audiences, then publish governed journeys with consent-aware actions.');return}if(/campaign|newsletter signup|free download|vip offer|discount offer|fan acquisition|promotion/.test(q)){await openView('campaigns');if(/create|new|build/.test(q))setTimeout(()=>window.SFCampaignAdmin?.openEditor?.(0),0);say('Here is the Campaign Builder. Drag triggers, audience gates, offers, messages and conversion actions onto the canvas.');return}if(/launch plan|release calendar|operating calendar|promotion calendar|milestone|launch readiness|release plan/.test(q)){await openView('calendar');say('Here is the Operating Calendar with source dates, launch milestones, dependencies and readiness.');return}if(/release|album|ep|single|publish|artwork|cover/.test(q)){await openView('releases');say('Here is the release builder and publishing workflow.');return}if(/support case|customer care|shipment|tracking|return|refund|delivery|fulfillment/.test(q)){await openView('fulfillment');say('Here is Fulfillment + Care for shipments, refunds, returns and fan support cases.');return}if(/order|sale/.test(q)){await openView('orders');say('Showing direct-sale orders.');return}if(/pod|record press|pressing|manufactur|vinyl|cassette/.test(q)){await openView('pod');say('Showing physical manufacturing handoffs.');return}if(/user|account|member|administrator/.test(q)){await openView('users');say('Here are Stonefellow user accounts and administrator roles.');return}if(/billing|invoice|receipt|email verification|password reset|webhook/.test(q)){await openView('customer');say('Here are customer lifecycle, transactional email and recurring billing controls.');return}if(/package|plan|subscription|monthly|trial/.test(q)){await openView('packages');say('Here are the public monthly packages and free-trial settings.');return}if(/analytics|listen|audience|plays|streams|revenue|growth|fan value|top supporters|campaign performance|campaign roi|business performance|conversion/.test(q)){await openView('analytics');say('Here is Performance Intelligence across listening, CRM growth, recorded revenue, campaigns, merch, membership, tickets, automations and fan value.');return}if(/health|diagnostic|operations|provider status|audit log/.test(q)){await openView('operations');say('Here are provider diagnostics, operational events, audit history and publishing readiness.');return}if(/brain|decision|cognit|route|agent audit/.test(q)){await openView('brain');say('Here is the Agent Brain decision ledger. It shows JEV routes, Stonefellow actions, context selection and response evaluations.');return}if(/api key|openai|chatgpt|claude|anthropic|elevenlabs|jev|ai provider|llm|voice provider/.test(q)){await openView('ai');say('Here are the server-side AI, JEV cognitive routing and voice provider settings.');return}if(/theme|appearance|visual brand|brand color|site color|typeface|typography|dark mode|light mode|color scheme/.test(q)){await openView('settings');say('Artist Brand & Visual Theme lives in Settings. Build a safe draft, check contrast readiness, preview the real public site, then publish when ready.');return}if(/storytelling|artist story|biography|bio|timeline|milestone|editorial|release story|song story|track story|show story/.test(q)){await openView('settings');say('Artist Story, Editorial & Timeline lives in Settings. Build Stonefellow About copy, editorial essays, release/song/show stories, and historical milestones around the existing catalog.');return}if(/homepage|home page|landing page|splash page|artist homepage/.test(q)){await openView('settings');say('Artist Homepage lives in Settings. You can turn the single-artist homepage plugin on or off, reorder sections, and choose featured music, shows and merch.');return}if(/setting|logout/.test(q)){await openView('settings');say('Here are admin and folder-access settings.');return}await openView('dashboard');say('I can build campaigns, manage releases and artwork, open the knowledge base, scan a music folder, create metadata templates, find missing ISRCs, or show orders and POD handoffs.')}
 
   window.addEventListener?.('pagehide',()=>adminConversationMonitor?.close());
   startApp();

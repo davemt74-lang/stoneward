@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require __DIR__.'/api/bootstrap.php';
+require_once __DIR__.'/api/public-asset-version.php';
 require __DIR__.'/api/pwa-shell.php';
 $host=($_GET['host']??'')==='1';
 $viewer=($host||sf_auth_cookie_value()!=='')?sf_current_user():null;
@@ -58,15 +59,24 @@ $renderSessionShare=static function(bool $host):void {
 <meta name="sf-csrf" content="<?=htmlspecialchars($csrf,ENT_QUOTES,'UTF-8')?>">
 <?php sf_pwa_shell_head($pwaSplash,(string)(sf_site_settings()['media_app_icon']??'')); ?>
 <title><?=$hostDirectory?sf_pwa_shell_attr($profileName).' · Stonefellow':'Stonefellow Jukebox'?></title>
-<link rel="stylesheet" href="assets/css/jukebox.css?v=17">
-<link rel="stylesheet" href="assets/css/pwa-shell.css?v=1">
-<script defer src="assets/js/pwa-shell.js?v=1"></script>
+<link rel="stylesheet" href="assets/css/jukebox.css?v=17<?=sf_public_asset_stamp('assets/css/jukebox.css')?>">
+<link rel="stylesheet" href="assets/css/pwa-shell.css?v=1<?=sf_public_asset_stamp('assets/css/pwa-shell.css')?>">
+<script defer src="assets/js/pwa-shell.js?v=1<?=sf_public_asset_stamp('assets/js/pwa-shell.js')?>"></script>
 <?php if(!$host): ?><script defer src="assets/js/pwa-phone-alerts.js?v=1"></script><?php endif; ?>
-<script defer src="assets/js/jukebox-qr.js?v=1"></script>
-<script defer src="assets/js/jukebox-clock.js?v=1"></script>
-<script defer src="assets/js/vp3-music-player.js?v=1.3.394-hosted1"></script>
-<script defer src="assets/js/jukebox-listener.js?v=6"></script>
-<script defer src="assets/js/jukebox.js?v=21"></script>
+<?php if($sessionId!==''): ?>
+<script defer src="assets/js/jukebox-qr.js?v=1<?=sf_public_asset_stamp('assets/js/jukebox-qr.js')?>"></script>
+<script defer src="assets/js/jukebox-clock.js?v=1<?=sf_public_asset_stamp('assets/js/jukebox-clock.js')?>"></script>
+<script defer src="assets/js/vp3-music-player.js?v=1.3.394-hosted1<?=sf_public_asset_stamp('assets/js/vp3-music-player.js')?>"></script>
+<?php if(!$host): ?><script defer src="assets/js/jukebox-listener.js?v=6<?=sf_public_asset_stamp('assets/js/jukebox-listener.js')?>"></script><?php endif; ?>
+<?php endif; ?>
+<script defer src="assets/js/jukebox.js?v=22<?=sf_public_asset_stamp('assets/js/jukebox.js')?>"></script>
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    if (!document.documentElement.hasAttribute('data-jukebox-ready')) {
+      document.getElementById('jukebox-load-error').hidden = false;
+    }
+  }, {once:true});
+</script>
 </head>
 <body class="<?=$host?'jukebox-host':'jukebox-guest'?>">
 <header class="jukebox-header">
@@ -143,6 +153,7 @@ $renderSessionShare=static function(bool $host):void {
     </div>
 <?php endif; ?>
   </div>
+  <p id="jukebox-load-error" role="alert" hidden>Jukebox controls could not load. <a href="">Reconnect</a></p>
   <p id="status" class="jukebox-status" role="status"></p>
   <section id="session-connection" class="jukebox-connection" aria-label="Session connection" hidden>
     <div class="jukebox-connection-copy">

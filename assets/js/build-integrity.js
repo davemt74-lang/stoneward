@@ -6,7 +6,27 @@
   if(!expected)return;
   const jsVersion=String(window.STONEFELLOW_APP_BUILD||'').trim();
   const cssVersion=getComputedStyle(document.documentElement).getPropertyValue('--stonefellow-builder-css-build').replace(/['"]/g,'').trim();
-  if(jsVersion===expected&&cssVersion===expected)return;
+  // An absent marker can mean a blocked resource. Only a different loaded
+  // version warrants clearing the site's static caches and reloading.
+  const mismatch=[jsVersion,cssVersion].some(version=>version&&version!==expected);
+  if(!mismatch){
+    if(!jsVersion)window.StonefellowBoot?.fail('The page script could not load. Please retry.');
+    if(jsVersion&&!cssVersion){
+      const issue='Record builder styles could not load. Reload to try again.';
+      const syncNotice=()=>{
+        const notice=document.getElementById('sfFeatureIssue');
+        if(!notice)return;
+        const label=notice.querySelector('span');
+        if(document.body.classList.contains('builder-workspace-active')){
+          label.textContent=issue;
+          notice.hidden=false;
+        }else if(label.textContent===issue)notice.hidden=true;
+      };
+      syncNotice();
+      document.addEventListener('stonefellow:navigation',syncNotice);
+    }
+    return;
+  }
   const KEY='stonefellow.asset.recovery.attempted';
   const issue='Your Stonefellow update loaded mixed versions of the page and player. Repairing cached files…';
   const banner=document.createElement('div');

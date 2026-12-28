@@ -80,8 +80,11 @@ test('Central Admin dashboard includes image approval stats and shortcut',()=>{
   const admin=read('admin/assets/admin.js');
   assert.match(admin,/id="sfImageStudioDashboard"/);
   assert.match(admin,/SFImageGenerationAdmin\?\.dashboard\?\.\(/);
-  assert.match(ui,/id="imagegenDashboardOpen"/);
-  assert.match(ui,/c\.needs_review/);
+  assert.match(admin,/id="imagegenDashboardOpen"/);
+  assert.match(admin,/summary\.needs_review/);
+  assert.match(ui,/dashboard=ctx\.renderImageSummary/);
+  assert.match(read('admin/api/state.php'),/'image_summary'=>\$imageSummary/);
+  assert.doesNotMatch(admin.slice(admin.indexOf('  function renderImageSummary('),admin.indexOf('  function renderRecentImports(')),/api\('image-generation\.php'/);
 });
 test('Image Studio keeps separate approval and generation gates',()=>{
   assert.match(ui,/Save prompt draft/);

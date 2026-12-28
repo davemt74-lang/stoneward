@@ -3,7 +3,7 @@
   'use strict';
   const version=document.currentScript?.dataset.build;
   let modal,opener,catalog,quality,settingsPanel,report,csrf,timer,live=true,generation=0,sequence=0,lastKey=0;
-  let reading=false,listenerRefresh=false,operation='',lastProbe=0,probeFailed=false,keyStamp=null,renderStamp='';
+  let denied=false,reading=false,listenerRefresh=false,operation='',lastProbe=0,probeFailed=false,keyStamp=null,renderStamp='';
   const $=part=>modal.querySelector('#runwayDebug'+part);
   const titles={trigger:'Listener request',connection:'Connection',reference:'Reference image',analysis:'Image analysis',script:'Script',
     budget:'Budget',scene:'Scene image',portrait:'Portrait',casting:'Avatar setup',video:'Video',avatar:'Lip sync',voice:'Voice',poll:'Task status',download:'Download',delivery:'Delivery',
@@ -102,7 +102,7 @@
       live=!live;
       $('Live').setAttribute('aria-pressed',String(live));
       $('Live').textContent=live?'Live':'Paused';
-      if(live)refresh();else clearTimeout(timer);
+      if(live)refresh(true);else clearTimeout(timer);
     };
     $('Refresh').onclick=()=>refresh(true);
     $('Filter').onchange=renderEvents;
@@ -293,7 +293,7 @@
   }
   function schedule(){
     clearTimeout(timer);
-    if(live&&modal.open)timer=setTimeout(refresh,5000);
+    if(!denied&&live&&modal.open)timer=setTimeout(refresh,5000);
   }
   // A local refresh runs every five seconds. Balance reads are gated by the server's
   // freshness flag, the saved key, accepted tasks and the one-minute polling interval.
@@ -314,16 +314,24 @@
       (opened||(live&&(changed||active&&Date.now()-lastProbe>=60000)));
   }
   async function refresh(manual=false){
+    if(denied&&!manual)return;
     if(!modal.open||reading||operation)return;
     const token=generation;
     clearTimeout(timer);reading=true;controls();
     let auto=false;
     try{
       const res=await fetch('api/runway-debug.php',{cache:'no-store',credentials:'same-origin'});
+      if(!modal.open||generation!==token)return;
+      if([401,403,429].includes(res.status)){
+        denied=true;live=false;listenerRefresh=false;csrf=null;
+        $('Live').setAttribute('aria-pressed','false');$('Live').textContent='Paused';
+        $('Time').textContent='Live updates paused (HTTP '+res.status+'). Check access before refreshing.';
+        return;
+      }
       const data=await res.json();
       if(!res.ok||!data.ok)throw new Error();
       if(!modal.open||generation!==token||listenerRefresh)return;
-      report=data.report;csrf=data.csrf;
+      denied=false;report=data.report;csrf=data.csrf;
       if(version)report.build='Stoneward v'+version;
       if(unsaved())$('Note').textContent='Save Runway changes first. This report uses the saved key.';
       else if(manual)$('Note').textContent='Report refreshed.';
@@ -402,7 +410,7 @@
       target=document.getElementById('adminProfileToggle');target.click();
     }
     opener=target;
-    generation++;reading=listenerRefresh=false;operation='';keyStamp=null;
+    generation++;denied=false;reading=listenerRefresh=false;operation='';keyStamp=null;
     $('Time').textContent='Reading video activity…';
     $('Copy').disabled=$('Check').disabled=true;
     $('Filter').value='all';
@@ -433,9 +441,18 @@
     if(opener?.isConnected)opener.focus({preventScroll:true});
     document.dispatchEvent(new Event('runway-quality-closed'));
   }
+  // DDD is available from every Admin view. Defer video tooling until invoked.
+  async function launch(target){
+    try{
+      await window.SFAdminModules?.load('ai');
+      open(target);
+    }catch(error){
+      window.STONEFELLOW_ADMIN_CONTEXT?.say('Video production unavailable. '+error.message);
+    }
+  }
   document.addEventListener('click',event=>{
     const target=event.target.closest('[data-runway-debug]');
-    if(target)open(target);
+    if(target)void launch(target);
   });
   document.addEventListener('keydown',event=>{
     if(modal?.open){
@@ -450,6 +467,6 @@
     const now=performance.now();
     sequence=now-lastKey<1500?sequence+1:1;
     lastKey=now;
-    if(sequence===3){event.preventDefault();sequence=0;open(document.activeElement);}
+    if(sequence===3){event.preventDefault();sequence=0;void launch(document.activeElement);}
   },true);
 })();

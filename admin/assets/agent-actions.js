@@ -128,7 +128,7 @@
         setStatus('Campaign draft saved. No publishing or email sending occurred.');
         const id=Number(proposal.result?.campaign_id||0);
         say('Agent draft saved in Campaign Builder for your review.');
-        modal.close();openView('campaigns');
+        modal.close();await openView('campaigns');
         if(id)window.SFCampaignAdmin?.openEditor?.(id);
       }catch(e){setStatus('Execution needs review. Check Campaign Builder and this proposal before attempting anything again.',true);}
     };
@@ -161,16 +161,18 @@
     document.body.appendChild(history);
     history.querySelector('#closeAgentHistory').onclick=()=>history.close();
     history.addEventListener('close',()=>history.remove());
-    history.querySelectorAll('[data-agent-campaign-id]').forEach(button=>button.onclick=()=>{
-      const id=Number(button.dataset.agentCampaignId);history.close();openView('campaigns');window.SFCampaignAdmin?.openEditor?.(id);
+    history.querySelectorAll('[data-agent-campaign-id]').forEach(button=>button.onclick=async()=>{
+      const id=Number(button.dataset.agentCampaignId);history.close();await openView('campaigns');window.SFCampaignAdmin?.openEditor?.(id);
     });
-    history.querySelectorAll('[data-agent-journey-id]').forEach(button=>button.onclick=()=>{
+    history.querySelectorAll('[data-agent-journey-id]').forEach(button=>button.onclick=async()=>{
       const id=Number(button.dataset.agentJourneyId);
-      history.close();openView('automations');
+      history.close();await openView('automations');
       window.SFAutomationsAdmin?.openAutomation?.(id);
     });
-    history.querySelectorAll('[data-agent-stem-song]').forEach(button=>button.onclick=()=>{
-      const id=button.dataset.agentStemSong;history.close();window.SFStemStudio?.open?.(id);
+    history.querySelectorAll('[data-agent-stem-song]').forEach(button=>button.onclick=async()=>{
+      const id=button.dataset.agentStemSong;history.close();
+      try{await window.SFAdminModules.load('stem');await window.SFStemStudio.open(id)}
+      catch(error){say('Stem Studio unavailable. '+error.message)}
     });
     history.querySelectorAll('[data-agent-open-knowledge]').forEach(button=>button.onclick=()=>{
       history.close();openView('knowledge');

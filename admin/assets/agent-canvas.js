@@ -1043,15 +1043,25 @@
       });
     }catch(_){const target=c.canvas.querySelector('#adminAgentSongDrafts');if(target)target.textContent='Private draft list unavailable.';}
   }
-  function action(type){
+  async function action(type){
     const c=ctx();if(!c)return;
     if(type==='brain'){showBrain();return;}
-    if(type==='campaigns'){c.openView('campaigns');setTimeout(()=>window.SFAgentCampaigns?.open?.('newsletter'),0);return;}
-    if(type==='journey'){c.openView('automations');setTimeout(()=>window.SFAutomationsAdmin?.openAutomation?.(0),0);return;}
+    if(type==='campaigns'){if(!await c.openView('campaigns'))return;setTimeout(()=>window.SFAgentCampaigns?.open?.('newsletter'),0);return;}
+    if(type==='journey'){if(!await c.openView('automations'))return;setTimeout(()=>window.SFAutomationsAdmin?.openAutomation?.(0),0);return;}
     if(type==='upload_audio'){
-      c.openView('media');
-      // Must run from the user's own click: browsers forbid agent-initiated file selection.
-      if(typeof window.SFMediaAdmin?.pickUploadFiles==='function')window.SFMediaAdmin.pickUploadFiles('','','audio_candidate');
+      // Open the file dialog during the trusted click, even on the first visit.
+      if(window.SFMediaAdmin){
+        c.openView('media');
+        window.SFMediaAdmin.pickUploadFiles('','','audio_candidate');
+      }else{
+        const picker=document.createElement('input');
+        picker.type='file';picker.multiple=true;picker.accept='.mp3,.wav';
+        picker.onchange=async()=>{
+          if(picker.files.length && await c.openView('media'))
+            window.SFMediaAdmin.pickUploadFiles('','','audio_candidate',null,picker.files);
+        };
+        picker.click();
+      }
       return;
     }
     if(type==='production-review'){c.openView('production-review');return;}

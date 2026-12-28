@@ -21,6 +21,8 @@ function sf_admin_editor_track(array $track): array {
 
 if(($_SERVER['REQUEST_METHOD']??'GET')==='GET'){
     sf_admin_require_auth(false);
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+
     sf_json_response(['ok'=>true,'catalog'=>array_map('sf_admin_editor_track',sf_catalog())]);
 }
 if(($_SERVER['REQUEST_METHOD']??'')!=='POST') sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);

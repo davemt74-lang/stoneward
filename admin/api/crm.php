@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);require __DIR__.'/bootstrap.php';
-$method=$_SERVER['REQUEST_METHOD']??'GET';$me=sf_admin_require_auth($method!=='GET');sf_crm_ensure_schema();
+$method=$_SERVER['REQUEST_METHOD']??'GET';$me=sf_admin_require_auth($method!=='GET');
+if($method==='GET' && session_status()===PHP_SESSION_ACTIVE)session_write_close();
+sf_crm_ensure_schema();
 if($method==='GET'){
     $contactId=max(0,(int)($_GET['contact_id']??0));if($contactId)sf_json_response(['ok'=>true,'detail'=>sf_crm_admin_contact_detail($contactId),'summary'=>sf_crm_admin_summary()]);
     $q=sf_clean_text($_GET['q']??'',120);$posts=sf_db()->query("SELECT p.id,p.user_id,p.body_text,p.status,p.created_at,u.display_name,u.email FROM community_posts p JOIN users u ON u.id=p.user_id ORDER BY p.id DESC LIMIT 100")->fetchAll();

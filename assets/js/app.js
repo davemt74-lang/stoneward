@@ -6,7 +6,19 @@
   const cfg=window.STONEFELLOW_CONFIG||{},site=window.STONEFELLOW_SITE||{},artistHomepageEnabled=!!site.artistHomepageEnabled,homepageTemplate='agent_canvas',fanCommunityEnabled=!!site.fanCommunityEnabled; let releases=window.STONEFELLOW_RELEASES||[], shows=[], catalog=(window.STONEFELLOW_CATALOG||[]).map(x=>({...x,mood:x.mood||[],themes:x.themes||[],credits:x.credits||[]}));
   const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
   const orb=$('#agentOrb'),msg=$('#agentMessage'),status=$('#agentState'),agentInterrupt=$('#agentInterrupt'),chatFooter=$('.chat-footer'),mainCanvas=$('#dynamicCanvas'),starters=$('#starterActions'),input=$('#chatInput'),form=$('#chatForm'),voice=$('#voiceButton'),menu=$('#menuPanel'),splash=$('#splashScreen'),footerPlayer=$('#footerPlayer'),audio=$('#persistentAudio'),playerArtwork=$('#playerArtwork'),playerTitle=$('#playerTitle'),playerRelease=$('#playerRelease'),playerPlaybackStatus=$('#playerPlaybackStatus'),playerToggle=$('#playerToggle'),playerPrev=$('#playerPrev'),playerNext=$('#playerNext'),playerSeek=$('#playerSeek'),playerCurrent=$('#playerCurrent'),playerDuration=$('#playerDuration'),playerClose=$('#playerClose'),notificationButton=$('#notificationButton'),notificationBadge=$('#notificationBadge'),notificationDrawer=$('#notificationDrawer'),notificationBackdrop=$('#notificationBackdrop'),notificationClose=$('#notificationClose'),drawerContent=$('#drawerContent'),drawerUnreadCount=$('#drawerUnreadCount'),playerQueueButton=$('#playerQueueButton'),playerQueueCount=$('#playerQueueCount'),queueDrawer=$('#queueDrawer'),queueBackdrop=$('#queueBackdrop'),queueClose=$('#queueClose'),queueContent=$('#queueContent'),queueDrawerCount=$('#queueDrawerCount'),queueClear=$('#queueClear'),quickButton=$('#chatQuickButton'),quickMenu=$('#chatQuickMenu'),chatPopup=$('#agentChatPopup'),chatToggle=$('#agentChatToggle'),chatPopupClose=$('#agentChatClose'),chatPopupNew=$('#agentChatNew'),chatPopupMessages=$('#agentChatPopupMessages'),chatPopupState=$('#agentChatPopupState');
-  const playbackLifecycle=window.StonefellowPlaybackLifecycle.create();
+  function featureIssue(message){
+    const notice=$('#sfFeatureIssue');
+    if(!notice)return;
+    $('span',notice).textContent=message;
+    notice.hidden=false;
+  }
+  // Passive player events still fire on a content page without a player.
+  // Reject playback rather than attempting a different source or queue item.
+  const playbackLifecycle=window.StonefellowPlaybackLifecycle?.create?.()||{
+    unavailable:true,begin(){},token(){return null},isCurrent(){return false},claimEnded(){return false},
+    remember(){},position(){return 0},allowNetworkRetry(){return false},note(){},events(){return []}
+  };
+  if(playbackLifecycle.unavailable)featureIssue('The music player could not load. You can still browse this page.');
   const hasPlayableAudio=track=>window.SFVP3Music?.hasPlayableSource(track)??(!!track&&!track.vp3_hosted&&track.audio_source?.kind!=='vp3'&&track.audio_publishing_mode!=='vp3_stream_only'&&typeof track.audio==='string'&&track.audio!=='');
   let vp3Main=null;
   let playbackWantsAudio=false,playbackBufferTimer=null,pendingNetworkRecovery=null,queueAdvancePending=false;
@@ -26,7 +38,7 @@
   const defaultBuild=()=>({version:4,format:'vinyl',title:'My Stonefellow Record',theme:'desert',A:[],B:[],playerModules:{base:'base-studio',platter:'platter-classic',arm:'arm-studio',label:'label-classic',effect:'effect-none'},coverFront:'stonefellow',coverBack:'stonefellow',customNote:'',savedAt:null});
   const bootAuth=window.STONEFELLOW_AUTH_BOOTSTRAP||{authenticated:false,user:null};
   const st={auth:{loaded:true,authenticated:!!bootAuth.authenticated,user:bootAuth.user||null,csrf:null},plans:[],selectedPlanId:null,conversationId:localStorage.getItem('stonefellow.agent.conversation')||'',conversationOn:false,voiceAudio:null,track:null,playing:false,audio:audio,builder:(newBuild&&newBuild.version===4)?newBuild:(legacyBuildV3?{...defaultBuild(),...legacyBuildV3,version:4}:(legacyBuildV2?{...defaultBuild(),...legacyBuildV2,version:4}:defaultBuild())),builderDrafts:{loaded:false,items:[],activeId:Number(localStorage.getItem('stonefellow.build.draft.id')||0)},cart:readJSON('stonefellow.cart.v03',[]),campaignCode:localStorage.getItem('stonefellow.campaign.code')||'',store:null,drawer:{mode:'activity',tab:'notifications',data:null},listenSession:localStorage.getItem('stonefellow.listen.session')||'',lastProgressAt:0,playSource:'player',playlistPlayback:restoreTemporaryPlaylist(),personalization:{loaded:false,favorites:{tracks:[],releases:[]},continue_listening:[],history:[],recommendations:{personalized:false,summary:'',signals:{},items:[]}},playlists:{loaded:false,items:[]},historyPage:{rows:[],sessions:[],summary:null,nextBefore:null,loaded:false},agentSession:{id:'',title:'',mode:'',status:'',currentIndex:0,tracks:[]},queue:{loaded:false,items:[],open:false,history:readJSON('stonefellow.queue.history.v1',[])},home:{loaded:false,data:null},fanEngagementLoaded:false};
-  const syncSystemPlayer=window.StonefellowPlaybackLifecycle.bindMediaSession({audio,getTrack:()=>st.track,getActions:systemPlayerActions,getPresentation:playerPresentation});
+  const syncSystemPlayer=window.StonefellowPlaybackLifecycle?.bindMediaSession?.({audio,getTrack:()=>st.track,getActions:systemPlayerActions,getPresentation:playerPresentation})||(()=>{});
   const drawerTitle=$('#activityDrawerTitle'),drawerCartCount=$('#drawerCartCount'),drawerTools=$('#activityDrawerTools'),chatFooterRestore=$('#chatFooterRestore'),chatFooterHide=$('#chatFooterHide');
   let drawerRenderSequence=0;
   let drawerReturnFocus=null,queueReturnFocus=null;
@@ -1978,7 +1990,7 @@
     }finally{if(accountPhotoPreferencesRequest===pending)accountPhotoPreferencesRequest=null;}
   }
   async function renderAccount(){
-    await loadAuth(true);if(!st.auth.authenticated){renderLogin();return}let j;try{j=await api('account.php')}catch(e){if(e.payload?.error==='authentication_required'){st.auth={loaded:true,authenticated:false,user:null,csrf:null};syncAuthMenu();renderLogin();return}throw e}
+    await loadAuth(!initialRoutePending);if(!st.auth.authenticated){renderLogin();return}let j;try{j=await api('account.php')}catch(e){if(e.payload?.error==='authentication_required'){st.auth={loaded:true,authenticated:false,user:null,csrf:null};syncAuthMenu();renderLogin();return}throw e}
     st.auth.user=j.user;st.auth.authenticated=true;st.auth.csrf=j.csrf||st.auth.csrf;syncAuthMenu();const orders=j.orders||[],ent=j.entitlement||{},sub=ent.subscription||{},saved=j.saved_builds||[],library=j.library||[],life=j.lifecycle||{},invoices=j.invoices||[],sessions=j.sessions||[],personal=j.personalization||{favorites:{tracks:[],releases:[]},continue_listening:[],history:[],recommendations:{personalized:false,summary:'',signals:{},items:[]}},playlists=j.playlists||[],notificationPrefs=j.notification_preferences||[],myLibrary=j.my_library||{summary:{}},fanCrm=j.fan_crm||{},privacy=j.privacy||{};st.personalization={loaded:true,...personal};st.playlists={loaded:true,items:playlists};const favTracks=personal.favorites?.tracks||[],favReleases=personal.favorites?.releases||[],continueRows=personal.continue_listening||[],history=personal.history||[],recommendations=personal.recommendations?.items||[];const membership=ent.membership||{},paidManaged=(sub.provider||'local')==='stripe'&&!!sub.provider_subscription_id;
     const notificationPrefsHtml=`<div class="account-orders notification-preferences"><div class="module-kicker account-section-head"><span>NOTIFICATIONS</span><button class="text-control" id="saveNotificationPreferences" type="button">Save preferences</button></div><p class="player-note">Choose which personalized reminders appear in Stonefellow or are sent by email. Account, security, and order service messages remain enabled.</p><div class="notification-preference-list">${notificationPrefs.map(p=>`<div class="notification-preference-row" data-notification-category="${esc(p.category)}"><div><strong>${esc(p.label||p.category)}</strong><small>${esc(p.description||'')}</small></div><label><input type="checkbox" data-notification-in-app ${p.in_app_enabled?'checked':''}> In app</label><label><input type="checkbox" data-notification-email ${p.email_enabled?'checked':''}> Email</label></div>`).join('')}</div></div>`;
     const fanPrefsHtml=`<div class="account-orders fan-preferences"><div class="module-kicker account-section-head"><span>FAN + AGENT</span><button class="text-control" id="saveFanPreferences" type="button">Save preferences</button></div><p class="player-note">Control newsletter email and whether the Stonefellow Agent can proactively greet or suggest something based on your recent activity. Automatic Agent touches are in-app and logged in Agent Brain.</p><div class="fan-preference-grid"><label><input id="fanNewsletterOptIn" type="checkbox" ${fanCrm.marketing_opt_in?'checked':''}> Stonefellow newsletter</label><label><input id="fanAutoEngage" type="checkbox" ${fanCrm.agent_auto_engage!==false?'checked':''}> Proactive Agent interaction</label></div></div>`;
@@ -2040,7 +2052,7 @@
   function downloadPrivacyJson(filename,data){const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename||'stonefellow-account-export.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
   function privacyEventRows(rows=[]){return rows.length?'<div class="privacy-event-list">'+rows.map(x=>'<div><strong>'+esc(String(x.event_type||'privacy event').replaceAll('_',' '))+'</strong><small>'+esc(String(x.created_at||'').replace('T',' ').slice(0,19))+'</small></div>').join('')+'</div>':'<p class="player-note">No recent privacy changes.</p>'}
   async function renderPrivacyCenter(){
-    await loadAuth(true);if(!st.auth.authenticated){renderLogin();return}let j;try{j=await api('privacy.php')}catch(e){if(e.payload?.error==='authentication_required'){renderLogin();return}throw e}
+    await loadAuth(!initialRoutePending);if(!st.auth.authenticated){renderLogin();return}let j;try{j=await api('privacy.php')}catch(e){if(e.payload?.error==='authentication_required'){renderLogin();return}throw e}
     const p=j.privacy||{},profile=p.profile||{},blockers=p.closure_blockers||[],events=p.recent_privacy_events||[],browserTz=Intl.DateTimeFormat().resolvedOptions().timeZone||'';
     canvas.innerHTML='<article class="module privacy-center"><div class="module-kicker">ACCOUNT · PROFILE + PRIVACY</div><div class="privacy-head"><div><h2>Your Stonefellow data</h2><p class="player-note">Control the profile details Stonefellow uses, whether future listening is tied to your account, and whether your activity is used for personalized recommendations.</p></div><button class="text-control" type="button" data-view="account">Back to account</button></div><section class="privacy-panel"><div class="module-kicker">PROFILE + PERSONALIZATION</div><form id="privacyProfileForm" class="privacy-profile-form"><label>Timezone<input name="timezone" list="privacyTimezoneList" value="'+esc(profile.timezone||browserTz)+'" placeholder="America/Phoenix"><datalist id="privacyTimezoneList">'+(browserTz?'<option value="'+esc(browserTz)+'">':'')+'<option value="America/Phoenix"><option value="America/Los_Angeles"><option value="America/Denver"><option value="America/Chicago"><option value="America/New_York"><option value="UTC"></datalist></label><label>Country code<input name="country_code" maxlength="2" value="'+esc(profile.country_code||'')+'" placeholder="US"></label><label>Locale<input name="locale" maxlength="20" value="'+esc(profile.locale||'en-US')+'" placeholder="en-US"></label><label class="privacy-switch"><input type="checkbox" name="listening_history_enabled" '+(profile.listening_history_enabled!==false?'checked':'')+'><span><strong>Save listening history</strong><small>When off, new listening events remain anonymous and Continue Listening stops updating.</small></span></label><label class="privacy-switch"><input type="checkbox" name="personalization_enabled" '+(profile.personalization_enabled!==false?'checked':'')+'><span><strong>Use my activity for personalization</strong><small>When off, recommendations and Agent music ranking stop using favorites, listening, playlists and feedback.</small></span></label><div class="actions"><button class="buy-primary" type="submit">Save profile + privacy</button><span id="privacyProfileStatus" class="auth-error"></span></div></form></section><section class="privacy-panel"><div class="module-kicker">YOUR DATA</div><p class="player-note">Exports include account/profile information, library, listening history, playlists, purchases, invoices, Agent conversations, support history and identifiable telemetry associated with your account.</p><div class="privacy-action-grid"><button class="text-control" id="privacyExport" type="button">Download my data</button><button class="text-control" id="privacyClearHistory" type="button">Clear listening history</button><button class="text-control" id="privacyResetPersonalization" type="button">Reset personalization signals</button><button class="text-control" id="privacyClearSearch" type="button">Clear search/discovery activity</button><button class="text-control" id="privacyClearAgent" type="button">Clear Agent conversation history and canvas scenes</button></div></section><section class="privacy-panel"><div class="module-kicker">RECENT PRIVACY ACTIVITY</div>'+privacyEventRows(events)+'</section><section class="privacy-panel privacy-danger"><div class="module-kicker">CLOSE ACCOUNT</div><h3>Close your Stonefellow account</h3><p class="player-note">'+esc(p.retention_note||'')+'</p>'+(blockers.length?'<div class="account-alert"><div><strong>Closure is currently blocked</strong><span>'+esc(blockers.join(' '))+'</span></div></div>':'<p class="player-note">Closing your account signs you out everywhere, removes or anonymizes fan-behavior/profile data, archives newsletter identity, and disables future login.</p>')+'<form id="privacyCloseForm" class="privacy-close-form"><label>Current password<input name="current_password" type="password" autocomplete="current-password" required '+(blockers.length?'disabled':'')+'></label><label>Type DELETE<input name="confirmation" autocomplete="off" required pattern="DELETE" '+(blockers.length?'disabled':'')+'></label><button class="danger-button" type="submit" '+(blockers.length?'disabled':'')+'>Close account permanently</button><p id="privacyCloseStatus" class="auth-error"></p></form></section></article>';
     bind(canvas);
@@ -3086,7 +3098,13 @@
       if(count===3){count=0;if(toggleCanvasDebug())event.preventDefault();}
     },true);
   }
-  let codingModelMemory=null,codingModelMenuOwner='',codingModelMenuRequest=null,codingModelMenuLoadedAt=0;
+  let codingModelMemory=null,codingModelMenuOwner=null,codingModelMenuRequest=null,codingModelMenuLoadedAt=0,codingModelDenied=false;
+  function codingModelOwner(){
+    const owner=canvasOwner(),site=window.STONEFELLOW_SITE;
+    if(!owner||site?.agentAvailable!==true)return '';
+    if(site.streamingSite&&owner!==String(window.STONEFELLOW_AUTH_BOOTSTRAP?.user?.id))return '';
+    return owner;
+  }
   function canvasCodingModelKey(owner){
     const apiPath=new URL(cfg.apiBase||'api',document.baseURI).pathname;
     return 'stonefellow.codingModel.'+apiPath+':'+owner;
@@ -3138,9 +3156,10 @@
     if(focused!==null)(nextFocus||picker.querySelector(':checked'))?.focus({preventScroll:true});
   }
   function syncCanvasCodingModelMenu(){
-    const picker=$('#menuCodingModelOptions'),owner=canvasOwner();
+    const picker=$('#menuCodingModelOptions'),owner=codingModelOwner();
     if(!picker||owner===codingModelMenuOwner)return;
     codingModelMenuOwner=owner;
+    codingModelDenied=false;
     codingModelMenuRequest?.abort();
     codingModelMenuRequest=null;
     codingModelMenuLoadedAt=0;
@@ -3150,15 +3169,15 @@
     $('#menuCodingModelStatus').textContent='';
     const choice=selectedCanvasCodingModel(owner);
     renderCanvasCodingModelMenu(picker,choice?[choice]:[],choice);
-    if(owner)void refreshCanvasCodingModelMenu();
   }
   async function refreshCanvasCodingModelMenu(force=false){
-    const picker=$('#menuCodingModelOptions'),owner=canvasOwner();
-    if(!picker||!owner||codingModelMenuRequest||(!force&&Date.now()-codingModelMenuLoadedAt<60000))return;
+    const picker=$('#menuCodingModelOptions'),owner=codingModelOwner();
+    if(!picker||!owner||codingModelDenied||codingModelMenuRequest||owner!==codingModelMenuOwner)return;
+    if(!force&&(!$('#menuCodingModelField')?.open||(codingModelMenuLoadedAt&&Date.now()-codingModelMenuLoadedAt<60000)))return;
     const status=$('#menuCodingModelStatus');
     const request=new AbortController();
     codingModelMenuRequest=request;
-    const active=()=>!request.signal.aborted&&codingModelMenuRequest===request&&canvasOwner()===owner;
+    const active=()=>!request.signal.aborted&&codingModelMenuRequest===request&&codingModelOwner()===owner;
     if(!codingModelMenuLoadedAt)status.textContent='Loading coding models…';
     try{
       const response=await api('agent-scene.php?models=1',undefined,request.signal);
@@ -3172,8 +3191,13 @@
       renderCanvasCodingModelMenu(picker,models,stale?null:choice);
       status.textContent=stale?'The previous coding model is no longer available.':
         models.length?'For canvas builds and revisions.':'No coding model overrides are available.';
-    }catch(_){
-      if(active())status.textContent='Coding models could not be loaded. You can still use the default.';
+    }catch(error){
+      if(active()){
+        codingModelDenied=[401,403].includes(error.status);
+        if(codingModelDenied)renderCanvasCodingModelMenu(picker,[],null);
+        status.textContent=codingModelDenied?'Coding model selection is unavailable for this account.':
+          'Coding models could not be loaded. You can still use the default.';
+      }
     }finally{
       if(active())codingModelMenuRequest=null;
     }
@@ -3182,13 +3206,14 @@
     const picker=$('#menuCodingModelOptions');
     if(!picker)return;
     picker.addEventListener('change',event=>{
-      const owner=canvasOwner(),input=event.target;
+      const owner=codingModelOwner(),input=event.target;
       if(!owner||owner!==codingModelMenuOwner||input.name!=='coding-model-choice'||!input.checked)return;
       const choice=input.value?canvasCodingModel(JSON.parse(input.value)):null;
       setCanvasCodingModel(owner,choice);
       $('#menuCodingModelCurrent').textContent=canvasCodingModelLabel(choice);
     });
     const field=$('#menuCodingModelField');
+    field.addEventListener('toggle',()=>{if(field.open)void refreshCanvasCodingModelMenu()});
     field.addEventListener('keydown',event=>{
       if(event.key!=='Escape'||!field.open)return;
       event.preventDefault();event.stopPropagation();
@@ -5129,6 +5154,7 @@
       throw error;
     }
   }
+  let initialRoutePending=true;
   async function renderNavigation(view='home',params={},push=true){
     if(!agentAvailable&&['home','agent','agent-chat','agent-brain'].includes(view))return backToMusic();
     if(view!=='canvas-gallery'){canvasAppNotifications.current?.close(false);canvasGalleryView?.destroy();canvasGalleryView=null;cancelGalleryOpen();}
@@ -5149,13 +5175,18 @@
     }
     const nativePanel=view!=='home'&&view!=='builder'&&homepageTemplate==='agent_canvas'&&window.SFPublicAgentCanvas?.active?.();
     canvas=nativePanel?(window.SFPublicAgentCanvas.openPage?.(view)||mainCanvas):mainCanvas;
-    document.body.classList.toggle('builder-workspace-active',view==='builder');if(view!=='home')document.body.classList.remove('artist-home-active','artist-home-chat-hidden');await refreshSiteData();if(st.auth.authenticated&&['home','music','releases','archive','shows','show','community','store','track','release','account','library'].includes(view))await loadPersonalization();if(view==='home'){await renderHome()}else if(view==='press'){await renderPress(params.slug||'',params.token||'')}else if(view==='story'){await renderEditorialStory(params.slug||'')}else if(view==='contact'){await renderContact(params)}else if(view==='canvas-gallery'){await renderCanvasGallery(params)}else if(view==='world'){await renderArtistWorld(params)}else if(view==='videos'){await renderVideos()}else if(view==='video'){await renderVideo(params.slug||'')}else if(view==='photos'){await renderPhotos()}else if(view==='photo'){await renderPhotoGallery(params.slug||'')}else if(view==='search'){await renderSiteSearch(params)}else if(view==='campaign'){await renderCampaign(params.slug||'')}else if(view==='music'){await renderCatalog(params)}else if(view==='releases'){renderReleases()}else if(view==='archive'){renderArchive()}else if(view==='shows'){renderShows()}else if(view==='show'){renderShow(params.id||'')}else if(view==='tickets'){await renderTickets({show_id:params.id||''})}else if(view==='community'){await renderCommunity(params)}else if(view==='newsletter'){renderNewsletter()}else if(view==='store'){await renderStore(params)}else if(view==='playlist'){await renderPlaylist(params.id||0)}else if(view==='history'){await renderListeningHistory(true)}else if(view==='library'){await renderMyLibrary(params)}else if(view==='builder'){window.scrollTo(0,0);renderBuilder()}else if(view==='cart'){await renderCart()}else if(view==='checkout'){await renderCheckout()}else if(view==='about'){await renderAbout()}else if(view==='privacy'){renderLegal('privacy')}else if(view==='terms'){renderLegal('terms')}else if(view==='plans'){await renderPlans()}else if(view==='membership'){await renderMembership()}else if(view==='login'){await loadAuth();st.auth.authenticated?await renderAccount():renderLogin()}else if(view==='register'){await loadAuth();st.auth.authenticated?await renderAccount():renderRegister(params)}else if(view==='forgot-password'){renderForgotPassword()}else if(view==='reset-password'){renderResetPassword(params.token||'')}else if(view==='verify-email'){await renderVerifyEmail(params.token||'')}else if(view==='capture'){await renderCreativeCapture()}else if(view==='team'){await renderTeamWorkspace()}else if(view==='account'){await renderAccount()}else if(view==='account-privacy'){await renderPrivacyCenter()}else if(view==='agent-brain'){await renderMyAgentBrain()}else if(view==='agent-chat'){await renderMyAgentConversation()}else if(view==='order'){await renderOrderDetail(params.id||'')}else if(view==='track'){const t=trackById(params.id);if(t)renderStory(t);else await renderCatalog({})}else if(view==='release'){openRelease(params.id,false)}else{await renderHome();view='home'}bindShareButtons(canvas);if(push)setUrl(view,params);else syncSeo(view,params);document.dispatchEvent(new CustomEvent('stonefellow:navigation',{detail:{view,params}}))}
+    document.body.classList.toggle('builder-workspace-active',view==='builder');if(view!=='home')document.body.classList.remove('artist-home-active','artist-home-chat-hidden');if(!initialRoutePending)await refreshSiteData();if(st.auth.authenticated&&['home','music','releases','archive','shows','show','community','store','track','release','account','library'].includes(view))await loadPersonalization();if(view==='home'){await renderHome()}else if(view==='press'){await renderPress(params.slug||'',params.token||'')}else if(view==='story'){await renderEditorialStory(params.slug||'')}else if(view==='contact'){await renderContact(params)}else if(view==='canvas-gallery'){await renderCanvasGallery(params)}else if(view==='world'){await renderArtistWorld(params)}else if(view==='videos'){await renderVideos()}else if(view==='video'){await renderVideo(params.slug||'')}else if(view==='photos'){await renderPhotos()}else if(view==='photo'){await renderPhotoGallery(params.slug||'')}else if(view==='search'){await renderSiteSearch(params)}else if(view==='campaign'){await renderCampaign(params.slug||'')}else if(view==='music'){await renderCatalog(params)}else if(view==='releases'){renderReleases()}else if(view==='archive'){renderArchive()}else if(view==='shows'){renderShows()}else if(view==='show'){renderShow(params.id||'')}else if(view==='tickets'){await renderTickets({show_id:params.id||''})}else if(view==='community'){await renderCommunity(params)}else if(view==='newsletter'){renderNewsletter()}else if(view==='store'){await renderStore(params)}else if(view==='playlist'){await renderPlaylist(params.id||0)}else if(view==='history'){await renderListeningHistory(true)}else if(view==='library'){await renderMyLibrary(params)}else if(view==='builder'){window.scrollTo(0,0);renderBuilder()}else if(view==='cart'){await renderCart()}else if(view==='checkout'){await renderCheckout()}else if(view==='about'){await renderAbout()}else if(view==='privacy'){renderLegal('privacy')}else if(view==='terms'){renderLegal('terms')}else if(view==='plans'){await renderPlans()}else if(view==='membership'){await renderMembership()}else if(view==='login'){await loadAuth();st.auth.authenticated?await renderAccount():renderLogin()}else if(view==='register'){await loadAuth();if(st.auth.authenticated)await renderAccount();else{await loadPlans();renderRegister(params)}}else if(view==='forgot-password'){renderForgotPassword()}else if(view==='reset-password'){renderResetPassword(params.token||'')}else if(view==='verify-email'){await renderVerifyEmail(params.token||'')}else if(view==='capture'){await renderCreativeCapture()}else if(view==='team'){await renderTeamWorkspace()}else if(view==='account'){await renderAccount()}else if(view==='account-privacy'){await renderPrivacyCenter()}else if(view==='agent-brain'){await renderMyAgentBrain()}else if(view==='agent-chat'){await renderMyAgentConversation()}else if(view==='order'){await renderOrderDetail(params.id||'')}else if(view==='track'){const t=trackById(params.id);if(t)renderStory(t);else await renderCatalog({})}else if(view==='release'){openRelease(params.id,false)}else{await renderHome();view='home'}bindShareButtons(canvas);if(push)setUrl(view,params);else syncSeo(view,params);document.dispatchEvent(new CustomEvent('stonefellow:navigation',{detail:{view,params}}))}
   async function routeFromLocation(){const u=new URL(location.href),initial=window.STONEFELLOW_INITIAL_ROUTE||{},view=u.searchParams.get('view')||initial.view||'home',hashParams=new URLSearchParams(u.hash.replace(/^#/,'')),params={id:u.searchParams.get('id')||initial.id||'',plan:u.searchParams.get('plan')||'',token:u.searchParams.get('token')||hashParams.get('token')||'',q:u.searchParams.get('q')||'',type:u.searchParams.get('type')||'all',mood:u.searchParams.get('mood')||'',theme:u.searchParams.get('theme')||'',release:u.searchParams.get('release')||'',year:u.searchParams.get('year')||'',energy:u.searchParams.get('energy')||'',sort:u.searchParams.get('sort')||'relevance',tab:u.searchParams.get('tab')||'',open:u.searchParams.get('open')||'',collection:u.searchParams.get('collection')||'',newsletter:u.searchParams.get('newsletter')||'',unsubscribe:u.searchParams.get('unsubscribe')||'',slug:u.searchParams.get('slug')||initial.slug||''};if(!window.__STONEFELLOW_DISCOVERY_RECORDED){window.__STONEFELLOW_DISCOVERY_RECORDED=true;recordDiscovery('landing',{route_type:view,route_id:params.id||params.slug||''})}
 
     if(view==='agent')return navigate('home',{},false);
     if(agentAvailable&&homepageTemplate==='agent_canvas'&&view!=='home'&&view!=='builder'&&!window.SFPublicAgentCanvas?.active?.()){
       canvas=mainCanvas;
-      await renderHome();
+      if(window.SFPublicAgentCanvas?.mount)await renderHome();
+      else{
+        document.body.classList.remove('sf-agent-canvas-active');
+        document.body.classList.add('sf-no-agent');
+        featureIssue('Agent Canvas could not load. You can still browse this page.');
+      }
       return navigate(view,params,false);
     }
     return navigate(view,params,false);
@@ -5343,6 +5374,10 @@
     return true;
   }
   function play(t,resumeAt=0,source='player',keepPlaylist=false,onFailure=null,listeningContext=null){
+    if(playbackLifecycle.unavailable){
+      featureIssue('The music player could not load. Reload to try again.');
+      return Promise.resolve(false);
+    }
     const latest=t?.id&&trackById(t.id);
     if(latest?.vp3_hosted)t=latest;
     if(!hasPlayableAudio(t))return Promise.resolve(false);
@@ -6204,7 +6239,9 @@
     if(event.key==='Escape'&&menu?.open){event.preventDefault();closeMenu();$('#menuButton')?.focus({preventScroll:true})}
   });
   menu?.addEventListener('click',event=>{
-    const choice=event.target.closest?.('[data-sf-atmosphere]');
+    // The page itself carries the current atmosphere. Only preset buttons
+    // inside this menu should close it when selecting an option.
+    const choice=event.target.closest?.('button[data-sf-atmosphere]');
     if(!choice)return;
     if(window.SFPublicAgentCanvas?.setAtmosphere?.(choice.dataset.sfAtmosphere))closeMenu();
   });
@@ -6561,11 +6598,12 @@
   });
   if(splash){const revision=splash.dataset.revision||'1',key='stonefellow.splash.seen.'+revision;if(sessionStorage.getItem(key)==='1')splash.hidden=true;const enter=$('#splashEnter');if(enter)enter.onclick=()=>{sessionStorage.setItem(key,'1');splash.hidden=true;input?.focus()}}
   $$('.social-links [data-social]').forEach(a=>{const u=cfg.socials?.[a.dataset.social];if(u&&u!=='#'){a.href=u;a.target='_blank';a.rel='noopener'}else a.onclick=e=>e.preventDefault()});
-  bind(document);loadStore();window.StonefellowBoot?.step(32,'Connecting to Stonefellow');
-  Promise.allSettled([loadAuth(true).then(()=>Promise.allSettled([loadAgentListeningSession(),loadQueue(true)])),loadPlans(),refreshSiteData()]).finally(async()=>{
+  // The cart and checkout load payment mode on demand.
+  bind(document);window.StonefellowBoot?.step(32,'Connecting to Stonefellow');
+  Promise.allSettled([loadAuth(true).then(()=>Promise.allSettled([loadAgentListeningSession(),loadQueue(true)])),refreshSiteData()]).finally(async()=>{
     try{
       window.StonefellowBoot?.step(68,agentAvailable?'Building Agent Canvas':'Loading page');
-      await routeFromLocation();
+      try{await routeFromLocation()}finally{initialRoutePending=false}
       void reviewVideoReply();
       window.StonefellowBoot?.step(88,'Loading atmosphere');
       const activeAtmosphere=window.SFPublicAgentCanvas?.active?.()?window.SFPublicAgentCanvas.getAtmosphere?.():null;

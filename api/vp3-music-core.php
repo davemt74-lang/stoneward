@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/vp3-connect-v2.php';
+require_once __DIR__.'/vp3-provider-http.php';
 
 /** ML2C: one private VP3 provider connection and recoverable explicit catalog imports. */
 const SF_VP3_MUSIC_PROTOCOL = 'stoneward_vp3_music_v1';
@@ -8,7 +9,11 @@ const SF_VP3_PROVIDER_PROTOCOL = 'vp3_music_provider_v1';
 
 final class SfVp3MusicException extends RuntimeException {
     public function __construct(public readonly string $publicCode, string $message,
-        public readonly int $httpStatus=422, public readonly bool $retryable=false) { parent::__construct($message); }
+        public readonly int $httpStatus=422, public readonly bool $retryable=false,
+        public readonly array $provider=[]) { parent::__construct($message); }
+    public function blocksBatch():bool {
+        return !empty($this->provider)||in_array($this->httpStatus,[401,403,429],true);
+    }
 }
 function sf_vp3_music_fail(string $code,string $message,int $status=422,bool $retryable=false): never {
     throw new SfVp3MusicException($code,$message,$status,$retryable);
@@ -121,6 +126,7 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
     if($publishing)$url=substr($url,0,-strlen('music-provider-v1.php')).'music-provider-publish-v1.php';
     $encoded=$body===null?null:sf_vp3_music_json($body);
     if($encoded!==null&&strlen($encoded)>32768)sf_vp3_music_fail('request_too_large','The selected music request is too large.');
+    $started=hrtime(true);$responseHeaders=[];
     // Only a trusted PHP caller can supply this seam. HTTP fields and environment variables cannot enable it.
     if(isset($context['transport'])&&is_callable($context['transport'])){
         $response=($context['transport'])($url,$method,$body,$bearer,$upload);
@@ -131,7 +137,8 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
         $headers=['Accept: application/json'];
         if($body!==null&&!$upload)$headers[]='Content-Type: application/json';
         if($bearer!==null)$headers[]='Authorization: Bearer '.$bearer;
-        curl_setopt_array($ch,[CURLOPT_CUSTOMREQUEST=>$method,CURLOPT_HTTPHEADER=>$headers,
+        curl_setopt_array($ch,[CURLOPT_HEADERFUNCTION=>sf_vp3_response_headers($responseHeaders),
+            CURLOPT_CUSTOMREQUEST=>$method,CURLOPT_HTTPHEADER=>$headers,
             CURLOPT_FOLLOWLOCATION=>false,CURLOPT_MAXREDIRS=>0,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
             CURLOPT_REDIR_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
             CURLOPT_PROXY=>'',CURLOPT_NETRC=>CURL_NETRC_IGNORED,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>$upload?110:20,
@@ -148,15 +155,15 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
         if($ok===false)sf_vp3_music_fail('provider_unreachable','VP3 could not be reached. Check the server connection and try again.',503,true);
         if($publishing&&$status===413)sf_vp3_music_fail('upload_too_large','The recording exceeds the VP3 server upload limit.',413);
         if($publishing&&$status===404)sf_vp3_music_fail('upgrade_required','Update VP3 Cloud and run Database Upgrade to enable VP3 Connect.',409);
-        if($status!==406&&trim(explode(';',$contentType)[0])!=='application/json')
-            sf_vp3_music_fail('provider_response_invalid','VP3 returned an unsupported response.',502);
-        $response=['status'=>$status,'body'=>$status===406?null:json_decode($bytes,true,64)];
+        $mime=trim(explode(';',$contentType)[0]);
+        $response=['status'=>$status,'body'=>$mime==='application/json'?json_decode($bytes,true,64):null,
+            'content_type'=>$mime,'headers'=>$responseHeaders];
     }
-    if(is_array($response)&&($response['status']??null)===406){
-        // A host may reject a request with an HTML page before VP3 runs.
-        // Never include its response, the credential or request data in the UI.
-        $endpoint=$publishing?'music-provider-publish-v1.php':'music-provider-v1.php';
-        sf_vp3_music_fail('provider_http_406','VP3 hosting rejected '.$method.' /api/'.$endpoint.' (HTTP 406). Check the hosting security log at '.gmdate('Y-m-d H:i:s').' UTC.',502);
+    if(is_array($response)&&is_int($response['status']??null)){
+        $mime=strtolower(trim(explode(';',(string)($response['content_type']??'application/json'))[0]));
+        sf_vp3_provider_http($response['status'],$mime,$response['headers']??[],$method,
+            $publishing?'music-provider-publish-v1.php':'music-provider-v1.php',$body['action']??'discovery',
+            (int)((hrtime(true)-$started)/1000000),$mime==='application/json'&&($response['body']['protocol']??null)===SF_VP3_PROVIDER_PROTOCOL);
     }
     if(!is_array($response)||!is_int($response['status']??null)||!is_array($response['body']??null)
         ||strlen(sf_vp3_music_json($response['body']))>2097152)
@@ -204,7 +211,6 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
             sf_vp3_music_fail('publishing_disabled','Check publishing permission in VP3 Sites & streaming.',403);
         if(in_array($status,[401,403],true))sf_vp3_music_fail('connection_unavailable','Verify this site in VP3 or reconnect with a current music-site credential.',$status);
         if($status===409)sf_vp3_music_fail('provider_conflict','The VP3 selection changed. Refresh and review it before importing.',409);
-        if($status===429)sf_vp3_music_fail('provider_unreachable','VP3 has received too many requests. Try again in a minute.',503,true);
         if($status>=500)sf_vp3_music_fail('provider_unreachable','VP3 is temporarily unavailable. Try again shortly.',503,true);
         if($status===404||$code==='unavailable')sf_vp3_music_fail('recording_unavailable','A selected recording is no longer available. Refresh the selection.',409);
         sf_vp3_music_fail('provider_response_invalid','VP3 did not accept this music request.',502);

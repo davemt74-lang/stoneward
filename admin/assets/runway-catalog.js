@@ -75,6 +75,7 @@
     let studio,playback,edit,signature,generation=0,revision=0,busy=false,reading=false,polling=false,timer,lastRead;
     let archived=false,showAll=false,limit=8;
     const nextPoll=new Map();
+    let accessPaused=false;
     const current=token=>root.open&&generation===token;
     const el=(tag,text,css='')=>{
       const node=document.createElement(tag);
@@ -268,7 +269,12 @@
         opts.method='POST';opts.headers={'Content-Type':'application/json','X-CSRF-Token':hooks.csrf()};
         opts.body=JSON.stringify(body);
       }
+      const token=generation;
       const res=await fetch('api/runway-catalog.php',opts);
+      if([401,403,429].includes(res.status)){
+        if(current(token)){accessPaused=true;clearTimeout(timer);}
+        throw new Error('Updates paused (HTTP '+res.status+'). Check access before refreshing.');
+      }
       const data=await res.json().catch(()=>null);
       if(!res.ok||!data?.ok||!data.studio)throw new Error(data?.message||'Could not verify the result. Refresh and check your Admin session.');
       return data;
@@ -295,6 +301,8 @@
       }
     }
     function observe(jobs,manual){
+      if(accessPaused&&!manual)return;
+      if(manual)accessPaused=false;
       const stamp=jobs.map(j=>[j.ref,j.state,j.stage,j.progress,j.available].join('/')).join('|');
       if(!busy&&!reading&&!polling&&(manual||stamp!==signature||Date.now()-lastRead>60000)){
         signature=stamp;refresh();
@@ -303,7 +311,7 @@
     // Only the confirmed remix pipeline is advanced here. No personal listener requests.
     function schedule(){
       clearTimeout(timer);
-      if(!root.open||!studio?.enabled||polling||busy)return;
+      if(accessPaused||!root.open||!studio?.enabled||polling||busy)return;
       const now=Date.now();
       let first,soon=Infinity;
       for(const item of studio.renders){
@@ -315,7 +323,7 @@
       if(first)timer=setTimeout(()=>poll(first),Math.max(0,soon-now));
     }
     async function poll({id,state,stage}){
-      if(!root.open||busy||polling)return;
+      if(accessPaused||!root.open||busy||polling)return;
       const token=generation,request=++revision;
       reading=false;polling=true;
       nextPoll.set(id,Date.now()+5200);
@@ -559,7 +567,7 @@
     $('Next').onclick=()=>{limit+=8;showLibrary();};
     $('More').onclick=()=>{showAll=!showAll;showRenders();};
     function close(){
-      generation++;revision++;clearTimeout(timer);nextPoll.clear();
+      generation++;revision++;accessPaused=false;clearTimeout(timer);nextPoll.clear();
       reading=polling=busy=showAll=archived=false;
       studio=signature=lastRead=null;limit=8;
       closeStage(false);

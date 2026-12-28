@@ -226,9 +226,9 @@ test('a failed status check does not queue from the editor until it is refreshed
 });
 test('publication alone never starts paid transcription in the browser',async()=>{
   const admin=fs.readFileSync(path.join(__dirname,'../admin/assets/admin.js'),'utf8');
-  const first=admin.indexOf('  async function api(path,body'),last=admin.indexOf('  async function uploadApi(',first);assert.ok(first>=0&&last>first);
+  const first=admin.indexOf('  async function request(path, body'),last=admin.indexOf('  async function uploadApi(',first);assert.ok(first>=0&&last>first);
   const resumed=[],window={SFSongMomentsAdmin:{resumePublishedTrack:id=>resumed.push(id)}};
-  const context={window,app:{csrf:'fixture'},queueMicrotask,jsonFetch:async(_url,opts)=>JSON.parse(opts.body).fixture};
+  const context={window,app:{csrf:'fixture'},accessLost:false,navigation:1,invalidateAfterWrite(){},queueMicrotask,jsonFetch:async(_url,opts)=>JSON.parse(opts.body).fixture};
   vm.runInNewContext(admin.slice(first,last),context,{filename:'admin-api.js'});
   await context.api('media-upload.php',{action:'upload',fixture:{track_id:'private-upload'}});
   await context.api('stem-publishing.php',{action:'publish_private_master',fixture:{track_id:'private-master'}});

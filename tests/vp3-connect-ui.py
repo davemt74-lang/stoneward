@@ -66,6 +66,7 @@ def check(browser, base, width):
     connection, approved, enabled, pairing, approval = off, False, False, '', ''
     pending = pending_pair = None
     proof_failure = None
+    denied_poll = False
     managed = reject_downgrade = False
     security, ttl_days = 'standard', 90
     # Intercept first navigation of a new tab in the context, including on WebKit.
@@ -100,6 +101,8 @@ def check(browser, base, width):
         if action in ('pair_poll', 'pair_cancel'):
             assert pairing and data == dict(allowed, pair_id=pairing)
             if action == 'pair_poll':
+                if denied_poll:
+                    return route.fulfill(status=403,content_type='text/html',body='PRIVATE-DETAIL')
                 if proof_failure is not None:
                     return route.fulfill(json=dict(ok=True, waiting=True, phase='proof_failed',
                                                    proof_reason=proof_failure, message='PRIVATE-DETAIL'))
@@ -168,6 +171,19 @@ def check(browser, base, width):
     expect(dialog.locator('a')).to_have_attribute('href', approval)
     expect(dialog.locator('a')).to_have_attribute('rel', re.compile('noopener'))
     layout('blocked',dialog)
+    denied_poll = True
+    before = actions.count('pair_poll')
+    dialog.get_by_role('button',name='Check now').click()
+    expect(dialog).to_contain_text('HTTP 403')
+    expect(dialog).to_contain_text('Automatic checks paused')
+    expect(dialog).not_to_contain_text('PRIVATE-DETAIL')
+    page.evaluate("window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(4200)
+    assert actions.count('pair_poll') == before+1
+    denied_poll = False
+    dialog.get_by_role('button',name='Check now').click()
+    expect(dialog).to_contain_text('Waiting for approval')
+    print('PASS',width,'pairing denial stops timer and tab-focus checks until manual resume')
     page.evaluate("window.open = window.originalOpen")
     with page.expect_response(lambda response: response.url.endswith('/vp3-music.php') and
                               response.request.post_data_json.get('action') == 'pair_cancel'):

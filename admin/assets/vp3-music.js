@@ -37,6 +37,7 @@
       const old = state.connection;
       const next = result.connection;
       if (old.revision !== next.revision || old.installation_id !== next.installation_id || old.site_id !== next.site_id) {
+        resetPreviews();
         outgoing = null;
         state.loaded = false; state.items = []; state.selected = new Set();
         state.savedSelection = new Set(); state.selectionRevision = null;
@@ -180,10 +181,129 @@
     } catch (_) {}
     return '';
   }
+  // One thumbnail per version, scoped to this signed-in review. Never persist private
+  // artwork in browser storage, or refetch a failed image on every progress repaint.
+  let previews, observer;
+  function resetPreviews() {
+    observer?.disconnect();
+    previews?.controller.abort();
+    for (const url of previews?.ready.values() || []) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+    previews = { owner:ctx.app.user?.id, controller:new AbortController(), ready:new Map(), failed:new Set(),
+      visible:new Map(), running:new Set(), paused:'', retryAt:0 };
+  }
+  function previewNotice() {
+    const container = $('#vp3CoverStatus');
+    if (!container) return;
+    const blocked = previews.paused;
+    container.hidden = !blocked && !previews.failed.size;
+    container.querySelector('span').textContent = blocked || 'Some cover previews are unavailable.';
+    container.querySelector('button').disabled = state.busy;
+  }
+  function displayPreview(pool,url) {
+    if (pool!==previews || pool.owner!==ctx.app.user?.id) return;
+    for (const frame of pool.visible.get(url)||[]) {
+      if (!frame.isConnected || frame.querySelector('img')) continue;
+      const image = new Image();
+      image.alt = '';
+      image.referrerPolicy = 'no-referrer';
+      image.dataset.coverUrl = url;
+      image.onerror = () => {
+        image.remove();
+        if (previews===pool) { pool.failed.add(url); previewNotice(); }
+      };
+      image.src = pool.ready.get(url);
+      frame.prepend(image);
+    }
+  }
+  async function previewSource(pool,url) {
+    // Selected VP3 public images may be cross-origin without CORS. Use a plain image for those.
+    if (new URL(url).origin!==location.origin) return url;
+    const result = await fetch(url,{cache:'no-store',credentials:'same-origin',redirect:'error',
+      signal:pool.controller.signal,referrerPolicy:'no-referrer'});
+    const mime = (result.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase();
+    if ([401,403,429].includes(result.status) || result.status>=500 || mime==='text/html') {
+      const delay = result.headers.get('Retry-After')||'';
+      const until = /^\d+$/.test(delay) ? Date.now()+Number(delay)*1000 : Date.parse(delay);
+      pool.retryAt = Math.max(pool.retryAt,until||0,result.status===429 && !until ? Date.now()+60000 : 0);
+      pool.paused = 'Cover previews paused (HTTP '+result.status+'). Check access before retrying.';
+    }
+    if (!result.ok || !['image/jpeg','image/png','image/webp'].includes(mime)) throw new Error('Artwork unavailable');
+    const blob = await result.blob();
+    if (blob.size>8388608 || !blob.size) throw new Error('Artwork unavailable');
+    // Older servers without GD may supply the full image. Retain only a small copy.
+    const source = URL.createObjectURL(blob);
+    try {
+      const image = new Image();
+      image.src = source;
+      await image.decode();
+      if (Math.max(image.width,image.height)<=192) return URL.createObjectURL(blob);
+      const canvas = document.createElement('canvas'), side = Math.min(image.width,image.height);
+      canvas.width = canvas.height = 192;
+      canvas.getContext('2d').drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,192,192);
+      const small = await new Promise(resolve => canvas.toBlob(resolve,'image/png'));
+      if (!small) throw new Error('Artwork unavailable');
+      return URL.createObjectURL(small);
+    } finally { URL.revokeObjectURL(source); }
+  }
+  function requestPreviews(pool) {
+    if (pool!==previews || pool.paused || pool.owner!==ctx.app.user?.id) return;
+    for (const url of pool.visible.keys()) {
+      if (pool.running.size>=2) return;
+      if (pool.running.has(url)||pool.ready.has(url)||pool.failed.has(url)) continue;
+      pool.running.add(url);
+      previewSource(pool,url).then(source => {
+        if (pool!==previews || pool.owner!==ctx.app.user?.id) {
+          if (source.startsWith('blob:')) URL.revokeObjectURL(source);
+          return;
+        }
+        pool.ready.set(url,source);
+        displayPreview(pool,url);
+      }).catch(() => {
+        if (pool===previews) { pool.failed.add(url); previewNotice(); }
+      }).finally(() => { pool.running.delete(url); requestPreviews(pool); });
+    }
+  }
+  function bindPreviews() {
+    if (!previews || previews.owner!==ctx.app.user?.id) resetPreviews();
+    const pool=previews;
+    observer?.disconnect();
+    pool.visible.clear();
+    function visible(frame) {
+      const url=frame.dataset.preview;
+      if (!pool.visible.has(url)) pool.visible.set(url,new Set());
+      pool.visible.get(url).add(frame);
+      if (pool.ready.has(url) && !pool.failed.has(url)) displayPreview(pool,url);
+    }
+    if (window.IntersectionObserver) observer=new IntersectionObserver(entries=>{
+      if (pool!==previews) return;
+      for (const item of entries) if (item.isIntersecting && item.target.isConnected) visible(item.target);
+      requestPreviews(pool);
+    },{rootMargin:'160px'});
+    canvas.querySelectorAll('.vp3-cover[data-preview]').forEach(frame => {
+      if (!observer || pool.ready.has(frame.dataset.preview)) visible(frame);
+      else observer.observe(frame);
+    });
+    $('#vp3RetryCovers').onclick=()=>{
+      if (state.busy) return;
+      if (Date.now()<pool.retryAt) {
+        pool.paused='Wait '+Math.ceil((pool.retryAt-Date.now())/1000)+' seconds before checking covers.';
+      } else {
+        for (const url of pool.failed) {
+          const image=pool.ready.get(url);
+          if (image?.startsWith('blob:')) URL.revokeObjectURL(image);
+          pool.ready.delete(url);
+        }
+        pool.failed.clear(); pool.paused='';
+        requestPreviews(pool);
+      }
+      previewNotice();
+    };
+    previewNotice();
+    requestPreviews(pool);
+  }
   function coverImage(raw, remote = false) {
     const url = coverUrl(raw,remote);
-    return '<span class="vp3-cover" aria-hidden="true">' +
-      (url ? '<img src="' + esc(url) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' : '') +
+    return '<span class="vp3-cover" aria-hidden="true"'+(url?' data-preview="'+esc(url)+'"':'')+'>' +
       '<svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5">' +
       '<circle cx="16" cy="16" r="12"/><circle cx="16" cy="16" r="3"/><path d="M8 16a8 8 0 018-8m8 8a8 8 0 01-8 8"/></svg></span>';
   }
@@ -337,6 +457,7 @@
       '<div><small>' + (outgoing.updating ? 'Updating song ' : 'Uploading song ') + (done + 1) + ' of ' + total + '</small><strong>' + esc(track.title) + '</strong>' +
       '<span>' + esc([track.artist, effectiveTitle(track), trackPosition(track), supportsArt() && artworkLabel(track)].filter(Boolean).join(' · ')) + '</span>' +
       '<span>' + done + ' of ' + total + ' confirmed on VP3</span></div>';
+    bindPreviews();
     $('.vp3-progress progress').value = done;
     const queue = $('.vp3-transfer-queue');
     const row = queue.children[done];
@@ -446,6 +567,7 @@
       status.textContent = 'Checking artwork…';
       const fresh = await fetchInventory();
       if (!active(epoch) || batch !== outgoing) return;
+      if (previews.retryAt<=Date.now()) { previews.paused=''; previews.failed.clear(); }
       batch.data = fresh;
       batch.ids = new Set(fresh.tracks.filter(t => batch.ids.has(t.track_id) && selectable(t)).map(t => t.track_id));
       state.busy = false;
@@ -505,38 +627,69 @@
           (validTime(row.verified_ms)?' · verified '+new Date(row.verified_ms).toLocaleString():''):'Linked · ready to verify'))+'</small></label>').join('')+'</div></section>';
   }
 
+  const hostKey = row=>JSON.stringify([row.track_id,row.recording_id]);
+  const songFailures = new Set(['hosting_not_linked','shared_audio','recording_changed','recording_unavailable',
+    'hosted_unavailable','preview_unavailable','song_unavailable','invalid_audio']);
+  function onHold(batch) {
+    const wait=Math.ceil((batch.retryAt-Date.now())/1000);
+    if (!(wait>0)) return false;
+    const note='Wait '+wait+' seconds before checking VP3 again.';
+    if ($('#vp3HostReport')) $('#vp3HostReport').textContent=note;
+    $('#vp3MusicStatus').textContent=note;
+    return true;
+  }
+  function pauseTransfer(batch,error) {
+    const delay=Number(error.retryAfter||error.payload?.provider?.retry_after)||(error.status===429?60:0);
+    if (delay>0) batch.retryAt=Date.now()+delay*1000;
+  }
   function bindHosting() {
     const submit=$('#vp3HostSwitch'), all=$('#vp3HostAll');
     if (!submit||!all) return;
     const choices=Array.from(canvas.querySelectorAll('[data-host-row]:not([disabled])'));
     const selected=()=>choices.filter(box=>box.checked);
+    const original=outgoing.data.hosting;
+    const rowFor=box=>original[Number(box.dataset.hostRow)];
     const update=()=>{
       const n=selected().length;
+      outgoing.retryHosting=new Set(selected().map(box=>hostKey(rowFor(box))));
       submit.disabled=!n; submit.textContent='Use VP3 for streaming'+(n?' ('+n+')':'');
       all.textContent=n===choices.length?'Clear selection':'Select all eligible';
     };
     choices.forEach(box=>{
       box.onchange=update;
-      box.checked=!!outgoing.retryHosting?.has(box.dataset.hostRow);
+      box.checked=!!outgoing.retryHosting?.has(hostKey(rowFor(box)));
     });
-    outgoing.retryHosting=null;
     update();
     all.onclick=()=>{const value=selected().length!==choices.length;choices.forEach(box=>box.checked=value);update();};
     submit.onclick=async()=>{
       const epoch=state.epoch, batch=outgoing, picked=selected();
-      if(state.busy||!picked.length||!await confirm({title:'Stream '+songCount(picked.length)+' only from VP3?',
+      if(state.busy||!picked.length||onHold(batch)||!await confirm({title:'Stream '+songCount(picked.length)+' only from VP3?',
         description:'Each song switches after verification. If VP3 becomes unavailable, streaming stops for that song. Stoneward keeps the files and never falls back to them.',
         actionLabel:'Verify and switch'})||!active(epoch)||batch!==outgoing||state.busy)return;
       state.busy=true;
-      batch.retryHosting=new Set();
+      batch.retryHosting=new Set(picked.map(box=>hostKey(rowFor(box))));
       const controls=canvas.querySelectorAll('.vp3-music button,.vp3-music input,#vp3BackCatalog');
       controls.forEach(el=>{el.disabled=true;});
-      let done=0, pending=0;
+      let done=0, pending=0, paused='';
+      let latest;
       const report=$('#vp3HostReport');
       try{
+        if(batch.reconcileHost){
+          report.textContent='Checking the previous hosting result…';
+          const fresh=await fetchInventory();
+          if(!active(epoch)||batch!==outgoing)return;
+          if(!Array.isArray(fresh.hosting)||fresh.workspace_id!==batch.data.workspace_id)
+            throw new Error('The workspace or hosting list changed. Refresh songs.');
+          latest=new Map(fresh.hosting.map(row=>[hostKey(row),row]));
+          if(picked.some(box=>{
+            const current=latest.get(hostKey(rowFor(box)));
+            return current?.available!==true||typeof current.hosted!=='boolean'||(current.hosted&&!validTime(current.verified_ms));
+          }))throw new Error('A recording or its availability changed. Refresh songs to review the links.');
+          batch.reconcileHost=false;
+        }
         for(const [n,box] of picked.entries()){
           if(!active(epoch)||batch!==outgoing)return;
-          const row=batch.data.hosting[Number(box.dataset.hostRow)];
+          const row=rowFor(box);
           const status=box.closest('label').querySelector('small');
           report.textContent='Checking '+(n+1)+' of '+picked.length+' · '+row.title;
           status.textContent='Verifying audio and guest preview…';status.classList.add('checking');
@@ -545,30 +698,39 @@
             list.scrollTop=label.offsetTop;
           if(!n)report.scrollIntoView({block:'nearest'});
           try{
-            const reply=await api('vp3-music.php',{action:'activate_hosting',confirmed:true,expected_revision:state.connection.revision,
+            const current=latest?.get(hostKey(row));
+            const reply=current?.hosted ? current : await api('vp3-music.php',{action:'activate_hosting',confirmed:true,expected_revision:state.connection.revision,
               track_id:row.track_id,recording_id:row.recording_id});
             if(!active(epoch)||batch!==outgoing)return;
             if(reply.hosted!==true||reply.recording_id!==row.recording_id||!validTime(reply.verified_ms))
               throw new Error('Refresh to confirm hosting.');
-            done++;if(reply.activity_pending)pending++;
+            done++;batch.retryHosting.delete(hostKey(row));
+            if(reply.activity_pending)pending++;
             row.hosted=true;row.error='';row.verified_ms=reply.verified_ms;
             const song=batch.data.tracks.find(t=>t.track_id===row.track_id);
             if(song && refreshable(song))song.hosted=true;
             else batch.data.tracks=batch.data.tracks.filter(t=>t.track_id!==row.track_id);
             batch.ids.delete(row.track_id);batch.recent.delete(row.recording_id);
             state.needsReload=true;status.textContent='Streaming from VP3';
+            if(reply.pause)throw Object.assign(new Error(reply.pause.message),{status:reply.pause.status,payload:reply.pause});
           }catch(error){
-            batch.retryHosting.add(box.dataset.hostRow);
-            row.error=error.message||'Check the connection and retry.';status.textContent=row.error;
+            // Resume only after an explicit confirmation and a successful status read.
+            // Timeouts, invalid receipts and unrecognized errors can mean the write landed.
+            if(![404,409,422].includes(error.status)||!songFailures.has(error.payload?.code))throw error;
+            row.error=error.message||'Check this recording before retrying.';status.textContent=row.error;
           }
           finally{status.classList.remove('checking');}
         }
         if(done && active(epoch)){
           try{const catalog=await api('catalog.php');if(active(epoch))ctx.app.catalog=catalog.catalog||[];}catch(_){}
         }
+      }catch(error){
+        batch.reconcileHost=true;
+        pauseTransfer(batch,error);
+        paused=' Paused. '+(error.message||'The last result is unknown.')+' Confirm again to check current hosting before continuing.';
       }finally{
         if(active(epoch)&&batch===outgoing){
-          batch.hostReport=done+' of '+picked.length+' switched to VP3.'+(done<picked.length?' Review the remaining songs and retry.':'')+
+          batch.hostReport=done+' of '+picked.length+' switched to VP3.'+(paused||(done<picked.length?' Review the remaining songs and retry.':''))+
             (pending?' Chat updates are pending.':'');
           state.busy=false;paint();
           const firstRetry=$('[data-host-row]:checked:not([disabled])');
@@ -659,7 +821,9 @@
   async function loadPublish() {
     if (!state.publishing || state.busy || state.pending || state.retry || state.connection.state !== 'ready') return;
     const epoch = state.epoch;
+    if (outgoing && onHold(outgoing)) return;
     const previous = outgoing?.recent;
+    const saved = outgoing;
     state.busy = true; state.error = ''; state.notice = ''; outgoing = null; paint();
     try {
       const data = await fetchInventory();
@@ -671,14 +835,21 @@
           recent.set(track.published.recording_id, track.title);
       });
       outgoing = { data, ids:new Set(), recent, view:'songs', updating:!data.tracks.some(t => !t.published && !t.hosted) && data.tracks.some(refreshable), review:false, report:'', progress:null, query:'' };
+      if(saved && data.workspace_id===saved.data.workspace_id) {
+        outgoing.retryHosting=saved.retryHosting;
+        outgoing.ids=new Set(data.tracks.filter(t=>saved.ids.has(t.track_id)&&selectable(t)).map(t=>t.track_id));
+      }
     } catch (error) {
-      if (active(epoch)) state.error = error.message || 'Could not load songs for publishing.';
+      if (active(epoch)) {
+        if(saved) { outgoing=saved; pauseTransfer(saved,error); }
+        state.error = error.message || 'Could not load songs for publishing.';
+      }
     } finally {
       if (active(epoch)) { state.busy = false; paint(); }
     }
   }
   async function publishSelected() {
-    if (state.busy || !outgoing?.review || !outgoing.data.enabled || !$('#vp3PublishRights')?.checked) return;
+    if (state.busy || !outgoing?.review || onHold(outgoing) || !outgoing.data.enabled || !$('#vp3PublishRights')?.checked) return;
     const epoch = state.epoch;
     const {data, ids} = outgoing;
     const selected = data.tracks.filter(t => selectable(t) && ids.has(t.track_id));
@@ -711,7 +882,10 @@
         ids.delete(track.track_id);
       }
     } catch (error) {
-      if (active(epoch)) state.error = tracks[progress.done].title + ' · ' + (error.message || 'Check the VP3 result before retrying.');
+      if (active(epoch)) {
+        pauseTransfer(outgoing,error);
+        state.error = tracks[progress.done].title + ' · ' + (error.message || 'Check the VP3 result before retrying.');
+      }
     } finally {
       if (active(epoch)) {
         announceUpload(progress,'end');
@@ -768,7 +942,7 @@
       }
     });
     bind('#vp3PublishReview', () => {
-      if (!outgoing.ids.size) return;
+      if (!outgoing.ids.size || onHold(outgoing)) return;
       outgoing.review = true; outgoing.report = ''; state.error = ''; paint(); publishFocus();
     });
     bind('#vp3PublishBack', () => { outgoing.review = false; paint(); publishFocus(); });
@@ -873,6 +1047,7 @@
         'Choose your catalog here. VP3 hosts the audio and receives playback reports.',
       '<button class="secondary" id="vp3BackCatalog" type="button">Back to Catalog</button>') +
       '<div class="vp3-music" aria-busy="' + (state.busy && !outgoing?.progress) + '">' + mode + messages() +
+      '<div id="vp3CoverStatus" role="status" hidden><span></span> <button type="button" class="secondary" id="vp3RetryCovers">Retry previews</button></div>' +
       (state.publishing && connected ? '' : connectionPanel()) + recoveryPanel() +
       (state.publishing ? publishPanel() : catalogPanel()) + '</div>';
     $('#vp3BackCatalog').disabled = !!outgoing?.progress;
@@ -893,10 +1068,7 @@
     bind('#vp3Settings', () => window.SFVP3Connect?.open());
     bindTabs();
     bindPublish(bind);
-    canvas.querySelectorAll('.vp3-cover img').forEach(image => {
-      image.onerror = () => { image.remove(); };
-      if (image.complete && !image.naturalWidth) image.remove();
-    });
+    bindPreviews();
     bind('#vp3Check', async () => {
       const epoch = state.epoch;
       await reloadCatalog();
@@ -1096,6 +1268,7 @@
     if (active(epoch) && state.publishing && !state.error) await loadPublish();
   }
   function leave() {
+    resetPreviews();
     // Close this view's batch before a later response can overlap another upload.
     if (outgoing?.progress) announceUpload(outgoing.progress,'end');
     state.epoch++; state.busy = false; state.review = false;

@@ -136,6 +136,8 @@ button:enabled:hover{--button:var(--button-hover)}
 .art-2{background-image:url(../images/agent-atmosphere-ember.webp);background-position:30% center}
 .art-3{background-position:44% 100%}
 .art-4{background-position:5% 100%}
+/* The fallback is revealed if a cover fails and its image is removed. */
+.art:has(>img){background-image:none}
 .art img{height:100%;width:100%;position:absolute;inset:0;object-fit:cover}
 .summary{display:grid;min-width:0;text-align:left;gap:6px}
 .summary strong,.summary small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25}

@@ -54,6 +54,10 @@ try{
     sf_json_response(sf_vp3_tools_dispatch($body,(int)$me['id'],$context));
 }catch(SfVp3MusicException $error){
     $payload=['ok'=>false,'protocol'=>SF_VP3_MUSIC_PROTOCOL,'code'=>$error->publicCode,'message'=>$error->getMessage(),'retryable'=>$error->retryable];
+    if($error->provider){
+        $payload['provider']=$error->provider;
+        if(isset($error->provider['retry_after']))header('Retry-After: '.$error->provider['retry_after']);
+    }
     try{$payload['pending']=sf_vp3_music_pending_projection(sf_vp3_music_read_state());}catch(Throwable){}
     sf_json_response($payload,$error->httpStatus);
 }catch(Throwable){sf_json_response(['ok'=>false,'protocol'=>SF_VP3_MUSIC_PROTOCOL,'code'=>'music_connection_unavailable',

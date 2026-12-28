@@ -22,6 +22,8 @@ AUTH = 'api/auth.php'
 MEDIA = 'api/media.php?id=fixture'
 
 
+STAMPED = [CSS + '&h=' + ch*16 for ch in ('a','b')]
+
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -44,7 +46,7 @@ class Fixture(BaseHTTPRequestHandler):
             mime, body = 'text/html', OFFLINE
         elif path == DRAFT:
             mime, body = 'text/javascript', (ROOT / 'assets/js/canvas-edit-drafts.js').read_bytes()
-        elif path in (CSS, PRIVATE):
+        elif path in (CSS, PRIVATE) or path in STAMPED:
             mime, body = 'text/css', b'body { --fixture-loaded: yes; }'
             if path == PRIVATE:
                 cache = 'no-store'
@@ -101,6 +103,15 @@ def exercise(browser, failure=None):
                 (await fetch(path)).status))""", [DENIED, PRIVATE, AUTH, MEDIA, *CHALLENGES])
             assert statuses == [403, 200, 200, 200, 200, 200], statuses
             assert cached(page) == sorted(expected + [CSS]), cached(page)
+            # The worker respects the HTTP cache for stamped assets, including
+            # fresh tabs. A new content stamp must fetch the new bytes.
+            for url in STAMPED:
+                for _ in range(2):
+                    tab = context.new_page()
+                    tab.goto(page.url)
+                    tab.add_style_tag(url=url)
+                    tab.close()
+                assert server.requests.count(url) == 1, server.requests.count(url)
             # A previous worker may have stored 200 HTML challenges as static files.
             page.evaluate("""async paths => {
                 const cache = await caches.open((await caches.keys())[0]);

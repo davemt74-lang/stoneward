@@ -1,5 +1,5 @@
-/* Stonefellow 1.3.394: version-exact, network-first static assets.
-   Cache-first with ignoreSearch was serving stale app.js with new CSS after deployment. */
+/* Public assets have exact, content-stamped URLs. Only network failures
+   can use the offline copy, and the full query string must match. */
 const BUILD='1.3.394';
 const CACHE='stonefellow-static-v1.3.394-hosted1';
 // Install only the offline document and the script that restores this tab's draft.
@@ -147,7 +147,10 @@ self.addEventListener('fetch',event=>{
     // failure can use an exact, validated version of a public static file.
     let response;
     try{
-      response=await fetch(new Request(req,{cache:'reload'}));
+      // Leave cache directives, conditional requests and explicit refreshes to
+      // the browser on content-stamped URLs. Older clients still revalidate.
+      const stamped=/^[a-f0-9]{16}$/.test(url.searchParams.get('h')||'');
+      response=await fetch(stamped?req:new Request(req,{cache:'reload'}));
     }catch(_){
       try{
         const c=await caches.open(CACHE);

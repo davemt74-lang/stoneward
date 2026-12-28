@@ -742,27 +742,40 @@
       }catch(error){status.textContent=error.message||'Could not save song.';submit.disabled=false;}
     };
   }
-  function uploadOne(file,onProgress){
-    return new Promise(async(resolve,reject)=>{
-      if(!app.csrf){try{await ctx.reloadCore()}catch(_){}}
-      const fd=new FormData();fd.append('file',file,file.name);const xhr=new XMLHttpRequest();xhr.open('POST','api/media-upload.php');xhr.withCredentials=true;if(app.csrf)xhr.setRequestHeader('X-CSRF-Token',app.csrf);
-      xhr.upload.onprogress=e=>{if(e.lengthComputable)onProgress&&onProgress(e.loaded/e.total)};
-      xhr.onerror=()=>reject(new Error('Upload failed for '+file.name+'.'));
-      xhr.onload=()=>{let j={};try{j=JSON.parse(xhr.responseText||'{}')}catch(_){return reject(new Error('Invalid upload response for '+file.name+'.'))}if(xhr.status<200||xhr.status>=300||j.ok===false)return reject(new Error(j.message||'Upload failed.'));
-        if(j.asset)void cacheArtworkPalette(j.asset,file);
-        resolve(j.asset);
+  async function uploadOne(file,onProgress){
+    const fd=new FormData();
+    fd.append('file',file,file.name);
+    // Only transfer progress requires XHR. Keep HTTP errors and account checks
+    // on the same upload path as the rest of Admin.
+    const send=(url,opts)=>new Promise((resolve,reject)=>{
+      const xhr=new XMLHttpRequest();
+      xhr.open(opts.method,url);
+      xhr.withCredentials=true;
+      for(const [key,value] of Object.entries(opts.headers))xhr.setRequestHeader(key,value);
+      xhr.upload.onprogress=e=>{if(e.lengthComputable)onProgress?.(e.loaded/e.total)};
+      xhr.onerror=xhr.onabort=xhr.ontimeout=()=>reject(new Error('Upload interrupted.'));
+      xhr.onload=()=>{
+        const headers=new Headers();
+        for(const key of ['content-type','retry-after','cf-ray','x-request-id']){
+          const value=xhr.getResponseHeader(key);if(value)headers.set(key,value);
+        }
+        resolve({status:xhr.status,ok:xhr.status>=200&&xhr.status<300,headers,json:()=>JSON.parse(xhr.responseText)});
       };
-      xhr.send(fd);
+      xhr.send(opts.body);
     });
+    const reply=await ctx.uploadApi('media-upload.php',fd,send);
+    if(!reply.asset)throw new Error('The upload was not confirmed. Check the Media Library before retrying.');
+    void cacheArtworkPalette(reply.asset,file);
+    return reply.asset;
   }
-  function pickUploadFiles(entityType,entityId,role,onDone=null){
+  function pickUploadFiles(entityType,entityId,role,onDone=null,selection=null){
     const def=roles[role]||{accept:'.mp3,.wav,.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.mov,.pdf,.txt,.md,.rtf',multiple:true};const inp=document.createElement('input');inp.type='file';inp.multiple=def.multiple!==false;inp.accept=def.accept;inp.onchange=async()=>{
-      const files=[...(inp.files||[])];if(!files.length)return;const max=Number(state.capabilities.upload_max_bytes||0);if(max){const tooLarge=files.find(f=>f.size>max);if(tooLarge){alert(tooLarge.name+' exceeds the server upload limit of '+(state.capabilities.upload_max_label||fmtBytes(max))+'.');return}}let done=0,firstSong=0;
+      const files=[...(selection||inp.files||[])];if(!files.length)return;const max=Number(state.capabilities.upload_max_bytes||0);if(max){const tooLarge=files.find(f=>f.size>max);if(tooLarge){alert(tooLarge.name+' exceeds the server upload limit of '+(state.capabilities.upload_max_label||fmtBytes(max))+'.');return}}let done=0,firstSong=0;
       for(const file of files){try{say('Uploading '+file.name+'…');const asset=await uploadOne(file,p=>say('Uploading '+file.name+' · '+Math.round(p*100)+'%'));if(!entityType&&asset.category==='audio'&&!firstSong)firstSong=Number(asset.id);if(entityType&&entityId&&role)await api('media.php',{action:'attach',asset_id:asset.id,entity_type:entityType,entity_id:entityId,role:role,public_visible:false,download_allowed:false});done++}catch(e){alert(e.message);break}}
       say('Uploaded '+done+' of '+files.length+' media file'+(files.length===1?'':'s')+'.');if(onDone){await onDone()}else if(entityType==='track')await refreshTrackMedia(entityId);else if(entityType&&entityId&&state.entityConfigs.has(entityType+':'+entityId))await refreshEntityMedia(entityType,entityId);else if(firstSong&&done===files.length&&files.every(f=>/\.(mp3|wav|wave)$/i.test(f.name))){
         await showUploadedSong(firstSong,done===1?'Located in Media Library.':'Uploaded '+done+' recordings to Media Library.');
       }else{state.aiOnly=false;state.category='';state.query='';await renderMediaLibrary()}
-    };inp.click();
+    };if(selection)return inp.onchange();inp.click();
   }
   async function editAsset(id,options={}){
     let a=state.assets.find(x=>Number(x.id)===id),usage=[];try{const detail=await api('media.php?asset_id='+encodeURIComponent(id));a=detail.asset||a;usage=detail.usage||[]}catch(_){if(!a){await loadAssets();a=state.assets.find(x=>Number(x.id)===id)}}if(!a)return;
@@ -866,7 +879,7 @@
     if(!confirm('Publish this as the PRIVATE original? It must be a different asset from the public preview, and it will be available only to verified owners.'))return;
     try{await api('media.php',{action:'publish_track_master',track_id:trackId,link_id:linkId,confirmed:true});await reloadCore();
       say('Private original verified and assigned to purchased music.');
-      ctx.openView('catalog');setTimeout(()=>{const row=document.querySelector('[data-track-id="'+CSS.escape(trackId)+'"]');if(row)row.click()},50)
+      await ctx.openView('catalog');setTimeout(()=>{const row=document.querySelector('[data-track-id="'+CSS.escape(trackId)+'"]');if(row)row.click()},50)
     }catch(e){alert(e.message)}
   }
   async function publishPrimaryArtwork(linkId,trackId){if(!confirm('Make this image the song’s primary public artwork?'))return;try{await api('media.php',{action:'publish_track_artwork',track_id:trackId,link_id:linkId});await reloadCore();say('Primary song artwork updated.');ctx.openView('catalog');setTimeout(()=>{const row=document.querySelector('[data-track-id="'+CSS.escape(trackId)+'"]');if(row)row.click()},50)}catch(e){alert(e.message)}}

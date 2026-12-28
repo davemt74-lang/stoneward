@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 // Read-only, owner-scoped production status shared by account API and customer Agent.
-function sf_vinyl_customer_status(int $userId, string $userEmail='', int $limit=5, string $onlyOrderId=''): array {
+function sf_vinyl_customer_status(int $userId, string $userEmail='', int $limit=5, string $onlyOrderId='', ?iterable $orders=null): array {
     if($userId<1)return [];
     $directory=SF_ROOT.'/storage/orders';
     $stateFile=SF_ROOT.'/storage/fulfillment/vinyl-production.json';
@@ -13,11 +13,18 @@ function sf_vinyl_customer_status(int $userId, string $userEmail='', int $limit=
     $email=strtolower(trim($userEmail));
     $result=[];
     if($onlyOrderId!==''&&!preg_match('/^SF-[A-Z0-9-]+$/',$onlyOrderId))return [];
-    $files=$onlyOrderId!==''?[$directory.'/'.$onlyOrderId.'.json']:(glob($directory.'/*.json')?:[]);
-    foreach($files as $file){
-        if(!is_file($file))continue;
-        $order=json_decode((string)file_get_contents($file),true);
-        if(!is_array($order))continue;
+    if($orders===null){
+        $orders=(static function() use ($directory,$onlyOrderId): Generator {
+            $files=$onlyOrderId!==''?[$directory.'/'.$onlyOrderId.'.json']:(glob($directory.'/*.json')?:[]);
+            foreach($files as $file){
+                if(!is_file($file))continue;
+                $order=json_decode((string)file_get_contents($file),true);
+                if(is_array($order))yield $order;
+            }
+        })();
+    }
+    foreach($orders as $order){
+        if($onlyOrderId!==''&&($order['id']??'')!==$onlyOrderId)continue;
         $owner=(int)($order['user_id']??0);
         if($owner!==$userId && !($owner===0 && $email!=='' && $email===strtolower((string)($order['customer']['email']??''))))continue;
         $id=(string)($order['id']??'');

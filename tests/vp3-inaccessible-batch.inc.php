@@ -4,7 +4,22 @@ if(!defined('SF_ROOT')||PHP_SAPI!=='cli'||!str_starts_with(SF_ROOT,sys_get_temp_
 require_once $repo.'/api/vp3-hosted-playback.php';
 $before=sf_track_map();$files=[];
 foreach($batch as $id=>$rid){
-    $reply=$post('activate_hosting',['track_id'=>$id,'recording_id'=>$rid,'confirmed'=>true]);
+    $fields=['track_id'=>$id,'recording_id'=>$rid,'confirmed'=>true];
+    if(!$files){
+        $denied=static function($url,$method,$body,$token,$upload)use($ctx){
+            if(($body['action']??null)==='hosted.active')return ['status'=>403,'content_type'=>'text/html','body'=>'PRIVATE'];
+            return $ctx['transport']($url,$method,$body,$token,$upload);
+        };
+        $reply=sf_vp3_music_action(['action'=>'activate_hosting',
+            'expected_revision'=>sf_vp3_music_read_state()['revision']]+$fields,1,['transport'=>$denied]+$ctx);
+        managedCheck(!empty($reply['hosted'])&&$reply['activity_pending']&&$reply['pause']['status']===403
+            &&$reply['pause']['provider']['operation']==='hosted.active'&&!str_contains(json_encode($reply),'PRIVATE'),
+            'A denied Chat receipt pauses the batch and preserves the verified hosting result');
+        $reconciled=$post('publish_catalog');
+        managedCheck(!empty(array_column($reconciled['hosting'],null,'track_id')[$id]['hosted'])
+            &&empty(sf_vp3_music_read_state()['hosted_activity_pending']),
+            'A user-initiated refresh recovers Chat activity without switching hosting again');
+    }else $reply=$post('activate_hosting',$fields);
     if(empty($reply['hosted']))throw new RuntimeException('Activation failed');
     $files[]=SF_ROOT.'/'.sf_media_asset($before[$id]['media_primary_asset'])['stored_path'];
 }

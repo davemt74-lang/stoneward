@@ -22,8 +22,8 @@ function sf_vp3_preview_item(array $item,array $c):array {
 function sf_vp3_preview_fetch(string $url,string $bearer):array {
     if(!function_exists('curl_init'))sf_vp3_music_fail('transport_unavailable','PHP cURL is required for artwork.',503);
     $host=(string)parse_url($url,PHP_URL_HOST);$ip=sf_vp3_music_resolve($host)[0];
-    $ch=curl_init($url);$bytes='';
-    curl_setopt_array($ch,[CURLOPT_HTTPHEADER=>['Accept: image/jpeg,image/png,image/webp','Authorization: Bearer '.$bearer],
+    $ch=curl_init($url);$bytes='';$headers=[];
+    curl_setopt_array($ch,[CURLOPT_HEADERFUNCTION=>sf_vp3_response_headers($headers),CURLOPT_HTTPHEADER=>['Accept: image/jpeg,image/png,image/webp','Authorization: Bearer '.$bearer],
         CURLOPT_FOLLOWLOCATION=>false,CURLOPT_MAXREDIRS=>0,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_PROXY=>'',
         CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_NETRC=>CURL_NETRC_IGNORED,
         CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>12,
@@ -36,7 +36,7 @@ function sf_vp3_preview_fetch(string $url,string $bearer):array {
     $type=strtolower(trim(explode(';',(string)curl_getinfo($ch,CURLINFO_CONTENT_TYPE))[0]));
     $status=$ok?(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE):0;
     curl_close($ch);
-    return [$status,$type,$bytes];
+    return [$status,$type,$bytes,$headers];
 }
 
 function sf_vp3_preview_read(array $query,array $ctx):array {
@@ -58,12 +58,17 @@ function sf_vp3_preview_read(array $query,array $ctx):array {
     try{$bearer=sf_ai_decrypt($c['credential_payload']);}catch(Throwable){$fail();}
     if(!is_string($bearer)||!preg_match('/^vmp1_[a-f0-9]{64}$/D',$bearer))$fail();
     // Only the CLI fixture supplies a loopback transport. The browser cannot choose the destination.
-    [$status,$type,$bytes]=(PHP_SAPI==='cli'&&isset($ctx['preview_transport']))
+    $start=hrtime(true);
+    $response=(PHP_SAPI==='cli'&&isset($ctx['preview_transport']))
         ?$ctx['preview_transport']($url,$bearer):sf_vp3_preview_fetch($url,$bearer);
+    [$status,$type,$bytes]=$response;
+    sf_vp3_provider_http($status,$type,$response[3]??[],'GET','music-provider-artwork-v1.php','catalog.preview',
+        (int)((hrtime(true)-$start)/1000000),false);
     if($status!==200||!in_array($type,['image/png','image/jpeg','image/webp'],true)||!is_string($bytes)||strlen($bytes)>8388608)$fail();
     $info=@getimagesizefromstring($bytes);
     if(!$info||$info['mime']!==$type||$info[0]<1||$info[1]<1||max($info[0],$info[1])>16384||$info[0]*$info[1]>40000000
         ||(new finfo(FILEINFO_MIME_TYPE))->buffer($bytes)!==$type)$fail();
     sf_vp3_music_expect_revision(sf_vp3_music_read_state(),$state['revision']);
-    return [$type,$bytes];
+    require_once __DIR__.'/vp3-catalog-progress.php';
+    return sf_vp3_admin_thumbnail($type,$bytes);
 }

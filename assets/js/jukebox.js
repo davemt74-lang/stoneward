@@ -7,7 +7,10 @@
   const host = params.get('host') === '1';
   const csrf = document.querySelector('meta[name=sf-csrf]').content;
   const audio = $('audio');
-  const playbackClock = window.StonefellowJukeboxClock.create();
+  // A directory does not need a playback engine. A session must not start
+  // syncing without its clock or, on a phone, its listener.
+  if (id && (!window.StonefellowJukeboxClock?.create || (!host && !window.StonefellowJukeboxListener?.create))) return;
+  const playbackClock = id ? window.StonefellowJukeboxClock.create() : null;
   const sessionTabList = $('session-tabs');
   const sessionTabButtons = [...sessionTabList.querySelectorAll('[data-session-tab]')];
   const overviewDetails = $('session-overview-details');
@@ -99,7 +102,30 @@
     if (!response.ok || !result.ok) throw Object.assign(new Error('This VP3 recording is unavailable.'), {retryable: response.status >= 500});
     return result;
   }
+  // Apply cooldowns to each repeating operation separately. A busy catalog
+  // should not interrupt a healthy transport clock, and a denied state read
+  // should not be retried by a queued tick or a visibility/online event.
+  const retryWindows = new Map();
+  const automaticActions = new Set(['state', 'player', 'listener', 'directory', 'catalog', 'thread', 'crm']);
+  function coolingDown(action) {
+    return (retryWindows.get(action)?.until || 0) > Date.now();
+  }
+  function retryDelay(response) {
+    const value = response?.headers.get('Retry-After')?.trim();
+    if (!value) return 0;
+    if (/^\d+$/.test(value)) return Number(value) * 1000;
+    return Math.max(0, Date.parse(value) - Date.now()) || 0;
+  }
+  function deferOperation(action, response, error) {
+    if (!automaticActions.has(action)) return;
+    const terminal = [401, 403, 404].includes(response?.status);
+    if (!terminal && response && response.status < 500 && ![408, 429].includes(response.status) && !error.invalidResponse) return;
+    const failures = Math.min(6, (retryWindows.get(action)?.failures || 0) + 1);
+    const delay = Math.max(retryDelay(response), Math.min(60000, 3000 * 2 ** (failures - 1)));
+    retryWindows.set(action, {until: terminal ? Infinity : Date.now() + delay, failures, error});
+  }
   async function api(action, body, extra) {
+    if (coolingDown(action)) throw retryWindows.get(action).error;
     const startedAt = performance.now();
     const options = body === undefined ? {} : {
       method: 'POST',
@@ -111,20 +137,26 @@
       || (['settings', 'branding', 'cover'].includes(action) && body === undefined) ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
     if (controller) options.signal = controller.signal;
+    let response;
     try {
-      const response = await fetch(endpoint(action, extra), options);
-      const data = await response.json();
-      if (!response.ok || !data.ok) {
-        const error = new Error(data.message || 'Jukebox request failed.');
-        error.status = response.status;
-        throw error;
+      response = await fetch(endpoint(action, extra), options);
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok) {
+        const message = response.status === 429 ? 'Jukebox is busy. Waiting before retrying.'
+          : data?.message || 'Jukebox request failed (HTTP ' + response.status + ').';
+        throw Object.assign(new Error(message), {status: response.status, invalidResponse: !data});
       }
+      retryWindows.delete(action);
       if (action === 'state' || action === 'player') {
         playbackClock.observe(Number(data.server_time_ms ?? data.state?.transport?.server_time_ms), startedAt, performance.now());
       }
       return data;
     } catch (error) {
-      if (controller?.signal.aborted) throw new Error('The session connection timed out.');
+      if (controller?.signal.aborted && (!response || response.ok)) {
+        response = null;
+        error = new Error('The session connection timed out.');
+      }
+      deferOperation(action, response, error);
       throw error;
     } finally {
       if (timer !== null) clearTimeout(timer);
@@ -409,6 +441,10 @@
       code = 'offline';
       label = 'Offline';
       detail = 'Your device is offline. Reconnect to the internet; the session will refresh automatically.';
+    } else if (coolingDown('state') && retryWindows.get('state').error.status === 429) {
+      code = 'reconnecting';
+      label = 'Waiting';
+      detail = 'The server is busy. Reconnection will start automatically after the rate limit expires.';
     } else if (connectionIssue || connectionRefreshing) {
       code = 'reconnecting';
       label = 'Reconnecting';
@@ -468,7 +504,7 @@
     connectionText('connection-detail', detail);
     const retry = $('connection-retry');
     retry.hidden = !connectionIssue || connectionIssue === 'unavailable';
-    retry.disabled = connectionRefreshing || networkOffline;
+    retry.disabled = connectionRefreshing || networkOffline || coolingDown('state');
     if (!host && listenerView) {
       $('listener-resync').disabled = !listenerView.canResync || connectionRefreshing || networkOffline;
       connectionText('listener-resync', connectionRefreshing && listenerView.listening ? 'Resyncing…' : 'Resync');
@@ -491,7 +527,7 @@
   }
 
   function refreshConnection({resync = false} = {}) {
-    if (stopped) return Promise.resolve();
+    if (stopped || coolingDown('state')) return Promise.resolve();
     sessionRefreshEpoch++;
     networkOffline = navigator.onLine === false;
     connectionRefreshing = true;
@@ -1034,8 +1070,9 @@
     const link = $('join-link');
     if (link) link.href = join.href;
     const qr = $('qr');
-    qr.innerHTML = window.StonefellowJukeboxQR.svg(join.href);
-    if (!host) qr.firstElementChild.setAttribute('aria-label', 'Scan to open this session on another device');
+    if (window.StonefellowJukeboxQR?.svg) qr.innerHTML = window.StonefellowJukeboxQR.svg(join.href);
+    else qr.textContent = 'QR code unavailable. Copy the session link instead.';
+    if (!host) qr.firstElementChild?.setAttribute('aria-label', 'Scan to open this session on another device');
     $('session-link-value').value = join.href;
     $('copy-session-link').onclick = handle(async () => {
       const status = $('copy-session-status');
@@ -1494,7 +1531,7 @@
             if (error.retryable && audio.paused) $('audio-start').hidden = false;
           }
         });
-      } else if (item.audio_source?.kind === 'vp3' || item.audio_publishing_mode === 'vp3_stream_only') {
+      } else if (item.vp3_hosted === true || item.audio_source?.kind === 'vp3' || item.audio_publishing_mode === 'vp3_stream_only') {
         hostSourceUnavailable = true;
       } else {
         audio.src = 'api/canvas-audio.php?' + new URLSearchParams({action: 'source', track_id: item.track_id, item: item.id});
@@ -1519,7 +1556,7 @@
   }
 
   function tick() {
-    if (stopped) return;
+    if (stopped || coolingDown('state') || navigator.onLine === false) return;
     if (tickTask) {
       // Actions await a refresh that starts after their mutation, even if a poll is in flight.
       queuedTick ??= tickTask.then(() => {
@@ -1555,7 +1592,7 @@
       updateListener(responseMs, requestStarted);
       $('forget').hidden = !result.remembered;
       $('forget').dataset.remembered = String(result.remembered);
-      if (!catalog && !catalogPending && phase === 'live' && Object.hasOwn(state, 'queue')) {
+      if (!catalog && !catalogPending && !coolingDown('catalog') && phase === 'live' && Object.hasOwn(state, 'queue')) {
         catalogPending = true;
         api('catalog').then(data => { catalog = data; render(); }).catch(notice)
           .finally(() => { catalogPending = false; });
@@ -1570,15 +1607,17 @@
         return;
       }
       if (phase === 'upcoming') return;
-      void refreshThread();
+      if (!coolingDown('thread')) void refreshThread();
       if (host) {
-        void refreshCrm().catch(notice);
+        if (!coolingDown('crm')) void refreshCrm().catch(notice);
         await syncPlayer();
       }
     } catch (error) {
-      if (requestEpoch !== sessionRefreshEpoch) return;
-      connectionRefreshing = false;
       const terminal = [401, 403, 404].includes(error.status);
+      // A pageshow/online event can queue a newer read, but it cannot
+      // supersede an access denial for this same session.
+      if (requestEpoch !== sessionRefreshEpoch && !terminal) return;
+      connectionRefreshing = false;
       if (!stateReceived) stateFetchError = error.message;
       if (terminal) {
         invalidateConnection();
@@ -1805,7 +1844,7 @@
 
   async function directory() {
     if (host) return hostDirectory();
-    if (directoryPending) return;
+    if (directoryPending || coolingDown('directory')) return;
     directoryPending = true;
     try {
       const data = await api('directory');
@@ -1957,6 +1996,7 @@
   });
 
   if (!id) {
+    document.documentElement.setAttribute('data-jukebox-ready', '');
     void directory().catch(notice);
     if (!host) {
       const refreshDirectory = () => { if (!document.hidden) void directory().catch(notice); };
@@ -2119,6 +2159,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshConnection(); });
   window.addEventListener('pageshow', event => { if (event.persisted) void refreshConnection(); });
   renderConnection();
+  document.documentElement.setAttribute('data-jukebox-ready', '');
   poll();
   if (host && id) setInterval(() => {
     void reportHostProgress().catch(reportHostError);
