@@ -1,8 +1,0 @@
-Options -Indexes
-
-# Preserve VP3 listener bearer credentials on Apache CGI/FastCGI hosts.
-<IfModule mod_setenvif.c>
-  <Files "stoneward-vp3.php">
-    SetEnvIf Authorization "^(Bearer sw2_[A-Za-z0-9_-]{43})$" HTTP_AUTHORIZATION=$1
-  </Files>
-</IfModule>
