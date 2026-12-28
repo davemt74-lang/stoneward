@@ -41,6 +41,8 @@ with TemporaryDirectory(prefix='sf-deploy-config-') as directory:
         'scripts/release-zip.sh': (ROOT / 'scripts/release-zip.sh').read_text(),
     }
     required_assets = (
+        'api/vp3-catalog-mapping.php', 'api/vp3-catalog-preview.php', 'api/vp3-catalog-progress.php',
+        'api/vp3-provider-http.php', 'api/public-asset-version.php', 'admin/assets/admin-modules.js',
         'api/vp3-music-core.php', 'api/vp3-music-reference.php', 'api/vp3-music-source.php', 'api/vp3-music-site.php',
         'admin/api/vp3-music.php', 'admin/assets/vp3-music.js', 'admin/assets/vp3-music.css',
         'assets/js/vp3-music-player.js', 'docs/VP3-MUSIC-DEPLOY.txt',
