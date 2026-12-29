@@ -8,6 +8,7 @@ declare(strict_types=1);
 require_once __DIR__.'/kunaki-publishing-jobs.php';
 require_once __DIR__.'/vinyl-print-licenses.php';
 require_once __DIR__.'/vinyl-production-gates.php';
+require_once __DIR__.'/vp3-music-reference.php';
 const SF_KUNAKI_MEDIA_MAX_BYTES = 268435456; // 256 MiB/file
 const SF_KUNAKI_MEDIA_MAX_TOTAL = 1073741824; // 1 GiB/job
 function sf_kunaki_media_descriptor(string $reference,string $role,?callable $lookup=null):array {
@@ -45,7 +46,7 @@ function sf_kunaki_media_descriptor(string $reference,string $role,?callable $lo
         ||!is_file($file)||is_link($file))
         throw new RuntimeException('Master must be a private stored media asset.');
     $bytes=filesize($file);
-    if($bytes===false||$bytes<1||$bytes>SF_KUNAKI_MEDIA_MAX_BYTES)
+    if($bytes===false||$bytes<1||$bytes>SF_KUNAKI_MEDIA_MAX_BYTES||sf_vp3_protected_file($file))
         throw new RuntimeException('Production master size is invalid.');
     return ['uuid'=>$id,'role'=>$role,'extension'=>$ext,'size_bytes'=>$bytes,
         'expected_sha256'=>$asset['sha256']??null,'local_path'=>$file];

@@ -18,6 +18,8 @@ rm -f "$stage/site/config/store.php" "$stage/site/config/database.php" \
  "$stage/site/config/secrets.php" "$stage/site/config/app-secret.php" "$stage/site/.env" "$stage/site/.env.local"
 # The separate ElevenLabs Node gateway must not be published under the PHP web root.
 rm -rf "$stage/site/speech-gateway"
+# Keep the private media-preparation tools outside the deployed web tree.
+rm -rf "$stage/site/tools/vp3m"
 rm -f "$stage/site/.gitignore" "$stage/site/.gitattributes"
 # Discard older static release claims; stamp the actual archive source commit.
 rm -f "$stage/site/AUDIT-REPORT.md" "$stage/site/RELEASE-NOTES.md" \

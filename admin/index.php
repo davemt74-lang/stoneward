@@ -115,6 +115,7 @@ $asset=static function(string $name,string $group='shell',?string $integrity=nul
           <div class="admin-nav-items">
             <button type="button" data-view="catalog"><span>02</span>Catalog</button>
             <button type="button" data-view="vp3-music"><span>02A</span>VP3 Music</button>
+            <a href="vp3-builder.php" class="jukebox-admin-link">VP3 Builder</a>
             <button type="button" data-view="media"><span>03</span>Media Library</button>
             <button type="button" data-view="uploads"><span>04</span>Folder Scan & Upload</button>
             <button type="button" data-view="templates"><span>05</span>Metadata Templates</button>

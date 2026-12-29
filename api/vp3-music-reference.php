@@ -1,6 +1,14 @@
 <?php
 declare(strict_types=1);
 
+/** A protected file cannot become ordinary media by changing its name. */
+function sf_vp3_protected_file(string $path): bool {
+    if($path===''||!is_file($path))return true;
+    $magic=@file_get_contents($path,false,null,0,4);
+    return $magic===false || in_array($magic,['VP3M','VP3P','VP3B','VP3L'],true);
+}
+
+
 /** This decision must survive loss of the connection, selection, or private state file.
  * A malformed binding can never make the retained local copy playable again. */
 function sf_track_is_vp3_hosted(array $track): bool {

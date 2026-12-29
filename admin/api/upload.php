@@ -3,6 +3,8 @@ declare(strict_types=1); require __DIR__.'/bootstrap.php'; $me=sf_admin_require_
 if(($_SERVER['REQUEST_METHOD']??'')!=='POST') sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);
 if(!isset($_FILES['file'])||!is_array($_FILES['file']))sf_json_response(['ok'=>false,'message'=>'No audio file was received.'],422);
 $f=$_FILES['file'];if(($f['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK){$code=(int)($f['error']??-1);sf_json_response(['ok'=>false,'message'=>'Upload failed with PHP upload code '.$code.'. Check upload_max_filesize and post_max_size.'],422);}
+if(sf_vp3_protected_file((string)($f['tmp_name']??'')))
+    sf_json_response(['ok'=>false,'message'=>'Choose an original file. Protected editions are private.'],422);
 $batch=sf_admin_slug((string)($_POST['batch_id']??''),'');$trackKey=sf_admin_slug((string)($_POST['track_key']??''),'track');if($batch==='')sf_json_response(['ok'=>false,'message'=>'Batch id is required.'],422);
 $name=basename((string)($f['name']??'audio'));$ext=strtolower(pathinfo($name,PATHINFO_EXTENSION));if(!in_array($ext,['mp3','wav','wave'],true))sf_json_response(['ok'=>false,'message'=>'Only MP3 and WAV files are accepted.'],422);
 $tmp=(string)($f['tmp_name']??'');if(!is_uploaded_file($tmp))sf_json_response(['ok'=>false,'message'=>'Invalid uploaded file.'],422);

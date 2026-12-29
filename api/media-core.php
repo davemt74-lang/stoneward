@@ -43,6 +43,8 @@ function sf_media_allowed(): array {
     ];
 }
 function sf_media_detect_type(string $tmp,string $name): array {
+    if(sf_vp3_protected_file($tmp))
+        throw new InvalidArgumentException('Choose an original media file. Protected editions are private.');
     $ext=strtolower(pathinfo($name,PATHINFO_EXTENSION));$mime='';
     if(class_exists('finfo')){$fi=new finfo(FILEINFO_MIME_TYPE);$mime=(string)$fi->file($tmp);}elseif(function_exists('mime_content_type'))$mime=(string)@mime_content_type($tmp);
     foreach(sf_media_allowed() as $cat=>$map)foreach($map as $m=>$exts)if($mime===$m&&in_array($ext,$exts,true))return ['category'=>$cat,'mime'=>$mime,'extension'=>$ext==='jpeg'?'jpg':$ext];
