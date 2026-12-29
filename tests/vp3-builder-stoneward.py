@@ -33,6 +33,7 @@ def serve(publishers='1', inject_change=False):
         site = Path(tmp)/'site'
         site.mkdir()
         stream['seed'](site)
+        shutil.copyfile(ROOT/'vp3-claim.php', site/'vp3-claim.php')
         for name in ['includes', 'tools']:
             shutil.copytree(ROOT/name, site/name)
         with wave.open(str(site/'storage/media/take.wav'), 'wb') as audio:
