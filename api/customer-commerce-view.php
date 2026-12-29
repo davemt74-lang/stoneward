@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/vp3-edition-store.php';
 require_once __DIR__.'/store-order-visibility.php';
 /**
  * Section 78: an explicit customer-facing read model. Internal order JSON,
@@ -14,6 +15,7 @@ function sf_customer_commerce_owns(array $order,array $viewer):bool {
     if($viewerId<1)return false;
     $ownerId=(int)($order['user_id']??0);
     if($ownerId>0)return $ownerId===$viewerId;
+    if(sf_vp3_edition_in_quote((array)($order['quote']??[])))return false;
     $email=strtolower(trim((string)($viewer['email']??'')));
     $buyer=strtolower(trim((string)($order['customer']['email']??'')));
     return $email!==''&&filter_var($email,FILTER_VALIDATE_EMAIL)!==false
@@ -34,6 +36,7 @@ function sf_customer_commerce_text(array $from,string $key,int $max=250):string 
 function sf_customer_commerce_order(array $order,array $viewer):array {
     if(!sf_customer_commerce_owns($order,$viewer))
         throw new RuntimeException('Order not found.');
+    if(sf_vp3_edition_in_quote((array)($order['quote']??[])))$order=sf_vp3_edition_invoice($order);
     $quote=(array)($order['quote']??[]);
     $payment=(array)($order['payment']??[]);
     $ful=(array)($order['fulfillment']??[]);

@@ -3,6 +3,7 @@ declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 require_once __DIR__.'/vp3-music-core.php';
 require_once __DIR__.'/vp3-music-connect.php';
+require_once __DIR__.'/vp3-edition-inventory.php';
 
 /** Check only the public address and local files. Do not create or inspect any grants. */
 function sf_vp3_listener_preflight():string {
@@ -25,6 +26,7 @@ function sf_vp3_health(array $ctx):array {
     $r=['ok'=>true,'build'=>'1.3.394','events'=>array_reverse($s['connect_events']??[]),'checked'=>gmdate('c'),
         'listener_setup'=>sf_vp3_listener_preflight(),'catalog'=>false,'access'=>$c?'unchecked':'disconnected','publishing'=>null,'schema'=>false,'compatible'=>false,
         'tools'=>false,'import_pending'=>!empty($s['pending']),'remote_revocation'=>!empty($s['vp3_revoke_pending'])];
+    $r['edition_policy']=sf_vp3_edition_policy();
     if($c)$r+=sf_vp3_v2_projection($c);
     try{sf_vp3_music_catalog_snapshot();$r['catalog']=true;}catch(Throwable){}
     try{
@@ -56,6 +58,7 @@ function sf_vp3_health(array $ctx):array {
                 foreach(sf_vp3_hosting_inventory($s) as $row)
                     if(!in_array($row['status'],['linked','current'],true))unset($ready[$row['recording_id']]);
             }
+            $r['edition_policy']=sf_vp3_edition_policy($c,$report);
             $r['ready']=count($ready);
             $r['last_stream_ms']=sf_vp3_music_int($report['stats']['last_playback_ms']??0);
         }
@@ -87,6 +90,7 @@ function sf_vp3_tools_dispatch(array $input,int $actor,array $ctx):array {
     if($actor<1)sf_vp3_music_fail('forbidden','An administrator must be signed in.',403);
     $action=$input['action']??null;
     if(!is_string($action))sf_vp3_music_fail('invalid_request','Choose a connection action.');
+    if($action==='edition_inventory')return sf_vp3_edition_inventory($input);
     if($action==='connect_health'){
         sf_vp3_music_fields($input,['action']);
         return sf_vp3_health($ctx);
@@ -103,6 +107,8 @@ function sf_vp3_tools_dispatch(array $input,int $actor,array $ctx):array {
             if($c['state']!=='ready'||$c['origin']!==sf_vp3_music_origin($ctx['site_base_url']??''))
                 sf_vp3_music_fail('origin_changed','Check this site connection first.',409);
             if($action==='edition_pilot'){
+                if(($c['security']??null)==='standard')
+                    sf_vp3_music_fail('verification_required','Verify the site before a rehearsal.',403);
                 sf_vp3_music_fields($input,['action','expected_revision','request_id','edition']);
                 $r=sf_vp3_music_backend($c,['action'=>'edition.pilot','request_id'=>sf_vp3_music_uuid($input['request_id']??null),'edition'=>$input['edition']??null],$ctx);
                 sf_vp3_music_validate_site($r,$c);

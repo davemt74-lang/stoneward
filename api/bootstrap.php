@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/vp3-edition-store.php';
 
 if(!defined('SF_ROOT')) define('SF_ROOT', dirname(__DIR__));
 require_once __DIR__.'/vp3-music-reference.php';
@@ -110,6 +111,8 @@ function sf_validate_builder(array $b, string $format, int $userId=0): array {
 require_once __DIR__.'/vinyl-print-licenses.php';
 function sf_quote(array $cart,string $campaignCode='',?int $userId=null): array {
     if(count($cart)>20) return ['ok'=>false,'errors'=>['Cart is too large.']];
+    if(sf_vp3_edition_in_cart($cart))
+        return ['ok'=>false,'items'=>[],'errors'=>['Protected .vp3 editions are unavailable for purchase.']];
     $cfg=sf_store_config(); $tracks=sf_track_map(); $errors=[]; $items=[]; $subtotal=0; $physical=false;
     $releases=sf_vinyl_release_map_from_rows(sf_release_rows());
     $turntableInCart=[];
@@ -235,6 +238,7 @@ function sf_customer(array $raw, bool $physical): array {
 }
 
 function sf_build_pod_handoffs(string $orderId, array $quote, array $customer): array {
+    sf_vp3_require_legacy_checkout($quote);
     $out=[]; foreach($quote['items'] as $idx=>$item){ if(!in_array((string)($item['type']??''),['custom_media','album_vinyl'],true))continue; $b=$item['builder']; $h=['schema'=>'stonefellow.pod-handoff.v1','provider'=>'file_handoff','order_id'=>$orderId,'item_index'=>$idx,'format'=>$item['format'],'edition_id'=>$item['edition_id']??null,'release_id'=>$item['release_id']??null,'title'=>$b['title'],'artwork_theme'=>$b['theme'],'artwork_front'=>$b['coverFront']??'stonefellow','artwork_back'=>$b['coverBack']??'stonefellow','dedication_note'=>$b['customNote']??'','sides'=>$b['sides'],'customer_player_preview'=>['visual_only'=>true,'components'=>$b['playerModules']??sf_turntable_module_defaults()],'recipient'=>$customer['shipping']??null,'status'=>'ready_for_provider','created_at'=>gmdate('c')]; $path=SF_ROOT.'/storage/pod/'.$orderId.'-'.$idx.'.json'; sf_write_json($path,$h); $out[]=['item_index'=>$idx,'status'=>'ready_for_provider','file'=>basename($path)]; }
     return $out;
 }

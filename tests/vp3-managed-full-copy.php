@@ -112,12 +112,14 @@ try{
     require_once $cloud.'/includes/music-site-connect-v1.php';
     $pdo=db();
     music_connect_install($pdo);
-    if($mapping){
+    // Both modes need a private owner feed before a review can be cleared.
+    $installOwnerFeed=static function()use($pdo,$cloud):void{
         require_once $cloud.'/includes/music-hosting-activity-v1.php';
         $pdo->exec('CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INT,user_agent_id INT,is_shared INT)');
         $pdo->exec('INSERT INTO chat_conversations(user_id,user_agent_id,is_shared) VALUES(11,NULL,1),(11,NULL,0)');
         $pdo->exec('CREATE TABLE chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,conversation_id INT,user_id INT NULL,role TEXT,message TEXT,context_json TEXT,created_at DATETIME)');
-    }
+    };
+    if($mapping)$installOwnerFeed();
     $origin='https://managed.example.com';
     $uploads=0;$albumTransfers=0;
     $http=static function(string $path,?array $body=null,?string $token=null,?array $upload=null,bool $public=false)use($fx,$origin):array {
@@ -296,6 +298,12 @@ try{
         $reply=$post('publish',['track_id'=>$id,'revision'=>$shown[$id]['revision'],'confirmed'=>true,'full_copy_confirmed'=>true,'batch'=>$info]);
         if($index===6){
             // Simulate a tab that never received the acknowledgement for the seventh transfer.
+            if(!$mapping){
+                $pending=$post('publish_catalog')['manual_batch'];
+                managedCheck($pending['activity_pending']&&$pending['confirmed']===7&&$pending['id']===$reviewId,
+                    'Missing owner feed retains the reviewed order and all seven receipts');
+                $installOwnerFeed();
+            }
             $pdo->prepare('DELETE FROM music_hosting_batches_v1 WHERE batch_id=? AND slot_number=2')->execute([$reviewId]);
             $restore=$post('publish_catalog')['manual_batch'];
             $repaired=$pdo->prepare('SELECT COUNT(*) FROM music_hosting_batches_v1 WHERE batch_id=?');

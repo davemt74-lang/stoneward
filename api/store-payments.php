@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/vp3-edition-store.php';
 require_once __DIR__.'/store-payment-mode.php';
 /** Section 75A: one-time Stripe Checkout. Uses the SAME credentials as subscriptions.
  * The only trusted payment confirmation comes from a signed Stripe webhook.
@@ -23,6 +24,7 @@ function sf_store_stripe_ready(): void {
     if(!str_starts_with($base,'https://'))throw new RuntimeException('A public HTTPS Base URL is required for Stripe checkout.');
 }
 function sf_store_stripe_session_fields(array $order): array {
+    sf_vp3_require_legacy_checkout((array)($order['quote']??[]));
     $base=rtrim(sf_public_base_url(),'/');
     $quote=(array)$order['quote'];$total=(int)($quote['total_cents']??0);
     $currency=strtolower((string)($quote['currency']??'USD'));
@@ -49,6 +51,7 @@ function sf_store_stripe_session_fields(array $order): array {
  * A fast webhook cannot observe an uncommitted checkout_session_id or lose a paid
  * transition to a stale post-create order write. */
 function sf_store_stripe_checkout_start(array $order): array {
+    sf_vp3_require_legacy_checkout((array)($order['quote']??[]));
     $id=(string)($order['id']??'');
     if(!preg_match('/^SF-[A-Z0-9-]+$/D',$id))throw new InvalidArgumentException('Invalid Stripe order ID.');
     $handle=@fopen(SF_ROOT.'/storage/orders/'.$id.'.stripe.lock','c');
@@ -65,6 +68,7 @@ function sf_store_stripe_checkout_start_locked(array $order): array {
     $id=(string)$order['id'];
     $stored=sf_read_order($id);
     if(!$stored || ($stored['payment']['provider']??'')!=='stripe')throw new RuntimeException('Stripe order could not be recovered.');
+    sf_vp3_require_legacy_checkout((array)($stored['quote']??[]));
     // A persisted Checkout URL is not authorization to resurrect a closed order.
     // Check the authoritative local state BEFORE reusing an older Stripe URL.
     if((string)($stored['status']??'')!=='payment_pending'
@@ -102,6 +106,7 @@ function sf_store_stripe_validate_replay(array $old, ?int $userId, array $custom
       throw new RuntimeException('Your cart changed. Start a new checkout attempt.');
 }
 function sf_store_stripe_replay_order(array $old): array {
+    sf_vp3_require_legacy_checkout((array)($old['quote']??[]));
     $id=(string)$old['id'];
     if(($old['payment']['status']??'')==='paid')return ['ok'=>true,'order_id'=>$id,'status'=>'paid',
       'payment_provider'=>'stripe','payment_method'=>'stripe','receipt_token'=>sf_store_receipt_token($id)];
@@ -110,6 +115,7 @@ function sf_store_stripe_replay_order(array $old): array {
       'mode'=>(string)sf_store_config()['mode']]+$session;
 }
 function sf_store_stripe_create_order(?array $user,array $customer,array $quote,string $requestKey,string $campaignCode): array {
+    sf_vp3_require_legacy_checkout($quote);
     sf_store_stripe_ready();
     if((int)($quote['total_cents']??0)<50)
         throw new InvalidArgumentException('A Stripe Checkout order must have a chargeable total.');
@@ -168,6 +174,8 @@ function sf_store_stripe_webhook_event(array $session,string $eventType): void {
     try {
         $order=sf_read_order($id);
         if(!$order || ($order['payment']['provider']??'')!=='stripe')throw new RuntimeException('Stripe event order was not found.');
+        // A late event or recovery job must not run legacy fulfillment for a held edition.
+        sf_vp3_require_legacy_checkout((array)($order['quote']??[]));
         if((string)($session['mode']??'')!=='payment' || (string)($session['id']??'')!==($order['payment']['checkout_session_id']??''))
             throw new RuntimeException('Stripe checkout session does not match the stored order.');
         if((bool)($session['livemode']??false)!==sf_store_order_expected_livemode($order))

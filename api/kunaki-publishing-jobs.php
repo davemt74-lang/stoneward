@@ -40,7 +40,8 @@ function sf_kunaki_live_purchase_confirmed(array $order,bool $physical=false):bo
 function sf_kunaki_publishing_track_ids(array $order,int $itemIndex):array {
     if(!sf_store_customer_order_visible($order))throw new RuntimeException('Real customer order required.');
     $item=$order['quote']['items'][$itemIndex]??null;
-    if(!is_array($item)||!in_array((string)($item['type']??''),['custom_media','album_vinyl'],true)||($item['format']??'')!=='vinyl')
+    if(!is_array($item)||\VP3\Ownership\Policy::protectedLine($item)
+        ||!in_array((string)($item['type']??''),['custom_media','album_vinyl'],true)||($item['format']??'')!=='vinyl')
         throw new RuntimeException('Purchased vinyl item not found.');
     $ids=[];
     foreach(['A','B'] as $side){
@@ -75,7 +76,7 @@ function sf_kunaki_publishing_entitlements(array $vinylOrder,int $itemIndex,
         if(!is_array($source)||(int)($source['user_id']??0)!==$uid
             ||!sf_kunaki_live_purchase_confirmed($source,false))continue;
         foreach((array)($source['quote']['items']??[]) as $line){
-            if(!is_array($line))continue;
+            if(!is_array($line)||\VP3\Ownership\Policy::protectedLine($line))continue;
             if($type==='track'&&($line['type']??'')==='track'
                &&(string)($line['track_id']??'')===$key)
                 $available[$key]=$sourceId;

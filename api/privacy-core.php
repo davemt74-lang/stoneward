@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/vp3-edition-store.php';
 require_once __DIR__.'/listening-playback-core.php';
 require_once __DIR__.'/listener-likeness.php';
 
@@ -96,7 +97,21 @@ function sf_privacy_log(?int $userId,string $eventType,array $meta=[]): void {sf
 function sf_privacy_event_summary(int $userId,int $limit=25): array {$limit=max(1,min(100,$limit));$q=sf_db()->prepare('SELECT event_type,metadata_json,created_at FROM user_privacy_events WHERE user_id=? ORDER BY id DESC LIMIT '.$limit);$q->execute([$userId]);$rows=$q->fetchAll();foreach($rows as &$r){$m=json_decode((string)$r['metadata_json'],true);$r['metadata']=is_array($m)?$m:[];unset($r['metadata_json']);}unset($r);return $rows;}
 
 function sf_privacy_orders_for_user(int $userId,string $email): array {
-    $rows=[];foreach(glob(SF_ROOT.'/storage/orders/*.json')?:[] as $p){$o=json_decode((string)file_get_contents($p),true);if(!is_array($o))continue;$oid=(int)($o['user_id']??0);$oe=strtolower((string)($o['customer']['email']??''));if($oid!==$userId&&($oid!==0||$oe!==strtolower($email)))continue;$rows[]=$o;}usort($rows,fn($a,$b)=>strcmp((string)($b['created_at']??''),(string)($a['created_at']??'')));return $rows;
+    $rows=[];
+    foreach(glob(SF_ROOT.'/storage/orders/*.json')?:[] as $p){
+        $o=json_decode((string)file_get_contents($p),true);
+        if(!is_array($o))continue;
+        $oid=(int)($o['user_id']??0);
+        if(sf_vp3_edition_in_quote((array)($o['quote']??[]))){
+            if($oid>0&&$oid===$userId)$rows[]=sf_vp3_edition_invoice($o);
+            continue;
+        }
+        $oe=strtolower((string)($o['customer']['email']??''));
+        if($oid!==$userId&&($oid!==0||$oe!==strtolower($email)))continue;
+        $rows[]=$o;
+    }
+    usort($rows,fn($a,$b)=>strcmp((string)($b['created_at']??''),(string)($a['created_at']??'')));
+    return $rows;
 }
 function sf_privacy_agent_export(int $userId): array {
     $out=[];try{$q=sf_db()->prepare('SELECT id,title,created_at,updated_at FROM agent_conversations WHERE user_id=? ORDER BY id ASC');$q->execute([$userId]);foreach($q->fetchAll() as $c){$m=sf_db()->prepare('SELECT role,content,created_at FROM agent_messages WHERE conversation_id=? AND user_id=? ORDER BY id ASC');$m->execute([(string)$c['id'],$userId]);$out[]=['id'=>(string)$c['id'],'title'=>(string)($c['title']??''),'created_at'=>(string)$c['created_at'],'updated_at'=>(string)$c['updated_at'],'messages'=>$m->fetchAll()];}}catch(Throwable $e){}return $out;

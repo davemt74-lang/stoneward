@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 $root=dirname(__DIR__);
+// The privacy helpers include files that refuse direct access without a store root.
+if (!defined('SF_ROOT')) define('SF_ROOT', $root);
 function ok41($v,$m){if(!$v){fwrite(STDERR,"FAIL: $m\n");exit(1);}echo "PASS: $m\n";}
 if(!function_exists('sf_clean_text')){function sf_clean_text(mixed $v,int $max=255): string {$s=trim((string)$v);return strlen($s)>$max?substr($s,0,$max):$s;}}
 require $root.'/api/privacy-core.php';

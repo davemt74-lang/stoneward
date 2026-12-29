@@ -195,7 +195,21 @@ foreach(['standard'=>90,'https'=>30,'dns'=>60,'managed'=>90] as $security=>$days
     checkV2(count($calls)===$callsBefore,'host change blocks all account access');
     $dashboard=$act('dashboard');
     checkV2($dashboard['ttl_days']===$days&&!$dashboard['renewal_pending'],'dashboard security');
-    checkV2(sf_vp3_health($ctx)['access']==='verified','connection health');
+    $health=sf_vp3_health($ctx);
+    checkV2($health['access']==='verified','connection health');
+    $policy=$health['edition_policy'];
+    checkV2(!$policy['sales_enabled']&&!$policy['manufacturing_enabled']&&!$policy['issuance_enabled'],
+        'Connecting a site never enables protected commerce');
+    if($pdo&&function_exists('music_edition_context_v1')){
+        checkV2($policy['draft_enabled']&&$policy['domain_verified']===($security!=='standard')
+            &&$policy['publishing_enabled']===$dashboard['enabled']&&!$policy['rehearsal_enabled'],
+            'Paired edition policy distinguishes drafts, verification and seller authority for '.$security);
+    }
+    if($security==='standard'){
+        $before=count($calls);
+        rejectV2(fn()=>$act('edition_pilot'),'verification_required');
+        checkV2(count($calls)===$before,'Standard site cannot submit a rehearsal directly');
+    }
     $outputs=json_encode([$pending,$request,$result,publicProofV2(),$dashboard,sf_vp3_music_status(9,$origin),sf_vp3_music_read_state()]);
     foreach([$control,$managed,$secret] as $private)checkV2(!str_contains($outputs,$private),'no plaintext site secret');
     if($security!=='standard')rejectV2(fn()=>$act('pair_start',['security'=>'standard','ttl_days'=>90]),'verification_required');
