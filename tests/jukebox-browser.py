@@ -689,8 +689,12 @@ def remote_scenario(browser, base, phone_options):
 
     phone.route(state_route, lambda route: route.abort())
     phone.wait_for_function("document.querySelector('#listener-audio').paused", timeout=10_000)
+    # The retry delay can outlast the five-second venue sample lifetime.
+    # Wait for the state connection to return before sending the fresh
+    # playback report. No second opt-in or manual resync is allowed here.
+    with phone.expect_response(lambda response: state_route(response.url) and response.status == 200):
+        phone.unroute(state_route)
     sample(second_item, 18500)
-    phone.unroute(state_route)
     phone.wait_for_function("""() => {
       const audio = document.querySelector('#listener-audio');
       return !audio.paused && audio.currentTime >= 18;
