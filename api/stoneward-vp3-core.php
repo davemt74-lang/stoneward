@@ -199,15 +199,35 @@ function sf_vp3_listener_track_id(mixed $value):bool {
 function sf_vp3_listener_source(mixed $id):?array {
     if(!sf_vp3_listener_track_id($id))return null;
     $track=sf_canvas_audio_public_track($id);
-    if(!$track||sf_track_is_vp3_source($track))return null;
+    if(!$track||sf_track_has_vp3_playback($track))return null;
     $file=sf_canvas_audio_track_source($track)['file']??null;
     return ($file['mime']??null)==='audio/mpeg'?$file:null;
 }
 
-function sf_vp3_listener_playable(string $origin,string $id):?array {
-    if(!sf_vp3_listener_source($id))return null;
-    $metadata=sf_vp3_listener_metadata(sf_track_map()[$id],180);
-    return $metadata?$metadata+['audioUrl'=>$origin.'/api/stoneward-vp3-audio.php?track_id='.$id,'mime'=>'audio/mpeg']:null;
+/** A listening grant permits a lookup. VP3 verifies hosting, site selection and recording again at play time. */
+function sf_vp3_listener_playable(string $origin,string $id,bool $issue=false):?array {
+    $track=sf_vp3_listener_track_id($id)?sf_canvas_audio_public_track($id):null;
+    if(!$track||!($metadata=sf_vp3_listener_metadata($track,180)))return null;
+    if(sf_track_is_vp3_hosted($track)){
+        $state=sf_vp3_music_read_state();
+        $descriptor=sf_vp3_music_source_for_track($track,$state);
+        $asset=$track['vp3_hosted']['asset_id']??null;
+        if(!$descriptor||!is_string($asset)||($state['connection']['origin']??null)!==$origin)return null;
+        $hosted=['asset_id'=>$asset]+array_intersect_key($descriptor,array_flip(['installation_id','site_id','recording_id']));
+        $preview=sf_streaming_previews_enabled();
+        $metadata['hosted']=$hosted+['mode'=>$preview?'preview':'full'];
+        $metadata['mime']=$track['vp3_hosted']['mime']??null;
+        if($issue){
+            require_once __DIR__.'/vp3-hosted-playback.php';
+            $ctx=function_exists('sf_vp3_music_runtime_context')?sf_vp3_music_runtime_context():[];
+            $ctx['site_base_url']=$origin;
+            $source=sf_vp3_hosted_playback_source($track,$state,$descriptor,$preview,$ctx,'chat');
+            $metadata['grant']=array_intersect_key($source,array_flip(['hosted_grant','play_id','mode']));
+        }
+        return $metadata;
+    }
+    if($issue||!sf_vp3_listener_source($id))return null;
+    return $metadata+['audioUrl'=>$origin.'/api/stoneward-vp3-audio.php?track_id='.$id,'mime'=>'audio/mpeg'];
 }
 
 function sf_vp3_listener_play(array $grant,array $selector,int $now):array {
@@ -222,7 +242,7 @@ function sf_vp3_listener_play(array $grant,array $selector,int $now):array {
             if($id!==null)throw new SfVp3ListenerError('ambiguous_title',409);
             $id=$candidateId;
         }
-    }elseif(in_array($key,['trackId','publicTrackId'],true)&&sf_vp3_listener_track_id($selector[$key])){
+    }elseif(in_array($key,['trackId','publicTrackId','hostedTrackId'],true)&&sf_vp3_listener_track_id($selector[$key])){
         $id=$selector[$key];
         if($key==='trackId'){
             $q=sf_db()->prepare('SELECT track_id,attribution_json FROM listening_playbacks WHERE user_id=? AND privacy_epoch=?
@@ -237,7 +257,7 @@ function sf_vp3_listener_play(array $grant,array $selector,int $now):array {
             if(!$heard)$id=null;
         }
     }else throw new SfVp3ListenerError('invalid_selector',422);
-    $track=$id!==null?sf_vp3_listener_playable($grant['origin'],$id):null;
+    $track=$id!==null?sf_vp3_listener_playable($grant['origin'],$id,$key==='hostedTrackId'):null;
     if(!$track)throw new SfVp3ListenerError('track_unavailable',404);
     return ['track'=>$track];
 }
@@ -248,7 +268,7 @@ function sf_vp3_listener_queue(string $origin,array $selector):array {
     $tracks=[];
     $seed=$selector['seedTrackId']??null;
     foreach(sf_track_map() as $id=>$row){
-        if((string)$id===$seed||!sf_track_is_public($row)||sf_track_is_vp3_source($row)||empty($row['audio']))continue;
+        if((string)$id===$seed||!sf_track_is_public($row)||sf_track_is_vp3_source($row)||!sf_track_has_playable_source($row))continue;
         $track=sf_vp3_listener_playable($origin,(string)$id);
         if($track)$tracks[]=$track;
         if(count($tracks)===3)break;

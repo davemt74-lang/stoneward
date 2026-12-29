@@ -44,6 +44,14 @@
     const byKey=new Map();
     panels.forEach((panel,i)=>{
       const key=sections[i][0];
+      // Theme, Homepage and Stories resolve their editor hosts by their
+      // original IDs. Keep those hosts inside the ARIA tab panel.
+      if(panel.id){
+        const host=document.createElement('div');
+        host.id=panel.id;
+        host.append(...Array.from(panel.childNodes));
+        panel.append(host);
+      }
       panel.id='settings-panel-'+key;
       panel.classList.add('settings-tab-panel');
       panel.setAttribute('role','tabpanel');
@@ -57,6 +65,17 @@
       if(loaded.has(key))return;
       if(loading.has(key))return loading.get(key);
       const task=(async()=>{
+        const dependencies={vp3:['vp3'],banners:['streaming-banners'],theme:['theme'],
+          homepage:['homepage'],stories:['stories','media'],media:['media']};
+        if(dependencies[key])await window.SFAdminModules?.load(...dependencies[key]);
+        if(!root.isConnected)return;
+        if(key==='media'){
+          const panel=byKey.get(key);
+          if(window.SFMediaAdmin?.entitySection&&!panel.querySelector('[data-universal-media]'))
+            panel.innerHTML='<div class="panel-title"><h2>Site & artist media</h2></div>'+
+              window.SFMediaAdmin.entitySection('site','public',{roles:['logo','hero','artist_photo','social_share','app_icon'],
+                publishRoles:['logo','hero','artist_photo','social_share','app_icon']});
+        }
         if(key==='vp3')await window.SFVP3Connect.mount(byKey.get(key));
         if(key==='banners')await window.SFStreamingBannersAdmin.mount(byKey.get(key));
         if(key==='theme')await window.SFThemeAdmin?.renderInto?.('themePanel');
@@ -82,7 +101,15 @@
         button.tabIndex=active?0:-1;
         if(active && focus)button.focus();
       }
-      await load(key);
+      const panel=byKey.get(key);
+      panel.querySelector('[data-module-failure]')?.remove();
+      try{await load(key);}
+      catch(error){
+        const failure=document.createElement('div'),retry=document.createElement('button');
+        failure.dataset.moduleFailure='';failure.setAttribute('role','alert');
+        failure.textContent=error.message+' '; retry.type='button';retry.className='secondary';retry.textContent='Retry loading';
+        retry.onclick=()=>activate(key);failure.append(retry);panel.prepend(failure);
+      }
     }
     nav.querySelectorAll('[data-settings-tab]').forEach((button,i)=>{
       button.addEventListener('click',()=>{void activate(button.dataset.settingsTab);});

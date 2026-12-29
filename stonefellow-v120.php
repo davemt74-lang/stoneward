@@ -3,6 +3,7 @@ declare(strict_types=1);
 define('SF_ROOT', __DIR__);
 define('SF_BUILD', '1.3.394');
 require_once __DIR__.'/api/bootstrap.php';
+require_once __DIR__.'/api/public-asset-version.php';
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
 header('Expires: 0');
@@ -93,22 +94,24 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
     require __DIR__.'/api/streaming-home.php';
     exit;
 } ?>
-  <link rel="stylesheet" href="assets/css/site.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/pwa-shell.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/agent-song-capture.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/public-agent-canvas.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/canvas-image-review.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/canvas-image-analysis.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/canvas-music-picker.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/canvas-projects.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/canvas-resource-picker.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/account-token-meter.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/canvas-access.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/canvas-gallery.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/fan-vocal-studio.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/song-moments.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/turntable-builder.css?v=<?=rawurlencode(SF_BUILD)?>">
-  <link rel="stylesheet" href="assets/css/artist-world.css?v=<?=rawurlencode(SF_BUILD)?>">
+  <link rel="stylesheet" href="assets/css/site.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/site.css')?>">
+  <link rel="stylesheet" href="assets/css/pwa-shell.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/pwa-shell.css')?>">
+  <link rel="stylesheet" href="assets/css/agent-song-capture.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/agent-song-capture.css')?>">
+  <link rel="stylesheet" href="assets/css/public-agent-canvas.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/public-agent-canvas.css')?>">
+  <link rel="stylesheet" href="assets/css/canvas-image-review.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/canvas-image-review.css')?>">
+  <link rel="stylesheet" href="assets/css/canvas-image-analysis.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/canvas-image-analysis.css')?>">
+  <link rel="stylesheet" href="assets/css/canvas-music-picker.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/canvas-music-picker.css')?>">
+  <?php if($agentAvailable): ?>
+  <link rel="stylesheet" href="assets/css/canvas-projects.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/canvas-projects.css')?>">
+  <link rel="stylesheet" href="assets/css/canvas-resource-picker.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/canvas-resource-picker.css')?>">
+  <?php endif; ?>
+  <link rel="stylesheet" href="assets/css/account-token-meter.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/account-token-meter.css')?>">
+  <link rel="stylesheet" href="assets/css/canvas-access.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/canvas-access.css')?>">
+  <link rel="stylesheet" href="assets/css/canvas-gallery.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/canvas-gallery.css')?>">
+  <link rel="stylesheet" href="assets/css/fan-vocal-studio.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/fan-vocal-studio.css')?>">
+  <link rel="stylesheet" href="assets/css/song-moments.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/song-moments.css')?>">
+  <link rel="stylesheet" href="assets/css/turntable-builder.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/turntable-builder.css')?>">
+  <link rel="stylesheet" href="assets/css/artist-world.css?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/css/artist-world.css')?>">
   <style id="stonefellowTheme"><?=sf_theme_css($activeTheme)?></style>
   <style id="stonefellowBootStyle">
     body.sf-site-booting{background:#000!important;overflow:hidden}
@@ -127,6 +130,8 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
     #sfBootBar{height:100%;width:8%;border-radius:99px;background:linear-gradient(90deg,#b78650,#fff1cb);box-shadow:0 0 16px #f2cc95;transition:width .45s ease}
     #sfBootRetry{background:transparent;border:1px solid #b99764;color:#fff1cd;border-radius:99px;padding:10px 19px;font:600 12px system-ui;cursor:pointer}
     #sfBootRetry[hidden]{display:none}
+    #sfFeatureIssue:not([hidden]){position:fixed;bottom:12px;left:12px;z-index:100000;max-width:min(340px,calc(100vw - 24px));box-sizing:border-box;padding:12px;border:1px solid #b99764;border-radius:8px;background:#161512;color:#fff1cd;font:14px/1.45 system-ui,sans-serif}
+    #sfFeatureIssue button{margin:4px;background:transparent;color:inherit;border:0;text-decoration:underline;cursor:pointer}
     @keyframes sfBootBreathe{50%{filter:brightness(1.25);transform:scale(1.04)}}
     @keyframes sfBootOrbit{to{transform:rotate(332deg) scaleY(.62)}}
     @media(prefers-reduced-motion:reduce){.sf-boot-orb,.sf-boot-orb:before,.sf-boot-orb:after{animation:none}#sfSiteBoot,#sfBootBar{transition:none}}
@@ -139,7 +144,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
   <script>
     window.StonefellowBoot=(()=>{const layer=document.getElementById('sfSiteBoot'),status=document.getElementById('sfBootStatus'),bar=document.getElementById('sfBootBar'),retry=document.getElementById('sfBootRetry');let completed=false;
       const watchdog=setTimeout(()=>{if(!completed){status.textContent='Stonefellow is taking longer than expected.';retry.hidden=false;}},18000);
-      return {step(percent,label){if(completed)return;bar.style.width=Math.max(8,Math.min(98,Number(percent)||8))+'%';if(label)status.textContent=label},finish(){if(completed)return;completed=true;clearTimeout(watchdog);bar.style.width='100%';status.textContent='Agent ready';document.body.classList.remove('sf-site-booting');layer.classList.add('is-ready');setTimeout(()=>{layer.hidden=true},650)},fail(){if(completed)return;clearTimeout(watchdog);status.textContent='Unable to start the Agent Canvas.';retry.hidden=false}};
+      return {step(percent,label){if(completed)return;bar.style.width=Math.max(8,Math.min(98,Number(percent)||8))+'%';if(label)status.textContent=label},finish(){if(completed)return;completed=true;clearTimeout(watchdog);bar.style.width='100%';status.textContent='Agent ready';document.body.classList.remove('sf-site-booting');layer.classList.add('is-ready');setTimeout(()=>{layer.hidden=true},650)},fail(reason){if(completed)return;clearTimeout(watchdog);status.textContent=reason||'Unable to start this page.';retry.hidden=false}};
     })();
   </script>
 <a class="skip-link" href="#mainContent">Skip to main content</a>
@@ -192,6 +197,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
           <a href="?view=canvas-gallery" data-view="canvas-gallery">Canvas Catalog</a>
           <a href="world" data-view="world">Artist World</a>
           <a href="music" data-view="music">Music</a>
+          <a href="vp3-player.php" rel="noreferrer" data-open-vp3>Open .vp3</a>
           <a href="search" data-view="search">Search</a>
           <a href="releases" data-view="releases">Releases</a>
           <a href="archive" data-view="archive">Music Archive</a>
@@ -274,6 +280,11 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
     <div id="drawerContent" class="drawer-content"><p class="drawer-empty">Loading…</p></div>
   </aside>
 
+  <aside id="sfFeatureIssue" role="status" hidden>
+    <span></span>
+    <button type="button" onclick="location.reload()">Reload</button>
+    <button type="button" onclick="this.parentNode.hidden=true">Dismiss</button>
+  </aside>
   <main id="mainContent" class="stage" tabindex="-1">
     <section id="dynamicCanvas" class="dynamic-canvas" aria-live="polite"><?php if($initialView!==''): ?><?=sf_seo_server_html($seo)?><?php endif; ?></section>
   </main>
@@ -299,7 +310,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
       <div><span class="drawer-kicker">STONEFELLOW</span><h2 id="queueDrawerTitle">Up Next</h2></div>
       <button id="queueClose" type="button" aria-label="Close Up Next queue">×</button>
     </div>
-    <div class="queue-drawer-tools"><span id="queueDrawerCount">0 tracks</span><button id="queueClear" type="button">Clear queue</button></div>
+    <div class="queue-drawer-tools"><span id="queueDrawerCount">0 tracks</span><a href="vp3-player.php" rel="noreferrer" data-open-vp3>Open .vp3</a><button id="queueClear" type="button">Clear queue</button></div>
     <div id="queueContent" class="queue-content"><p class="drawer-empty">Your queue is empty.</p></div>
   </aside>
 
@@ -409,58 +420,74 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
 
   <script>window.STONEFELLOW_BUILD=<?=json_encode(SF_BUILD)?>;window.STONEFELLOW_THEME_PREVIEW=<?=json_encode($themePreview)?>;window.STONEFELLOW_VOICE_ENGINE_BOOTSTRAP=<?=json_encode($voiceEngineBootstrap)?>;window.STONEFELLOW_AUTH_BOOTSTRAP=<?=json_encode(['authenticated'=>(bool)$currentUser,'user'=>sf_user_public($currentUser)],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)?>;window.STONEFELLOW_SITE=<?=json_encode(['agentAvailable'=>$agentAvailable,'streamingSite'=>$streamingSite,'artistHomepageEnabled'=>(bool)($siteSettings['artist_homepage_enabled']??false),'homepageTemplate'=>$siteSettings['homepage_template']??'classic','fanCommunityEnabled'=>(bool)($siteSettings['fan_community_enabled']??false),'orbSongMomentsEnabled'=>(bool)($siteSettings['orb_song_moments_enabled']??false),'socials'=>['instagram'=>$siteSettings['social_instagram'],'youtube'=>$siteSettings['social_youtube'],'bandcamp'=>$siteSettings['social_bandcamp'],'spotify'=>$siteSettings['social_spotify']],'privacy'=>$siteSettings['privacy_text'],'terms'=>$siteSettings['terms_text'],'appearance'=>['mode'=>$activeTheme['mode'],'preset'=>$activeTheme['preset'],'density'=>$activeTheme['density'],'corner_style'=>$activeTheme['corner_style'],'max_width'=>$activeTheme['max_width']],'media'=>['logo'=>$siteSettings['media_logo']??'','hero'=>$siteSettings['media_hero']??'','social_share'=>$siteSettings['media_social_share']??'','app_icon'=>$siteSettings['media_app_icon']??'','artist_photo'=>$siteSettings['media_artist_photo']??'']],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)?>;</script>
   <script>window.STONEFELLOW_INITIAL_ROUTE=<?=json_encode($initialRoute,JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;</script>
-  <script src="assets/js/config.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
+  <script src="assets/js/config.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/config.js')?>"></script>
   <script>if(window.STONEFELLOW_CONFIG){window.STONEFELLOW_CONFIG.socials=window.STONEFELLOW_CONFIG.socials||{};for(const [k,v] of Object.entries(window.STONEFELLOW_SITE.socials||{})){if(v)window.STONEFELLOW_CONFIG.socials[k]=v;}}</script>
-  <script src="assets/js/catalog.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <?php if(is_file(__DIR__.'/assets/js/releases.js')): ?>
-  <script src="assets/js/releases.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
+  <?php if(is_file(__DIR__.'/assets/js/catalog.js') && is_readable(__DIR__.'/assets/js/catalog.js')): ?>
+  <script src="assets/js/catalog.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/catalog.js')?>"></script>
   <?php endif; ?>
-  <script src="assets/js/owned-music.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/library.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/agent-brain.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/agent-song-experience-ui.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/listening-telemetry.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/vp3-music-player.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-audio-sdk.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-location.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
+  <?php if(is_file(__DIR__.'/assets/js/releases.js')): ?>
+  <script src="assets/js/releases.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/releases.js')?>"></script>
+  <?php endif; ?>
+  <script src="assets/js/owned-music.js?v=<?=rawurlencode(SF_BUILD)?>-hosted2<?=sf_public_asset_stamp('assets/js/owned-music.js')?>"></script>
+  <script src="assets/js/library.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/library.js')?>"></script>
+  <?php if($agentAvailable): ?>
+  <script src="assets/js/agent-brain.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/agent-brain.js')?>"></script>
+  <?php endif; ?>
+  <script src="assets/js/agent-song-experience-ui.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/agent-song-experience-ui.js')?>"></script>
+  <script src="assets/js/listening-telemetry.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/listening-telemetry.js')?>"></script>
+  <script src="assets/js/vp3-music-player.js?v=<?=rawurlencode(SF_BUILD)?>-hosted2<?=sf_public_asset_stamp('assets/js/vp3-music-player.js')?>"></script>
+  <script src="assets/js/canvas-audio-sdk.js?v=<?=rawurlencode(SF_BUILD)?>-hosted2<?=sf_public_asset_stamp('assets/js/canvas-audio-sdk.js')?>"></script>
+  <script src="assets/js/canvas-location.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-location.js')?>"></script>
   <script src="assets/vendor/canvas/color-thief.js?v=<?=rawurlencode(SF_BUILD)?>" integrity="sha256-9KjGmp30P1mNciedabWfLZ0pVho0/pmxF0ktvJCBY+4="></script>
-  <script src="assets/js/media-artwork-palette.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-agent-theme.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-edit-drafts.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-workspace.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-projects-ui.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-resource-picker.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-data-picker.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/account-token-meter.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-access.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-gallery.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
+  <script src="assets/js/media-artwork-palette.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/media-artwork-palette.js')?>"></script>
+  <script src="assets/js/canvas-agent-theme.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-agent-theme.js')?>"></script>
+  <?php if($agentAvailable): ?>
+  <script src="assets/js/canvas-edit-drafts.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-edit-drafts.js')?>"></script>
+  <script src="assets/js/canvas-workspace.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-workspace.js')?>"></script>
+  <script src="assets/js/canvas-projects-ui.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-projects-ui.js')?>"></script>
+  <script src="assets/js/canvas-resource-picker.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-resource-picker.js')?>"></script>
+  <script src="assets/js/canvas-data-picker.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-data-picker.js')?>"></script>
+  <?php endif; ?>
+  <script src="assets/js/account-token-meter.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/account-token-meter.js')?>"></script>
+  <script src="assets/js/canvas-access.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-access.js')?>"></script>
+  <script src="assets/js/canvas-gallery.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-gallery.js')?>"></script>
   <script src="assets/js/canvas-app-notifications.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/vendor/acorn.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-preview-guard.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-scene-tester.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-build-workflow.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-library-runtime.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/public-agent-canvas.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-image-review.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-image-analysis.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/canvas-music-picker.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/agent-chat-canvas.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/artist-home-renderer.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/turntable-parts.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/fan-discovery.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/conversation-barge-in.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/speech-segments.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/agent-audio-player-skill.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/agent-song-capture-skill.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/fan-vocal-studio.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/agent-song-catalog-listening.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/player-playback-lifecycle.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/app.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/account-voice-engine.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/speech-engine-conversation.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/build-integrity.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script src="assets/js/accessibility.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
-  <script defer src="assets/js/pwa-shell.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
+  <script src="assets/js/vendor/acorn.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/vendor/acorn.js')?>"></script>
+  <script src="assets/js/canvas-preview-guard.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-preview-guard.js')?>"></script>
+  <?php if($agentAvailable): ?>
+  <script src="assets/js/canvas-scene-tester.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-scene-tester.js')?>"></script>
+  <script src="assets/js/canvas-build-workflow.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-build-workflow.js')?>"></script>
+  <?php endif; ?>
+  <script src="assets/js/canvas-library-runtime.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-library-runtime.js')?>"></script>
+  <script src="assets/js/public-agent-canvas.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/public-agent-canvas.js')?>"></script>
+  <script src="assets/js/canvas-image-review.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-image-review.js')?>"></script>
+  <script src="assets/js/canvas-image-analysis.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-image-analysis.js')?>"></script>
+  <script src="assets/js/canvas-music-picker.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/canvas-music-picker.js')?>"></script>
+  <?php if($agentAvailable): ?>
+  <script src="assets/js/agent-chat-canvas.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/agent-chat-canvas.js')?>"></script>
+  <?php endif; ?>
+  <script src="assets/js/artist-home-renderer.js?v=<?=rawurlencode(SF_BUILD)?>-hosted2<?=sf_public_asset_stamp('assets/js/artist-home-renderer.js')?>"></script>
+  <script src="assets/js/turntable-parts.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/turntable-parts.js')?>"></script>
+  <script src="assets/js/fan-discovery.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/fan-discovery.js')?>"></script>
+  <?php if($agentAvailable): ?>
+  <script src="assets/js/conversation-barge-in.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/conversation-barge-in.js')?>"></script>
+  <script src="assets/js/speech-segments.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/speech-segments.js')?>"></script>
+  <script src="assets/js/agent-audio-player-skill.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/agent-audio-player-skill.js')?>"></script>
+  <?php endif; ?>
+  <script src="assets/js/agent-song-capture-skill.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/agent-song-capture-skill.js')?>"></script>
+  <script src="assets/js/fan-vocal-studio.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/fan-vocal-studio.js')?>"></script>
+  <?php if($agentAvailable): ?>
+  <script src="assets/js/agent-song-catalog-listening.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/agent-song-catalog-listening.js')?>"></script>
+  <?php endif; ?>
+  <script src="assets/js/player-playback-lifecycle.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/player-playback-lifecycle.js')?>"></script>
+  <script src="assets/js/app.js?v=<?=rawurlencode(SF_BUILD)?>-hosted2<?=sf_public_asset_stamp('assets/js/app.js')?>"></script>
+  <script src="assets/js/account-voice-engine.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/account-voice-engine.js')?>"></script>
+  <?php if($agentAvailable): ?>
+  <script src="assets/js/speech-engine-conversation.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/speech-engine-conversation.js')?>"></script>
+  <?php endif; ?>
+  <script src="assets/js/build-integrity.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/build-integrity.js')?>"></script>
+  <script src="assets/js/accessibility.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/accessibility.js')?>"></script>
+  <script defer src="assets/js/pwa-shell.js?v=<?=rawurlencode(SF_BUILD)?><?=sf_public_asset_stamp('assets/js/pwa-shell.js')?>"></script>
   <script defer src="assets/js/pwa-phone-alerts.js?v=<?=rawurlencode(SF_BUILD)?>"></script>
 </body>
 </html>

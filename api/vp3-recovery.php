@@ -14,12 +14,13 @@ try{
     if(!is_string($id)||!preg_match('/^[a-zA-Z0-9_-]{1,100}$/D',$id))throw new RuntimeException();
     $state=sf_vp3_music_read_state();
     $track=sf_seo_public_track($id);
-    $source=$track?sf_vp3_music_source_for_track($track,$state):null;
+    if(!$track||sf_track_is_vp3_hosted($track))throw new RuntimeException();
+    $source=sf_vp3_music_source_for_track($track,$state);
     if(!$source||$source['recording_id']!==($_GET['recording']??null))throw new RuntimeException();
     $digest=sf_vp3_recovery_digest($state,$source,$id);
     if(!$digest||$digest!==($_GET['digest']??null))throw new RuntimeException();
     // Same listening-copy and private-master checks as a new publication.
-    $local=sf_vp3_music_export_source($id);
+    $local=sf_vp3_recovery_source($id,$state['imports'][$source['installation_id'].':'.$source['recording_id']]??[]);
     if(!hash_equals($digest,$local['sha256']))throw new RuntimeException();
     $s=stat($local['path']);
     if(!$s||$s['nlink']!==1)throw new RuntimeException();

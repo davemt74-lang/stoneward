@@ -76,9 +76,11 @@ function sf_admin_audio_matches(array $labels,string $query):array {
 }
 
 function sf_admin_audio_labels(array $rows,array $labels,string $key='id'):array {
+    $archives=sf_vp3_hosted_media_index(sf_catalog());
     foreach($rows as &$row){
         if(($row['category']??'')!=='audio')continue;
         $id=(int)$row[$key];
+        if(sf_vp3_index_has_media($archives,['id'=>$id,'uuid'=>$row['uuid']??'']))$row['vp3_archive']=true;
         $generated=str_starts_with((string)($row['stored_path']??''),'storage/media/listening/');
         if(isset($labels[$id])){
             $info=$labels[$id];

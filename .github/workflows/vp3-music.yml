@@ -18,14 +18,14 @@ jobs:
     env:
       SF_TEST_PHP: php
       VP3_TEST_REPOSITORY: ${{ github.workspace }}/software-provider-reference
-      VP3_TEST_REVISION: c4a23aa6d121c9b896ef3c74157dcb448731266b
+      VP3_TEST_REVISION: 3b8b9ddceecdc1d0bc0d0f0d408e6331b4083360
     steps:
       - uses: actions/checkout@v4
       - name: Checkout the accepted VP3 provider contract
         uses: actions/checkout@v4
         with:
           repository: davemt74-lang/software
-          ref: c4a23aa6d121c9b896ef3c74157dcb448731266b
+          ref: 3b8b9ddceecdc1d0bc0d0f0d408e6331b4083360
           path: software-provider-reference
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -43,6 +43,8 @@ jobs:
       - name: Connection, recovery, commerce isolation and player state
         run: |
           php tests/vp3-music-core.php
+          php tests/vp3-music-export-source.php
+          node --test tests/vp3-publish-announcements.test.cjs
           php tests/vp3-music-playlists.php
           node tests/vp3-music-player.test.cjs
       - name: Verify storage and paired listener, catalog and campaign evidence
@@ -76,7 +78,7 @@ jobs:
       SF_TEST_PHP: php
       SF_AUDIO_BROWSER: ${{ matrix.browser }}
       VP3_TEST_REPOSITORY: ${{ github.workspace }}/software-provider-reference
-      VP3_TEST_REVISION: c4a23aa6d121c9b896ef3c74157dcb448731266b
+      VP3_TEST_REVISION: 3b8b9ddceecdc1d0bc0d0f0d408e6331b4083360
       VP3_MUSIC_ARTIFACT_DIR: artifacts/vp3-music-${{ matrix.browser }}
     steps:
       - uses: actions/checkout@v4
@@ -84,7 +86,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: davemt74-lang/software
-          ref: c4a23aa6d121c9b896ef3c74157dcb448731266b
+          ref: 3b8b9ddceecdc1d0bc0d0f0d408e6331b4083360
           path: software-provider-reference
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -141,3 +143,4 @@ jobs:
         run: |
           python3 tests/vp3-personal-ui.py
           python3 tests/vp3-connect-ui.py
+          python3 tests/vp3-music-publish-ui.py

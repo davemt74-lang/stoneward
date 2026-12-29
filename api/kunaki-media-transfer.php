@@ -8,9 +8,10 @@ declare(strict_types=1);
 require_once __DIR__.'/kunaki-publishing-jobs.php';
 require_once __DIR__.'/vinyl-print-licenses.php';
 require_once __DIR__.'/vinyl-production-gates.php';
+require_once __DIR__.'/vp3-music-reference.php';
 const SF_KUNAKI_MEDIA_MAX_BYTES = 268435456; // 256 MiB/file
 const SF_KUNAKI_MEDIA_MAX_TOTAL = 1073741824; // 1 GiB/job
-function sf_kunaki_media_resolve(string $reference,string $role,?callable $lookup=null):array {
+function sf_kunaki_media_descriptor(string $reference,string $role,?callable $lookup=null):array {
     if(!in_array($role,['audio','front','back'],true))
         throw new RuntimeException('Unrecognized manufacturing asset role.');
     // The publishing pathway of Stonefellow's Media Library saves
@@ -45,15 +46,21 @@ function sf_kunaki_media_resolve(string $reference,string $role,?callable $looku
         ||!is_file($file)||is_link($file))
         throw new RuntimeException('Master must be a private stored media asset.');
     $bytes=filesize($file);
-    if($bytes===false||$bytes<1||$bytes>SF_KUNAKI_MEDIA_MAX_BYTES)
+    if($bytes===false||$bytes<1||$bytes>SF_KUNAKI_MEDIA_MAX_BYTES||sf_vp3_protected_file($file))
         throw new RuntimeException('Production master size is invalid.');
+    return ['uuid'=>$id,'role'=>$role,'extension'=>$ext,'size_bytes'=>$bytes,
+        'expected_sha256'=>$asset['sha256']??null,'local_path'=>$file];
+}
+function sf_kunaki_media_resolve(string $reference,string $role,?callable $lookup=null):array {
+    $descriptor=sf_kunaki_media_descriptor($reference,$role,$lookup);
+    $file=$descriptor['local_path'];
     $sha=hash_file('sha256',$file);
     if(!is_string($sha)||!preg_match('/^[a-f0-9]{64}$/D',$sha))
         throw new RuntimeException('Cannot hash the original media.');
-    if(!empty($asset['sha256'])&&!hash_equals(strtolower((string)$asset['sha256']),$sha))
+    if(!empty($descriptor['expected_sha256'])&&!hash_equals(strtolower((string)$descriptor['expected_sha256']),$sha))
         throw new RuntimeException('Media asset was altered after catalog publication.');
-    return ['uuid'=>$id,'role'=>$role,'extension'=>$ext,'size_bytes'=>$bytes,
-        'sha256'=>$sha,'local_path'=>$file];
+    unset($descriptor['expected_sha256']);
+    return $descriptor+['sha256'=>$sha];
 }
 function sf_kunaki_media_job_assets(array $job,array $order,array $catalog,
     ?callable $lookup=null):array {
@@ -73,12 +80,7 @@ function sf_kunaki_media_job_assets(array $job,array $order,array $catalog,
     $rows=[];$songIds=[];$sum=0;
     foreach(['A','B'] as $side)foreach((array)($builder['sides'][$side]['tracks']??[]) as $n=>$line){
         $id=(string)($line['id']??'');$catalogRow=$catalog[$id]??null;
-        if(!is_array($catalogRow)||empty($catalogRow['podEligible'])
-           ||($catalogRow['audio_publishing_mode']??'')==='preview_only'
-           ||(string)($catalogRow['audio']??'')==='')throw new RuntimeException('Required catalog master unavailable.');
-        $productionMaster=(string)($catalogRow['private_master_audio']??'');
-        if($productionMaster===''&&($catalogRow['audio_publishing_mode']??'')!=='preview_master_split')
-            $productionMaster=(string)$catalogRow['audio'];
+        $productionMaster=is_array($catalogRow)?sf_kunaki_production_master($catalogRow):'';
         if($productionMaster==='')throw new RuntimeException('Private production master not published.');
         $source=sf_kunaki_media_resolve($productionMaster,'audio',$lookup);
         $sum+=$source['size_bytes'];

@@ -16,7 +16,8 @@ $checks=[
   'Website Manager and overlapping roles available'=>str_contains($read('api/team-workspace-core.php'),"'website_manager'")
     &&str_contains($read('api/team-workspace-core.php'),'sf_team_assign_roles('),
   'Admin editor is an existing module'=>str_contains($admin,'data-view="team"')
-    &&str_contains($admin,'team-workspace.js?v='),
+    &&str_contains($admin,"\$asset('assets/team-workspace.js','team')")
+ &&str_contains($admin,'id="adminFeatureIndex"'),
   'Unified timeline includes named uploads'=>str_contains($read('admin/api/upload.php'),"'song_source_uploaded'")
     &&str_contains($read('admin/api/catalog.php'),"'song_metadata_updated'"),
   'Team interface styling uses existing CSS entrypoints'=>str_contains($read('assets/css/site.css'),'.team-timeline-event')

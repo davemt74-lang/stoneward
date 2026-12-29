@@ -1,6 +1,65 @@
+Stoneward and VP3 Cloud • Catalog sync
+Development build, December 28, 2026
+
+Back up the sites and databases first. Extract the VP3 Cloud package in the
+VP3 site root, run Database Upgrade there, then extract the Stoneward package
+in its site root. Existing connections stay in place. There is no Stoneward
+database migration. Catalog mapping on Cloud requires the new mapping table.
+The upgrade also adds a nullable pending preview on the private activity card.
+
+Database Upgrade adds ordered import receipts and optional album genre and
+release type fields. Refresh existing imported selections to bring older
+album mappings up to date. A recording can have one primary release in VP3.
+Choose it in the review if Stoneward lists the song on several releases.
+Repair a missing image or explicitly switch to an available album cover.
+
+If publishing stops, refresh songs. The saved review is private to the
+administrator and the connection. VP3 receipts exclude completed songs from
+the remaining selection. Review changed songs separately. Confirm to resume.
+Publishing an album can make individual songs public before it finishes.
+
+Confirming a hosting switch pauses that song until verified. For a pending
+switch or a renewed connection to the same site and workspace, open
+VP3 Music > Publish to VP3 > Streaming host and choose Re-verify on VP3.
+Keep the original media in place. A different workspace requires a new
+review. Playback never falls back to a retained local copy after cutover.
+
+Use the owner's Main Feed card to choose an import or the whole site.
+A single song gets one player. A mixed import follows its reviewed order.
+Starting a song inside an album queues only that album in track order.
+Activity history separates the latest event from current hosting status.
+Publication alone never counts as listening. Authenticated administrator
+test streams are excluded from audience totals. Guest previews remain separate.
+
+Open Stoneward Admin > VP3 Music > Publish to VP3. Use Songs for individual
+recordings and Albums for a release. Selection follows the recording between
+views. In Albums, review the cover and track order and select the release or
+individual songs. A song image takes priority. Use album cover removes the
+song override for this connection. JPEG, PNG and WebP covers up to 8 MiB are
+accepted subject to the host's upload limits. Review flags missing artwork.
+An artist may deliberately continue without a cover. No image is invented.
+
+Use Publish new for approved new listening copies. Use Update published for
+changes to this site's own VP3 uploads, including previous uploads missing
+album information. Review the selected changes and confirm. Updates reuse
+the same recording and audio asset. Changing a shared album cover affects
+the other songs inheriting it. Independently edited VP3 records, ambiguous
+album matches, and changed audio require review. Linking an existing native
+VP3 song by matching audio does not grant Stoneward editing access to it.
+
+VP3 stores native songs, albums and artwork. Stoneward preserves local audio
+and keeps Connect artwork choices in private storage. Publishing is separate
+from enabling hosting. Use the existing selection and verification steps for
+playback. The Media & Entertainment card in the owner's Main Feed shows
+current catalog activity. It uses a small temporary thumbnail where supported
+and reads the saved VP3 covers after publication. Catalog changes do not
+count as listens. No notification settings or delivery paths are changed.
+
+
 STONEWARD 1.3.394 — VP3 CONNECT
 
-Use this build with VP3 Cloud c4a23aa6d121c9b896ef3c74157dcb448731266b.
+Use this build with VP3 Cloud Connect 2.0. The paired update is based on
+Cloud 789f8521b02f and Stoneward ac2be586328a.
 For personal history and playback, follow docs/VP3-LISTENER.txt.
 Artist sign-in never authorizes a personal account. Resume an interrupted
 import from Settings before replacing the selection or disconnecting.
@@ -18,11 +77,12 @@ Stoneward creates its campaign tables on demand. Preserve the database and priva
    again even if you upgraded the previous release. The provider discovery
    response should now show connect_tools_ready as true. VP3 recognizes https://vp3.me automatically on the official
    host. For other hosts set the canonical HTTPS address explicitly.
-   Stoneward must be at its own HTTPS domain root. Its /api/vp3-music-pair.php
-   returns 404 unless an admin is connecting. Both servers need outbound
-   HTTPS and PHP cURL. The VP3 endpoint /api/music-provider-v1.php should
-   report connection_ready as true and connection_site_format as hostname.
-2. In Stoneward Admin choose Settings → VP3 Connect → Log in with VP3.
+   Set the public site address to the exact HTTPS domain root. Stoneward
+   needs outbound HTTPS and PHP cURL. Check /api/music-provider-v1.php on
+   VP3 for connection_ready and connection_v2_ready, both true.
+2. In Stoneward Admin open Settings → VP3 Connect. Choose Standard for a
+   new installation. Use Enhanced for independent domain verification
+   or when reconnecting an existing verified site. Choose Log in with VP3.
    VP3 opens automatically and uses your existing session. If your browser
    blocks the window, choose Use this tab or Open VP3. Sign in on VP3 only if prompted.
    VP3 selects the workspace for this site when it can. If more than one
@@ -35,26 +95,94 @@ Stoneward creates its campaign tables on demand. Preserve the database and priva
    starting a fresh connection. If the new window shows a hosting error,
    record the time, time zone, domain and path for the host's security log.
    Omit the query string and verification code. Leave ModSecurity enabled.
-3. To publish, choose Publish songs, select full public MP3 or WAV listening
-   copies and review the credits. Confirm you have permission. Each song
-   is published publicly in the approved workspace. The site sends no
-   listening history, customer data, lyrics or private masters. The maximum
-   file size is 64 MiB and both hosts' upload and request limits apply.
-   Retry interrupted transfers using the same song. A changed or duplicate
-   recording requires review in VP3. Changes and withdrawals are independent
-   on the two sites.
-4. Choose Review for site playback after publishing, or Import songs later.
-   Review the entire site selection, then choose Import selected songs.
-   Returning songs use VP3 in the streaming library and retain local
-   identities, purchase settings and masters. Guest preview limits still
-   apply. Incremental changes preserve playback of unrelated songs. Removing
-   a song ends access on revalidation.
+3. Open Catalog → Publish to VP3. Choose individual tracks or Select all.
+   Filtering limits Select all to matching eligible songs and retains
+   earlier choices. Check the selected total and choose Review selection.
+   Confirm you have permission to publish the selected recordings publicly.
+   For marked songs, verify each public listening file contains the whole
+   song before confirming it. Single-file catalog entries can have a full
+   recording without a separate sales master. This confirmation covers the
+   specific public audio and leaves all purchase and vinyl rights unchanged.
+   Automatic publishing skips recordings that require manual confirmation.
+
+   Keep the page open. Stoneward sends one full MP3 or PCM WAV at a time.
+   The maximum file size is 64 MiB and both hosts' upload limits apply.
+   VP3 receives the selected listening copies and public credits. Private
+   masters, lyrics, customer data and listening history stay out of the
+   upload. Check excluded songs for individual reasons. A marked preview
+   requires a complete listening copy in Media Health.
+
+   The Admin Agent shows batch start and outcome and can speak them using
+   an available local voice when voice replies are on. The upload meter
+   counts songs confirmed by VP3. If interrupted, refresh songs to check
+   receipts before retrying. Resolve changes and duplicates in VP3.
+
+4. Choose Review for site playback, then Import selected songs. After a
+   reload, use Import from VP3 to review the site selection. Check that
+   Song status reports Linked and Ready. This associates the VP3-hosted
+   audio with the existing catalog entry. Live Streaming can now serve
+   the full song from VP3. Guest preview limits still apply.
+
+   Optional exclusive hosting requires the matching VP3 Cloud release and
+   Database Upgrade on VP3 first. Back up both sites. From Publish to VP3,
+   under Streaming host choose linked originals individually or select all
+   eligible. Use VP3 for streaming verifies each full recording and guest
+   preview before changing the playback source for that song. Try one first.
+   Failed items stay on their previous setting. Retry them separately.
+
+   After the switch the retained copies are excluded from streaming. No
+   local recovery is allowed. Reconnect or repair access on VP3 if needed.
+   Do not roll back to older player code while a site uses this mode.
+   Keep the catalog and private VP3 connection state together on restore.
+   Paid fulfillment remains separate. Rewrites for legacy public audio must
+   be enabled and old cached media purged. A preview on this site does not
+   restrict a separately public full VP3 release.
+
+   The VP3 connection manager can see one evolving Main Feed card per site.
+   Publication, connection, verification and activation are Media & Entertainment
+   history. These events are separate from a visitor's listening activity.
+
+   For songs left on ordinary linked playback, the previous rules still apply.
+   Keep the original public files, private masters and a separate backup.
+   Stoneward verifies the linked copy against the local file. Guest previews
+   and other players may still need local audio. Deleting, replacing or
+   moving a reviewed copy can prevent playback. Local recovery after a
+   provider outage needs its own separate approval.
 5. Refresh VP3 Connect to see site-specific song counts, playback starts,
    accepted minutes and the latest playback. These are streaming signals.
    Royalty payments and ad partnerships require separate arrangements.
 6. To disable new uploads, turn off publishing in VP3 Sites & streaming.
-   Disconnect clears Stoneward's access locally. Revoke the site on VP3
-   to invalidate remote access. Already published songs stay in VP3.
+   Disconnect tries to revoke Connect 2.0 access remotely and clears local
+   access. If remote revocation is unconfirmed, revoke in VP3 as well.
+   Already published songs stay in VP3.
+
+SECURITY AND RENEWAL
+
+Standard connects a single installation without a request from VP3 back to
+the artist site. An interactive browser challenge on the old pairing endpoint
+does not affect this path. The domain remains unverified. Personal listener
+pairing, consent and audio are separate flows.
+
+Enhanced is required for public artist details, campaigns, the edition pilot
+and verified domain attribution. HTTPS uses /api/vp3-connect-domain.php.
+Choose DNS if the host requires browser verification. Keep the displayed TXT
+record in place. When DNS updates take longer than ten minutes start a fresh
+approval after the record is visible. Managed requires prior provisioning by
+the host. See VP3 docs/music-listening/CONNECT-DOMAIN.md for operator setup.
+
+Standard grants last 90 days. Enhanced grants last 30, 60 or 90 days. In
+the last seven days Stoneward renews on dashboard refresh or a catalog worker
+run. Enhanced repeats its proof. For unattended renewal, set the public HTTPS
+address and schedule php cron-vp3-catalog.php from the site root at a supported
+interval, for example daily. Automatic song publishing can stay off. If access
+expires or the hostname changes, approve a new connection. Revoke any access
+left at an old address in Sites & streaming.
+
+If approval fails, close old windows, check Connection health and compare the
+exact site and code on a new request. Keep approval URLs, codes, credentials
+and proof records private. For HTTPS verification failures, record the UTC
+time, HTTP status and Ray ID when available. Check for redirects and hosting
+security events. Keep site protections enabled.
 
 CONNECT TOOLS
 

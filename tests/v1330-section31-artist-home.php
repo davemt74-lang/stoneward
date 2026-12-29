@@ -48,7 +48,10 @@ $baseHomeEvents=['view','hero_primary','hero_secondary','release_open','track_op
 ok31(!str_contains($core,'email_open')&&!str_contains($core,'impression_score'),'homepage does not invent engagement signals');
 
 ok31(str_contains($settings,"'artist_homepage_enabled'"),'site settings expose Artist Homepage plugin toggle');
-ok31(str_contains($settingsApi,"'artist_homepage_enabled'=>!empty"),'Admin settings persist homepage plugin toggle');
+ok31(preg_match('/\$flags=\[[^\]]*\x27artist_homepage_enabled\x27/',$settingsApi)===1
+    &&str_contains($settingsApi,'array_intersect_key($body,array_flip(array_merge($flags,$text)))')
+    &&str_contains($settingsApi,'in_array($key,$flags,true)?!is_bool($value):!is_string($value)')
+    &&str_contains($settingsApi,'sf_site_settings_update($changes)'),'Admin settings persist homepage plugin toggle');
 ok31(str_contains($publicApi,"error'=>'homepage_disabled'")&&str_contains($publicApi,"sf_artist_home_events")&&str_contains($publicApi,'>=60'),'public homepage event writes are disabled with the plugin and rate-limited when enabled');
 ok31(str_contains($adminApi,"action==='save_section'")&&str_contains($adminApi,"action==='reset_defaults'"),'homepage Admin API manages sections and governed reset');
 ok31(str_contains($adminApi,'explicit confirmation')&&str_contains($adminApi,'sf_agent_brain_log')&&str_contains($adminApi,'sf_log_admin_action'),'homepage reset is confirmed and section changes are audited');
@@ -57,7 +60,9 @@ ok31(str_contains($adminApi,'releases')&&str_contains($adminApi,'tracks')&&str_c
 ok31(str_contains($adminShell,'assets/homepage.css')&&str_contains($adminShell,'assets/homepage.js'),'homepage plugin Admin assets load');
 ok31(substr_count($adminShell,'data-view="')>=30&&str_contains($adminShell,'data-view="team"'),'Homepage stays modular while Team Workspace is a separate explicitly navigable Admin tool');
 ok31(str_contains($adminMain,'Enable the single-artist Homepage plugin'),'Settings includes explicit homepage on/off control');
-ok31(str_contains($adminMain,'artistHomepagePanel')&&str_contains($adminMain,'SFArtistHomeAdmin'),'Settings embeds the homepage editor');
+ok31(str_contains($adminMain,'artistHomepagePanel')
+    &&str_contains($adminShell,"\$asset('assets/settings-tabs.js','settings')")
+    &&str_contains(file_get_contents($root.'/admin/assets/settings-tabs.js'),"window.SFArtistHomeAdmin?.renderInto?.('artistHomepagePanel')"),'Settings embeds the homepage editor');
 ok31(str_contains($adminMain,'homepage|home page|landing page|splash page|artist homepage'),'Admin Agent routes homepage requests into Settings');
 ok31(str_contains($adminModule,'Auto — newest published release')&&str_contains($adminModule,'Auto — first track from featured release')&&str_contains($adminModule,'Auto — next upcoming show'),'homepage editor supports smart single-artist auto selections');
 ok31(str_contains($adminModule,'Reset defaults')&&str_contains($adminModule,'Preview public home'),'homepage editor supports preview and guarded reset');
@@ -75,7 +80,7 @@ ok31(str_contains($app,'if(artistHomepageEnabled&&await renderArtistHomepage())r
 ok31(str_contains($app,"document.body.classList.add('artist-home-active')")&&str_contains($css,'body.artist-home-active .agent-stage{display:none}'),'artist homepage becomes the visual landing surface rather than stacking under the Agent stage');
 ok31(str_contains(file_get_contents($root.'/assets/js/artist-home-renderer.js'),'artist-home-hero')&&str_contains(file_get_contents($root.'/assets/js/artist-home-renderer.js'),'featured_release')&&str_contains(file_get_contents($root.'/assets/js/artist-home-renderer.js'),'featured_track')&&str_contains(file_get_contents($root.'/assets/js/artist-home-renderer.js'),'upcoming_show')&&str_contains(file_get_contents($root.'/assets/js/artist-home-renderer.js'),'artist_story'),'public homepage renders the core single-artist journey');
 ok31(str_contains($app,'newsletterSignupHtml(true)'),'homepage reuses existing governed newsletter signup');
-ok31(str_contains($app,'homepageTrackObject')&&str_contains($app,"audio:t.audio?.url||''")&&!str_contains($app,"audio:t.audio?.url||base.audio"),'homepage playback has no legacy catalog-audio fallback');
+ok31(str_contains($app,'homepageTrackObject')&&str_contains($app,"audio:t.audio_source||base.audio_source?'':t.audio?.url||'',artwork:")&&!str_contains($app,"audio:t.audio?.url||base.audio"),'homepage playback has no legacy catalog-audio fallback');
 ok31(str_contains($app,"homepageEvent('track_play'")&&str_contains($app,"homepageEvent('release_open'")&&str_contains($app,"homepageEvent('newsletter_open'"),'public homepage records truthful fan-journey interactions');
 ok31(str_contains($css,'.artist-homepage')&&str_contains($css,'.artist-home-release-grid')&&str_contains($css,'.artist-home-personalized'),'public homepage has dedicated responsive artist-site presentation');
 

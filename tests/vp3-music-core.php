@@ -188,9 +188,13 @@ try{
     vp3check(sf_vp3_music_status()['pending']['state']==='staged'&&count(sf_catalog(true))===4,'Interrupted derived-JS publication retains the staged catalog and recovery journal');
     vp3fails(fn()=>sf_vp3_music_action(['action'=>'disconnect','request_id'=>vp3uuid(532),'expected_revision'=>1],7,$context),'import_pending');
     vp3check(!str_contains(file_get_contents(sf_vp3_music_state_path()),'SECRET'),'Frozen import recovery never stores arbitrary upstream media tickets or extra private fields');
-    rmdir($root.'/assets/js/catalog.js');$calls=count($remote['calls']);
+    rmdir($root.'/assets/js/catalog.js');
+    $remote['items'][vp3uuid(14)]['metadata_revision']++;
+    vp3fails(fn()=>sf_vp3_music_action(['action'=>'resume','request_id'=>$crash['request_id'],'expected_revision'=>1],7,$context),'provider_conflict');
+    $remote['items'][vp3uuid(14)]['metadata_revision']--;
+    $calls=count($remote['calls']);
     $recovered=sf_vp3_music_action(['action'=>'resume','request_id'=>$crash['request_id'],'expected_revision'=>1],7,$context);
-    vp3check($recovered['status']==='complete'&&count($remote['calls'])===$calls&&is_file($root.'/assets/js/catalog.js'),'Recovery repairs the derived asset without repeating the provider mutation');
+    vp3check($recovered['status']==='complete'&&count($remote['calls'])===$calls+1&&$remote['calls'][$calls][1]['action']==='import.manifest'&&is_file($root.'/assets/js/catalog.js'),'Recovery repairs the derived asset without repeating the provider mutation');
     vp3check(hash_file('sha256',$root.'/assets/js/catalog.js')===hash('sha256',sf_vp3_music_public_catalog_bytes(sf_catalog(true))),'Recovered public JavaScript exactly matches the current public catalog projection');
     $remote['wrong_page_selection']=true;$many=$makeImport(array_keys($remote['items']),515);
     vp3fails(fn()=>sf_vp3_music_action($many,7,$context),'provider_conflict');

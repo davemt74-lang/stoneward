@@ -1,14 +1,37 @@
-/* Stonefellow 1.3.394: version-exact, network-first static assets.
-   Cache-first with ignoreSearch was serving stale app.js with new CSS after deployment. */
+/* Public assets have exact, content-stamped URLs. Only network failures
+   can use the offline copy, and the full query string must match. */
 const BUILD='1.3.394';
-const CACHE='stonefellow-static-v1.3.394';
-const SHELL=['offline.html','assets/js/vendor/acorn.js','assets/js/canvas-preview-guard.js','assets/js/canvas-scene-tester.js','assets/js/canvas-build-workflow.js','assets/js/canvas-gallery.js','assets/css/canvas-gallery.css','assets/js/canvas-resource-picker.js','assets/js/canvas-data-picker.js','assets/css/canvas-resource-picker.css','assets/js/canvas-edit-drafts.js','assets/js/canvas-workspace.js','assets/js/canvas-projects-ui.js','assets/css/canvas-projects.css','assets/vendor/canvas/color-thief.js','assets/js/media-artwork-palette.js','assets/js/canvas-library-runtime.js','assets/js/canvas-agent-theme.js','assets/js/canvas-music-picker.js','assets/css/canvas-music-picker.css','assets/js/canvas-audio-sdk.js','assets/js/canvas-location.js','assets/js/canvas-image-analysis.js','assets/css/canvas-image-analysis.css','assets/js/canvas-image-review.js','assets/css/canvas-image-review.css','assets/css/site.css','assets/css/agent-song-capture.css','assets/css/public-agent-canvas.css','assets/css/fan-vocal-studio.css','assets/css/song-moments.css','assets/images/agent-atmosphere-ember.webp','assets/images/agent-atmosphere-lunar.webp','assets/css/turntable-builder.css','assets/css/artist-world.css','assets/js/turntable-parts.js','assets/js/conversation-barge-in.js','assets/js/speech-segments.js','assets/js/agent-audio-player-skill.js','assets/js/agent-song-capture-skill.js','assets/js/agent-song-catalog-listening.js','assets/js/fan-vocal-studio.js','assets/js/song-moments.js','assets/js/agent-song-experience-ui.js','assets/js/public-agent-canvas.js','assets/js/player-playback-lifecycle.js','assets/js/app.js','assets/js/build-integrity.js','assets/js/artist-home-renderer.js','assets/js/library.js','assets/js/owned-music.js','assets/js/agent-brain.js','assets/js/agent-chat-canvas.js','assets/icons/stonefellow-pwa.svg'];
+const CACHE='stonefellow-static-v1.3.394-hosted2';
+// Install only the offline document and the script that restores this tab's draft.
+// Other public assets enter the cache as their pages actually use them.
+const SHELL=['offline.html','assets/js/canvas-edit-drafts.js'];
 const scope=()=>self.registration.scope;
 const abs=p=>new URL(p,scope()).href;
-const shellUrl=p=>(p.startsWith('assets/css/')||p.startsWith('assets/js/')||p.startsWith('assets/vendor/'))?abs(p)+'?v='+BUILD:abs(p);
+const shellUrl=p=>abs(p)+(p.endsWith('.js')?'?v='+BUILD:'');
+
+async function usableAsset(url,response){
+  if(!response || response.status!==200 || response.type!=='basic' || response.redirected ||
+      /no-store/i.test(response.headers.get('Cache-Control')||''))return false;
+  const mime=(response.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase();
+  if(url.href===abs('offline.html')){
+    return mime==='text/html' && (await response.clone().text()).includes('id="offlineEditDraft"');
+  }
+  if(url.pathname.endsWith('.js'))return /^(application|text)\/(x-)?(javascript|ecmascript)$/.test(mime);
+  if(url.pathname.endsWith('.css'))return mime==='text/css';
+  return mime.startsWith('image/');
+}
+
 self.addEventListener('install',event=>{event.waitUntil((async()=>{
-  const c=await caches.open(CACHE);
-  for(const p of SHELL){try{await c.add(new Request(shellUrl(p),{cache:'reload'}))}catch(_){/* Precache best-effort; network-first fetch will recover. */}}
+  for(const path of SHELL){
+    try{
+      const req=new Request(shellUrl(path),{cache:'reload'});
+      const response=await fetch(req);
+      if(await usableAsset(new URL(req.url),response)){
+        const cache=await caches.open(CACHE);
+        await cache.put(req,response);
+      }
+    }catch(_){/* Offline support is optional. Do not retry failed requests on install. */}
+  }
   await self.skipWaiting();
 })())});
 self.addEventListener('activate',event=>{event.waitUntil((async()=>{
@@ -92,30 +115,59 @@ self.addEventListener('notificationclick', event => {
 
 function isStatic(url){
   if(url.origin!==self.location.origin)return false;
-  const path=url.pathname;
-  return ['/assets/js/vendor/acorn.js','/assets/js/canvas-preview-guard.js','/assets/js/canvas-scene-tester.js','/assets/js/canvas-build-workflow.js','/assets/js/canvas-gallery.js','/assets/js/canvas-app-notifications.js','/assets/css/canvas-gallery.css','/assets/js/canvas-resource-picker.js','/assets/js/canvas-data-picker.js','/assets/css/canvas-resource-picker.css','/assets/js/canvas-edit-drafts.js','/assets/js/canvas-projects-ui.js','/assets/css/canvas-projects.css','/assets/vendor/canvas/color-thief.js','/assets/js/media-artwork-palette.js','/assets/js/canvas-library-runtime.js','/assets/js/canvas-agent-theme.js','/assets/js/canvas-music-picker.js','/assets/css/canvas-music-picker.css','/assets/js/canvas-audio-sdk.js','/assets/js/canvas-location.js','/assets/js/canvas-image-analysis.js','/assets/css/canvas-image-analysis.css','/assets/js/canvas-image-review.js','/assets/css/canvas-image-review.css','/assets/css/site.css','/assets/css/agent-song-capture.css','/assets/css/public-agent-canvas.css','/assets/css/fan-vocal-studio.css','/assets/css/song-moments.css','/assets/css/turntable-builder.css','/assets/css/artist-world.css',
+  const root=new URL(scope()).pathname;
+  if(!url.pathname.startsWith(root))return false;
+  const path='/'+url.pathname.slice(root.length);
+  return ['/assets/js/vendor/acorn.js','/assets/js/canvas-preview-guard.js','/assets/js/canvas-scene-tester.js','/assets/js/canvas-build-workflow.js','/assets/js/canvas-gallery.js','/assets/js/canvas-app-notifications.js','/assets/css/canvas-gallery.css','/assets/js/canvas-resource-picker.js','/assets/js/canvas-data-picker.js','/assets/css/canvas-resource-picker.css','/assets/js/canvas-edit-drafts.js','/assets/js/canvas-workspace.js','/assets/js/canvas-projects-ui.js','/assets/css/canvas-projects.css','/assets/vendor/canvas/color-thief.js','/assets/js/media-artwork-palette.js','/assets/js/canvas-library-runtime.js','/assets/js/canvas-agent-theme.js','/assets/js/canvas-music-picker.js','/assets/css/canvas-music-picker.css','/assets/js/canvas-audio-sdk.js','/assets/js/canvas-location.js','/assets/js/canvas-image-analysis.js','/assets/css/canvas-image-analysis.css','/assets/js/canvas-image-review.js','/assets/css/canvas-image-review.css','/assets/css/site.css','/assets/css/agent-song-capture.css','/assets/css/public-agent-canvas.css','/assets/css/fan-vocal-studio.css','/assets/css/song-moments.css','/assets/css/turntable-builder.css','/assets/css/artist-world.css',
     '/assets/js/app.js','/assets/js/public-agent-canvas.js','/assets/js/fan-vocal-studio.js','/assets/js/song-moments.js','/assets/js/player-playback-lifecycle.js','/assets/js/conversation-barge-in.js','/assets/js/speech-segments.js','/assets/js/agent-audio-player-skill.js','/assets/js/agent-song-capture-skill.js','/assets/js/agent-song-catalog-listening.js','/assets/js/build-integrity.js','/assets/js/turntable-parts.js',
     '/assets/js/artist-home-renderer.js','/assets/js/library.js','/assets/js/owned-music.js',
-    '/assets/js/agent-brain.js','/assets/js/agent-chat-canvas.js'].some(p=>path.endsWith(p))
-    ||path.includes('/assets/icons/');
+    '/assets/js/agent-brain.js','/assets/js/agent-chat-canvas.js','/assets/js/agent-song-experience-ui.js',
+    '/assets/images/agent-atmosphere-ember.webp','/assets/images/agent-atmosphere-lunar.webp'].includes(path)
+    ||path.startsWith('/assets/icons/');
 }
 self.addEventListener('fetch',event=>{
   const req=event.request;if(req.method!=='GET')return;const url=new URL(req.url);
+  // Private reader navigation and delivery requests must not become an
+  // offline storefront or enter its cache, even when opened as a download.
+  if(/\/vp3-(?:claim|player)\.php(?:\/|$)/i.test(url.pathname))return;
+  // Never handle audio, byte ranges or provider tickets through the offline shell.
+  if(req.destination==='audio'||req.headers?.has?.('Range'))return;
   if(req.mode==='navigate'){
-    event.respondWith(fetch(req).catch(async()=>await caches.match(abs('offline.html'))||new Response('Stonefellow is offline.',{status:503,headers:{'Content-Type':'text/plain'}})));
+    event.respondWith(fetch(req).catch(async()=>{
+      try{
+        const url=new URL(abs('offline.html'));
+        const cache=await caches.open(CACHE);
+        const offline=await cache.match(url.href);
+        if(await usableAsset(url,offline))return offline;
+      }catch(_){/* Storage is unavailable. */}
+      return new Response('Stonefellow is offline. Reconnect and reload this page.',{status:503,headers:{'Content-Type':'text/plain'}});
+    }));
     return;
   }
-  if(!isStatic(url))return;
+  if(!isStatic(url)||req.cache==='no-store')return;
   event.respondWith((async()=>{
-    const c=await caches.open(CACHE);
-    // Fetch current version first, bypassing HTTP cache. Never allow an older ?v= to
-    // satisfy a newer URL; only exact same-version responses are usable offline.
+    // Never replace an HTTP denial with a cached response. Only a network
+    // failure can use an exact, validated version of a public static file.
+    let response;
     try{
-      const r=await fetch(new Request(req,{cache:'reload'}));
-      if(r.ok&&r.type==='basic'&&!/no-store/i.test(r.headers.get('Cache-Control')||''))await c.put(req,r.clone());
-      return r;
+      // Leave cache directives, conditional requests and explicit refreshes to
+      // the browser on content-stamped URLs. Older clients still revalidate.
+      const stamped=/^[a-f0-9]{16}$/.test(url.searchParams.get('h')||'');
+      response=await fetch(stamped?req:new Request(req,{cache:'reload'}));
     }catch(_){
-      return (await c.match(req))||new Response('Static asset unavailable offline.',{status:504,headers:{'Content-Type':'text/plain'}});
+      try{
+        const c=await caches.open(CACHE);
+        const cached=await c.match(req);
+        if(await usableAsset(url,cached))return cached;
+      }catch(_){/* Storage is unavailable. */}
+      return new Response('Static asset unavailable offline.',{status:504,headers:{'Content-Type':'text/plain'}});
     }
+    try{
+      if(await usableAsset(url,response)){
+        const c=await caches.open(CACHE);
+        await c.put(req,response.clone());
+      }
+    }catch(_){/* A cache error must never discard a successful network response. */}
+    return response;
   })());
 });

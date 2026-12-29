@@ -42,12 +42,13 @@
     const data=await api('song-lyrics-import.php?track_id='+encodeURIComponent(track));
     return (Array.isArray(data.jobs)?data.jobs:[]).filter(j=>String(j.track_id)===track).sort((a,b)=>Number(b.id)-Number(a.id))[0]||null;
   }
-  function refreshImport(track){
+  function refreshImport(track,batch=null){
     const item=importState(track);
     if(item.reading){renderImport();return item.reading;}
     const previous=item.job;
     item.loading=true;renderImport();
-    item.reading=readLatestImport(track).then(job=>{
+    const status=batch?batch.then(({jobs})=>jobs.find(job=>String(job.track_id)===track)):readLatestImport(track);
+    item.reading=status.then(job=>{
       // A slower status read must not replace a more recent worker or control response.
       if(item.job===previous){
         if(job){if(!rememberImportJob(track,job))throw new Error('Song lyric import status is unavailable.');}
@@ -84,8 +85,16 @@
     if(state.pollTimer||!state.workerEnabled||!matchingImports(processingHere).length)return;
     state.pollTimer=setTimeout(async()=>{
       state.pollTimer=null;if(!state.workerEnabled)return;
-      const results=await Promise.all(matchingImports(processingHere).map(item=>refreshImport(String(item.job.track_id))));
-      if(results.includes(false)){pauseWorker();renderImport();return;}
+      const pending=matchingImports(processingHere).filter(item=>!item.reading);
+      // One read per group of active jobs. Never fetch unrelated import history.
+      while(pending.length&&state.workerEnabled){
+        const group=pending.splice(0,20);
+        const ids=group.map(item=>Number(item.job.id));
+        const batch=group.length>1&&ids.every(Number.isSafeInteger)
+          ?api('song-lyrics-import.php?jobs='+ids.join(',')):null;
+        const results=await Promise.all(group.map(item=>refreshImport(String(item.job.track_id),batch)));
+        if(results.includes(false)){pauseWorker();renderImport();return;}
+      }
       if(state.workerEnabled)void pumpImports();
     },2000);
   }

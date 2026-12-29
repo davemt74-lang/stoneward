@@ -23,13 +23,24 @@ function sf_seo_release_rows(): array {
     $path=SF_ROOT.'/data/releases.json';if(!is_file($path))return [];$rows=json_decode((string)file_get_contents($path),true);return is_array($rows)?array_values($rows):[];
 }
 function sf_seo_public_release(string $id): ?array {
-    foreach(sf_seo_release_rows() as $r){if((string)($r['id']??'')!==$id)continue;if(($r['state']??'published')!=='published'||($r['public_visible']??true)===false)return null;return $r;}return null;
+    foreach(sf_seo_release_rows() as $r){if((string)($r['id']??'')!==$id)continue;if(($r['state']??'published')!=='published'||($r['public_visible']??true)===false)return null;return $r;}
+    if(!str_starts_with($id,'vp3-album-'))return null;
+    $release=null;$order=[];
+    foreach(sf_public_catalog() as $track){
+        $album=sf_vp3_import_album($track);
+        if(($album['id']??null)!==$id)continue;
+        $release??=$album;
+        $order[$track['id']]=[(int)($track['track_number']??0)?:PHP_INT_MAX,$track['id']];
+    }
+    if(!$release)return null;
+    asort($order);
+    return $release+['track_ids'=>array_keys($order)];
 }
 function sf_seo_public_track(string $id): ?array {
     $t=sf_track_map()[$id]??null;if(!$t||!sf_track_is_public($t))return null;
-    $releaseId=(string)($t['release_id']??'');$release=null;
+    $releaseId=(string)($t['release_id']??'');$release=sf_vp3_import_album($t);
     if($releaseId!==''){$release=sf_seo_public_release($releaseId);if(!$release)return null;}
-    if(!$release&&($t['release']??'')!==''){foreach(sf_seo_release_rows() as $r)if((string)($r['title']??'')===(string)$t['release']&&($r['state']??'published')==='published'&&($r['public_visible']??true)!==false){$release=$r;break;}}
+    if(!$release&&!sf_track_is_vp3_source($t)&&($t['release']??'')!==''){foreach(sf_seo_release_rows() as $r)if((string)($r['title']??'')===(string)$t['release']&&($r['state']??'published')==='published'&&($r['public_visible']??true)!==false){$release=$r;break;}}
     unset($t['lyrics_translations']);
     $t['_release']=$release;return $t;
 }

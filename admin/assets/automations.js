@@ -63,14 +63,14 @@
         if(!holder||!document.contains(holder))return;
         const entries=advice.recommendations||[];
         holder.innerHTML=entries.length?'<ul>'+entries.map((item,i)=>'<li><strong>'+esc(item.title||'Review journey')+'</strong> — '+esc(item.evidence||'')+' <button type="button" class="secondary" data-journey-review="'+i+'">Review '+esc(item.review_view||'Admin')+'</button></li>').join('')+'</ul>':'No evidence-backed suggestions are available in this reporting window.';
-        $('[data-journey-review]',holder).forEach(b=>b.onclick=()=>{
+        $$('[data-journey-review]',holder).forEach(b=>b.onclick=()=>{
           const selected=entries[Number(b.dataset.journeyReview)];
           const view=String(selected?.review_view||'');
           if(view==='automations'){state.tab='automations';renderAutomations();}
           else if(view==='campaigns'||view==='crm')ctx.openView?.(view);
         });
       }).catch(()=>{const holder=$('#journeyRecommendations',mount);if(holder)holder.textContent='Journey recommendations are unavailable; no changes were made.';});
-      $('[data-journey-days]',mount).forEach(button=>button.onclick=()=>renderJourneyIntelligence(Number(button.dataset.journeyDays)));
+      $$('[data-journey-days]',mount).forEach(button=>button.onclick=()=>renderJourneyIntelligence(Number(button.dataset.journeyDays)));
     }catch(e){mount.textContent='Journey intelligence is unavailable. '+(e.message||'Please try again.');}
   }
   function segmentsHtml(){
@@ -88,8 +88,8 @@
   function bindCurrentTab(){
     if(state.tab==='segments'){const n=$('#newSegment');if(n)n.onclick=()=>openSegment(0);$$('[data-segment-edit]',canvas).forEach(b=>b.onclick=()=>openSegment(Number(b.dataset.segmentEdit)))}
     if(state.tab==='automations'){const n=$('#newAutomation');if(n)n.onclick=()=>openAutomation(0);$$('[data-automation-edit]',canvas).forEach(b=>b.onclick=()=>openAutomation(Number(b.dataset.automationEdit)))}
-    if(state.tab==='runs')$('[data-run-open]',canvas).forEach(b=>b.onclick=()=>openRun(Number(b.dataset.runOpen)));
-    if(state.tab==='runs')$('[data-run-reconcile]',canvas).forEach(b=>b.onclick=()=>reviewInterruptedRun(Number(b.dataset.runReconcile)));
+    if(state.tab==='runs')$$('[data-run-open]',canvas).forEach(b=>b.onclick=()=>openRun(Number(b.dataset.runOpen)));
+    if(state.tab==='runs')$$('[data-run-reconcile]',canvas).forEach(b=>b.onclick=()=>reviewInterruptedRun(Number(b.dataset.runReconcile)));
   }
   async function openSegment(id){
     try{let seg={id:0,name:'',rules:blankRules()},contacts=[],count=0;if(id){const j=await api('automations.php?segment_id='+encodeURIComponent(id));seg=j.segment;contacts=j.contacts||[];count=j.count||0}state.segmentEditor={segment:seg,contacts,count};renderSegmentEditor()}catch(e){alert(e.message)}

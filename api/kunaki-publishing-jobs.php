@@ -9,6 +9,23 @@ declare(strict_types=1);
  * merely reserved, unsigned or partially refunded payment evidence.
  */
 require_once __DIR__.'/vinyl-print-licenses.php';
+// Publishing and transfer must select the same production reference. This
+// test does not open the master. Transfer validates its path, format and bytes.
+function sf_kunaki_production_master(array $row):string {
+    $mode=$row['audio_publishing_mode']??'';
+    if(empty($row['podEligible'])||sf_track_is_vp3_source($row)||$mode==='preview_only')return '';
+    $master=$row['private_master_audio']??'';
+    if($master===''){
+        // Legacy full releases may have an explicitly POD-approved original
+        // in the primary slot. A split release must never print the preview.
+        if($mode==='preview_master_split')return '';
+        $master=$row['audio']??'';
+    }
+    if(!is_string($master))return '';
+    if(sf_track_is_vp3_hosted($row)&&!preg_match('/^api\/media\.php\?id=M[A-F0-9]{20}$/D',$master))return '';
+    return trim($master);
+}
+
 function sf_kunaki_live_purchase_confirmed(array $order,bool $physical=false):bool {
     $payment=(array)($order['payment']??[]);
     $done=(array)($payment['postpayment_done']??[]);
@@ -23,7 +40,8 @@ function sf_kunaki_live_purchase_confirmed(array $order,bool $physical=false):bo
 function sf_kunaki_publishing_track_ids(array $order,int $itemIndex):array {
     if(!sf_store_customer_order_visible($order))throw new RuntimeException('Real customer order required.');
     $item=$order['quote']['items'][$itemIndex]??null;
-    if(!is_array($item)||!in_array((string)($item['type']??''),['custom_media','album_vinyl'],true)||($item['format']??'')!=='vinyl')
+    if(!is_array($item)||\VP3\Ownership\Policy::protectedLine($item)
+        ||!in_array((string)($item['type']??''),['custom_media','album_vinyl'],true)||($item['format']??'')!=='vinyl')
         throw new RuntimeException('Purchased vinyl item not found.');
     $ids=[];
     foreach(['A','B'] as $side){
@@ -58,7 +76,7 @@ function sf_kunaki_publishing_entitlements(array $vinylOrder,int $itemIndex,
         if(!is_array($source)||(int)($source['user_id']??0)!==$uid
             ||!sf_kunaki_live_purchase_confirmed($source,false))continue;
         foreach((array)($source['quote']['items']??[]) as $line){
-            if(!is_array($line))continue;
+            if(!is_array($line)||\VP3\Ownership\Policy::protectedLine($line))continue;
             if($type==='track'&&($line['type']??'')==='track'
                &&(string)($line['track_id']??'')===$key)
                 $available[$key]=$sourceId;
@@ -74,7 +92,7 @@ function sf_kunaki_publishing_entitlements(array $vinylOrder,int $itemIndex,
         if(!isset($available[$track])||(int)($grants[$track]??0)<1)
             throw new RuntimeException('Music ownership and vinyl print license required for song '.$track.'.');
         $row=$catalog[$track]??null;
-        if(!is_array($row)||sf_track_is_vp3_source($row)||empty($row['podEligible'])||empty($row['audio']))
+        if(!is_array($row)||sf_kunaki_production_master($row)==='')
             throw new RuntimeException('Catalog master is missing or not approved for vinyl.');
         $proof[]=['track_id'=>$track,'source_order_id'=>$available[$track],
             'title'=>substr((string)($row['title']??''),0,160),

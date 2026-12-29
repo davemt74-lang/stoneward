@@ -58,7 +58,11 @@ if($action==='register'){
     $verificationStatus='queued';try{$mail=sf_send_email_verification((int)$u['id'],$email,$pricing?$planId:0);$verificationStatus=(string)($mail['status']??'queued');}catch(Throwable $e){$verificationStatus='failed';}
     sf_audience_referral((int)$u['id']);
     sf_login_user($u);
-    sf_log_user_activity((int)$u['id'],'account_created','Created Stonefellow account','account',(string)$u['id']);
+    sf_log_user_activity((int)$u['id'],'account_created','Created Stonefellow account','account',(string)$u['id'],['entry'=>'self']);
+    if(defined('SF_ROOT')&&is_file(SF_ROOT.'/storage/vp3-music/operations.json')){
+        require_once __DIR__.'/vp3-operations.php';
+        sf_vp3_ops_capture(static fn($ops)=>sf_vp3_ops_record($ops,'signup','account:'.$u['id'],(int)strtotime($now)));
+    }
     sf_notify_user((int)$u['id'],'welcome','Welcome to Stonefellow','Your account is ready. Explore the catalog, talk with the agent, and build a custom release.','?view=account');
     sf_json_response(['ok'=>true,'authenticated'=>true,'user'=>sf_user_public(sf_current_user()),'entitlement'=>$entitlement,'verification_status'=>$verificationStatus,'csrf'=>sf_user_csrf()],201);
 }

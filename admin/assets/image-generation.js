@@ -593,15 +593,6 @@
       await previewPlacement(Number(id));
     }catch(e){alert(e.message||'Could not load the approved generated image.')}
   }
-  async function dashboard(){
-    const host=document.getElementById('sfImageStudioDashboard');if(!host)return;
-    try{
-      const r=await api('image-generation.php'),d=r.dashboard||{},c=d.counts||{};
-      if(!host.isConnected)return;
-      host.innerHTML='<div class="panel-title"><div><h2>AI Image Studio</h2><p>Generated artwork and visual concept approvals</p></div><button type="button" class="secondary" id="imagegenDashboardOpen">Open Image Studio</button></div>'+
-        '<div class="imagegen-home-stats"><span><strong>'+fmt(c.needs_review)+'</strong> images to review</span><span><strong>'+fmt(c.approved)+'</strong> prompts approved</span><span><strong>'+fmt(c.ready)+'</strong> images ready</span><span><strong>'+fmt(d.today_attempts)+' / '+dailyCapLabel(d.daily_cap)+'</strong> your paid requests today (UTC)</span></div>';
-      host.querySelector('#imagegenDashboardOpen').onclick=()=>openView('image-generation');
-    }catch(_){if(host.isConnected)host.innerHTML='<div class="panel-title"><h2>AI Image Studio</h2><button class="secondary" type="button" id="imagegenDashboardOpen">Open Image Studio</button></div><p class="hint">Image summary is temporarily unavailable.</p>';host.querySelector('#imagegenDashboardOpen').onclick=()=>openView('image-generation')}
-  }
+  const dashboard=ctx.renderImageSummary;
   window.SFImageGenerationAdmin={open,openWithDraft,previewByJobId,dashboard};
 })();

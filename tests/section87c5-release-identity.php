@@ -14,7 +14,10 @@ $checks=[
  'Apache build header matches'=>str_contains($read('.htaccess'),'X-Stonefellow-Build "'.$build.'"'),
  'Public application JS asset marker refreshed'=>str_contains($read('assets/js/app.js'),$build),
  'Builder stylesheet marker refreshed'=>str_contains($read('assets/css/turntable-builder.css'),$build),
- 'Admin scripts are cache-busted using Admin build'=>str_contains($read('admin/index.php'),'?v=<?=rawurlencode(SF_ADMIN_BUILD)?>'),
+ 'Admin scripts are cache-busted using Admin build'=>str_contains($read('admin/index.php'),"'?v='.rawurlencode(SF_ADMIN_BUILD).'-'.")
+    &&str_contains($read('admin/index.php'), 'substr($digest,0,16)')
+    &&str_contains($read('admin/index.php'), 'data-build="<?=SF_ADMIN_BUILD?>"')
+    &&str_contains($read('admin/index.php'), "hash_file('sha256',\$file)"),
  'Admin fan intelligence is included'=>str_contains($read('admin/assets/analytics.js'),'journeyPanel(c,journey)'),
  'Admin consent guidance is included'=>str_contains($read('admin/assets/campaigns.js'),'fan_conversion_guidance'),
 ];

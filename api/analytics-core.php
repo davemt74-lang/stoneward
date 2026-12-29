@@ -27,7 +27,14 @@ function sf_engagement_analytics(int $days=30,?int $userId=null): array {
     sf_ops_ensure_schema();sf_personalization_ensure_schema();sf_playlists_ensure_schema();sf_account_data_ensure_schema();
     $days=max(1,min(3650,$days));$since=gmdate('c',time()-$days*86400);$pdo=sf_db();$args=[$since];$where='created_at>=?';
     if($userId!==null){$where.=' AND user_id=?';$args[]=$userId;}
-    $q=$pdo->prepare("SELECT id,user_id,session_key,track_id,event_type,position_seconds,duration_seconds,source,created_at FROM listening_events WHERE $where ORDER BY id ASC");$q->execute($args);$events=$q->fetchAll();
+    // A playback session key is random per song. Use the existing anonymous
+    // visit only for within-visit repeats. Never return or persist a join key.
+    require_once __DIR__.'/listening-audience.php';
+    $audience=sf_audience_installed();
+    $projection=$audience?',a.visit_key,a.preview,a.channel':'';
+    $join=$audience?' LEFT JOIN listening_audience a ON a.play_id=e.play_id':'';
+    $q=$pdo->prepare("SELECT e.id,user_id,session_key,track_id,event_type,position_seconds,duration_seconds,source,created_at$projection FROM listening_events e$join WHERE $where ORDER BY e.id ASC");$q->execute($args);$events=$q->fetchAll();
+    $visits=[];$previewStarts=$testStarts=$guestRepeats=0;
 
     $starts=0;$completes=0;$skips=0;$pauses=0;$repeatStarts=0;$sessionSet=[];$listenerUsers=[];$repeatUsers=[];$firstListenAt=[];$lastListenAt=[];$trackAgg=[];$userAgg=[];$seenStarts=[];$sources=[];$daily=[];
     foreach($events as $e){
@@ -39,7 +46,13 @@ function sf_engagement_analytics(int $days=30,?int $userId=null): array {
         if($uid>0){$userAgg[$uid]['session_keys'][$session]=true;$userAgg[$uid]['track_ids'][$trackId]=true;$userAgg[$uid]['last_listen_at']=$lastListenAt[$uid];}
         if($type==='start'){
             $starts++;$trackAgg[$trackId]['starts']++;if($uid>0)$userAgg[$uid]['starts']++;$daily[$day]??=['day'=>$day,'listens'=>0,'completes'=>0,'skips'=>0,'favorites'=>0,'playlists'=>0,'builds'=>0,'orders'=>0,'revenue_cents'=>0];$daily[$day]['listens']++;
-            $identity=($uid>0?'u:'.$uid:'s:'.$session).'|'.$trackId;$trackAgg[$trackId]['listener_keys'][($uid>0?'u:'.$uid:'s:'.$session)]=true;
+            $visit=$uid===0?($e['visit_key']??''):'';
+            if($visit!=='')$visits[$visit]=true;
+            $previewStarts+=(int)!empty($e['preview']);
+            $testStarts+=(int)(($e['channel']??'')==='site_test');
+            $listener=$uid>0?'u:'.$uid:($visit!==''?'v:'.$visit:($session!==''?'s:'.$session:'event:'.$e['id']));
+            $identity=$listener.'|'.$trackId;$trackAgg[$trackId]['listener_keys'][$listener]=true;
+            if($visit!==''&&isset($seenStarts[$identity]))$guestRepeats++;
             if(isset($seenStarts[$identity])){$repeatStarts++;$trackAgg[$trackId]['repeat_starts']++;if($uid>0){$userAgg[$uid]['repeat_starts']++;$repeatUsers[$uid]=true;}}$seenStarts[$identity]=($seenStarts[$identity]??0)+1;
             $src=(string)($e['source']??'player');if($src==='')$src='player';$sources[$src]=($sources[$src]??0)+1;
         }elseif($type==='complete'){
@@ -92,6 +105,7 @@ function sf_engagement_analytics(int $days=30,?int $userId=null): array {
     arsort($sources);$sourceRows=[];foreach($sources as $source=>$count)$sourceRows[]=['source'=>$source,'starts'=>$count,'percent'=>sf_analytics_percent($count,$starts)];
     ksort($daily);$dailyRows=array_values($daily);$listenerCount=count($listenerUsers);
     return [
+        'guest_visits'=>count($visits),'guest_repeat_starts'=>$guestRepeats,'preview_starts'=>$previewStarts,'site_test_starts'=>$testStarts,
         'days'=>$days,'since'=>$since,'starts'=>$starts,'completes'=>$completes,'skips'=>$skips,'pauses'=>$pauses,'sessions'=>count($sessionSet),'listeners'=>$listenerCount,'repeat_starts'=>$repeatStarts,'repeat_listeners'=>count($repeatUsers),
         'completion_rate'=>sf_analytics_percent($completes,$starts),'skip_rate'=>sf_analytics_percent($skips,$starts),'repeat_rate'=>sf_analytics_percent($repeatStarts,$starts),
         'favorites_added'=>count($favorites),'playlists_created'=>count($playlists),'builds_created'=>count($builds),'paid_orders'=>count($paidOrders),'custom_media_orders'=>$customOrders,'digital_units'=>$digitalUnits,'revenue_cents'=>$revenue,

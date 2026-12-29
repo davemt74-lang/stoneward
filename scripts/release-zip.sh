@@ -18,6 +18,8 @@ rm -f "$stage/site/config/store.php" "$stage/site/config/database.php" \
  "$stage/site/config/secrets.php" "$stage/site/config/app-secret.php" "$stage/site/.env" "$stage/site/.env.local"
 # The separate ElevenLabs Node gateway must not be published under the PHP web root.
 rm -rf "$stage/site/speech-gateway"
+# Keep the private media-preparation tools outside the deployed web tree.
+rm -rf "$stage/site/tools/vp3m"
 rm -f "$stage/site/.gitignore" "$stage/site/.gitattributes"
 # Discard older static release claims; stamp the actual archive source commit.
 rm -f "$stage/site/AUDIT-REPORT.md" "$stage/site/RELEASE-NOTES.md" \
@@ -36,7 +38,10 @@ rm -f "$stage/site/AUDIT-REPORT.md" "$stage/site/RELEASE-NOTES.md" \
 for file in index.php upgrade.php admin/index.php api/bootstrap.php config/store.default.php \
   api/vp3-music-core.php api/vp3-music-reference.php api/vp3-music-source.php api/vp3-music-site.php \
   admin/api/vp3-music.php admin/assets/vp3-music.js admin/assets/vp3-music.css assets/js/vp3-music-player.js \
-  api/vp3-music-connect.php api/vp3-music-pair.php api/vp3-music-export-source.php admin/assets/vp3-connect.js admin/assets/vp3-connect.css \
+  api/vp3-publishing-batch.php api/vp3-catalog-mapping.php api/vp3-catalog-preview.php api/vp3-catalog-progress.php \
+  api/vp3-provider-http.php api/public-asset-version.php admin/assets/admin-modules.js \
+  cron-vp3-catalog.php api/vp3-catalog-sync.php api/vp3-connect-tools.php admin/assets/vp3-connect-tools.js \
+  api/vp3-connect-v2.php api/vp3-connect-domain.php api/vp3-music-connect.php api/vp3-music-pair.php api/vp3-music-export-source.php admin/assets/vp3-connect.js admin/assets/vp3-connect.css \
   assets/css/vp3-connections.css assets/js/vp3-connections.js vp3-connections.php api/stoneward-vp3.php api/stoneward-vp3-settings.php api/stoneward-vp3-core.php api/stoneward-vp3-audio.php api/agent-scene-repair.php docs/VP3-LISTENER.txt \
   docs/VP3-MUSIC-DEPLOY.txt \
   api/canvas-data.php api/canvas-geography-core.php api/canvas-map-core.php api/canvas-earthquakes-core.php \

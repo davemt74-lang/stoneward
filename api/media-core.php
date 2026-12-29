@@ -1,11 +1,22 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/vp3-music-reference.php';
 
 function sf_media_json(array $v): string {return json_encode($v,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)?:'{}';}
 function sf_media_decode(mixed $v,array $fallback=[]): array {$d=is_array($v)?$v:json_decode((string)$v,true);return is_array($d)?$d:$fallback;}
 function sf_media_uuid(): string {return 'M'.strtoupper(bin2hex(random_bytes(10)));}
-function sf_media_ensure_schema(): void {
+function sf_media_ensure_schema(bool $publicRead=false): void {
     static $done=false;if($done)return;$pdo=sf_db();$driver=(string)(sf_db_config()['driver']??'');
+    // Public cover and media reads should not acquire DDL metadata locks on
+    // both tables. A fresh installation still runs the normal initializer.
+    if($publicRead){
+        try{
+            $probe=$pdo->query('SELECT a.id,l.asset_id FROM media_assets a JOIN media_links l ON l.asset_id=a.id WHERE 1=0');
+            if($probe){$probe->closeCursor();$done=true;return;}
+        }catch(PDOException $error){
+            if($error->getCode()!=='42S02'&&($driver!=='sqlite'||!str_contains($error->getMessage(),'no such table')))throw $error;
+        }
+    }
     if($driver==='sqlite'){
         $pdo->exec("CREATE TABLE IF NOT EXISTS media_assets (id INTEGER PRIMARY KEY AUTOINCREMENT,uuid TEXT NOT NULL UNIQUE,category TEXT NOT NULL,mime_type TEXT NOT NULL,extension TEXT NOT NULL,original_name TEXT NOT NULL,stored_path TEXT NOT NULL,sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL DEFAULT 0,width INTEGER NOT NULL DEFAULT 0,height INTEGER NOT NULL DEFAULT 0,duration_seconds REAL NOT NULL DEFAULT 0,bitrate_bps INTEGER NOT NULL DEFAULT 0,sample_rate_hz INTEGER NOT NULL DEFAULT 0,channels INTEGER NOT NULL DEFAULT 0,bits_per_sample INTEGER NOT NULL DEFAULT 0,codec TEXT NOT NULL DEFAULT '',title TEXT NOT NULL DEFAULT '',caption TEXT NOT NULL DEFAULT '',alt_text TEXT NOT NULL DEFAULT '',credit TEXT NOT NULL DEFAULT '',copyright_text TEXT NOT NULL DEFAULT '',technical_json TEXT NOT NULL DEFAULT '{}',variants_json TEXT NOT NULL DEFAULT '{}',created_by INTEGER NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(sha256,size_bytes),FOREIGN KEY(created_by) REFERENCES users(id) ON DELETE SET NULL)");
         $pdo->exec("CREATE INDEX IF NOT EXISTS idx_media_assets_category_created ON media_assets(category,created_at)");
@@ -32,6 +43,8 @@ function sf_media_allowed(): array {
     ];
 }
 function sf_media_detect_type(string $tmp,string $name): array {
+    if(sf_vp3_protected_file($tmp))
+        throw new InvalidArgumentException('Choose an original media file. Protected editions are private.');
     $ext=strtolower(pathinfo($name,PATHINFO_EXTENSION));$mime='';
     if(class_exists('finfo')){$fi=new finfo(FILEINFO_MIME_TYPE);$mime=(string)$fi->file($tmp);}elseif(function_exists('mime_content_type'))$mime=(string)@mime_content_type($tmp);
     foreach(sf_media_allowed() as $cat=>$map)foreach($map as $m=>$exts)if($mime===$m&&in_array($ext,$exts,true))return ['category'=>$cat,'mime'=>$mime,'extension'=>$ext==='jpeg'?'jpg':$ext];
@@ -311,7 +324,10 @@ function sf_media_list(string $category='',string $q='',int $limit=300,array $ma
 }
 function sf_media_public_links(string $entityType,string $entityId): array {
     $rows=sf_media_links($entityType,$entityId);$out=[];
-    foreach($rows as $r)if(!empty($r['public_visible'])&&!sf_media_protected_master_asset((int)$r['asset_id']))$out[]=[
+    foreach($rows as $r)if(!empty($r['public_visible'])&&
+        (($r['category']??'')!=='audio'||!function_exists('sf_vp3_hosted_local_media')||
+            !sf_vp3_hosted_local_media(['id'=>$r['asset_id'],'uuid'=>$r['uuid']]))&&
+        !sf_media_protected_master_asset((int)$r['asset_id']))$out[]=[
         'uuid'=>(string)$r['uuid'],'category'=>(string)$r['category'],'role'=>(string)$r['role'],'title'=>(string)$r['title'],'caption'=>(string)$r['caption'],'alt_text'=>(string)$r['alt_text'],'credit'=>(string)$r['credit'],'copyright'=>(string)$r['copyright_text'],'featured'=>!empty($r['featured']),'download_allowed'=>!empty($r['download_allowed']),'duration'=>(float)$r['duration_seconds'],'width'=>(int)$r['width'],'height'=>(int)$r['height'],'url'=>'api/media.php?id='.rawurlencode((string)$r['uuid']),'thumb_url'=>!empty($r['variants']['thumb'])?'api/media.php?id='.rawurlencode((string)$r['uuid']).'&variant=thumb':'api/media.php?id='.rawurlencode((string)$r['uuid']),'download_url'=>!empty($r['download_allowed'])?'api/media.php?id='.rawurlencode((string)$r['uuid']).'&download=1':''
     ];
     return $out;
@@ -327,7 +343,8 @@ function sf_media_publish_track_audio(string $trackId,int $linkId,?string $expec
     if(sf_media_protected_master_asset((int)$r['asset_id'])||$r['role']==='master_audio')
         throw new RuntimeException('A private master cannot also become the public preview.');
     $catalog=sf_catalog();$idx=null;foreach($catalog as $i=>$t)if((string)($t['id']??'')===$trackId){$idx=$i;break;}if($idx===null)throw new InvalidArgumentException('Track not found.');
-    if(function_exists('sf_track_is_vp3_source')&&sf_track_is_vp3_source($catalog[$idx]))throw new RuntimeException('Use the VP3 connection for this recording.');
+    if(sf_track_has_vp3_playback($catalog[$idx])||sf_vp3_hosted_local_media(['id'=>$r['asset_id'],'uuid'=>$r['uuid']],$catalog))
+        throw new RuntimeException('Use the VP3 connection for this recording.');
     if(!in_array($kind,['full','preview'],true))throw new InvalidArgumentException('Invalid public stream kind.');
     if(!array_key_exists('editorial_duration_seconds',$catalog[$idx]))$catalog[$idx]['editorial_duration_seconds']=(int)($catalog[$idx]['duration']??0);
     $catalog[$idx]['public_stream_kind']=$kind;
@@ -389,8 +406,11 @@ function sf_media_completeness(array $referencedAudioIds=[]): array {
     if($referencedAudioIds)$sql.=" AND NOT (a.category='audio' AND a.id IN (".implode(',',array_map('intval',$referencedAudioIds)).'))';
     $unused=(int)$pdo->query($sql)->fetchColumn();
     $broken=0;$brokenRows=[];
-    foreach($pdo->query('SELECT id,uuid,title,original_name,stored_path FROM media_assets')->fetchAll() as $a){$abs=SF_ROOT.'/'.ltrim((string)$a['stored_path'],'/');if(!is_file($abs)){$broken++;if(count($brokenRows)<100)$brokenRows[]=['asset_id'=>(int)$a['id'],'uuid'=>$a['uuid'],'title'=>$a['title']?:$a['original_name'],'path'=>$a['stored_path']];}}
-    $catalog=sf_catalog();$missingTrackAudio=[];$missingTrackArt=[];foreach($catalog as $t){$id=(string)($t['id']??'');if($id==='')continue;if(trim((string)($t['audio']??''))===''&&!(function_exists('sf_track_has_playable_source')&&sf_track_has_playable_source($t)))$missingTrackAudio[]=['id'=>$id,'title'=>(string)($t['title']??$id)];if(trim((string)($t['artwork']??''))===''&&!sf_media_has_link('track',$id,['primary_artwork','artwork']))$missingTrackArt[]=['id'=>$id,'title'=>(string)($t['title']??$id)];}
+    $catalog=sf_catalog();$archives=sf_vp3_hosted_media_index($catalog);
+    foreach($pdo->query('SELECT id,uuid,title,original_name,stored_path FROM media_assets')->fetchAll() as $a){
+        if(sf_vp3_index_has_media($archives,$a))continue;
+        $abs=SF_ROOT.'/'.ltrim((string)$a['stored_path'],'/');if(!is_file($abs)){$broken++;if(count($brokenRows)<100)$brokenRows[]=['asset_id'=>(int)$a['id'],'uuid'=>$a['uuid'],'title'=>$a['title']?:$a['original_name'],'path'=>$a['stored_path']];}}
+    $missingTrackAudio=[];$missingTrackArt=[];foreach($catalog as $t){$id=(string)($t['id']??'');if($id==='')continue;if(trim((string)($t['audio']??''))===''&&!(function_exists('sf_track_has_playable_source')&&sf_track_has_playable_source($t)))$missingTrackAudio[]=['id'=>$id,'title'=>(string)($t['title']??$id)];if(trim((string)($t['artwork']??''))===''&&!sf_media_has_link('track',$id,['primary_artwork','artwork']))$missingTrackArt[]=['id'=>$id,'title'=>(string)($t['title']??$id)];}
     $rp=SF_ROOT.'/data/releases.json';$rels=is_file($rp)?json_decode((string)file_get_contents($rp),true):[];$missingRelease=[];foreach((array)$rels as $x){$id=(string)($x['id']??'');$cover=(string)($x['artwork']['cover']??'');if($id!==''&&$cover===''&&!sf_media_has_link('release',$id,['cover']))$missingRelease[]=['id'=>$id,'title'=>(string)($x['title']??$id)];}
     $sp=SF_ROOT.'/data/shows.json';$shows=is_file($sp)?json_decode((string)file_get_contents($sp),true):[];$missingShow=[];foreach((array)$shows as $x){$id=(string)($x['id']??'');if($id!==''&&trim((string)($x['poster']??''))===''&&!sf_media_has_link('show',$id,['poster']))$missingShow[]=['id'=>$id,'title'=>(string)($x['title']??$x['venue']??$id)];}
     $missingCampaign=[];try{$q=$pdo->query("SELECT id,name,status,artwork FROM campaigns WHERE status IN ('published','scheduled')");foreach($q->fetchAll() as $x){$id=(string)$x['id'];if(trim((string)$x['artwork'])===''&&!sf_media_has_link('campaign',$id,['hero']))$missingCampaign[]=['id'=>$id,'title'=>(string)$x['name']];}}catch(Throwable $e){}

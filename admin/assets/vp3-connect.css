@@ -51,3 +51,16 @@ dialog.vpc-dialog {color-scheme:dark;width:min(470px,calc(100vw - 32px));max-hei
 .vpc .vc-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;padding:12px 0;border-bottom:1px solid var(--vc-line);font-size:13px}
 .vpc .vc-warning{color:#ffd299}
 @media(max-width:600px){.vpc .vc-switch button{flex:1 1 42%;padding:10px 6px}.vpc .vc-pane{padding:12px}.vpc .vc-row{grid-template-columns:1fr 1fr}.vpc .vc-row>small{grid-column:1/-1}}
+
+.vpc .vpc-security{padding:16px 18px;margin:8px 0 16px;background:#0e1a2d;border:1px solid var(--vc-line);border-radius:10px}
+.vpc .vpc-options{display:grid;grid-template-columns:minmax(0,2fr) minmax(135px,1fr);gap:14px}
+.vpc .vpc-options label{min-width:0;display:grid;gap:6px;color:#c7ddf4;font:600 14px/1.4 system-ui;text-transform:none;letter-spacing:0}
+.vpc .vpc-options select{font:500 16px/1.35 system-ui;min-width:0;width:100%;min-height:44px;background:#091323;color:#eef5ff;border:1px solid #4b6383;border-radius:6px;padding:10px}
+.vpc .vpc-options select:disabled{opacity:1;color:#b8c9df;border-color:var(--vc-line)}
+.vpc .vpc-options select:focus-visible{outline:2px solid var(--vc-blue);outline-offset:2px}
+.vpc .vpc-security p{margin:.75rem 0 .3rem;color:#e3efff;font-size:14px}
+.vpc .vpc-dns{text-align:left;border-block:1px solid var(--vc-line);margin:10px 0;padding:10px 0}
+.vpc .vpc-dns :is(small,code){display:block;margin-top:4px}
+.vpc .vpc-dns code{font:13px/1.4 monospace;overflow-wrap:anywhere;white-space:normal;user-select:all}
+.vpc .vpc-metrics{margin-top:14px}
+@media(max-width:600px){.vpc .vpc-security{padding:12px}.vpc .vpc-options{grid-template-columns:minmax(0,1fr)}.vpc footer [data-vpc=login]{width:100%}}

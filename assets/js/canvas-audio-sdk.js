@@ -446,6 +446,7 @@
       source_available: track.source_available === true,
       source_reason: text(track.source_reason),
       source_url: text(track.source_url, 2048),
+      ...(track.vp3_hosted===true?{vp3_hosted:true}:{}),
       ...(track.source_kind==='vp3'?{source_kind:'vp3',raw_audio_available:false,audio_source:window.SFVP3Music?.reference(track)}:{})
     };
   }

@@ -3,6 +3,7 @@ declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 require_once __DIR__.'/vp3-music-core.php';
 require_once __DIR__.'/vp3-music-connect.php';
+require_once __DIR__.'/vp3-edition-inventory.php';
 
 /** Check only the public address and local files. Do not create or inspect any grants. */
 function sf_vp3_listener_preflight():string {
@@ -25,11 +26,14 @@ function sf_vp3_health(array $ctx):array {
     $r=['ok'=>true,'build'=>'1.3.394','events'=>array_reverse($s['connect_events']??[]),'checked'=>gmdate('c'),
         'listener_setup'=>sf_vp3_listener_preflight(),'catalog'=>false,'access'=>$c?'unchecked':'disconnected','publishing'=>null,'schema'=>false,'compatible'=>false,
         'tools'=>false,'import_pending'=>!empty($s['pending']),'remote_revocation'=>!empty($s['vp3_revoke_pending'])];
+    $r['edition_policy']=sf_vp3_edition_policy();
+    if($c)$r+=sf_vp3_v2_projection($c);
     try{sf_vp3_music_catalog_snapshot();$r['catalog']=true;}catch(Throwable){}
     try{
         $url=$c['provider_url']??sf_vp3_music_provider_url('https://vp3.me');
         $info=sf_vp3_music_transport($url,'GET',null,null,$ctx);
-        $r['schema']=($info['connection_ready']??false)===true;
+        $r['schema']=($info['connection_ready']??false)===true&&($info['connection_v2_ready']??true)===true;
+        $r['outbound_available']=in_array('connect.prepare',(array)($info['capabilities']??[]),true);
         $r['tools']=($info['connect_tools_ready']??false)===true;
         $r['compatible']=($info['connection_profile']??'')==='stoneward_connect_v1'
             &&($info['connection_site_format']??'')==='hostname'&&($info['api_url']??null)===$url;
@@ -37,14 +41,35 @@ function sf_vp3_health(array $ctx):array {
         if($c){
             if($c['installation_id']!==($info['installation_id']??null)||$c['origin']!==sf_vp3_music_origin($ctx['site_base_url']??''))
                 sf_vp3_music_fail('origin_changed','Reconnect the correct artist site.',409);
+            if(isset($c['security']))sf_vp3_v2_require_origin($c['origin'],$ctx);
             $report=sf_vp3_connect_provider($c,['action'=>'connect.status'],$ctx);
+            if(isset($c['security']))sf_vp3_v2_confirm($c,$report);
             $r['access']='verified';
             $r['publishing']=($report['enabled']??false)===true;
             $r['selected']=count(sf_vp3_music_ids($report['recording_ids']??[]));
-            $r['ready']=count(sf_vp3_music_ids($report['streamable_ids']??[]));
+            $ready=array_flip(sf_vp3_music_ids($report['streamable_ids']??[]));
+            if($r['catalog']){
+                // Health remains read-only. Check this response against the actual local grants
+                // in memory, even if a dashboard refresh has not persisted the new status.
+                require_once __DIR__.'/vp3-hosting.php';
+                sf_vp3_hosting_snapshot($s['connection'],$report);
+                $s['connection']['state']='ready';
+                $r['hosting']=sf_vp3_hosting_counts($s);
+                foreach(sf_vp3_hosting_inventory($s) as $row)
+                    if(!in_array($row['status'],['linked','current'],true))unset($ready[$row['recording_id']]);
+            }
+            $r['edition_policy']=sf_vp3_edition_policy($c,$report);
+            $r['ready']=count($ready);
             $r['last_stream_ms']=sf_vp3_music_int($report['stats']['last_playback_ms']??0);
         }
-    }catch(SfVp3MusicException $e){$r['problem']=$e->publicCode;$r['remedy']=$e->getMessage();}
+    }catch(SfVp3MusicException $e){
+        $r['problem']=$e->publicCode;$r['remedy']=$e->getMessage();
+        if($c)$r['access']=match($e->publicCode){
+            'connection_unavailable','invalid_credential'=>'Authorization revoked or expired',
+            'provider_unreachable','provider_rate_limited','provider_http_403','provider_http_401'=>'Temporarily unreachable',
+            default=>'Unverified'
+        };
+    }
     $r['duration_ms']=(int)round((microtime(true)-$start)*1000);
     return $r;
 }
@@ -65,6 +90,7 @@ function sf_vp3_tools_dispatch(array $input,int $actor,array $ctx):array {
     if($actor<1)sf_vp3_music_fail('forbidden','An administrator must be signed in.',403);
     $action=$input['action']??null;
     if(!is_string($action))sf_vp3_music_fail('invalid_request','Choose a connection action.');
+    if($action==='edition_inventory')return sf_vp3_edition_inventory($input);
     if($action==='connect_health'){
         sf_vp3_music_fields($input,['action']);
         return sf_vp3_health($ctx);
@@ -81,6 +107,8 @@ function sf_vp3_tools_dispatch(array $input,int $actor,array $ctx):array {
             if($c['state']!=='ready'||$c['origin']!==sf_vp3_music_origin($ctx['site_base_url']??''))
                 sf_vp3_music_fail('origin_changed','Check this site connection first.',409);
             if($action==='edition_pilot'){
+                if(($c['security']??null)==='standard')
+                    sf_vp3_music_fail('verification_required','Verify the site before a rehearsal.',403);
                 sf_vp3_music_fields($input,['action','expected_revision','request_id','edition']);
                 $r=sf_vp3_music_backend($c,['action'=>'edition.pilot','request_id'=>sf_vp3_music_uuid($input['request_id']??null),'edition'=>$input['edition']??null],$ctx);
                 sf_vp3_music_validate_site($r,$c);
@@ -94,6 +122,7 @@ function sf_vp3_tools_dispatch(array $input,int $actor,array $ctx):array {
             sf_vp3_music_expect_revision(sf_vp3_music_read_state(),$rev);
         }else $data=sf_vp3_music_action($input,$actor,$ctx);
         $result=$action==='pair_poll'?($data['phase']??(!empty($data['waiting'])?'pending':'connected')):'ok';
+        if($action==='disconnect'&&!empty($data['remote_revoked']))$result='revoked';
         return $data;
     }catch(SfVp3MusicException $e){$result=$e->publicCode;throw $e;}
     finally{

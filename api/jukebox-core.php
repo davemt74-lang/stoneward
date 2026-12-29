@@ -332,7 +332,8 @@ function sf_jukebox_state(array $session,?array $phone,bool $host): array {
             // Stable public references only; a fresh stream request checks the
             // private connection and selection before the provider grants media.
             $track=sf_canvas_audio_public_track((string)$row['track_id']);
-            if($track!==null&&sf_track_is_vp3_source($track)){
+            if($track!==null&&sf_track_has_vp3_playback($track)){
+                if(sf_track_is_vp3_hosted($track))$row['vp3_hosted']=true;
                 $row['audio_source']=sf_public_track_projection($track)['audio_source'];$row['audio_publishing_mode']='vp3_stream_only';
             }
             $state['current']=$row;

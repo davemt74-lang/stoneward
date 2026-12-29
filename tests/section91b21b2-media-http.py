@@ -10,12 +10,13 @@ def check(condition,label):
  checks+=1;print('PASS '+label,flush=True)
 def make_fixture(base):
  (base/'api').mkdir();(base/'storage/media').mkdir(parents=True)
- for name in ['media.php','media-stream-range.php']:shutil.copy2(ROOT/'api'/name,base/'api'/name)
+ for name in ['media.php','media-stream-range.php','vp3-music-reference.php']:shutil.copy2(ROOT/'api'/name,base/'api'/name)
  # All authorization substitutes are confined to this disposable test root, never application code.
  (base/'api/bootstrap.php').write_text('''<?php
 declare(strict_types=1);define('SF_ROOT',dirname(__DIR__));
+require_once __DIR__.'/vp3-music-reference.php';
 session_name('sf_stream_fixture');session_start();
-function sf_media_ensure_schema():void{}
+function sf_media_ensure_schema(bool $publicRead=false):void{}
 function sf_clean_text($s,$n):string{return substr((string)$s,0,$n);}
 function sf_media_asset($id):?array{if(!in_array($id,['fixture','private','song']))return null;$path=$id==='song'?'song.mp3':'bytes.bin';return ['id'=>$id==='private'?2:1,'stored_path'=>'storage/media/'.$path,'variants'=>[],'mime_type'=>$id==='song'?'audio/mpeg':'application/octet-stream','extension'=>$id==='song'?'mp3':'bin','original_name'=>$path];}
 function sf_media_protected_master_asset($id):bool{return $id===2;}
@@ -57,6 +58,11 @@ def run_http(base,url):
  status,h,b=fetch(url+'/api/media.php?id=fixture','bytes='+str(size)+'-')
  check(status==416 and h.get('Content-Range')==f'bytes */{size}','out-of-bounds range rejects without a false success')
  check(fetch(url+'/api/media.php?id=private','bytes=0-1')[0]==404,'protected master denied to guest')
+ # Keep the production file guard in this otherwise synthetic route fixture.
+ song=base/'storage/media/song.mp3'
+ for kind in (b'VP3M',b'VP3U'):
+  song.write_bytes(kind+bytes(128))
+  check(fetch(url+'/api/media.php?id=song','bytes=0-1')[0]==404,'renamed '+kind.decode()+' denied on the ordinary media route')
  check(fetch(url+'/api/media.php?id=fixture&links=member','bytes=0-1')[0]==404,'unentitled membership media denied')
  status,h,b=fetch(url+'/api/media.php?id=fixture&links=member&member=1','bytes=0-1')
  check(status==206 and 'private, no-store' in h.get('Cache-Control',''),'member-only response never public-cacheable')

@@ -14,9 +14,19 @@ header('X-Content-Type-Options: nosniff');
 $auth=(string)($_SERVER['HTTP_AUTHORIZATION']??($_SERVER['REDIRECT_HTTP_AUTHORIZATION']??''));
 try{
     $uid=sf_homeserver_bearer($auth,'fan.library.read');
-    $trackId=(string)($_GET['id']??'');
+    $trackId=is_string($_GET['id']??null)?$_GET['id']:'';
     $download=($_GET['download']??'')==='1';
     $owned=sf_homeserver_user_library($uid);
+    if(array_key_exists('source',$_GET)){
+        if($_GET['source']!=='vp3'||array_diff(array_keys($_GET),['id','source'])||isset($_SERVER['HTTP_RANGE']))
+            throw new RuntimeException('Invalid hosted request.');
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+        $response=sf_hs_music_hosted_source($uid,$trackId,$owned,sf_track_map());
+        // The user may have revoked access during the provider request.
+        if(sf_homeserver_bearer($auth,'fan.library.read')!==$uid)throw new RuntimeException('Link changed.');
+        sf_hs_music_authorized_track($uid,$trackId,sf_homeserver_user_library($uid),sf_track_map(),false);
+        sf_json_response($response);
+    }
     $ref=sf_hs_music_audio_reference($uid,$trackId,$owned,sf_track_map(),$download);
     // Use exactly the same vetted, private Media Library master resolver as 84B5.
     $media=sf_kunaki_media_resolve($ref,'audio');

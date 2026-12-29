@@ -15,7 +15,7 @@ foreach(sf_stream_schedules() as $row){
     foreach($row['stream_page']['songs'] as $song){
         if(($song['clip']??'')!==$clip)continue;
         $asset=sf_media_asset((int)$song['asset_id']);
-        if(!$asset||!sf_stream_clip_allowed($asset)||!hash_equals($song['sha256'],(string)$asset['sha256']))break;
+        if(!$asset||sf_vp3_hosted_local_media($asset)||!sf_stream_clip_allowed($asset)||!hash_equals($song['sha256'],(string)$asset['sha256']))break;
         $dir=realpath(SF_ROOT.'/storage/media');
         $path=realpath(SF_ROOT.'/'.ltrim((string)$asset['stored_path'],'/'));
         if(!$dir||!$path||!str_starts_with($path,$dir.DIRECTORY_SEPARATOR)||!is_file($path))break;

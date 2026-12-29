@@ -31,6 +31,8 @@
         if(r.problem)issues.push(r.remedy);
         else if(!r.compatible)issues.push('Install the matching VP3 Connect update for hostname sign-in.');
         else if(!r.schema||!r.tools)issues.push('Update VP3 and run Database Upgrade to enable the new tools.');
+        else if(r.outbound_available===false)issues.push('Update VP3 and run Database Upgrade to use outbound connections.');
+        if(r.renewal_pending)issues.push('Check renewal in Settings → VP3 Connect before access expires.');
         if(!r.catalog)issues.push('The local catalog cannot be read. Sign-in diagnostics are still available.');
         if(r.import_pending)issues.push('Finish or discard the pending import before reconnecting.');
         if(r.remote_revocation)issues.push('Disconnected locally. Check revocation in VP3 Sites & streaming.');
@@ -39,9 +41,19 @@
         if(r.listener_setup==='missing_address')issues.push('Set your public HTTPS base URL in Customer Accounts or finish connecting the artist site.');
         if(r.listener_setup==='wrong_host')issues.push('Open this site at its configured public HTTPS address.');
         const facts=[['Stoneward','v'+r.build],['VP3 Connect',r.provider||'Unconfirmed'],['API and schema',r.compatible&&r.schema&&r.tools?'Ready':'Check setup'],
-          ['Site access',r.access],['Publishing',r.publishing==null?'Unknown':r.publishing?'Allowed':'Off'],
+          ['Connection access',r.access==='verified'?'Confirmed':r.access],['Publishing',r.publishing==null?'Unknown':r.publishing?'Allowed':'Off'],
           ['Media availability',r.ready==null?'Unknown':r.ready+' of '+r.selected+' selected'],
           ['Listener setup',listener[r.listener_setup]||'Unchecked'],['Last stream',time(r.last_stream_ms)],['Check time',r.duration_ms+' ms']];
+        if(r.hosting) {
+          facts.push(['VP3-only streaming',r.hosting.current+' current · '+r.hosting.pending+' pending'],
+            ['Hosting review',r.hosting.needs_verification+' need re-verification · '+r.hosting.unavailable+' unavailable']);
+          if(r.hosting.pending||r.hosting.needs_verification)
+            issues.push('Open VP3 Music → Publish to VP3 → Streaming host to review the existing VP3 copies.');
+        }
+        if(r.outbound_available!==undefined)facts.push(['Outbound setup',r.outbound_available?'Ready':'Update required']);
+        const security={standard:'Standard · domain unverified',https:'Enhanced · HTTPS',dns:'Enhanced · DNS',managed:'Enhanced · VP3 managed'};
+        if(Object.hasOwn(security,r.security))facts.push(['Security',security[r.security]],['Access period',r.ttl_days+' days'],
+          ['Access expires',time(r.expires_ms)],['Renewal',r.renewal_pending?'Pending':'Automatic']);
         status.textContent='Checked '+time(r.checked)+' · Read only';
         body.innerHTML='<div class="vc-grid">'+facts.map(([k,v])=>'<div><small>'+safe(k)+'</small><strong>'+safe(v)+'</strong></div>').join('')+'</div>'+
           issues.map(s=>'<p class="vc-warning">'+safe(s)+'</p>').join('')+'<p>Listener setup checks local files and the site address. Each listener grants access separately in Account → VP3 Connections. Use Test connection in VP3 Chat to test access from VP3.</p><h3>Recent checks</h3>'+
@@ -112,8 +124,10 @@
     const views=[
       ['Song status',node=>window.SFVP3CatalogSync.mount(node,c)],
       ['Listening',node=>window.SFVP3Listening.mount(node,send)],
-      ['Artist details',node=>artist(node,send,allowed)],
-      ['Editions',node=>edition(node,send,allowed)]
+      ...(c.security==='standard'?[]:[
+        ['Artist details',node=>artist(node,send,allowed)],
+        ['Editions',node=>edition(node,send,allowed)]
+      ])
     ];
     for(const [title,render] of views){
       const b=document.createElement('button'),node=document.createElement('div');

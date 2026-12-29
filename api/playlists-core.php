@@ -36,7 +36,8 @@ function sf_playlist_track_payload(string $trackId): ?array {
     if(!$public)return null;
     $t=sf_public_track_projection($t);
     $payload=['id'=>$trackId,'title'=>(string)($t['title']??$trackId),'release'=>(string)($t['release']??''),'artwork'=>(string)($t['artwork']??''),'duration'=>(int)($t['duration']??0),'audio'=>(string)($t['audio']??'')];
-    if(sf_track_is_vp3_source($t))$payload+=['audio_source'=>$t['audio_source'],'audio_publishing_mode'=>'vp3_stream_only',
+    if(sf_track_is_vp3_hosted($t))$payload+=['vp3_hosted'=>true,'audio_source'=>$t['audio_source'],'vp3_availability'=>$t['vp3_availability']];
+    elseif(sf_track_is_vp3_source($t))$payload+=['audio_source'=>$t['audio_source'],'audio_publishing_mode'=>'vp3_stream_only',
         'vp3_availability'=>in_array($t['vp3_availability']??null,['ready','not_selected','pending_refresh','unavailable','temporarily_unavailable'],true)?$t['vp3_availability']:'unavailable'];
     return $payload;
 }

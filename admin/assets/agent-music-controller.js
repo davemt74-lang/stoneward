@@ -5,12 +5,12 @@
 (() => {
   'use strict';
   const norm=text=>String(text||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').replace(/\s+/g,' ').trim();
-  function create({audio,tracks,baseUrl,onState=()=>{}}) {
+  function create({audio,tracks,ensureTracks,baseUrl,onState=()=>{}}) {
     if(!audio||typeof tracks!=='function')throw new Error('Admin music transport unavailable.');
     let current=null,level=0.7,lastAudible=0.7,speaking=false,conversation=false,probe=false,generation=0,provider=null;
     const isProvider=track=>window.SFVP3Music?.supports(track)===true;
     const resolveSource=track=>{
-      if(track?.audio_source?.kind==='vp3'||track?.audio_publishing_mode==='vp3_stream_only')return null;
+      if(track?.vp3_hosted||track?.audio_source?.kind==='vp3'||track?.audio_publishing_mode==='vp3_stream_only')return null;
       const raw=String(track?.audio||'').trim();if(!raw||raw.startsWith('//'))return null;
       try{
         const reference=raw.startsWith('/')?new URL(raw,new URL(baseUrl).origin):
@@ -27,9 +27,8 @@
     const streamPlayer=()=>provider||(provider=window.SFVP3Music.create({audio,sourceSurface:'agent',isActive:()=>isProvider(current),onError:publish,
       resolveSource:async(track,signal)=>{
         const endpoint=new URL('../api/vp3-music-source.php',baseUrl);endpoint.searchParams.set('track_id',String(track.id));
-        const response=await fetch(endpoint.href,{signal,credentials:'same-origin',cache:'no-store'}),result=await response.json();
-        if(!response.ok||!result.ok)throw Object.assign(new Error('This VP3 song is unavailable.'),{retryable:response.status>=500});
-        return result;
+        const response=await fetch(endpoint.href,{signal,credentials:'same-origin',cache:'no-store'});
+        return window.SFVP3Music.readResponse(response);
       }
     }));
     const play=async track=>{
@@ -59,6 +58,7 @@
     const stop=()=>{if(!current)return 'No song is loaded.';generation++;provider?.stop();audio.pause();try{audio.currentTime=0}catch(_){}publish();return 'Stopped “'+current.title+'.”'};
     const resume=async()=>current?audio.paused?play(current):'“'+current.title+'” is already playing.':'No song is loaded. Ask me to play a Stonefellow track.';
     const step=async direction=>{
+      await ensureTracks?.();
       const available=catalog();if(!available.length)return 'No playable Stonefellow songs are available.';
       const index=available.findIndex(t=>t.id===current?.id);
       const next=available[(index<0?direction>0?0:available.length-1:index+direction+available.length)%available.length];
@@ -83,6 +83,7 @@
             return actual===null?'I could not change the music volume.':'Music volume is '+actual+' percent.';
           }
           case 'play_track':{
+            await ensureTracks?.();
             const available=catalog();
             const query=norm(action.query||'');
             const matching=action.track_id?available.find(t=>t.id===action.track_id):
@@ -117,6 +118,7 @@
       const requested=cleaned.match(/^(?:play|put on|start)(?: the)?\s+(.+)$/);
       if(!requested)return null;
       const query=requested[1].replace(/^(?:song|track|music)\s+(?:called\s+|named\s+)?/,'').trim();
+      await ensureTracks?.();
       const available=catalog();
       if(['music','song','track','some music','something','something new'].includes(query)||!query)
         return play(available[0]);

@@ -30,8 +30,9 @@ function sf_audience_installed():bool {
 function sf_audience_visit(string $token):string {
     return hash('sha256','music-visit|'.$token);
 }
-function sf_audience_begin(array $request,array $attribution,int $uid,string $token,bool $preview):void {
+function sf_audience_begin(array $request,array $attribution,int $uid,string $token,bool $preview,bool $siteTest=false):void {
     $channel=$attribution['kind']==='app'?($request['surface']??'app'):'canvas';
+    if($siteTest)$channel='site_test';
     $album=null;
     if(!empty($request['release_id'])&&$attribution['kind']==='app'){
         foreach(sf_release_rows() as $r){

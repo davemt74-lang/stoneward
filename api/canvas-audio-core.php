@@ -99,7 +99,7 @@ function sf_canvas_audio_local_file(string $relative,string $rootName,bool $allo
 
 /** Resolve an existing public listening MP3 without granting access to an original. */
 function sf_canvas_audio_track_source(array $track,?array $vp3StateSnapshot=null): array {
-    if(sf_track_is_vp3_source($track)){
+    if(sf_track_has_vp3_playback($track)){
         require_once __DIR__.'/vp3-music-core.php';
         $provider=sf_vp3_music_source_for_track($track,$vp3StateSnapshot);
         return $provider?['reason'=>'available','provider'=>$provider]:['reason'=>'unavailable_source'];
@@ -123,7 +123,7 @@ function sf_canvas_audio_track_source(array $track,?array $vp3StateSnapshot=null
             array_diff(array_keys($query),['id','variant'])||isset($url['fragment'])||
             (isset($query['variant'])&&$query['variant']!=='original'))return ['reason'=>'unsupported_source'];
         $asset=sf_media_asset($assetId);
-        if(!$asset||($asset['category']??'')!=='audio'||strtolower((string)($asset['extension']??''))!=='mp3'||
+        if(!$asset||sf_vp3_hosted_local_media($asset)||($asset['category']??'')!=='audio'||strtolower((string)($asset['extension']??''))!=='mp3'||
             !in_array(strtolower((string)($asset['mime_type']??'')),['audio/mpeg','audio/mp3'],true)||
             sf_media_protected_master_asset((int)$asset['id']))return ['reason'=>'unavailable_source'];
         $q=sf_db()->prepare("SELECT 1 FROM media_links WHERE asset_id=? AND entity_type='track' AND entity_id=? AND role='primary_audio' AND public_visible=1 LIMIT 1");
@@ -136,6 +136,7 @@ function sf_canvas_audio_track_source(array $track,?array $vp3StateSnapshot=null
     if(isset($url['query'])||isset($url['fragment']))return ['reason'=>'unsupported_source'];
     $path=rawurldecode($path);
     if(str_contains($path,'%')||preg_match('/\.mp3\z/i',$path)!==1)return ['reason'=>'unsupported_source'];
+    if(sf_vp3_hosted_local_path($path))return ['reason'=>'unavailable_source'];
     $root=explode('/',$path,2)[0];
     if(!in_array($root,['assets','uploads'],true))return ['reason'=>'unsupported_source'];
     $file=sf_canvas_audio_local_file($path,$root);
@@ -159,7 +160,7 @@ function sf_canvas_audio_public_track(string $trackId): ?array {
 function sf_canvas_audio_source(string $trackId): ?array {
     if(sf_canvas_audio_id($trackId)===null)return null;
     $track=sf_canvas_audio_public_track($trackId);
-    if($track===null)return null;
+    if($track===null||sf_track_has_vp3_playback($track))return null;
     $source=sf_canvas_audio_track_source($track);
     return isset($source['file'])?$source['file']+['track_id'=>$trackId]:null;
 }
@@ -196,7 +197,7 @@ function sf_canvas_audio_catalog(?string $releaseId=null,?string $trackId=null):
         if($releaseId!==null&&!in_array($releaseId,$members[$id]??[],true))continue;
         $track=sf_canvas_audio_public_track($id);
         if($track===null)continue;
-        if(sf_track_is_vp3_source($track)&&$vp3StateSnapshot===null){
+        if(sf_track_has_vp3_playback($track)&&$vp3StateSnapshot===null){
             require_once __DIR__.'/vp3-music-core.php';
             // Read once for this catalog operation, never cache across subsequent requests or writes.
             $vp3StateSnapshot=sf_vp3_music_read_state();
@@ -209,6 +210,7 @@ function sf_canvas_audio_catalog(?string $releaseId=null,?string $trackId=null):
             'source_available'=>$available,'source_reason'=>$source['reason']];
         if($provider){
             $descriptor=$source['provider'];
+            if(sf_track_is_vp3_hosted($track))$public[$id]['vp3_hosted']=true;
             $public[$id]['source_kind']='vp3';$public[$id]['raw_audio_available']=false;$public[$id]['mime']=null;
             $public[$id]['audio_source']=['kind'=>'vp3','installation_id'=>$descriptor['installation_id'],'site_id'=>$descriptor['site_id'],'recording_id'=>$descriptor['recording_id']];
         }

@@ -31,7 +31,7 @@
       <h3>Listening parties</h3>
       ${r.parties.length?table('Live parties',['Party','Venue','Song','Remote players','Approved phones'],r.parties.map(p=>
         [esc(p.title),esc(p.venue||'Online'),esc(p.track),n(p.remote),n(p.phones)])):empty('No venue or online party is playing right now.')}
-      <p>Site listeners count each account or guest session once when identifiable. Anonymous plays without a session key count individually. Party hosts, remote players and paired phones can overlap. Venue attendance is unknown.</p>`;
+      <p>Site activity counts signed-in accounts and guest visits separately. A guest visit can cover multiple plays. Anonymous plays without a visit key count individually. Party hosts, remote players and paired phones can overlap. Venue attendance is unknown.</p>`;
   }
 
   function retention(r,esc,state){
@@ -94,9 +94,9 @@
       <label>Format<select data-control="type"><option value="">All releases</option>${types.map(t=>`<option ${t===state.type?'selected':''} value="${esc(t)}">${esc(t.toUpperCase())}</option>`).join('')}</select></label>
       <label>Rank by<select data-control="compare">${Object.entries({starts:'Starts',seconds:'Time heard',finishes:'Finishes',skips:'Skips'}).map(([k,v])=>`<option value="${k}" ${k===metric?'selected':''}>${v}</option>`).join('')}</select></label></div>
       <p>First ${days} days from each release date at midnight UTC. Bars compare the selected metric. Partial windows include today so far.</p>
-      ${rows.length?table('Release performance',['Release','Window','Starts','Heard','Finishes','Skips'],rows.map(a=>[
+      ${rows.length?table('Release performance',['Release','Window','Starts','Heard','Finishes','Skips','Previews','Admin tests'],rows.map(a=>[
         `${esc(a.title)}<small>${esc(a.type.toUpperCase())} · ${esc(a.date)}</small>${bar(100*a[metric]/max)}`,
-        a.complete?'Full':`<span class="ma-partial">Day ${n(a.days)} of ${n(days)}</span>`,n(a.starts),clock(Math.round(a.seconds)),n(a.finishes),n(a.skips)
+        a.complete?'Full':`<span class="ma-partial">Day ${n(a.days)} of ${n(days)}</span>`,n(a.starts),clock(Math.round(a.seconds)),n(a.finishes),n(a.skips),n(a.preview_starts||0),n(a.test_starts||0)
       ])):empty('No published releases with a past or current release date.')}
       <p>Heard time is measured in minutes and seconds. ${n(rows.reduce((s,a)=>s+a.legacy,0))} older starts lack measured time. ${n(r.excluded)} undated or upcoming releases and ${n(r.ambiguous)} starts with ambiguous release membership were excluded.</p>`;
   }

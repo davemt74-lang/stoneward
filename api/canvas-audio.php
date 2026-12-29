@@ -33,11 +33,13 @@ try{
     if(!isset($_GET['track_id']))sf_json_response(['ok'=>false,'error'=>'canvas_audio_track_required'],400);
     if(!sf_canvas_audio_context_allows($context,$_GET['track_id']))sf_json_response(['ok'=>false,'error'=>'canvas_audio_unavailable'],404);
     if($action==='stream'){
-        if(function_exists('sf_guest_preview_required')&&sf_guest_preview_required())
-                sf_json_response(['ok'=>false,'code'=>'sign_in_required','message'=>'Sign in to play this provider recording.'],403);
+        $preview=function_exists('sf_guest_preview_required')&&sf_guest_preview_required();
+        if($preview&&!sf_track_is_vp3_hosted(sf_canvas_audio_public_track($_GET['track_id'])??[]))
+            sf_json_response(['ok'=>false,'code'=>'sign_in_required','message'=>'Sign in to play this provider recording.'],403);
         $playable=sf_canvas_audio_playable_source($_GET['track_id']);
         if(($playable['kind']??null)!=='vp3')sf_json_response(['ok'=>false,'error'=>'canvas_audio_unavailable'],404);
-        sf_json_response(['ok'=>true,'source'=>$playable['source']]);
+        require_once __DIR__.'/vp3-hosted-playback.php';
+        sf_json_response(['ok'=>true,'source'=>sf_vp3_authorize_playable($playable,$preview,!$preview&&(sf_current_user()['role']??'')==='admin')]);
     }
     $source=sf_canvas_audio_source($_GET['track_id']);
     if($source===null)sf_json_response(['ok'=>false,'error'=>'canvas_audio_unavailable'],404);

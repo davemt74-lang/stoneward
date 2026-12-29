@@ -11,11 +11,12 @@ if(!is_string($name)||strlen($name)>1024||!preg_match('~\A(assets|uploads)/.+\.(
     http_response_code(404);exit;
 }
 // Legacy files must be published catalog sources, never private production originals.
+if(sf_vp3_hosted_local_path($name)){http_response_code(404);exit;}
 $allowed=false;
 foreach(sf_catalog() as $row){
     $master=rawurldecode(ltrim((string)($row['private_master_audio']??''),'/'));
     if($master===$name){http_response_code(404);exit;}
-    if(!sf_track_is_vp3_source($row)&&rawurldecode(ltrim((string)($row['audio']??''),'/'))===$name&&
+    if(!sf_track_has_vp3_playback($row)&&rawurldecode(ltrim((string)($row['audio']??''),'/'))===$name&&
         sf_canvas_audio_public_track((string)$row['id'])!==null)$allowed=true;
 }
 $source=$allowed?sf_canvas_audio_local_file($name,$parts[1],false,true):null;

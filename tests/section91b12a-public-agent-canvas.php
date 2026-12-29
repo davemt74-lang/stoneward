@@ -17,7 +17,10 @@ $public=$read('stonefellow-v120.php');
 $check(str_contains($settings,"sf_meta_get('site.homepage_template','classic')"),'Current installations keep classic homepage unless switched');
 $check(str_contains($settings,"['classic','agent_canvas','live_streaming']"),'Server only permits supported templates');
 $check(str_contains($settings,"sf_meta_set('site.homepage_template'"),'Site template is saved using existing settings metadata');
-$check(str_contains($admin,"'homepage_template'=>\$body['homepage_template']??'classic'"),'Admin endpoint persists the selected layout');
+$check(preg_match('/\$text=\[[^\]]*\x27homepage_template\x27/',$admin)===1
+    &&str_contains($admin,'array_intersect_key($body,array_flip(array_merge($flags,$text)))')
+    &&str_contains($admin,'in_array($key,$flags,true)?!is_bool($value):!is_string($value)')
+    &&str_contains($admin,'sf_site_settings_update($changes)'),'Admin endpoint persists the selected layout');
 $check(str_contains($public,"'homepageTemplate'=>\$siteSettings['homepage_template']??'classic'"),'Public bootstrap includes the selected layout');
 $check(str_contains($public,'<header class="topbar">')&&str_contains($public,'<footer class="chat-footer">'),'Existing header and chat footer remain unchanged');
 $check(str_contains($public,'public-agent-canvas.css')&&str_contains($public,'public-agent-canvas.js'),'Public template CSS and module are included');

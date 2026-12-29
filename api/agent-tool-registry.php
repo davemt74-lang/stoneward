@@ -213,7 +213,7 @@ function sf_agent_tool_registry(): array {
             'label'=>'My purchases','kind'=>'read','scope'=>'signed_in_fan','owner'=>'api/account.php',
             'handler'=>'sf_agent_canvas_purchase_rows','confirmation'=>false,'execution'=>'server',
             'canvas_data'=>[
-                'description'=>'Recent orders linked to the viewer’s account, one row per order item. Order totals and status repeat on each line of that order. Includes recent custom vinyl production status when available.',
+                'description'=>'Recent orders linked to the viewer’s account, one row per order item. Order totals and status repeat on each line of that order. Includes recent album and custom vinyl production status when available.',
                 'fields'=>['purchase_id'=>'text','order_id'=>'text','item_label'=>'text','item_type'=>'text',
                     'product_id'=>'text','variant_id'=>'text','track_id'=>'text','release_id'=>'text','quantity'=>'number',
                     'item_total_cents'=>'number','order_total_cents'=>'number','currency'=>'text','ordered_at'=>'text',
@@ -221,7 +221,7 @@ function sf_agent_tool_registry(): array {
                 'field_labels'=>['purchase_id'=>'Purchase line ID','order_id'=>'Order ID','item_label'=>'Item name','item_type'=>'Item type',
                     'product_id'=>'Product ID','variant_id'=>'Variant ID','track_id'=>'Song ID','release_id'=>'Release ID','quantity'=>'Quantity',
                     'item_total_cents'=>'Item total in cents','order_total_cents'=>'Order total in cents','currency'=>'Currency','ordered_at'=>'Order date',
-                    'order_status'=>'Order status','payment_status'=>'Payment status','fulfillment_status'=>'Fulfillment status','vinyl_status'=>'Custom vinyl production status'],
+                    'order_status'=>'Order status','payment_status'=>'Payment status','fulfillment_status'=>'Fulfillment status','vinyl_status'=>'Vinyl item production status'],
                 'time_window'=>'Recent account orders',
                 'filters'=>['purchase_id','order_id','item_type','product_id','variant_id','track_id','release_id',
                     'order_status','payment_status','fulfillment_status','vinyl_status'],

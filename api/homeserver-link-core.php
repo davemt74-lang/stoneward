@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/vp3-edition-store.php';
 /**
  * 84B6 candidate: Stonefellow remains the authority for user identities,
  * purchased music, print rights and Admin operations. HomeServer may obtain
@@ -97,7 +98,7 @@ function sf_homeserver_owned_tracks(int $userId,array $library,array $orders,arr
            ||(int)($order['user_id']??0)!==$userId
            ||!sf_order_paid_for_library($order))continue;
         foreach((array)($order['quote']['items']??[]) as $line){
-            if(!is_array($line))continue;
+            if(!is_array($line)||\VP3\Ownership\Policy::protectedLine($line))continue;
             if($type==='track'&&($line['type']??'')==='track'
                 &&(string)($line['track_id']??'')===$key)$owned[$key]=true;
             if($type==='release'&&($line['type']??'')==='release'
@@ -108,10 +109,14 @@ function sf_homeserver_owned_tracks(int $userId,array $library,array $orders,arr
     $output=[];
     foreach($owned as $id=>$_){
         $t=$catalog[$id]??null;
-        if(!is_array($t)||(empty($t['audio'])&&empty($t['private_master_audio'])))continue;
+        if(!is_array($t))continue;
+        $hosted=isset($t['vp3_hosted']);
+        // A paid song keeps its library entry after switching away from local
+        // streaming. The rights projection still requires a playable source.
+        if(!$hosted&&empty($t['audio'])&&empty($t['private_master_audio']))continue;
         $output[]=['id'=>$id,'title'=>substr((string)($t['title']??$id),0,180),
             'artist'=>'Stonefellow','duration_seconds'=>max(0,(int)($t['duration']??0)),
-            'artwork'=>(string)($t['artwork']??''),'can_stream'=>true,'can_download'=>true];
+            'artwork'=>(string)($t['artwork']??''),'can_stream'=>true,'can_download'=>!$hosted||!empty($t['private_master_audio'])];
     }
     return $output;
 }

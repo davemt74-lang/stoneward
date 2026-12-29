@@ -76,11 +76,11 @@ input::placeholder{color:var(--quiet);opacity:1}
 .initial{display:grid;place-items:center;border-radius:50%;background:var(--button);color:var(--button-ink);width:34px;height:34px}
 #rail{inset:var(--mast) auto calc(var(--player) + var(--bottom)) 0;width:var(--rail);border-right:1px solid var(--line);padding:16px 15px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;z-index:2}
 nav{display:grid;gap:4px;padding-bottom:20px;border-bottom:1px solid var(--line)}
-a.plans-link,a.agent-link{color:var(--ink);text-decoration:none;display:flex;align-items:center}
-nav :is(button,.plans-link,.agent-link),.section-title>button[data-go=playlists]{font:12px var(--serif);letter-spacing:.18em;text-transform:uppercase;color:var(--ink);justify-content:flex-start}
-nav :is(button,.plans-link,.agent-link){border-radius:7px;padding:0 13px;min-height:45px;gap:17px}
-nav :is(button,.plans-link,.agent-link):hover{background:var(--field)}
-nav :is(button,.plans-link,.agent-link)[aria-current]{background:var(--selected);color:var(--accent)}
+a.plans-link,a.agent-link,a.edition-link{color:var(--ink);text-decoration:none;display:flex;align-items:center}
+nav :is(button,.plans-link,.agent-link,.edition-link),.section-title>button[data-go=playlists]{font:12px var(--serif);letter-spacing:.18em;text-transform:uppercase;color:var(--ink);justify-content:flex-start}
+nav :is(button,.plans-link,.agent-link,.edition-link){border-radius:7px;padding:0 13px;min-height:45px;gap:17px}
+nav :is(button,.plans-link,.agent-link,.edition-link):hover{background:var(--field)}
+nav :is(button,.plans-link,.agent-link,.edition-link)[aria-current]{background:var(--selected);color:var(--accent)}
 /* Keep the compact navigation in the desktop rail. The Library sheet uses larger touch targets. */
 #rail nav{gap:3px;padding-bottom:14px}
 #rail nav>:is(button,a),#rail [data-go=playlists],#rail .list-tile strong{font-size:11px;line-height:1.18}
@@ -136,6 +136,8 @@ button:enabled:hover{--button:var(--button-hover)}
 .art-2{background-image:url(../images/agent-atmosphere-ember.webp);background-position:30% center}
 .art-3{background-position:44% 100%}
 .art-4{background-position:5% 100%}
+/* The fallback is revealed if a cover fails and its image is removed. */
+.art:has(>img){background-image:none}
 .art img{height:100%;width:100%;position:absolute;inset:0;object-fit:cover}
 .summary{display:grid;min-width:0;text-align:left;gap:6px}
 .summary strong,.summary small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25}
@@ -227,7 +229,7 @@ body:has(#sheet[open]){overflow:hidden}
 .pick input:focus-visible+span{outline:2px solid var(--accent);outline-offset:3px}
 #sheet>.plans-link{gap:10px;justify-content:center;border-top:1px solid var(--line);padding-top:13px;margin-top:10px;min-height:48px}
 .options :is(button,.plans-link){width:100%;justify-content:flex-start;border-top:1px solid var(--line);gap:16px;min-height:52px}
-.queue-controls{justify-content:start;color:var(--quiet);font-size:13px}
+.queue-controls .edition-link{margin-left:auto;gap:6px;min-height:40px;white-space:nowrap}.queue-controls{flex-wrap:wrap;justify-content:start;color:var(--quiet);font-size:13px}
 [data-kind=expanded]>.art{width:min(100%,36vh);margin:0 auto 18px}
 [data-kind=expanded]>.summary{text-align:center;margin-bottom:15px}
 [data-kind=expanded]>.summary strong{font-size:26px;white-space:normal}

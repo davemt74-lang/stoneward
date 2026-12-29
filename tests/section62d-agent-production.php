@@ -1,5 +1,10 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../api/vinyl-lines.php';
+$vinylItems=sf_vinyl_lines([
+    ['type'=>'custom_media','format'=>'cassette'],['type'=>'merch'],
+    ['type'=>'custom_media','format'=>'vinyl'],['type'=>'album_vinyl','format'=>'vinyl']
+]);
 $core=file_get_contents(__DIR__.'/../api/vinyl-customer-status.php');
 $agent=file_get_contents(__DIR__.'/../api/agent-runtime.php');
 $notify=file_get_contents(__DIR__.'/../api/notifications.php');
@@ -9,7 +14,7 @@ $ui=file_get_contents(__DIR__.'/../assets/js/app.js');
 $checks=[
 'Owner scoped by session user id'=>str_contains($core,'$owner!==$userId'),
 'Legacy email ownership guarded'=>str_contains($core,'$owner===0')&&str_contains($core,'$email!==\'\''),
-'Only vinyl build orders surfaced'=>str_contains($core,"==='custom_media'")&&str_contains($core,"==='vinyl'"),
+'Only vinyl build orders surfaced'=>str_contains($core,'sf_vinyl_lines(')&&array_keys($vinylItems)===[2,3],
 'Result history bounded'=>str_contains($core,'array_slice')&&str_contains($core,'min(25'),
 'Agent requires authenticated user id'=>str_contains($agent,'$userId!==null && $userId>0'),
 'Agent uses shared private status source'=>str_contains($agent,'sf_vinyl_customer_status'),

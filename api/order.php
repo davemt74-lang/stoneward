@@ -3,7 +3,7 @@ declare(strict_types=1); require __DIR__.'/bootstrap.php';
 if($_SERVER['REQUEST_METHOD']!=='POST') sf_json_response(['ok'=>false,'error'=>'method_not_allowed'],405);
 sf_require_csrf();
 try{
-  $user=sf_current_user();$body=sf_request_json();$requestKey=sf_clean_text($body['request_id']??'',128);$cart=is_array($body['cart']??null)?$body['cart']:[];$campaignCode=sf_clean_text($body['campaign_code']??'',80);$quote=sf_quote($cart,$campaignCode,$user?(int)$user['id']:null);if(!$quote['ok'])sf_json_response($quote,422);
+  $user=sf_current_user();$body=sf_request_json();$requestKey=sf_clean_text($body['request_id']??'',128);$cart=is_array($body['cart']??null)?$body['cart']:[];$campaignCode=sf_clean_text($body['campaign_code']??'',80);$quote=sf_quote($cart,$campaignCode,$user?(int)$user['id']:null);if(!$quote['ok']){require_once __DIR__.'/vinyl-checkout.php';sf_json_response(sf_vinyl_public_quote($quote),422);}
   $cust=sf_customer(is_array($body['customer']??null)?$body['customer']:[],$quote['physical']);if(!$cust['ok'])sf_json_response(['ok'=>false,'errors'=>$cust['errors']],422);
   $cfg=sf_store_config();$id=sf_order_id();$token=sf_token();$test=$cfg['mode']==='test';
   if(!$test){
@@ -11,6 +11,7 @@ try{
     if(!in_array((string)($body['payment_method']??'provider'),['provider','stripe'],true))
       sf_json_response(['ok'=>false,'message'=>'Only Stripe Checkout is available for production orders.'],422);
     try{$result=sf_store_stripe_create_order($user,$cust['customer'],$quote,$requestKey,$campaignCode);sf_json_response($result);}
+    catch(SfVinylCheckoutException $e){sf_json_response(['ok'=>false,'message'=>$e->getMessage(),'errors'=>[$e->getMessage()]],422);}
     catch(Throwable $e){$ref='PAY-'.strtoupper(bin2hex(random_bytes(5)));error_log('Stonefellow '.$ref.' Stripe Store '.get_class($e).' '.$e->getMessage());
       sf_json_response(['ok'=>false,'error'=>'payment_setup_failed','message'=>'Payment could not be opened. Keep your cart and retry this checkout. Reference '.$ref,'error_ref'=>$ref],503);}
   }

@@ -58,7 +58,13 @@ $transport=static function(string $url,string $method,?array $body,?string $bear
         if($remote['fault'])return $reply(['ok'=>false,'code'=>$remote['fault'],'message'=>'PRIVATE-DETAIL'],503);
         return $reply(['ok'=>true,'installation_id'=>$install,'api_url'=>$remote['url']??$api,
             'connection_profile'=>$remote['profile'],'connection_ready'=>$remote['ready']??true,
-            'connection_site_format'=>$remote['site_format']??null]);
+            'connection_site_format'=>$remote['site_format']??null,'capabilities'=>$remote['capabilities']??[]]);
+    }
+    if(($body['action']??'')==='connect.progress'){
+        requireConnect($url===$api&&$method==='POST'&&$bearer===null&&$upload===null
+            &&$body===['protocol'=>SF_VP3_PROVIDER_PROTOCOL,'action'=>'connect.progress','progress_key'=>$remote['progress_key']],
+            'progress request carries only a private progress reference');
+        return $reply(['ok'=>true,'message'=>'PRIVATE-DETAIL']+$remote['progress']);
     }
     requireConnect($url==='https://vp3.me/api/music-provider-publish-v1.php'&&$method==='POST','fixed publication URL');
     requireConnect($bearer!==null&&hash_equals($remote['hash'],hash('sha256',$bearer)),'server-only scoped credential');
@@ -149,6 +155,31 @@ rejectConnect(fn()=>$run('pair_poll',0,$pair),'expired');
 requireConnect(!isset(sf_vp3_music_read_state()['pairing']),'cancel clears the pairing');
 echo "PASS pinned discovery, actual encryption, private verification proof, wait and cancel\n";
 
+$remote['capabilities']=['connect.progress'];
+$diagnostic=$run('pair_start',0);
+$diagnosticPair=['pair_id'=>$diagnostic['pair_id']];
+parse_str(parse_url($diagnostic['approval_url'],PHP_URL_QUERY),$diagnosticQuery);
+$remote['progress_key']=hash('sha256','progress:'.$diagnosticQuery['request']);
+$remote['hash']=sf_vp3_music_read_state()['pairing']['proof']['credential_hash'];
+$waiting=['ok'=>true,'waiting'=>true];
+foreach(['challenge','blocked','redirect','missing','dns','tls','timeout','transport','response','mismatch','busy'] as $reason){
+    $remote['progress']=['phase'=>'proof_failed','proof_reason'=>$reason];
+    requireConnect($run('pair_poll',0,$diagnosticPair)===$waiting+$remote['progress'],'safe proof reason '.$reason);
+}
+foreach([null,[],true,'PRIVATE-DETAIL','tls '.str_repeat('a',64)] as $unknown){
+    $remote['progress']=['phase'=>'proof_failed','proof_reason'=>$unknown];
+    requireConnect($run('pair_poll',0,$diagnosticPair)===$waiting+['phase'=>'proof_failed'],'unknown reason suppressed');
+}
+foreach(['review','approved','PRIVATE-DETAIL'] as $phase){
+    $remote['progress']=['phase'=>$phase,'proof_reason'=>'tls'];
+    requireConnect($run('pair_poll',0,$diagnosticPair)===$waiting+['phase'=>$phase==='PRIVATE-DETAIL'?'unconfirmed':$phase],
+        'non-failure phase carries no proof reason');
+}
+requireConnect(!sf_vp3_music_status()['connection']['configured'],'diagnostics never grant site access');
+$run('pair_cancel',0,$diagnosticPair);
+unset($remote['capabilities'],$remote['progress'],$remote['progress_key']);
+echo "PASS proof reason whitelist, privacy, compatibility and isolation from consent\n";
+
 $first=$run('pair_start',0);
 $second=$run('pair_start',0);
 rejectConnect(fn()=>$run('pair_poll',0,['pair_id'=>$first['pair_id']]),'expired');
@@ -198,11 +229,38 @@ $remote['expected_key']=$key;
 rejectConnect(fn()=>$run('publish',1,['revision'=>str_repeat('0',64)]+$post),'song_changed');
 requireConnect($remote['uploads']===0,'no audio delivered before all checks pass');
 $before=file_get_contents(SF_ROOT.'/data/catalog.json');
+$state=sf_vp3_music_read_state();
+$manifest=[];
+for($i=1;$i<=41;$i++)$manifest[]=['demo-'.$i,hash('sha256',(string)$i)];
+$batch=['id'=>connectId(717),'position'=>1,'count'=>41,'workspace'=>7,'manifest'=>$manifest];
+sf_vp3_batch_review($state,9,7,['action'=>'publish','batch'=>$batch,'track_id'=>$manifest[0][0],'revision'=>$manifest[0][1]]);
+$sampleRows=[];
+foreach($manifest as $i=>[$id,$rev])$sampleRows[]=['track_id'=>$id,'revision'=>$rev]+($i<7?['published'=>['status'=>'published']]:[]);
+$revisit=sf_vp3_revisit_catalog($state,$state['connection'],9);
+requireConnect(($revisit['catalog_revisit']['selection']['ids']??[])===array_column($manifest,0)&&
+    empty($revisit['credential_payload'])&&empty($revisit['grant'])&&empty($revisit['manual_reviews']),'Same site recovers only a draft');
+requireConnect(!sf_vp3_revisit_catalog($state,['workspace_id'=>8]+$state['connection'],9)&&
+    !sf_vp3_revisit_catalog($state,$state['connection'],10),'No suggested selection for another workspace or admin');
+$r=sf_vp3_batch_restore($state,9,7,$sampleRows);
+requireConnect($r['remaining'][0]['position']===8&&count($r['remaining'])===34&&$r['confirmed']===7,'receipt seven lost in transit');
+$sampleRows[7]['revision']=hash('sha256','new');
+requireConnect(sf_vp3_batch_restore($state,9,7,$sampleRows)['changed']===1&&!sf_vp3_batch_restore($state,9,8,$sampleRows)&&
+    !sf_vp3_batch_restore($state,10,7,$sampleRows),'changed row and foreign actor or workspace');
+rejectConnect(fn()=>sf_vp3_batch_review($state,9,8,['action'=>'publish','batch'=>$batch]),'batch_changed');
+$limits=['upload_limits'=>['file'=>200000,'parts'=>3,'post'=>210000]];
+$parts=['size'=>180000,'cover_file'=>['size'=>8000],'album_cover_file'=>['size'=>8000]];
+rejectConnect(fn()=>sf_vp3_batch_capacity($limits,$parts,[]),'upload_too_large');
+unset($parts['album_cover_file']);
+sf_vp3_batch_capacity($limits,$parts,[]);
+$hold=sf_vp3_sync_hold($state,new SfVp3MusicException('rate_limited','Wait',429,true,['retry_after'=>900]));
+requireConnect($hold>=time()+899&&sf_vp3_sync_file($state,static fn($j)=>$j['hold_until'])===$hold,'shared provider deadline');
+echo "PASS Interrupted 41-song review, lost response, scope, upload capacity and shared deadline\n";
+$post['batch']=['id'=>connectId(718),'workspace'=>7,'position'=>1,'count'=>1,'manifest'=>[[$post['track_id'],$post['revision']]]];
 $sent=$run('publish',1,$post);
 requireConnect($sent['published']['status']==='published'&&$sent['published']['recording_id']===$recording
     &&$remote['uploads']===1&&file_get_contents(SF_ROOT.'/data/catalog.json')===$before,'publication leaves local catalog intact');
 $list=$run('publish_catalog',1);
-requireConnect($list['enabled']&&$list['tracks'][0]['published']===$sent['published'],'receipt reflected in catalog');
+requireConnect($list['manual_batch']===null&&$list['enabled']&&$list['tracks'][0]['published']===$sent['published'],'receipt reflected in catalog');
 foreach([SF_ROOT,'DO_NOT_SEND','credential_payload','credential_hash',$grant,'assets/audio','vmp1_'] as $unsafe)
     requireConnect(!str_contains(sf_vp3_music_json([$list,$dashboard,$ready,$sent]),$unsafe),'no private data or grant IDs returned');
 $rows[0]['title']='Edited after publication';
@@ -210,6 +268,9 @@ sf_write_json(SF_ROOT.'/data/catalog.json',$rows);
 requireConnect($run('publish_catalog',1)['tracks'][0]['published']['status']==='changed','local changes distinguished from a published revision');
 rejectConnect(fn()=>$run('publish',1,$post),'song_changed');
 $rows[0]=$track;sf_write_json(SF_ROOT.'/data/catalog.json',$rows);
+requireConnect($run('publish',1,$post)['published']===$sent['published']&&$remote['uploads']===1,
+    'reconcile an acknowledged publication without sending the audio again');
+$remote['receipts']=[]; // An unrelated existing recording can still conflict without a matching receipt.
 $remote['fault']='duplicate_audio';
 rejectConnect(fn()=>$run('publish',1,$post),'duplicate_audio');
 echo "PASS consent, source revision, grant checks, payload, redaction, publication and changed receipts\n";

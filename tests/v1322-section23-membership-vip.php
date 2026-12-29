@@ -53,7 +53,8 @@ foreach(['membership_enabled','membership_rank','membership_badge','membership_b
 ok(str_contains($packages,'membership_benefits')&&str_contains($packages,'membership_enabled'),'Monthly Packages Admin saves structured membership benefits');
 ok(str_contains($adminJs,'Membership / VIP benefits')&&str_contains($adminJs,'Merch discount %')&&str_contains($adminJs,'Early access days'),'package editor exposes membership/VIP benefit controls');
 ok(str_contains($ent,'sf_membership_package($p)')&&str_contains($ent,"'membership'"),'public Plans package payload includes membership metadata');
-ok(str_contains($ent,'sf_membership_state($userId,true)'),'account entitlement state includes current membership');
+ok(str_contains($ent,'function sf_entitlement_state(int $userId,bool $refresh=true)')
+    && str_contains($ent,"\$out['membership']=sf_membership_state(\$userId,\$refresh)"),'account entitlement state includes current membership');
 
 ok(str_contains($core,'function sf_membership_discount_amount')&&str_contains($core,"==='merch'"),'member discount applies only to merch line items');
 ok(str_contains($boot,'campaign_discount_cents')&&str_contains($boot,'member_discount_cents'),'server-side quote exposes campaign and member discount components separately');

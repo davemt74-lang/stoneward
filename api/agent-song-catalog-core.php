@@ -30,7 +30,7 @@ function sf_song_catalog_track(string $id,array $published): array {
 /** The public catalog reference, never a client URL or manufacturing original. */
 function sf_song_catalog_source(string $trackId,array $published,array $user,bool $verifyHash=false,?string $expectedReference=null): array {
     $track=sf_song_catalog_track($trackId,$published);
-    if(sf_track_is_vp3_source($track))
+    if(sf_track_has_vp3_playback($track))
         sf_song_catalog_error('song_source_unavailable',422,'VP3 streaming does not authorize local audio extraction or lyric transcription.');
     $reference=$track['audio'];
     if($expectedReference!==null&&$reference!==$expectedReference)
@@ -41,7 +41,8 @@ function sf_song_catalog_source(string $trackId,array $published,array $user,boo
         sf_song_catalog_error('song_source_unavailable',404,'The published listening copy is unavailable.');
     $asset=sf_media_asset($match[1]);
     if(!$asset||($asset['uuid']??'')!==$match[1]||($asset['category']??'')!=='audio'
-        ||sf_media_protected_master_asset((int)($asset['id']??0)))
+        ||sf_media_protected_master_asset((int)($asset['id']??0))
+        ||sf_vp3_hosted_local_media($asset,$published))
         sf_song_catalog_error('song_source_unavailable',404,'The published listening copy is unavailable.');
     // Even administrators use the listener-visible preview for this operation.
     $q=sf_db()->prepare('SELECT entity_type,entity_id FROM media_links WHERE asset_id=? AND public_visible=1');

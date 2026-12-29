@@ -24,8 +24,11 @@ check('Public template is opt-in and defaults to classic',()=>{
 });
 check('Admin selector persists the homepage template through the existing settings endpoint',()=>{
   assert.match(admin,/name="homepage_template"/);
-  assert.match(admin,/homepage_template:f\.get\('homepage_template'\)/);
-  assert.match(settingsController,/'homepage_template'=>\$body\['homepage_template'\]/);
+  assert.match(admin,/body\[field\.name\]=field\.type==='checkbox'\?field\.checked:fields\.get\(field\.name\)/);
+  assert.match(admin,/await api\('settings\.php',body\)/);
+  assert.match(settingsController,/\$text=\['homepage_template'/);
+  assert.match(settingsController,/array_intersect_key\(\$body,array_flip\(array_merge\(\$flags,\$text\)\)\)/);
+  assert.match(settingsController,/sf_site_settings_update\(\$changes\)/);
 });
 check('Original header and footer are preserved in PHP',()=>{
   assert.match(shell,/<header class="topbar">/);

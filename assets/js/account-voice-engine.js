@@ -60,7 +60,9 @@
   }
   // Warm the preference before the first microphone tap. Never wait for this
   // network request inside the gesture-bound Safari capture path.
-  if(window.STONEFELLOW_AUTH_BOOTSTRAP?.authenticated)void loadEnginePreference().catch(()=>{});
+  // On pages without the Agent microphone, Account will load it on demand.
+  if(window.STONEFELLOW_AUTH_BOOTSTRAP?.authenticated&&window.STONEFELLOW_SITE?.agentAvailable!==false)
+    void loadEnginePreference().catch(()=>{});
   document.addEventListener('stonefellow:navigation',event=>{if(event.detail?.view==='account')void mount();});
   // Account may re-render after saving preferences without a navigation event.
   const observer=new MutationObserver(()=>{if(document.querySelector('#dynamicCanvas .auth-module:not(:has([data-account-speech-engine]))'))void mount();});

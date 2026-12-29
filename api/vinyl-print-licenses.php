@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/vp3-music-reference.php';
+require_once __DIR__.'/vp3-edition-store.php';
 /**
  * Vinyl printing is a finite, per-song right. Digital stream/download ownership
  * remains permanent when a print credit is reserved or spent.
@@ -136,7 +137,7 @@ function sf_vinyl_license_grants(int $userId,array $library,array $orders):array
             ||!function_exists('sf_kunaki_live_purchase_confirmed')
             ||!sf_kunaki_live_purchase_confirmed($order,false))continue;
         foreach((array)($order['quote']['items']??[]) as $item){
-            if(!is_array($item))continue;
+            if(!is_array($item)||\VP3\Ownership\Policy::protectedLine($item))continue;
             $type=(string)($item['type']??'');
             $add=[];
             if($type==='track'){
@@ -219,6 +220,8 @@ function sf_kunaki_job_enqueue_licensed(array $job):array {
                 $orders[$sourceId]=sf_read_order($sourceId);
         }
         $balances=sf_vinyl_license_balances($owner,$library,$orders,$jobs);
+        require_once __DIR__.'/vinyl-checkout.php';
+        $balances=sf_vinyl_with_holds($balances,sf_vinyl_active_holds($owner,$jobs),(string)($job['order_id']??''),(int)($job['item_index']??-1));
         sf_vinyl_license_assert_available($ids,$balances);
         $job['license_reservation']='one_per_track_this_pressing';
         $job['license_reserved_at']=gmdate('c');

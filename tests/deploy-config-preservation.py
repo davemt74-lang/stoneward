@@ -41,10 +41,13 @@ with TemporaryDirectory(prefix='sf-deploy-config-') as directory:
         'scripts/release-zip.sh': (ROOT / 'scripts/release-zip.sh').read_text(),
     }
     required_assets = (
+        'api/vp3-publishing-batch.php', 'api/vp3-catalog-mapping.php', 'api/vp3-catalog-preview.php', 'api/vp3-catalog-progress.php',
+        'api/vp3-provider-http.php', 'api/public-asset-version.php', 'admin/assets/admin-modules.js',
         'api/vp3-music-core.php', 'api/vp3-music-reference.php', 'api/vp3-music-source.php', 'api/vp3-music-site.php',
         'admin/api/vp3-music.php', 'admin/assets/vp3-music.js', 'admin/assets/vp3-music.css',
         'assets/js/vp3-music-player.js', 'docs/VP3-MUSIC-DEPLOY.txt',
-        'api/vp3-music-connect.php', 'api/vp3-music-pair.php', 'api/vp3-music-export-source.php',
+        'cron-vp3-catalog.php', 'api/vp3-catalog-sync.php', 'api/vp3-connect-tools.php', 'admin/assets/vp3-connect-tools.js',
+        'api/vp3-connect-v2.php', 'api/vp3-connect-domain.php', 'api/vp3-music-connect.php', 'api/vp3-music-pair.php', 'api/vp3-music-export-source.php',
         'admin/assets/vp3-connect.js', 'admin/assets/vp3-connect.css',
         'assets/css/vp3-connections.css', 'assets/js/vp3-connections.js',
         'vp3-connections.php', 'api/stoneward-vp3.php', 'api/stoneward-vp3-settings.php',

@@ -19,4 +19,10 @@ for test in vp3-storage-compatibility stoneward-vp3-listener vp3-music-roundtrip
   if grep -Eiq '^(FAIL|Skip|VP3 consumer not requested)' "$out"; then exit 1; fi
   if [[ "$test" == stoneward-vp3-listener ]]; then grep -q '^PASS DDD clears Media counts after disconnect' "$out"; fi
 done
+php tests/vp3-connect-v2.php
+# The compatibility job also runs against the last v1-only reference.
+if [[ -s "$vp3/includes/music-connect-v2.php" ]]; then
+  php tests/vp3-connect-v2.php "$vp3"
+  php tests/vp3-managed-full-copy.php "$vp3"
+fi
 echo 'PAIRED_CONNECT=PASS'

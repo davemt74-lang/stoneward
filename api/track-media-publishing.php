@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/vp3-music-reference.php';
 /**
  * Section 85B: finish the EXISTING Media Library track roles. Do not build a
  * parallel uploader or catalog. Audio original and public preview must differ.
@@ -61,11 +62,37 @@ function sf_track_media_publication_status(string $trackId):array {
     $master=sf_track_media_master_reference($track);
     $preview=(string)($track['audio']??'');
     $ready=false;
-    if($master!==''&&function_exists('sf_fan_owned_media_ready'))$ready=sf_fan_owned_media_ready($master);
+    $hosted=sf_track_is_vp3_hosted($track);
+    $imported=sf_track_is_vp3_source($track);
+    if(!$hosted&&!$imported&&$master!==''&&function_exists('sf_fan_owned_media_ready'))$ready=sf_fan_owned_media_ready($master);
+    // Check the approved local connection snapshot without minting a play,
+    // calling a remote service or opening retained hosted audio.
+    $stream=$preview!==''?'local':'missing';
+    if(function_exists('sf_track_is_public')&&!sf_track_is_public($track))$stream='private';
+    elseif(sf_track_has_vp3_playback($track)){
+        $stream='review';
+        try{
+            require_once __DIR__.'/vp3-music-core.php';
+            if(sf_vp3_music_source_for_track($track))$stream='vp3';
+        }catch(Throwable){}
+    }
+    $manufacturing='disabled';
+    if(!empty($track['podEligible'])&&!$imported){
+        require_once __DIR__.'/kunaki-publishing-jobs.php';
+        $manufacturing=sf_kunaki_production_master($track)===''?'missing_master':'check_on_order';
+    }
     return ['mode'=>(string)($track['audio_publishing_mode']??'legacy'),
-        'public_preview'=>$preview!=='' && str_starts_with($preview,'api/media.php?id='),
+        'stream_status'=>$stream,'manufacturing_status'=>$manufacturing,
+        'vp3_hosted'=>$hosted,'public_preview'=>!$hosted&&$preview!=='' && str_starts_with($preview,'api/media.php?id='),
         'master_asset_id'=>(int)($track['media_private_master_asset']??0),
         'master_reference'=>$master,
         'private_master'=>$master!=='','download_ready'=>$ready,
-        'hint'=>!$master?'Choose a separate private MP3/WAV original.':(!$ready?'Private master missing or unavailable.':'Original validated for owned downloads.')];
+        'download_requires_check'=>$hosted&&preg_match('/^api\/media\.php\?id=M[A-F0-9]{20}$/D',$master)===1,
+        'hint'=>match(true){
+            $imported=>'VP3 streaming access does not include download or vinyl rights.',
+            $hosted=>'VP3 checks the stream at playback. Downloads and vinyl orders require separate rights and original file checks.',
+            $master===''=>'Choose a separate private MP3/WAV original.',
+            !$ready=>'Private master missing or unavailable.',
+            default=>'Original file present. Downloads require proof of purchase and an integrity check.'
+        }];
 }

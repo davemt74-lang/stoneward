@@ -3,6 +3,11 @@ DirectoryIndex stonefellow-v120.php index.php
 
 Options -Indexes
 
+<IfModule mod_mime.c>
+# Player and Builder load ES modules on hosts with older MIME tables.
+AddType text/javascript .mjs
+</IfModule>
+
 <IfModule mod_rewrite.c>
 RewriteEngine On
 # Private application data/config are never web-addressable.

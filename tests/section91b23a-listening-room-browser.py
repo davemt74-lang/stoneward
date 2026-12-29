@@ -110,6 +110,7 @@ FIXTURE = '''() => {
   window.posts=[];window.gets=[];window.played=[];window.navigations=[];window.popupEntries=[];window.spoken=[];
   window.trackDataReads=[];
   window.imageInventoryReads=[];
+  window.STONEFELLOW_SITE={agentAvailable:true,streamingSite:false};
   window.modelReads=[];window.fixtureCodingModels=[{provider:'openai',model:'gpt-6-luna'},
     {provider:'anthropic',model:'claude-sonnet-4-6'}];
   window.deletes=[];window.buildStops=[];window.fixtureHistory=[{id:1,title:'<b>Saved room</b>',created_at:'2026-01-01T01:00:00Z'},
@@ -481,19 +482,21 @@ with sync_playwright() as p:
         check(not guide.is_visible() and guide_eq.count() == 0 and mesh.is_visible(),
               prefix + 'closing the tour removes the preview without changing the background')
         page.evaluate('window.holdCodingModelRead=true;st.auth={authenticated:true,user:{id:4}};syncAuthMenu()')
-        page.wait_for_function('typeof window.releaseCodingModels==="function"')
-        check(page.evaluate('modelReads.length===1&&modelReads[0]===4&&!menu.open'),
-              prefix + 'sign-in preloads models while the account menu is closed')
+        check(page.evaluate('modelReads.length===0&&!menu.open'),
+              prefix + 'sign-in alone does not discover models')
         page.locator('#menuButton').click()
         expect(page.locator('#menuButton')).to_have_attribute('aria-expanded', 'true')
-        check(page.evaluate('modelReads.length===1&&!preloadedModelSignal.aborted'),
-              prefix + 'opening the account menu shares the pending preload')
+        check(page.evaluate('modelReads.length===0'), prefix + 'the account menu alone does not load models')
+        page.locator('#menuCodingModel').click()
+        page.wait_for_function('typeof window.releaseCodingModels==="function"')
+        check(page.evaluate('modelReads.length===1&&modelReads[0]===4&&!preloadedModelSignal.aborted'),
+              prefix + 'the coding model picker requests models once for this account')
         page.locator('.wordmark').click()
         expect(page.locator('#menuButton')).to_have_attribute('aria-expanded', 'false')
         page.evaluate('releaseCodingModels()')
         page.wait_for_function('document.querySelectorAll("#menuCodingModelOptions input").length===3')
         check(page.evaluate('!menu.open&&!preloadedModelSignal.aborted&&modelReads.length===1'),
-              prefix + 'the preload finishes while the closed menu stays closed')
+              prefix + 'the pending model request finishes while the closed menu stays closed')
         check(history_button.is_visible(), prefix + 'signed-in history action available')
         check(history_button.get_attribute('data-orbit-action') == 'scene-history' and
               history_button.get_attribute('aria-label') == 'Canvas History' and
@@ -1694,7 +1697,7 @@ with sync_playwright() as p:
             expect(model_group.get_by_role('radio', name=name)).to_be_checked()
             expect(model_current).to_have_text(name)
 
-        def open_coding_models():
+        def open_coding_models(new_owner=False):
             previous_reads = page.evaluate('modelReads.length')
             activate(menu_button)
             expect(menu_button).to_have_attribute('aria-expanded', 'true')
@@ -1702,12 +1705,14 @@ with sync_playwright() as p:
                 activate(model_picker)
             expect(model_group).to_be_visible()
             expect(default_choice).to_be_enabled()
-            assert page.evaluate('previous=>modelReads.length===previous', previous_reads), prefix + 'opening the menu refetched preloaded models'
+            expected_reads = previous_reads + int(new_owner)
+            page.wait_for_function('expected=>modelReads.length===expected', arg=expected_reads)
+            assert page.evaluate('modelReads.length') == expected_reads, prefix + 'unexpected model menu request count'
 
         open_coding_models()
         check(model_group.get_by_role('radio').count() == 3 and default_choice.is_checked() and
               openai_choice.is_visible() and claude_choice.is_visible() and page.evaluate('modelReads.length===1'),
-              prefix + 'signed-in menu immediately shows the default and the preloaded coding models')
+              prefix + 'signed-in menu immediately shows the default and the previously requested coding models')
         choose_model('Claude · claude-sonnet-4-6')
         check(page.evaluate('menu.open') and model_group.is_visible(),
               prefix + 'choosing a coding model keeps the account menu and options open')
@@ -1745,14 +1750,14 @@ with sync_playwright() as p:
               prefix + 'ordinary chat keeps its normal route with a coding model selected')
 
         page.evaluate('st.auth.user={id:5};syncAuthMenu()')
+        open_coding_models(new_owner=True)
         page.wait_for_function('modelReads.at(-1)===5&&document.querySelectorAll("#menuCodingModelOptions input").length===3')
-        open_coding_models()
         check(default_choice.is_checked() and page.evaluate('modelReads.join(",")==="4,5"'),
-              prefix + 'another signed-in account preloads models with its own preference')
+              prefix + 'another signed-in account loads models with its own preference')
         choose_model('OpenAI · gpt-6-luna')
         page.evaluate('closeMenu();st.auth.user={id:4};syncAuthMenu()')
+        open_coding_models(new_owner=True)
         page.wait_for_function('modelReads.join(",")==="4,5,4"&&document.querySelectorAll("#menuCodingModelOptions input").length===3')
-        open_coding_models()
         check(claude_choice.is_checked() and model_current.inner_text() == 'Claude · claude-sonnet-4-6',
               prefix + 'switching back restores the first account’s exact model before opening choices')
         page.evaluate('closeMenu()')
@@ -1787,14 +1792,15 @@ with sync_playwright() as p:
               prefix + 'a removed model refreshes the menu and resets the choice without resending the build')
         check(model_group.evaluate('node=>node.scrollWidth<=node.clientWidth+1') and not errors,
               prefix + 'long model IDs stay within the options panel')
-        page.evaluate('''delete window.releaseCodingModels;window.holdCodingModelRead=true;
+        page.evaluate('''closeMenu();delete window.releaseCodingModels;window.holdCodingModelRead=true;
           st.auth.user={id:6};syncAuthMenu()''')
+        open_coding_models(new_owner=True)
         page.wait_for_function('typeof window.releaseCodingModels==="function"')
-        page.evaluate('''st.auth={authenticated:false,user:null};syncAuthMenu();releaseCodingModels()''')
+        page.evaluate('''closeMenu();st.auth={authenticated:false,user:null};syncAuthMenu();releaseCodingModels()''')
         check(page.locator('#menuCodingModelField').is_hidden() and
               page.evaluate('preloadedModelSignal.aborted&&modelReads.join(",")==="4,5,4,4,6"&&'
                             'document.querySelectorAll("#menuCodingModelOptions input").length===1'),
-              prefix + 'sign-out aborts preload and a late response cannot expose the prior account’s models')
+              prefix + 'sign-out aborts the in-flight request and a late response cannot expose the prior account’s models')
         check(build_ref not in debug_report.input_value() and 'No canvas builds captured' in debug_report.input_value(),
               prefix + 'account changes clear the public debug report')
         page.evaluate('''st.auth={authenticated:true,user:{id:4}};syncAuthMenu();window.holdImageInventory=true;

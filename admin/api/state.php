@@ -2,7 +2,9 @@
 declare(strict_types=1);
 
 require __DIR__.'/bootstrap.php';
-sf_admin_require_auth(false);
+$me=sf_admin_require_auth(false);
+$csrf=sf_admin_csrf();
+if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
 
 $catalog=sf_catalog();
 $templates=sf_admin_templates();
@@ -126,8 +128,19 @@ $cfg=sf_store_config();
 $aiState=sf_ai_state();
 $aiConfigured=count(array_filter($aiState['providers'],fn($provider)=>!empty($provider['key_configured'])));
 
+// The Dashboard needs counts only. Leave editor data and references in Image Studio.
+$imageSummary=null;
+try{
+    require_once SF_ROOT.'/api/image-generation-core.php';
+    $quota=sf_image_gen_user_quota((int)$me['id']);
+    $counts=$pdo->query("SELECT status,COUNT(*) total FROM image_generation_jobs WHERE status IN ('approved','needs_review','ready') GROUP BY status")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $imageSummary=['daily_cap'=>$quota['daily_cap'],'today_attempts'=>$quota['today_attempts']]+
+        $counts+['approved'=>0,'needs_review'=>0,'ready'=>0];
+}catch(Throwable){ /* Optional summary remains explicitly unavailable. */ }
+
 sf_json_response([
     'ok'=>true,
+    'image_summary'=>$imageSummary,
     'stats'=>[
         'tracks'=>count($catalog),
         'templates'=>count($templates),
@@ -208,7 +221,7 @@ sf_json_response([
         'pod_provider'=>$cfg['pod_provider']??'file_handoff',
     ],
     'site'=>sf_site_settings()+['lyrics_budget_override'=>sf_lyrics_budget_override()],
-    'csrf'=>sf_admin_csrf(),
+    'csrf'=>$csrf,
     'php'=>[
         'upload_max_bytes'=>sf_media_upload_limit_bytes(),
         'upload_max_filesize'=>ini_get('upload_max_filesize'),

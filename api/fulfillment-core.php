@@ -32,6 +32,10 @@ function sf_fulfillment_ensure_schema(): void {
 function sf_fulfillment_write_order(array $order): void {
     $id=(string)($order['id']??'');if(!preg_match('/^SF-[A-Z0-9-]+$/',$id))throw new InvalidArgumentException('Invalid order.');
     sf_write_json(SF_ROOT.'/storage/orders/'.$id.'.json',$order);
+    if(defined('SF_ROOT')&&is_file(SF_ROOT.'/storage/vp3-music/operations.json')){
+        require_once __DIR__.'/vp3-operations.php';
+        sf_vp3_ops_capture(static fn($ops)=>sf_vp3_ops_order($ops,$order));
+    }
 }
 function sf_fulfillment_event(string $orderId,string $eventType,array $meta=[],?int $actorId=null,?int $caseId=null,string $externalKey=''): void {
     sf_fulfillment_ensure_schema();$externalKey=$externalKey!==''?$externalKey:sf_fulfillment_request_key($eventType);$q=sf_db()->prepare('INSERT INTO order_ops_events(order_id,case_id,event_type,external_key,actor_user_id,metadata_json,created_at) VALUES(?,?,?,?,?,?,?)');

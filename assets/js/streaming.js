@@ -3,6 +3,14 @@
   const $=s=>document.querySelector(s);
   const data=JSON.parse($('#library').textContent);
   const audio=$('#persistentAudio'), sheet=$('#sheet'), content=$('#content'), search=$('#find');
+  // An interrupted installation must never select a different audio source.
+  if(!window.StonefellowStreamingPlayer?.create || !window.StonefellowPlaybackLifecycle?.create ||
+      !window.SFVP3Music?.create || !window.SFVP3Music?.supports){
+    content.innerHTML='<div class="pad" role="alert"><p>The music player could not load.</p><button class="accent" type="button">Reload player</button></div>';
+    content.querySelector('button').onclick=()=>location.reload();
+    $('#player').hidden=true;
+    return;
+  }
   const rehearsal=data.stageTest?window.SFStageTest.create(data.stageTest,audio):null;
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const icons={
@@ -44,7 +52,7 @@
     more:'M5 12h.1M12 12h.1M19 12h.1',check:'M4 12l5 5L20 6',
     bars:'M4 16v-4m5 4V5m6 11V8m5 8v-6',list:'M3 5h18M3 11h10M3 17h7M18 13v8m-4-4h8'
   };
-  const icon=name=>`<svg aria-hidden="true" viewBox="0 0 24 24" class="i i-${name}"><path d="${icons[name]}"/></svg>`;
+  const icon=name=>`<svg aria-hidden="true" width="21" height="21" fill="none" stroke="currentColor" viewBox="0 0 24 24" class="i i-${name}"><path d="${icons[name]}"/></svg>`;
   document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
   const button=(action,glyph,label,id='',extra='')=>`<button data-action="${action}" data-id="${esc(id)}" aria-label="${esc(label)}" title="${esc(label)}" ${extra}>${icon(glyph)}</button>`;
   const time=s=>`${Math.floor((s||0)/60)}:${String(Math.floor((s||0)%60)).padStart(2,'0')}`;
@@ -57,7 +65,7 @@
   const covers=new Map(albums.map(a=>[a.id,a.artwork]));
   function onAlbum(t,a){
     if(!t||!covers.has(a.id)||t.releaseId===a.id)return t;
-    return {...t,releaseId:a.id,release:a.title,artwork:covers.get(a.id)||t.songArtwork||'',date:a.date||t.date};
+    return {...t,releaseId:a.id,release:a.title,artwork:t.songArtwork||covers.get(a.id)||'',date:a.date||t.date};
   }
   for(const t of songs) {
     if(!t.releaseId && t.release){
@@ -86,9 +94,10 @@
   const first=byId.get(data.featured.track);
   const banners=window.SFStreamBanners?.create(data.banners,icon);
   let book=null,shared=null,loadingList=false,epoch=0,reading=0,device=null,likedAlbums=[];
-  let pending=0,refreshTimer;
+  let pending=0,refreshTimer,libraryRequest=null,lastViewerExtras=0;
   const lists=()=>[...local,...data.artist];
   function readLibrary(){
+    clearTimeout(refreshTimer);libraryRequest=null;lastViewerExtras=0;
     book=null;device=null;local=[];liked=[];likedAlbums=[];shared=null;epoch++;reading++;
     try{
       const saved=JSON.parse(localStorage.getItem(storeKey())||'{}');
@@ -155,7 +164,17 @@
       b.setAttribute('aria-pressed',ids.includes(b.dataset.id));
     });
   }
-  async function syncLibrary(older=false){
+  // Share an outstanding snapshot only while its owner and mutation ticket are current.
+  function syncLibrary(older=false){
+    if(!older && libraryRequest?.ticket===reading && libraryRequest.owner===owner())return libraryRequest.promise;
+    const promise=loadLibrary(older);
+    if(!older){
+      const entry=libraryRequest={ticket:reading,owner:owner(),promise};
+      promise.finally(()=>{if(libraryRequest===entry)libraryRequest=null;});
+    }
+    return promise;
+  }
+  async function loadLibrary(older){
     if(!owner()||pending||older&&!book?.before)return;
     const ticket=++reading;
     try{
@@ -259,8 +278,16 @@
       // Never delay the playback observer or its queue on a video request.
       if(!film&&listener===owner()&&songMessages()&&!signal.aborted)films?.listen(payload,result,listener,point);
       if(owner()&&!document.hidden&&['start','resume','pause','complete','skip'].includes(payload.event_type)){
-        clearTimeout(refreshTimer);
-        refreshTimer=setTimeout(()=>{if(page==='home'||page==='radio'||page==='history'&&!book?.before)void syncLibrary();},450);
+        // Keep listening receipts independent of the library UI. Pause/resume does
+        // not add a new Home tile. History still needs the updated position.
+        if(page==='history'||!['pause','resume'].includes(payload.event_type)){
+          clearTimeout(refreshTimer);
+          const startedBy=owner();
+          refreshTimer=setTimeout(()=>{
+            if(owner()!==startedBy||document.hidden)return;
+            if(page==='history'&&!book?.before||page==='radio'||page==='home')void syncLibrary();
+          },450);
+        }
       }
       return result;
     }
@@ -340,11 +367,12 @@
       <button class="list-tile" data-go="list" data-id="${esc(p.id)}">${art(fromIds(p.ids)[0]||p)}${summary(p,p.ids.length+' song'+(p.ids.length===1?'':'s'))}</button>
       ${playlistMenu(p)}</div>`).join('');
   }
+  const openEdition='<a class="edition-link" href="vp3-player.php" rel="noreferrer" data-open-vp3>'+icon('bars')+'Open .vp3</a>';
   function navigation(){
     const agentLink=owner()&&data.viewer.agentAccess?'<a class="agent-link" href="?view=agent">'+icon('agent')+'Agent</a>':'';
     const navigationItems=[...nav];
     if(owner()&&journey)navigationItems.splice(2,0,['sessions','Listening sessions','sessions']);
-    return `<nav aria-label="Music">${[...navigationItems,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}${agentLink}${plansLink()}</nav>
+    return `<nav aria-label="Music">${[...navigationItems,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}${openEdition}${agentLink}${plansLink()}</nav>
       <div class="section-title"><button data-go="playlists">Playlists</button>${newList()}</div>
       ${device?'<button class="outline" data-action="import-device">Import device library</button>':''}${listTiles(lists())}`;
   }
@@ -770,6 +798,7 @@
       <div class="hero-actions">${items.length?`<button class="accent" data-action="all">${icon('play')}Play all</button>`:''}
       ${canEdit&&item.canEdit!==false?`<button class="outline" data-action="edit" data-id="${esc(item.id)}">Edit playlist</button>`:''}
       ${album&&data.releases.includes(item)?button('like-album','heart','Like '+item.title,item.id,`aria-pressed="${likedAlbums.includes(item.id)}"`):''}
+      ${album&&data.releases.includes(item)&&item.type==='album'&&!String(item.id).startsWith('vp3-album-')?`<button class="outline" type="button" data-action="vinyl-request" data-id="${esc(item.id)}">Vinyl request</button>`:''}
       ${!privateList?shareButton(album?'release':'playlist',item.id):''}
       ${canEdit&&owner()?`<button class="outline" data-action="visibility">${privateList?'Make public':'Make private'}</button>`:''}
       ${album?'':playlistMenu(item)}</div></div></div>${rows(items)}`;
@@ -1088,7 +1117,7 @@
     openSheet('queue','Play queue',`${s.station?'<button class="back" data-go="radio">'+icon('radio')+'Stonefellow Radio · '+esc(s.station.label)+'</button>':''}<div class="buttons queue-controls">
       ${button('shuffle','shuffle','Shuffle','',`aria-pressed="${s.shuffled}"`)}
       ${button('repeat','repeat','Repeat','',`aria-pressed="${s.repeat!=='off'}"`)}
-      <span>Repeat ${s.repeat}</span></div><div class="queue-items">
+      <span>Repeat ${s.repeat}</span>${openEdition}</div><div class="queue-items">
       ${s.order.map((t,n)=>`<div class="song" ${n===s.index?'aria-current="true"':''}><button class="row-body" data-action="jump" data-index="${n}">${art(t)}${summary(t,n===s.index?'Currently listening':t.release)}</button>${n>s.index?button('remove','close','Remove '+t.title,n):''}</div>`).join('')}</div>`);
     sheet.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
   }
@@ -1101,13 +1130,42 @@
     sheet.dataset.track=t.id;paintPlayer(player.state());
   }
   async function request(body) {
-    const response=await fetch('api/auth.php',body?{
+    // Only a missing or explicitly expired token requires a preparatory read.
+    // A failed attempt never resubmits credentials automatically.
+    if(body&&!data.csrf){
+      const current=await request();
+      if(Number(current.user?.id||0)!==owner()){
+        data.csrf=null;
+        throw new Error('Your account changed in another tab. Reload before trying again.');
+      }
+    }
+    const viewerEpoch=epoch;
+    const response=await fetch(body||!owner()?'api/auth.php':'api/auth.php?entry=agent',body?{
       method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-Token':data.csrf},
       body:JSON.stringify(body)
     }:{cache:'no-store'});
-    const result=await response.json();
+    const result=await response.json().catch(()=>null);
+    if(!body&&viewerEpoch!==epoch)throw new Error('Account changed. Please try again.');
+    if(typeof result?.ok!=='boolean'){
+      // A request reference can help the site owner locate a denied request.
+      // Never log credentials, form fields, the response body or session data.
+      if(response.status===403){
+        const ray=response.headers.get('cf-ray')||'';
+        const trace=/^[a-f0-9]{12,32}(-[a-z]{3})?$/i.test(ray)?' · Ray ID '+ray:'';
+        console.warn('Stoneward · '+(body?'POST':'GET')+' /api/auth.php · HTTP 403 · '+new Date().toISOString()+trace);
+      }
+      throw new Error(response.status===403
+        ?'The server denied this account request (HTTP 403). Please try again.'
+        :'The account service is unavailable. Please try again.');
+    }
+    if(!response.ok||!result.ok){
+      if(result.error==='csrf_failed'&&viewerEpoch===epoch)data.csrf=null;
+      throw new Error(result.message||'Please try again.');
+    }
+    if(!body&&(!result.csrf||typeof result.authenticated!=='boolean'||result.authenticated!==!!result.user?.id)){
+      throw new Error('Could not verify the account. Please try again.');
+    }
     if(result.csrf)data.csrf=result.csrf;
-    if(!response.ok||!result.ok)throw new Error(result.message||'Please try again.');
     return result;
   }
   function setViewer(user){
@@ -1153,15 +1211,13 @@
       if(submit.disabled)return;
       submit.disabled=true;
       try{
-        if(!data.csrf)await request();
         const entry=plan&&register?{entry:'streaming_plans',plan_id:plan.id,monthly_price_cents:plan.monthly_price_cents}:{entry:'live_streaming'};
         const result=await request({...entry,action:reset?'request_password_reset':mode,...Object.fromEntries(new FormData(form))});
         if(reset){form.querySelector('[role="alert"]').textContent=result.message;return;}
         if(plan&&register)pricing.delivery(result.user.id,result.verification_status);
         setViewer(result.user);notify(register?'Account created':'Signed in');
       }catch(error){
-        form.querySelector('[role="alert"]').textContent=error instanceof SyntaxError?'Sign in unavailable. Please try again.':error.message;
-        data.csrf=null;
+        form.querySelector('[role="alert"]').textContent=error.message;
       }finally{submit.disabled=false;}
     };
   }
@@ -1295,6 +1351,9 @@
   });
   sheet.addEventListener('close',()=>{if(!sheet.open){modal='';sheet.replaceChildren();films?.resumeChat();}});
   document.addEventListener('click',async e=>{
+    // The browser follows a plain link. No public track, cookies for a
+    // second origin or listening position are passed to the file reader.
+    if(e.target.closest('a[data-open-vp3]')){player.pause();return;}
     const btn=e.target.closest('button,a[data-go]');
     if(!btn||btn.disabled)return;
     if(btn.tagName==='A'){
@@ -1370,6 +1429,28 @@
         btn.innerHTML=icon(audio.muted?'mute':'volume');
         btn.setAttribute('aria-label',audio.muted?'Unmute':'Mute');
         break;
+      case 'vinyl-request': {
+        const album=data.releases.find(a=>a.id===id&&a.type==='album');
+        if(!album)return;
+        const viewer=owner();
+        if(!viewer){auth('login','Sign in to request an album on vinyl.');break;}
+        if(!data.csrf&&Number((await request()).user?.id)!==viewer)throw new Error('Your account changed. Please reload.');
+        const {request:entry,new_id}=await json('api/vinyl-requests.php',{action:'review',release_id:id});
+        if(viewer!==owner())return;
+        openSheet('vinyl-request',album.title,`<p>${entry?(entry.status==='accepted'?'You are on the vinyl waitlist.':'Your vinyl request is pending review.'):'Let the artist know you want this album on vinyl.'} No order, payment or pressing is reserved.</p><button type="button" class="primary" id="vinylRequestConfirm">${entry?'Withdraw request':'Request vinyl'}</button>`);
+        const submit=sheet.querySelector('#vinylRequestConfirm');
+        submit.onclick=async()=>{
+          if(submit.disabled||!submit.isConnected||viewer!==owner())return;
+          submit.disabled=true;
+          try{
+            await json('api/vinyl-requests.php',{action:entry?'withdraw':'request',release_id:id,id:entry?.id||new_id,revision:entry?.revision||0,confirmed:true});
+            if(viewer!==owner())return;
+            if(submit.isConnected)sheet.close();
+            notify(entry?'Vinyl request withdrawn.':'Vinyl request saved.');
+          }catch(error){submit.disabled=false;notify(error.message);}
+        };
+        break;
+      }
       case 'like-album':
         if(!data.releases.some(a=>a.id===id)||pending)return;
         if(owner())await mutate({action:'favorite',type:'release',id,favorite:!likedAlbums.includes(id)});
@@ -1465,18 +1546,31 @@
     go(initial[data.route.view]||'home',data.route.id,false);
   }
   window.addEventListener('popstate',e=>route(e.state));
+  let checkingViewer=false;
   async function refreshViewer(){
-    if(document.hidden)return;
+    // A restored tab can emit pageshow and visibilitychange together.
+    if(document.hidden||checkingViewer)return;
+    checkingViewer=true;
     try{
+      const update=window.SFVP3Music?.refreshHosted?.(data.tracks);
+      if(update)void update.then(changed=>player.hostingChanged(changed)).catch(()=>{});
       const result=await request();
       if(result.user?.id!=data.viewer?.id)setViewer(result.user);
       else{
         if(page==='plans'&&!sheet.open)pricing?.refresh();
-        if(owner()){void syncLibrary();listener?.refresh();}
+        if(owner()){
+          // Several restore/focus events can follow one return from another tab.
+          // Authentication and hosted source validation above remain unconditional.
+          if(typeof result.agentAccess==='boolean')updateAgent(result.agentAccess);
+          // Revalidate privacy on return. Coalesce only optional inbox refreshes.
+          void syncLibrary();
+          if(Date.now()-lastViewerExtras>=3000){lastViewerExtras=Date.now();listener?.refresh();}
+        }
       }
       if(page==='list'&&shared)void fetchShared(detail);
       if(stageOpen)updateFilm();
     }catch{/* Browsing and playback do not depend on an account refresh. */}
+    finally{checkingViewer=false;}
   }
   document.addEventListener('visibilitychange',refreshViewer);
   window.addEventListener('pageshow',e=>{if(e.persisted)refreshViewer();});

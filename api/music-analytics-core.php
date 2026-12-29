@@ -51,7 +51,7 @@ function sf_music_live(int $now):array {
         $tid=$r['track_id'];
         $country=strtoupper(trim((string)$r['country_code']));
         if(!preg_match('/^[A-Z]{2}$/D',$country))$country='Unknown';
-        $channel=['app'=>'Main player','streaming'=>'Streaming','radio'=>'Radio','canvas'=>'Canvas'][$r['channel']]??'Other';
+        $channel=['app'=>'Main player','streaming'=>'Streaming','radio'=>'Radio','canvas'=>'Canvas','site_test'=>'Admin test'][$r['channel']]??'Other';
         $songs[$tid]??=['id'=>(string)$tid,'title'=>$tracks[$tid]['title']??'Unavailable song','listeners'=>0,'sources'=>[],'countries'=>[],'previews'=>0];
         $songs[$tid]['listeners']++;
         $songs[$tid]['previews']+=(int)$r['preview'];
@@ -86,7 +86,7 @@ function sf_music_releases(int $now):array {
         foreach((array)($r['track_ids']??[]) as $tid)$membership[$tid][$id]=true;
         foreach([7,30,90] as $span)$albums[$id]['windows'][$span]=[
             'days'=>min($span,1+intdiv($now-$start,86400)),'complete'=>$now>=$start+86400*$span,
-            'starts'=>0,'seconds'=>0,'finishes'=>0,'skips'=>0,'legacy'=>0];
+            'starts'=>0,'seconds'=>0,'finishes'=>0,'skips'=>0,'legacy'=>0,'preview_starts'=>0,'test_starts'=>0];
     }
     foreach(sf_catalog() as $t){
         $id=$t['id'];$rid=$t['release_id']??'';
@@ -97,7 +97,7 @@ function sf_music_releases(int $now):array {
         }
     }
     if($albums){
-        $q=sf_db()->prepare("SELECT e.track_id,a.release_id,SUBSTR(e.created_at,1,10) AS calendar_day,
+        $q=sf_db()->prepare("SELECT e.track_id,a.release_id,a.preview,a.channel,SUBSTR(e.created_at,1,10) AS calendar_day,
             SUM(CASE WHEN e.event_type='start' THEN 1 ELSE 0 END) AS starts,
             SUM(CASE WHEN e.event_type='complete' THEN 1 ELSE 0 END) AS finishes,
             SUM(CASE WHEN e.event_type='skip' THEN 1 ELSE 0 END) AS skips,
@@ -105,7 +105,7 @@ function sf_music_releases(int $now):array {
             SUM(CASE WHEN e.evidence='host_media_report' THEN e.listened_seconds ELSE 0 END) AS measured
             FROM listening_events e LEFT JOIN listening_audience a ON a.play_id=e.play_id
             WHERE e.created_at>=? AND e.created_at<=?
-            GROUP BY e.track_id,a.release_id,SUBSTR(e.created_at,1,10)");
+            GROUP BY e.track_id,a.release_id,a.preview,a.channel,SUBSTR(e.created_at,1,10)");
         $q->execute([gmdate('c',$first),gmdate('c',$now)]);
         while($r=$q->fetch(PDO::FETCH_ASSOC)){
             $tid=$r['track_id'];
@@ -121,6 +121,8 @@ function sf_music_releases(int $now):array {
             if($delta<0)continue;
             foreach([7,30,90] as $span){
                 if($delta>=$span*86400)continue;
+                if(!empty($r['preview'])){$albums[$rid]['windows'][$span]['preview_starts']+=(int)$r['starts'];continue;}
+                if($r['channel']==='site_test'){$albums[$rid]['windows'][$span]['test_starts']+=(int)$r['starts'];continue;}
                 foreach(['starts','finishes','skips','legacy'] as $metric)$albums[$rid]['windows'][$span][$metric]+=(int)$r[$metric];
                 $albums[$rid]['windows'][$span]['seconds']+=(float)$r['measured'];
             }

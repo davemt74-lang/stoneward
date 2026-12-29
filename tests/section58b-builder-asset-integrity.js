@@ -17,7 +17,7 @@ assert.ok(html.includes('assets/js/build-integrity.js?v=<?=rawurlencode(SF_BUILD
 assert.ok(!sw.includes('c.match(req,{ignoreSearch:true})'));
 console.log('PASS expected versions agree across HTML / JavaScript / CSS / offline worker');
 class MockResponse {
-  constructor(body,status=200){this.body=body;this.status=status;this.ok=status>=200&&status<300;this.type='basic';this.headers={get:()=>''};}
+  constructor(body,status=200){this.body=body;this.status=status;this.ok=status>=200&&status<300;this.type='basic';this.headers={get:key=>key==='Content-Type'?'text/javascript':''};}
   clone(){return new MockResponse(this.body,this.status)}
   async text(){return this.body}
 }

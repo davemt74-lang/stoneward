@@ -6,6 +6,8 @@ require_once dirname(__DIR__,2).'/api/user-usage-report.php';
 require_once SF_ROOT.'/api/image-generation-core.php';
 $method = (string)($_SERVER['REQUEST_METHOD'] ?? 'GET');
 $me = sf_admin_require_auth($method !== 'GET');
+if($method==='GET' && session_status()===PHP_SESSION_ACTIVE)session_write_close();
+
 sf_entitlements_ensure_schema();
 sf_customer_lifecycle_ensure_schema();
 sf_billing_ensure_schema();

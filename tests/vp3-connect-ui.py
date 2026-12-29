@@ -1,4 +1,5 @@
 """VP3 Connect in the real Settings workspace. Simulate approvals locally on both engines."""
+import json
 import os
 import re
 import runpy
@@ -22,6 +23,38 @@ ready = dict(configured=True, state='ready', revision=1, site_id='c6ca7bec-4385-
 off = dict(configured=False, revision=0, state='disconnected', credential_saved=False)
 
 
+def check_proof(site, base):
+    client = app['Client'](base)
+    endpoint = 'api/vp3-music-pair.php'
+    def request(status, expected=None, path=endpoint, method='GET'):
+        code, headers, data = client.get(path, method=method)
+        assert code == status and json.loads(data) == (expected or {'ok': False})
+        assert headers.get_content_type() == 'application/json' and 'no-store' in headers['Cache-Control']
+        assert int(headers['Content-Length']) == len(data)
+    request(404)
+    path = site / 'storage/vp3-music/state.json'
+    path.parent.mkdir(exist_ok=True)
+    assert not path.exists()
+    proof = dict(ok=True, protocol='vp3_music_pair_v1', origin=origin, request_hash='a'*64,
+                 credential_hash='b'*64, provider_url=provider+'/api/music-provider-v1.php', expires_at=int(time.time())+500)
+    state = dict(schema='stoneward_vp3_music_v1', revision=0, imports=[], receipts=[], pending=None,
+                 pairing=dict(revision=0, proof=proof, credential_payload='PRIVATE-DETAIL'))
+    try:
+        path.write_text(json.dumps(state))
+        request(200, proof)
+        request(405, path=endpoint+'?extra=1')
+        request(405, method='POST')
+        for change in (dict(pending={'import': True}), dict(revision=1)):
+            path.write_text(json.dumps({**state, **change}))
+            request(404)
+        proof['expires_at'] = 1
+        path.write_text(json.dumps(state))
+        request(404)
+    finally:
+        path.unlink(missing_ok=True)
+    print('PASS pending verification, expiry, revision, method, privacy and HTTP length')
+
+
 def check(browser, base, width):
     mobile = width < 600
     page = browser.new_page(viewport=dict(width=width, height=844), is_mobile=mobile, has_touch=mobile, service_workers='block')
@@ -31,7 +64,11 @@ def check(browser, base, width):
     page.context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(base + '/') else route.abort())
     page.route('**/admin/api/ai-providers.php?coding_catalog=*', lambda r: r.fulfill(json=dict(ok=True, models=[])))
     connection, approved, enabled, pairing, approval = off, False, False, '', ''
-    pending = None
+    pending = pending_pair = None
+    proof_failure = None
+    denied_poll = False
+    managed = reject_downgrade = False
+    security, ttl_days = 'standard', 90
     # Intercept first navigation of a new tab in the context, including on WebKit.
     page.context.route('https://vp3.me/music-site-connect.php*', lambda r: r.fulfill(
         content_type='text/html', body='<title>VP3</title><h1>VP3 approval</h1>'))
@@ -41,34 +78,45 @@ def check(browser, base, width):
         nonlocal connection, pairing, approval
         request = route.request
         if request.method == 'GET':
-            return route.fulfill(json=dict(ok=True, connection=connection, catalog_hash='a'*64, pending=pending, last_import=None))
+            return route.fulfill(json=dict(ok=True, connection=connection, catalog_hash='a'*64, pending=pending, last_import=None,
+                                           managed_available=managed, pending_pair=pending_pair))
         assert request.method == 'POST' and request.headers.get('x-csrf-token')
         data = request.post_data_json
         action = data['action']
         actions.append(action)
         allowed = dict(action=action, expected_revision=connection['revision'])
         if action == 'pair_start':
-            assert data == allowed
+            assert data == dict(allowed, security=security, ttl_days=ttl_days), data
             if actions.count(action) == 1:
                 return route.fulfill(status=409, json=dict(ok=False, code='provider_unconfigured',
                     message='VP3 could not identify its HTTPS address. Install the VP3 Connect Cloud update.'))
-            nonce = str(actions.count(action))*64
+            nonce = format(actions.count(action), '064x')
             pairing = ('ab%02d' % actions.count(action))*16
             approval = provider+'/music-site-connect.php?site='+urlsplit(origin).hostname+'&request='+nonce
+            if not reject_downgrade:
+                approval += '&v=2'
+            extra = dict(dns_name='_vp3-connect.'+urlsplit(origin).hostname, dns_value='vp3-connect='+'d'*64) if security == 'dns' else {}
             return route.fulfill(json=dict(ok=True, approval_url=approval, pair_id=pairing, code=pairing[:8].upper(),
-                                           expires_at=int(time.time())+600, origin=origin))
+                                           expires_at=int(time.time())+600, origin=origin, security=security, ttl_days=ttl_days, **extra))
         if action in ('pair_poll', 'pair_cancel'):
             assert pairing and data == dict(allowed, pair_id=pairing)
             if action == 'pair_poll':
+                if denied_poll:
+                    return route.fulfill(status=403,content_type='text/html',body='PRIVATE-DETAIL')
+                if proof_failure is not None:
+                    return route.fulfill(json=dict(ok=True, waiting=True, phase='proof_failed',
+                                                   proof_reason=proof_failure, message='PRIVATE-DETAIL'))
                 if not approved:
                     return route.fulfill(json=dict(ok=True, waiting=True))
-                connection = ready
+                connection = dict(ready, security=security, ttl_days=ttl_days, renewal_pending=False)
             pairing = ''
             return route.fulfill(json=dict(ok=True, waiting=False, connection=connection))
         assert connection['configured']
         if action == 'connect_health':
             return route.fulfill(json=dict(ok=True, compatible=True, schema=True, tools=True, catalog=True,
-                                           events=[], access='verified', duration_ms=45, listener_setup='configured'))
+                                           events=[], access='verified', duration_ms=45, listener_setup='configured',
+                                           outbound_available=True, security=connection.get('security'), ttl_days=connection.get('ttl_days'),
+                                           renewal_pending=connection.get('renewal_pending'), expires_ms=int(time.time()+500)*1000))
         if action == 'disconnect':
             assert UUID(data['request_id']) and data == dict(allowed, request_id=data['request_id'])
             connection = dict(off, revision=2)
@@ -101,6 +149,13 @@ def check(browser, base, width):
     sign_in = panel.get_by_role('button', name=re.compile('Log in with VP3', re.I))
     expect(sign_in).to_be_enabled()
     expect(panel.locator('input[type="password"]')).to_have_count(0)
+    mode = panel.get_by_role('combobox',name='Security', exact=True)
+    ttl = panel.get_by_role('combobox',name='Access period', exact=True)
+    expect(mode).to_have_value('standard')
+    expect(ttl).to_have_value('90')
+    expect(ttl).to_be_disabled()
+    expect(mode.locator('option[value=managed]')).to_have_count(0)
+    expect(panel).to_contain_text('Publishing needs separate approval')
     layout('login', panel)
     dialog = page.get_by_role('dialog')
     sign_in.click()
@@ -116,6 +171,19 @@ def check(browser, base, width):
     expect(dialog.locator('a')).to_have_attribute('href', approval)
     expect(dialog.locator('a')).to_have_attribute('rel', re.compile('noopener'))
     layout('blocked',dialog)
+    denied_poll = True
+    before = actions.count('pair_poll')
+    dialog.get_by_role('button',name='Check now').click()
+    expect(dialog).to_contain_text('HTTP 403')
+    expect(dialog).to_contain_text('Automatic checks paused')
+    expect(dialog).not_to_contain_text('PRIVATE-DETAIL')
+    page.evaluate("window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(4200)
+    assert actions.count('pair_poll') == before+1
+    denied_poll = False
+    dialog.get_by_role('button',name='Check now').click()
+    expect(dialog).to_contain_text('Waiting for approval')
+    print('PASS',width,'pairing denial stops timer and tab-focus checks until manual resume')
     page.evaluate("window.open = window.originalOpen")
     with page.expect_response(lambda response: response.url.endswith('/vp3-music.php') and
                               response.request.post_data_json.get('action') == 'pair_cancel'):
@@ -123,6 +191,71 @@ def check(browser, base, width):
     expect(sign_in).to_be_enabled()
     assert 'pair_cancel' in actions and 'dashboard' not in actions
 
+    # A v1 launch or a mismatched method cannot silently replace outbound pairing.
+    reject_downgrade = True
+    with page.expect_response(lambda r: r.url.endswith('/vp3-music.php') and
+                              r.request.post_data_json.get('action') == 'pair_cancel'):
+        sign_in.click()
+    expect(dialog).to_contain_text('unexpected sign-in address')
+    expect(dialog.locator('a')).to_have_count(0)
+    dialog.get_by_role('button',name='Cancel').click()
+    reject_downgrade = False
+
+    # The domain owner can read the TXT value before launching approval.
+    security, ttl_days = 'dns', 30
+    mode.select_option(security)
+    ttl.select_option(str(ttl_days))
+    count = len(page.context.pages)
+    sign_in.click()
+    expect(dialog).to_contain_text('Verify your domain')
+    expect(dialog.locator('.vpc-dns code')).to_have_text(['_vp3-connect.'+urlsplit(origin).hostname,'vp3-connect='+'d'*64])
+    expect(dialog).to_contain_text('Enhanced · DNS · 30 days')
+    assert len(page.context.pages) == count
+    layout('dns', dialog)
+    with page.expect_response(lambda r: r.url.endswith('/vp3-music.php') and
+                              r.request.post_data_json.get('action') == 'pair_cancel'):
+        dialog.get_by_role('button',name='Cancel').click()
+    security, ttl_days = 'https', 60
+    mode.select_option(security)
+    ttl.select_option(str(ttl_days))
+    # A failed proof must invalidate the pending credential without hiding the provider's explanation.
+    previous = None
+    for reason, expected, launch in [('redirect', 'verification address redirected', sign_in),
+                                     ('PRIVATE-DETAIL', 'Check the public HTTPS address', dialog.get_by_role('button', name='Try again'))]:
+        proof_failure = reason
+        cancels = actions.count('pair_cancel')
+        with page.context.expect_page() as opened:
+            launch.click()
+        popup = opened.value
+        expect(popup.get_by_role('heading')).to_have_text('VP3 approval')
+        if previous:
+            assert previous != popup and popup.url == approval+'&popup=1'
+            # Browsers can refuse a cross-origin close after the opener was detached.
+            if not previous.is_closed():
+                previous.close()
+        with page.expect_response(lambda r: r.url.endswith('/vp3-music.php') and
+                                  r.request.post_data_json.get('action') == 'pair_cancel'):
+            dialog.get_by_role('button', name='Check now').click()
+        expect(dialog).to_contain_text(expected)
+        expect(dialog).to_contain_text('Review the VP3 window and close it')
+        expect(dialog).not_to_contain_text('PRIVATE-DETAIL')
+        expect(dialog.locator('a, .vpc-code strong')).to_have_count(0)
+        assert not popup.is_closed() and not connection['configured']
+        assert actions.count('pair_cancel') == cancels+1 and 'dashboard' not in actions
+        layout('proof-failure', dialog)
+        previous = popup
+    proof_failure = None
+    dialog.get_by_role('button', name='Cancel').click()
+    if not popup.is_closed():
+        popup.close()
+    expect(sign_in).to_be_enabled()
+    assert actions.count('pair_cancel') == cancels+1
+    print('PASS', width, 'proof failure details, privacy, cancellation and popup lifetime')
+
+    security, ttl_days = 'standard', 90
+    mode.select_option(security)
+    expect(ttl).to_have_value('90')
+    expect(ttl).to_be_disabled()
     with page.context.expect_page() as opened:
         sign_in.click()
     popup = opened.value
@@ -146,10 +279,50 @@ def check(browser, base, width):
     panel.get_by_role('button', name='Refresh').click()
     expect(publish).to_be_enabled()
     expect(panel.locator('.vpc-metrics strong')).to_have_text(['6','24','872','31'])
+    expect(panel.locator('.vc-switch button')).to_have_text(['Song status','Listening'])
+    expect(panel.locator('[data-vp3-campaigns]')).to_have_count(0)
+    expect(panel).to_contain_text('Domain unverified')
+    expect(panel).to_contain_text('Stoneward renews access')
+    layout('standard', panel)
+    # A blocked popup can use a normal navigation. Back must restore Settings even if
+    # it originally opened from another admin view. No provider redirect is needed.
+    approved = False
+    page.evaluate("history.replaceState(null,'',location.pathname); window.open = () => null")
+    panel.get_by_role('button', name='Reconnect').click()
+    expect(dialog).to_contain_text('come back to Settings')
+    pending_pair = dict(origin=origin, pair_id=pairing, code=pairing[:8].upper(), security=security, ttl_days=ttl_days, expires_at=int(time.time())+450)
+    dialog.get_by_role('button', name='Use this tab').click()
+    expect(page.get_by_role('heading')).to_have_text('VP3 approval')
+    assert page.url == approval
+    page.go_back()
+    expect(panel).to_contain_text('Approve in the VP3 window')
+    expect(panel.locator('a')).to_have_count(0)
+    assert page.url == base+'/admin/?view=settings'
+    pending_pair = None
+    approved = True
+    panel.get_by_role('button',name='Check approval').click()
+    expect(mode).to_have_value('standard')
+    security, ttl_days = 'https', 60
+    managed = True
+    connection = dict(connection, security=security, ttl_days=ttl_days)
+    panel.get_by_role('button', name='Refresh').click()
+    expect(mode).to_have_value('https')
+    expect(mode.locator('option[value=standard]')).to_have_count(0)
+    expect(mode.locator('option[value=managed]')).to_have_count(1)
+    expect(ttl).to_have_value('60')
+    expect(panel).to_contain_text('Domain verified')
     expect(panel.locator('.vc-switch button')).to_have_text(['Song status','Listening','Artist details','Editions'])
+    connection = dict(connection, renewal_pending=True)
+    panel.get_by_role('button', name='Refresh').click()
+    expect(panel).to_contain_text('Renewal pending')
+    print('PASS', width, 'Standard and Enhanced, DNS, old provider refusal, pending approval recovery and renewal state')
     expect(panel.locator('[data-vp3-health]')).to_be_visible()
     panel.locator('[data-vp3-health]').click()
     expect(dialog).to_contain_text('Files and address ready')
+    expect(dialog).to_contain_text('Outbound setup')
+    expect(dialog).to_contain_text('Enhanced · HTTPS')
+    expect(dialog).to_contain_text('60 days')
+    expect(dialog).to_contain_text('Pending')
     expect(dialog).to_contain_text('Each listener grants access separately')
     layout('health', dialog)
     dialog.get_by_role('button',name='Close').click()
@@ -159,6 +332,10 @@ def check(browser, base, width):
     tab.evaluate("el => el.scrollIntoView({block:'start'})")
     layout('connected', panel)
 
+    connection = ready
+    panel.get_by_role('button', name='Refresh').click()
+    expect(panel).to_contain_text('Legacy connection')
+    expect(mode.locator('option[value=standard]')).to_have_count(0)
     publish.click()
     expect(page.locator('#vp3PublishMode')).to_have_attribute('aria-pressed','true')
     expect(page.locator('#vp3PublishPane')).to_contain_text('No eligible songs')
@@ -187,6 +364,7 @@ def check(browser, base, width):
     page.once('dialog', lambda d: d.accept())
     disconnect.click()
     expect(sign_in).to_be_enabled()
+    expect(panel).to_contain_text('Disconnected locally')
     pending = dict(request_id='7351bdec-30da-4196-a912-671e0c78e017', state='selected', can_resume=False)
     page.evaluate('() => window.SFVP3MusicAdmin.openPublish()')
     expect(page.locator('#vp3Discard')).to_be_enabled()
@@ -207,6 +385,7 @@ if __name__ == '__main__':
         site = Path(temp)
         app['seed'](site)
         with app['server'](site) as address:
+            check_proof(site, address)
             for engine, viewport in [('chromium',1440), ('webkit',375)]:
                 instance = app['launch'](pw,engine)
                 try:

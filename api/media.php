@@ -1,8 +1,12 @@
 <?php
 declare(strict_types=1);require __DIR__.'/bootstrap.php';
 header('Cache-Control: private, no-store, no-transform');
-sf_media_ensure_schema();$id=sf_clean_text($_GET['id']??'',64);$variant=sf_clean_text($_GET['variant']??'original',20);$download=!empty($_GET['download']);$asset=sf_media_asset($id);if(!$asset){http_response_code(404);exit('Media not found.');}
+sf_media_ensure_schema(true);$id=sf_clean_text($_GET['id']??'',64);$variant=sf_clean_text($_GET['variant']??'original',20);$download=!empty($_GET['download']);$asset=sf_media_asset($id);if(!$asset){http_response_code(404);exit('Media not found.');}
 require_once __DIR__.'/media-stream-range.php';
+// Block legacy bookmarks, variants, HEAD and byte ranges before touching a retained recording.
+if(($asset['category']??'')==='audio'&&sf_vp3_hosted_local_media($asset)){
+    http_response_code(404);exit('Media not available.');
+}
 // A private original must remain closed even if a stale/duplicate public
 // media link exists. The website owned-download endpoint verifies purchase.
 if(sf_media_protected_master_asset((int)$asset['id'])){
@@ -36,7 +40,7 @@ if(!$admin){
 }
 if(($asset['category']??'')==='image'&&empty($asset['variants'][$variant]['path']))$variant='original';
 $rel=(string)$asset['stored_path'];if($variant!=='original'&&!empty($asset['variants'][$variant]['path']))$rel=(string)$asset['variants'][$variant]['path'];$root=realpath(SF_ROOT.'/storage/media');$file=realpath(SF_ROOT.'/'.ltrim($rel,'/'));if(!$root||!$file||!str_starts_with($file,$root.DIRECTORY_SEPARATOR)||!is_file($file)){http_response_code(404);exit('Media file missing.');}$size=filesize($file)?:0;$mime=$variant==='original'?(string)$asset['mime_type']:(str_ends_with($file,'.webp')?'image/webp':'image/jpeg');if($variant==='original'&&strtolower((string)$asset['extension'])==='vtt')$mime='text/vtt';
-if($size<1){http_response_code(404);exit('Media file empty.');}
+if($size<1||sf_vp3_protected_file($file)){http_response_code(404);exit('Media not available.');}
 if(($_GET['palette']??null)==='1'&&!$download){
     require_once __DIR__.'/media-artwork-palette.php';
     $palette=sf_media_artwork_palette($asset);

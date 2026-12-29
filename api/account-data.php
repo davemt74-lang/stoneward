@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/vp3-edition-store.php';
 
 /**
  * Restore missing columns on legacy user_library tables without dropping or replacing data.
@@ -311,7 +312,11 @@ function sf_account_library(int $userId): array {
     sf_account_data_ensure_schema();
     $q=sf_db()->prepare('SELECT id,item_type,item_key,label,source_order_id,metadata_json,acquired_at FROM user_library WHERE user_id=? ORDER BY acquired_at DESC,id DESC');
     $q->execute([$userId]); $rows=[];
-    foreach($q->fetchAll() as $r){$m=json_decode((string)$r['metadata_json'],true);$rows[]=['id'=>(int)$r['id'],'item_type'=>(string)$r['item_type'],'item_key'=>(string)$r['item_key'],'label'=>(string)$r['label'],'source_order_id'=>(string)$r['source_order_id'],'metadata'=>is_array($m)?$m:[],'acquired_at'=>(string)$r['acquired_at']];}
+    foreach($q->fetchAll() as $r){
+        $m=json_decode((string)$r['metadata_json'],true);
+        if(\VP3\Ownership\Policy::protectedLine($r)||(is_array($m)&&\VP3\Ownership\Policy::protectedLine($m)))continue;
+        if(is_array($m))unset($m['builder'],$m['audio_master']);
+        $rows[]=['id'=>(int)$r['id'],'item_type'=>(string)$r['item_type'],'item_key'=>(string)$r['item_key'],'label'=>(string)$r['label'],'source_order_id'=>(string)$r['source_order_id'],'metadata'=>is_array($m)?$m:[],'acquired_at'=>(string)$r['acquired_at']];}
     return $rows;
 }
 
@@ -325,6 +330,8 @@ function sf_account_library_add_order(int $userId,array $order): void {
     if($userId<1 || !sf_order_paid_for_library($order))return;
     sf_account_data_ensure_schema(); $pdo=sf_db(); $orderId=(string)($order['id']??''); $when=(string)($order['created_at']??gmdate('c'));
     foreach((array)($order['quote']['items']??[]) as $item){
+        // A protected purchase belongs to the confirmed recipient, never the payer library.
+        if(!is_array($item)||\VP3\Ownership\Policy::protectedLine($item))continue;
         $type=(string)($item['type']??'item');
         // Defense in depth: retain the module-specific check used by older integrations.
         if($type==='turntable_module'&&!in_array((string)($order['payment']['status']??''),['paid','simulated_paid','test_paid'],true) && (string)($order['payment']['status']??'')!=='succeeded')continue;
