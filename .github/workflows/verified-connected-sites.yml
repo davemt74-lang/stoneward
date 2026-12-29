@@ -1,0 +1,35 @@
+name: Deliver verified OB1 follow-through ZIP
+on:
+  push:
+    branches: [downloads/ob1-follow-through-ae1f673a0305]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    if: github.repository == 'davemt74-lang/stoneward' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: davemt74-lang/stoneward
+      SOURCE: ae1f673a03054bfffc67a33baeb988179fe3b9b9
+      PACKAGE: Stoneward-Full-Deploy-OB1-Follow-Through-ae1f673a0305.zip
+      DIGEST: a915785f6dd1f5087349a5281922a02021d2dc613c50d7b9b607dac6ef81b829
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Restore the tested development archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          gh auth setup-git
+          git fetch --depth=1 --quiet "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          for n in {1..1}; do
+            git show "FETCH_HEAD:archive-$n.part" >> "$PACKAGE"
+          done
+          echo "$DIGEST  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish full development ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create stoneward-followthrough-ae1f673a0305 "$PACKAGE" --repo "$GH_REPO" --prerelease --target "$SOURCE" --title "Stoneward · OB1 follow-through · ae1f673a0305" --notes "Full development ZIP from fix/connect-artist-verification. Back up the sites and databases. Extract VP3 ff57f90c7436 first at the VP3 site root, then Stoneward ae1f673a0305 at the artist site root. No wrapper folder. No database upgrade from the previous decision intelligence pair. Existing approvals and worker settings remain in effect. Controlled local verification. Live hosting performance remains unverified. SHA-256 a915785f6dd1f5087349a5281922a02021d2dc613c50d7b9b607dac6ef81b829."
