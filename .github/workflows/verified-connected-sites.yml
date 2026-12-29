@@ -1,0 +1,35 @@
+name: Deliver verified OB1 intelligence ZIP
+on:
+  push:
+    branches: [downloads/ob1-intelligence-abd1c73e0877]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    if: github.repository == 'davemt74-lang/stoneward' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: davemt74-lang/stoneward
+      SOURCE: abd1c73e087724737020f59657cdd93eae7c6b83
+      PACKAGE: Stoneward-Full-Deploy-OB1-Intelligence-abd1c73e0877.zip
+      DIGEST: 6c663201e6070702be4dc74b1a4f6392cf168c7e502c1b97246322468261e1dd
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Restore the tested development archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          gh auth setup-git
+          git fetch --depth=1 --quiet "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          for n in {1..1}; do
+            git show "FETCH_HEAD:archive-$n.part" >> "$PACKAGE"
+          done
+          echo "$DIGEST  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish full development ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create stoneward-ob1-intelligence-abd1c73e0877 "$PACKAGE" --repo "$GH_REPO" --prerelease --target "$SOURCE" --title "Stoneward · OB1 intelligence · abd1c73e0877" --notes "Full development ZIP from fix/connect-artist-verification. Back up both sites and databases. Extract VP3 44ef50b8de1b first at the VP3 root, then Stoneward abd1c73e0877 at the artist site root. No wrapper folder. No database upgrade from the preceding follow-through pair. Retain existing worker and permission settings. Five comparisons need trusted evidence. Controlled acceptance only. Live judgment, provider access and hosting performance remain unverified. SHA-256 6c663201e6070702be4dc74b1a4f6392cf168c7e502c1b97246322468261e1dd."
