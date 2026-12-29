@@ -5,6 +5,7 @@ require_once __DIR__.'/vp3-builder-core.php';
 require_once SF_ROOT.'/api/agent-song-intake.php';
 require_once SF_ROOT.'/api/media-core.php';
 require_once __DIR__.'/vp3-builder-recording.php';
+require_once __DIR__.'/vp3-builder-snapshots.php';
 
 /** Test edition signing is a separate capability. No implicit admin or sales grant. */
 function sf_builder_publisher(int $owner):bool {
@@ -38,6 +39,7 @@ function sf_builder_context(array $user):array {
             return $q->fetchColumn()===$user['created_at'];
         },
         'library'=>static fn()=>sf_builder_sources($owner,null,$selection),
+        'snapshots'=>static fn(string $id,?string $choice)=>sf_builder_snapshots($owner,$id,$choice),
         'resolve'=>static fn(string $ref)=>sf_builder_sources($owner,$ref)
     ];
 }
