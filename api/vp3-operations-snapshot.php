@@ -146,6 +146,8 @@ function sf_vp3_ops_release_ref(array $s,array $item):?string {
  * the wire even when a release was publicly visible at purchase time. */
 function sf_vp3_ops_releases(array &$s,array &$metrics):void {
     $rows=$s['file_totals']['groups']??[];
+    $extended=!empty($s['decision_evidence']);
+    unset($s['release_set'],$s['release_next']);
     foreach($s['demand']??[] as $ref=>$open)$rows[$ref]['open']=$open;
     $labels=[];$sources=[];
     $map=!empty($s['album_keys'])&&in_array('music',$s['scopes'],true);
@@ -160,6 +162,7 @@ function sf_vp3_ops_releases(array &$s,array &$metrics):void {
         if($map)$sources[$key]=sf_vp3_mapping_album_key(['releaseId'=>$release['id'],'release'=>$label]);
     }
     foreach($rows as $ref=>&$row){
+        if(!$extended)unset($row['block_set']);
         $row+=['ref'=>$ref,'open'=>0,'paid'=>0,'blocked'=>0];
         if(isset($labels[$ref]))$row['label']=$labels[$ref];
         if(!empty($sources[$ref]))$row['album_source']=$sources[$ref];
@@ -169,6 +172,23 @@ function sf_vp3_ops_releases(array &$s,array &$metrics):void {
     $metrics['vinyl_threshold']=$s['vinyl_threshold']??0;
     $metrics['releases_omitted']=max(0,count($rows)-32);
     $s['releases']=array_slice($rows,0,32);
+    if(!$extended||count($rows)<=32)return;
+    // Keep the highest-priority sixteen, then advance independently by
+    // source key. Changes to an unrelated count can't restart the rotation.
+    $pinned=array_slice($rows,0,16);
+    $rest=array_slice($rows,16);
+    usort($rest,static fn($a,$b)=>strcmp($a['ref'],$b['ref']));
+    $cursor=$s['release_cursor']??'';
+    $page=[];
+    foreach($rest as $row)if(strcmp($row['ref'],$cursor)>0&&count($page)<16)$page[]=$row;
+    if(!$page)$page=array_slice($rest,0,16);
+    $s['release_next']=end($page)['ref']===end($rest)['ref']?'':end($page)['ref'];
+    if(count($page)<16)$page=array_merge($page,array_slice($rest,0,16-count($page)));
+    $s['releases']=array_merge($pinned,$page);
+    // Only pages from this exact, grant-specific inventory may be joined.
+    foreach($rows as &$entry)ksort($entry);
+    unset($entry);
+    $s['release_set']=hash('sha256',sf_vp3_music_json($rows));
 }
 
 /** A second, bounded pass recovers successful file writes interrupted before
@@ -190,8 +210,8 @@ function sf_vp3_ops_reconcile_files(array &$s,array &$metrics,array $records):bo
     }
     if(is_link($dir)||!is_dir($dir)||!is_readable($dir))return false;
     $archive=new DirectoryIterator($dir);
-    $cursor=isset($s['files']['groups'])?$s['files']:
-        ['offset'=>0,'open'=>0,'pressing'=>0,'items'=>0,'vinyl'=>0,'blocked'=>0,'groups'=>[]];
+    $cursor=isset($s['files']['groups'],$s['files']['block_keys'])?$s['files']:
+        ['offset'=>0,'open'=>0,'pressing'=>0,'items'=>0,'vinyl'=>0,'blocked'=>0,'groups'=>[],'block_keys'=>[]];
     $archive->seek($cursor['offset']);
     $stop=microtime(true)+1.5;
     for($i=0;$archive->valid()&&$i<300&&microtime(true)<$stop;$archive->next(),$i++){
@@ -240,7 +260,13 @@ function sf_vp3_ops_reconcile_files(array &$s,array &$metrics,array $records):bo
             if($ref!==null){
                 $cursor['groups'][$ref]??=['paid'=>0,'blocked'=>0];
                 $cursor['groups'][$ref]['paid']+=$units;
-                if($blocked)$cursor['groups'][$ref]['blocked']++;
+                if($blocked){
+                    $cursor['groups'][$ref]['blocked']++;
+                    // Scope the opaque line to this grant. Only the digest of
+                    // the entire outstanding set is ever shared with VP3.
+                    $identity=[$s['grant'],$ref,$id,$n,$line['status'],$paymentHold,$line['blocker']??''];
+                    $cursor['block_keys'][$ref][]=hash_hmac('sha256',sf_vp3_music_json($identity),$s['key']);
+                }
             }
             foreach($line['events']??[] as $e){
                 if(isset($e['item_index'])&&(int)$e['item_index']!==$n)continue;
@@ -254,6 +280,11 @@ function sf_vp3_ops_reconcile_files(array &$s,array &$metrics,array $records):bo
     }
     unset($s['files']);
     if(!empty($cursor['gap']))return false;
+    foreach($cursor['block_keys'] as $ref=>$keys){
+        sort($keys,SORT_STRING);
+        $cursor['groups'][$ref]['block_set']=hash('sha256',implode('',$keys));
+    }
+    unset($cursor['block_keys']);
     $s['file_totals']=$cursor;
     return true;
 }
@@ -261,7 +292,7 @@ function sf_vp3_ops_reconcile_files(array &$s,array &$metrics,array $records):bo
 function sf_vp3_ops_snapshot(array &$s,array $state):array {
     $metrics=[];$incomplete=[];$records=[];
     $v2=($s['ops_version']??1)===2;
-    unset($s['releases'],$s['demand']);
+    unset($s['releases'],$s['demand'],$s['release_set'],$s['release_next']);
     foreach($s['scopes'] as $scope){
         try{
             if($scope==='health'){
@@ -286,7 +317,7 @@ function sf_vp3_ops_snapshot(array &$s,array $state):array {
                 $counts=sf_vp3_hosting_counts($state);
                 if($v2){
                     require_once __DIR__.'/vp3-stream-quality.php';
-                    $metrics+=sf_vp3_stream_quality_snapshot($s['grant'],!empty($s['quality_progress']));
+                    $metrics+=sf_vp3_stream_quality_snapshot($s['grant'],!empty($s['quality_progress']),!empty($s['decision_evidence']));
                 }
                 $metrics+=['published'=>count(array_filter(sf_catalog(),'sf_track_is_public')),
                     'selected'=>count($state['connection']['recording_ids']??[]),'linked'=>count(sf_vp3_music_local_links($state,true)),
@@ -302,7 +333,13 @@ function sf_vp3_ops_snapshot(array &$s,array $state):array {
     $sales=array_intersect(['store','vinyl'],$s['scopes']);
     if($sales){
         try{$done=sf_vp3_ops_reconcile_files($s,$metrics,$records);}catch(Throwable){$done=false;}
-        if(!$done)$incomplete=array_merge($incomplete,$sales);
+        if(!$done){
+            if(!empty($s['decision_evidence'])&&$v2&&!is_file(sf_vp3_ops_path().'.gap')){
+                if(isset($metrics['requests_open'])&&!in_array('vinyl',$incomplete,true))$metrics['requests_verified']=1;
+                if(isset($metrics['store_live'])&&!in_array('store',$incomplete,true))$metrics['archive_pending']=1;
+            }
+            $incomplete=array_merge($incomplete,$sales);
+        }
         // While a bounded rescan is incomplete show the last completed
         // counts with coverage warnings. Never publish a partial subtotal.
         $totals=$s['file_totals']??null;
@@ -316,13 +353,17 @@ function sf_vp3_ops_snapshot(array &$s,array $state):array {
                 if($v2)$metrics+=['vinyl_units'=>$totals['vinyl'],'paid_blocked'=>$totals['blocked']];
             }
             if($v2&&isset($metrics['requests_open'])){
-                try{sf_vp3_ops_releases($s,$metrics);}catch(Throwable){$incomplete[]='vinyl';}
+                try{sf_vp3_ops_releases($s,$metrics);}catch(Throwable){
+                    unset($metrics['requests_verified'],$s['release_set'],$s['release_next'],$s['releases']);
+                    $incomplete[]='vinyl';
+                }
             }
         }
         unset($s['demand']);
     }
     $gap=sf_vp3_ops_path().'.gap';
     if(is_file($gap)){
+        unset($metrics['requests_verified'],$metrics['archive_pending']);
         $captured=array_intersect(['store','audience','vinyl'],$s['scopes']);
         if(!array_intersect($incomplete,$captured)&&filemtime($gap)<($s['last_attempt']??0))@unlink($gap);
         else $incomplete=array_merge($incomplete,$captured);

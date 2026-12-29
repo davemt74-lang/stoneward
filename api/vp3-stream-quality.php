@@ -125,12 +125,20 @@ function sf_vp3_stream_quality_observe(array $input):bool {
 
 // Twelve five-minute buckets, including the current partial bucket. P95 is
 // measured to first forward playback progress, not a play request or seek.
-function sf_vp3_stream_quality_snapshot(string $grant,bool $withProgress=false):array {
-    $state=sf_vp3_stream_quality_read($grant,time());
+function sf_vp3_stream_quality_snapshot(string $grant,bool $withProgress=false,bool $withEvidence=false):array {
+    $now=time();
+    $state=sf_vp3_stream_quality_read($grant,$now);
     $metrics=['stream_window_start'=>$state['since'],'stream_attempts'=>0,'stream_starts'=>0,
         'stream_failures'=>0,'stream_stalls'=>0,'stream_p95_ms'=>0];
     $hist=[];
-    foreach($state['buckets'] as $bucket){
+    if($withEvidence)$metrics+=['stream_mature'=>0,'stream_missing'=>0];
+    foreach($state['buckets'] as $at=>$bucket){
+        // Even the last request in a five-minute bucket gets the full ten-minute
+        // callback window. Keep this work entirely off the playback request.
+        if($withEvidence&&$at+300+600<=$now){
+            $metrics['stream_mature']+=$bucket['attempts'];
+            $metrics['stream_missing']+=max(0,$bucket['attempts']-$bucket['starts']-$bucket['failures']);
+        }
         foreach(['attempts','starts','failures','stalls'] as $key)$metrics['stream_'.$key]+=$bucket[$key];
         foreach($bucket['ms'] as $ms=>$qty)$hist[$ms]=($hist[$ms]??0)+$qty;
     }

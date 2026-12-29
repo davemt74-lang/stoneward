@@ -59,6 +59,17 @@ try{
     });
     checkStream(sf_vp3_stream_quality_issue($state)===null&&sf_vp3_stream_quality_snapshot($s['grant'])['stream_attempts']===1025
         &&sf_vp3_stream_quality_snapshot($s['grant'],true)['stream_progress']===0,'Receipt capacity retains missing outcomes and cannot grant recovery');
+    sf_vp3_stream_quality_change($s['grant'],static function(array &$saved,int $now):bool {
+        $at=$now-$now%300;
+        $saved['buckets'][$at-900]=['attempts'=>10,'starts'=>6,'failures'=>1,'stalls'=>2,'ms'=>[300=>6]];
+        $saved['buckets'][$at-600]=['attempts'=>3,'starts'=>0,'failures'=>0,'stalls'=>0,'ms'=>[]];
+        return true;
+    });
+    $observed=sf_vp3_stream_quality_snapshot($s['grant'],true,true);
+    checkStream($observed['stream_mature']===10&&$observed['stream_missing']===3,
+        'Only settled buckets count missing outcomes, with no double count for stalls');
+    checkStream(!isset(sf_vp3_stream_quality_snapshot($s['grant'],true)['stream_missing']),
+        'older peers omit the callback evidence fields');
     $lock=fopen(sf_vp3_stream_quality_file().'.lock','cb');flock($lock,LOCK_EX);
     checkStream(sf_vp3_stream_quality_issue($state)===null,'Contended observation storage never blocks playback');
     fclose($lock);

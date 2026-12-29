@@ -58,7 +58,7 @@ $ctx=['site_base_url'=>$site['origin'],'transport'=>static function($url,$method
     if($fault==='wrong')$ids=[str_repeat('0',64)];
     sort($effective);
     sort($requested);
-    $capabilities=$v2?['ops_version'=>2,'album_keys'=>true,'quality_progress'=>true,'effective_scopes'=>$effective,'pending_scopes'=>$requested]:[];
+    $capabilities=$v2?['ops_version'=>2,'album_keys'=>true,'quality_progress'=>true,'decision_evidence'=>true,'effective_scopes'=>$effective,'pending_scopes'=>$requested]:[];
     return ['status'=>200,'body'=>$capabilities+['ok'=>true,'protocol'=>SF_VP3_PROVIDER_PROTOCOL,'grant'=>$body['grant'],
         'installation_id'=>$body['installation_id'],'site'=>$site,'access'=>$body['enabled']?$access:'disabled','accepted'=>$ids]];
 }];
@@ -172,6 +172,11 @@ checkSite(!array_diff(['signup','shipment','vinyl_request'],array_column($batche
 checkSite(count(array_unique(array_column(array_merge(...array_column($batches,'events')),'id')))===101,'exactly once across batches');
 checkSite($batches[2]['run_source']==='worker'&&$batches[2]['metrics']['worker_at']>0&&sf_vp3_ops_status()['last_worker_sent']>0,'worker-only timestamp and receipt');
 $previous=$batches[2]['metrics']['worker_at'];
+$s=sf_vp3_ops_read();$s['next']=time()-1;sf_vp3_ops_write($s);
+sf_vp3_ops_run($sync,$ctx);
+checkSite(sf_vp3_ops_read()['next']===$s['next'],'manual sync cannot postpone an overdue worker');
+checkSite(sf_vp3_ops_run([],$ctx)['outcome']==='active'&&end($posts)['run_source']==='worker','worker remains due immediately after a manual refresh');
+$previous=end($posts)['metrics']['worker_at'];
 sf_vp3_ops_run($sync,$ctx);
 checkSite(end($posts)['run_source']==='manual'&&end($posts)['metrics']['worker_at']===$previous,'manual checks preserve worker evidence');
 
@@ -187,6 +192,8 @@ sf_write_json(SF_ROOT.'/storage/fulfillment/vinyl-production.json',['SF-TEST'=>[
     'events'=>[['to'=>'production_complete','revision'=>2,'at'=>$now]]]]);
 sf_vp3_ops_run($sync,$ctx);
 checkSite(end($posts)['incomplete']===['store','vinyl']&&end($posts)['metrics']['item_units']===2,'bounded archive coverage and last complete count');
+checkSite(end($posts)['metrics']['requests_verified']===1&&end($posts)['metrics']['archive_pending']===1,
+    'direct requests remain verified independently of an incomplete archive');
 sf_vp3_ops_run($sync,$ctx);
 $m=end($posts)['metrics'];
 checkSite(!end($posts)['incomplete']&&$m['item_units']===5&&$m['vinyl_units']===3&&$m['production_open']===0
@@ -198,6 +205,13 @@ sf_write_json(SF_ROOT.'/data/releases.json',[['id'=>'PRIVATE-release','title'=>'
 sf_vp3_ops_run($sync,$ctx);
 checkSite(end($posts)['releases'][0]['ref']===$snapshot['releases'][0]['ref']&&end($posts)['releases'][0]['label']==='Renamed'
     &&end($posts)['releases'][0]['blocked']===1,'stable released identity after rename and blocker');
+$oldBlock=end($posts)['releases'][0]['block_set'];
+sf_vp3_ops_run($sync,$ctx);
+checkSite(strlen($oldBlock)===64&&end($posts)['releases'][0]['block_set']===$oldBlock,'unchanged blocker is stable across sends');
+sf_write_json(SF_ROOT.'/storage/fulfillment/vinyl-production.json',['SF-TEST'=>['lines'=>[0=>['status'=>'artwork_approved','blocker'=>'PRIVATE different blocker']]]]);
+sf_vp3_ops_run($sync,$ctx);
+checkSite(end($posts)['releases'][0]['block_set']!==$oldBlock&&end($posts)['releases'][0]['blocked']===1,
+    'a different blocker with the same count changes only the opaque evidence');
 sf_write_json(SF_ROOT.'/data/releases.json',[['id'=>'PRIVATE-release','title'=>'PRIVATE title','state'=>'hidden','public_visible'=>false]]);
 sf_write_json(SF_ROOT.'/storage/fulfillment/vinyl-production.json',['SF-TEST'=>['lines'=>[0=>['status'=>'artwork_approved']]]]);
 sf_vp3_ops_run($sync,$ctx);
@@ -210,6 +224,20 @@ sf_write_json(SF_ROOT.'/storage/fulfillment/vinyl-requests.json',$many);
 sf_vp3_ops_run($sync,$ctx);
 checkSite(count(end($posts)['releases'])===32&&end($posts)['metrics']['releases_omitted']===9&&
     end($posts)['metrics']['requests_open']===40,'bounded release detail without truncating overall demand');
+$first=end($posts);
+sf_vp3_ops_run($sync,$ctx);
+$second=end($posts);
+$all=array_column([...$first['releases'],...$second['releases']],null,'ref');
+checkSite(count($all)===41&&array_slice($first['releases'],0,16)===array_slice($second['releases'],0,16),
+    'all 41 releases are reached across two receipts without losing priority coverage');
+usort($all,static fn($a,$b)=>[$b['blocked'],$b['open'],$b['paid'],$a['ref']]<=>[$a['blocked'],$a['open'],$a['paid'],$b['ref']]);
+foreach($all as &$entry)ksort($entry);
+unset($entry);
+checkSite($first['release_set']===$second['release_set']&&$first['release_set']===hash('sha256',sf_vp3_music_json($all)),
+    'complete rotating inventory matches a stable digest');
+$legacy=['decision_evidence'=>false,'demand'=>array_fill_keys(array_column($all,'ref'),1)]+sf_vp3_ops_read();
+$metrics=[];sf_vp3_ops_releases($legacy,$metrics);
+checkSite(!isset($legacy['release_set'])&&!array_column($legacy['releases'],'block_set'),'old peers never receive the new evidence fields');
 
 $fault='once';$before=count($posts);
 checkSite(sf_vp3_ops_run($sync,$ctx)['outcome']==='active'&&count($posts)===$before+2,'one sequence collision retried');
