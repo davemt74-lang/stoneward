@@ -177,6 +177,9 @@ function sf_vp3_music_transport(string $url,string $method,?array $body,?string 
         $code=is_string($result['code']??null)?$result['code']:'';
         // Discovery happens before any request is saved. Only surface known
         // operator actions, never a provider-supplied message or stack trace.
+        if(($body['action']??'')==='operations.sync'&&isset($body['album_v3'])&&$status===422
+            &&in_array($code,['invalid_request','invalid_operations'],true))
+            sf_vp3_music_fail('album_contract_unavailable','Use the compatible site report.',422);
         if(($body['action']??'')==='operations.sync'&&$status===409){
             if($code==='stale_operations')sf_vp3_music_fail($code,'A newer report exists. Check the reporting worker.',409);
             if($code==='event_conflict')sf_vp3_music_fail($code,'Review the event source and existing receipt.',409);

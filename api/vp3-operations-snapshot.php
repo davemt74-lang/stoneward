@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if(!defined('SF_ROOT'))exit;
 require_once __DIR__.'/vp3-operations.php';
+require_once __DIR__.'/vp3-album-evidence-v3.php';
 require_once __DIR__.'/migrations.php';
 require_once __DIR__.'/vinyl-lines.php';
 
@@ -54,7 +55,7 @@ function sf_vp3_ops_audience(array &$s,array &$metrics):bool {
             WHERE a.id>? AND a.created_at>=? AND a.action='invoice_paid' AND a.provider='stripe'
             AND i.provider_subscription_id<>'' AND i.status='paid' AND i.amount_paid_cents>0 AND NOT EXISTS
                 (SELECT 1 FROM billing_invoices p WHERE p.user_id=i.user_id AND p.provider_subscription_id=i.provider_subscription_id
-                AND p.id<i.id AND p.status='paid' AND p.amount_paid_cents>0) ORDER BY a.id",
+                AND (p.paid_at<i.paid_at OR (p.paid_at=i.paid_at AND p.id<i.id)) AND p.status='paid' AND p.amount_paid_cents>0) ORDER BY a.id",
             static function($r)use($s){
                 $d=json_decode($r['details_json'],true);
                 if(($d['livemode']??null)===true&&($d['new_invoice']??null)===true&&($d['period_eligible']??null)===true)
@@ -212,6 +213,9 @@ function sf_vp3_ops_reconcile_files(array &$s,array &$metrics,array $records):bo
     $archive=new DirectoryIterator($dir);
     $cursor=isset($s['files']['groups'],$s['files']['block_keys'])?$s['files']:
         ['offset'=>0,'open'=>0,'pressing'=>0,'items'=>0,'vinyl'=>0,'blocked'=>0,'groups'=>[],'block_keys'=>[]];
+    $canMeasure=!empty($s['album_contract'])&&$store&&$vinyl&&in_array('music',$s['scopes'],true);
+    if(!$cursor['offset'])$cursor['album_scanned']=$canMeasure;
+    if(!$canMeasure)unset($cursor['album_scanned'],$cursor['album_ledger']);
     $archive->seek($cursor['offset']);
     $stop=microtime(true)+1.5;
     for($i=0;$archive->valid()&&$i<300&&microtime(true)<$stop;$archive->next(),$i++){
@@ -260,6 +264,7 @@ function sf_vp3_ops_reconcile_files(array &$s,array &$metrics,array $records):bo
             if($ref!==null){
                 $cursor['groups'][$ref]??=['paid'=>0,'blocked'=>0];
                 $cursor['groups'][$ref]['paid']+=$units;
+                if(!empty($cursor['album_scanned']))sf_vp3_album_line_v3($cursor,$s,$order,$ref,(int)$n,$units);
                 if($blocked){
                     $cursor['groups'][$ref]['blocked']++;
                     // Scope the opaque line to this grant. Only the digest of
