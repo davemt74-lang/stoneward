@@ -197,6 +197,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
           <a href="?view=canvas-gallery" data-view="canvas-gallery">Canvas Catalog</a>
           <a href="world" data-view="world">Artist World</a>
           <a href="music" data-view="music">Music</a>
+          <a href="vp3-player.php" rel="noreferrer" data-open-vp3>Open .vp3</a>
           <a href="search" data-view="search">Search</a>
           <a href="releases" data-view="releases">Releases</a>
           <a href="archive" data-view="archive">Music Archive</a>
@@ -309,7 +310,7 @@ function sf_h(string $value): string { return htmlspecialchars($value,ENT_QUOTES
       <div><span class="drawer-kicker">STONEFELLOW</span><h2 id="queueDrawerTitle">Up Next</h2></div>
       <button id="queueClose" type="button" aria-label="Close Up Next queue">×</button>
     </div>
-    <div class="queue-drawer-tools"><span id="queueDrawerCount">0 tracks</span><button id="queueClear" type="button">Clear queue</button></div>
+    <div class="queue-drawer-tools"><span id="queueDrawerCount">0 tracks</span><a href="vp3-player.php" rel="noreferrer" data-open-vp3>Open .vp3</a><button id="queueClear" type="button">Clear queue</button></div>
     <div id="queueContent" class="queue-content"><p class="drawer-empty">Your queue is empty.</p></div>
   </aside>
 

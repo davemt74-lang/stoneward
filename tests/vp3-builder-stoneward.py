@@ -28,17 +28,18 @@ def login(page, base):
 
 
 @contextlib.contextmanager
-def serve(publishers='1', inject_change=False):
+def serve(publishers='1', inject_change=False, seconds=2):
     with tempfile.TemporaryDirectory() as tmp:
         site = Path(tmp)/'site'
         site.mkdir()
         stream['seed'](site)
         shutil.copyfile(ROOT/'vp3-claim.php', site/'vp3-claim.php')
+        shutil.copyfile(ROOT/'vp3-player.php', site/'vp3-player.php')
         for name in ['includes', 'tools']:
             shutil.copytree(ROOT/name, site/name)
         with wave.open(str(site/'storage/media/take.wav'), 'wb') as audio:
             audio.setparams((1, 2, 48000, 0, 'NONE', 'NONE'))
-            audio.writeframes(bytes(192000))
+            audio.writeframes(bytes(96000*seconds))
         asset = json.loads(cli(site, """
             $take=sf_media_register_existing_file('storage/media/take.wav','take.wav',1);
             sf_media_attach((int)$take['id'],'track','song-0','master_audio',

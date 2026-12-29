@@ -367,11 +367,12 @@
       <button class="list-tile" data-go="list" data-id="${esc(p.id)}">${art(fromIds(p.ids)[0]||p)}${summary(p,p.ids.length+' song'+(p.ids.length===1?'':'s'))}</button>
       ${playlistMenu(p)}</div>`).join('');
   }
+  const openEdition='<a class="edition-link" href="vp3-player.php" rel="noreferrer" data-open-vp3>'+icon('bars')+'Open .vp3</a>';
   function navigation(){
     const agentLink=owner()&&data.viewer.agentAccess?'<a class="agent-link" href="?view=agent">'+icon('agent')+'Agent</a>':'';
     const navigationItems=[...nav];
     if(owner()&&journey)navigationItems.splice(2,0,['sessions','Listening sessions','sessions']);
-    return `<nav aria-label="Music">${[...navigationItems,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}${agentLink}${plansLink()}</nav>
+    return `<nav aria-label="Music">${[...navigationItems,...(owner()?[['history','Listening History','clock']]:[])].map(([id,title,g])=>`<button data-go="${id}" ${id===page?'aria-current="page"':''}>${icon(g)}${title}</button>`).join('')}${openEdition}${agentLink}${plansLink()}</nav>
       <div class="section-title"><button data-go="playlists">Playlists</button>${newList()}</div>
       ${device?'<button class="outline" data-action="import-device">Import device library</button>':''}${listTiles(lists())}`;
   }
@@ -1116,7 +1117,7 @@
     openSheet('queue','Play queue',`${s.station?'<button class="back" data-go="radio">'+icon('radio')+'Stonefellow Radio · '+esc(s.station.label)+'</button>':''}<div class="buttons queue-controls">
       ${button('shuffle','shuffle','Shuffle','',`aria-pressed="${s.shuffled}"`)}
       ${button('repeat','repeat','Repeat','',`aria-pressed="${s.repeat!=='off'}"`)}
-      <span>Repeat ${s.repeat}</span></div><div class="queue-items">
+      <span>Repeat ${s.repeat}</span>${openEdition}</div><div class="queue-items">
       ${s.order.map((t,n)=>`<div class="song" ${n===s.index?'aria-current="true"':''}><button class="row-body" data-action="jump" data-index="${n}">${art(t)}${summary(t,n===s.index?'Currently listening':t.release)}</button>${n>s.index?button('remove','close','Remove '+t.title,n):''}</div>`).join('')}</div>`);
     sheet.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
   }
@@ -1350,6 +1351,9 @@
   });
   sheet.addEventListener('close',()=>{if(!sheet.open){modal='';sheet.replaceChildren();films?.resumeChat();}});
   document.addEventListener('click',async e=>{
+    // The browser follows a plain link. No public track, cookies for a
+    // second origin or listening position are passed to the file reader.
+    if(e.target.closest('a[data-open-vp3]')){player.pause();return;}
     const btn=e.target.closest('button,a[data-go]');
     if(!btn||btn.disabled)return;
     if(btn.tagName==='A'){

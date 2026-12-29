@@ -127,6 +127,9 @@ function isStatic(url){
 }
 self.addEventListener('fetch',event=>{
   const req=event.request;if(req.method!=='GET')return;const url=new URL(req.url);
+  // Private reader navigation and delivery requests must not become an
+  // offline storefront or enter its cache, even when opened as a download.
+  if(/\/vp3-(?:claim|player)\.php(?:\/|$)/i.test(url.pathname))return;
   // Never handle audio, byte ranges or provider tickets through the offline shell.
   if(req.destination==='audio'||req.headers?.has?.('Range'))return;
   if(req.mode==='navigate'){
