@@ -49,6 +49,47 @@ function sf_vp3_album_matches_v3(array $conversions,array $sources,array $placem
     return compact('albums','totals','matched','unmatched');
 }
 
+/** Keep each currency group together so a truncated release can never
+ * imply a refund. The opaque ledger proof changes even when gross units
+ * stay constant. A cursor advances only on a complete acknowledged send. */
+function sf_vp3_sale_page_v1(array $s,int $until):array {
+    $ledger=$s['file_totals']['album_ledger']??[];
+    ksort($ledger);
+    foreach($ledger as &$buckets)ksort($buckets);
+    unset($buckets);
+    $manifest=hash_hmac('sha256',sf_vp3_music_json([$s['grant'],$until,$s['release_set']??'',$ledger]),$s['key']);
+    $pending=[];$omitted=[];
+    foreach($s['releases']??[] as $row){
+        if(!isset($row['album_source'])||!$row['paid'])continue;
+        $buckets=$ledger[$row['ref']]??[];
+        $source=$row['album_source'];
+        if(array_sum(array_column($buckets,'gross'))!==$row['paid']){$omitted[$source]='unverified';continue;}
+        foreach($buckets as $currency=>$bucket)$pending[$source][]=['source'=>$source,'currency'=>$currency]+$bucket;
+    }
+    ksort($pending);
+    $cursor=$s['album_page_cursor']??'';
+    $sequence=array_filter($pending,static fn($key)=>strcmp($key,$cursor)>0,ARRAY_FILTER_USE_KEY)+$pending;
+    $sales=[];$atLimit=false;
+    foreach($sequence as $source=>$lines){
+        if(count($lines)>48||strlen(sf_vp3_music_json($lines))>8700){$omitted[$source]='oversize';continue;}
+        $joined=array_merge($sales,$lines);
+        if($atLimit||count($joined)>48||strlen(sf_vp3_music_json($joined))+strlen(sf_vp3_music_json($omitted))>10700){
+            $atLimit=true;$omitted[$source]='limit';continue;
+        }
+        $sales=$joined;
+    }
+    // Up to 32 omission markers may need to fit beside the page. Remove
+    // only entire trailing groups, leaving a clear restart point.
+    while($sales&&strlen(sf_vp3_music_json([$sales,$omitted]))>10900){
+        $key=end($sales)['source'];
+        $sales=array_slice($sales,0,-count($pending[$key]));
+        $omitted[$key]='limit';
+    }
+    $answer=['sales_page'=>compact('manifest','omitted')];
+    if($sales)$answer['sales']=$sales;
+    return $answer;
+}
+
 /** Optional extension, sent only after the receiver advertises support.
  * Pressing counts cover the same verified archive as the existing gross units.
  * Associations cover the recent settled seven-day UTC period only. */
@@ -69,15 +110,18 @@ function sf_vp3_album_snapshot_v3(array $s,int $through,array $incomplete):?arra
     }
     if(in_array('vinyl',$usable,true)&&!empty($s['file_totals']['album_scanned'])
         &&empty($s['file_totals']['album_ledger_error'])){
-        $sales=[];
-        foreach($s['releases']??[] as $row){
-            if(!isset($row['album_source'])||!$row['paid'])continue;
-            $buckets=$s['file_totals']['album_ledger'][$row['ref']]??[];
-            if(array_sum(array_column($buckets,'gross'))!==$row['paid'])continue;
-            ksort($buckets);
-            foreach($buckets as $currency=>$bucket)$sales[]=['source'=>$row['album_source'],'currency'=>$currency]+$bucket;
+        if(!empty($s['album_pages']))$summary+=sf_vp3_sale_page_v1($s,$until);
+        else{
+            $sales=[];
+            foreach($s['releases']??[] as $row){
+                if(!isset($row['album_source'])||!$row['paid'])continue;
+                $buckets=$s['file_totals']['album_ledger'][$row['ref']]??[];
+                if(array_sum(array_column($buckets,'gross'))!==$row['paid'])continue;
+                ksort($buckets);
+                foreach($buckets as $currency=>$bucket)$sales[]=['source'=>$row['album_source'],'currency'=>$currency]+$bucket;
+            }
+            if($sales&&count($sales)<=48)$summary['sales']=$sales;
         }
-        if($sales&&count($sales)<=48)$summary['sales']=$sales;
     }
     // The attribution reader may look back seven more days for a permitted
     // account listen. Withhold the entire measure outside verified coverage.
@@ -120,7 +164,7 @@ function sf_vp3_album_send_v3(array &$s,array $request,callable $send):array {
         // A rolled-back receiver rejects the field BEFORE processing events.
         // Reuse the same batch, event identities and sequence for its v2 retry.
         if(!isset($request['album_v3'])||$error->publicCode!=='album_contract_unavailable')throw $error;
-        unset($request['album_v3'],$s['album_contract'],$s['album_retry']);
+        unset($request['album_v3'],$s['album_contract'],$s['album_retry'],$s['album_pages'],$s['album_page_cursor']);
         return $send($request);
     }
 }

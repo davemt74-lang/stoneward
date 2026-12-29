@@ -114,10 +114,10 @@ function sf_vp3_ops_purge():void {
 /** Removed datasets are blocked before any network attempt. Retain receipts
  * and the original grant for scopes that still have both parties' consent. */
 function sf_vp3_ops_restrict(array &$s,array $scopes):void {
-    unset($s['album_retry'],$s['files']['album_ledger'],$s['files']['album_scanned'],$s['file_totals']['album_ledger'],$s['file_totals']['album_scanned']);
+    unset($s['album_page_cursor'],$s['album_retry'],$s['files']['album_ledger'],$s['files']['album_scanned'],$s['file_totals']['album_ledger'],$s['file_totals']['album_scanned']);
     $dropMusic=in_array('music',$s['scopes'],true)&&!in_array('music',$scopes,true);
     if(array_intersect(['store','vinyl'],$scopes)!==array_intersect(['store','vinyl'],$s['scopes']))
-        unset($s['album_retry'],$s['files'],$s['file_totals'],$s['release_cursor'],$s['release_next'],$s['release_set'],$s['releases']);
+        unset($s['album_page_cursor'],$s['album_retry'],$s['files'],$s['file_totals'],$s['release_cursor'],$s['release_next'],$s['release_set'],$s['releases']);
     if($dropMusic)unset($s['releases'],$s['release_cursor'],$s['release_next'],$s['release_set']);
     $s['scopes']=$scopes;
     $s['incomplete']=array_values(array_intersect($s['incomplete']??[],$scopes));
@@ -191,6 +191,8 @@ function sf_vp3_ops_exchange(array &$s,array $state,array $ctx,string $source,?a
         sf_vp3_music_fail('receipt_invalid','VP3 sent an invalid receipt.',409);
     // Only advertise new release keys after VP3 confirms protocol support.
     $s['album_contract']=($result['album_contract']??0)===1;
+    $s['album_pages']=$s['album_contract']&&($result['album_pages']??false)===true;
+    if(!$s['album_pages'])unset($s['album_page_cursor']);
     unset($s['album_retry']);
     $s['album_keys']=($result['album_keys']??false)===true;
     $s['quality_progress']=($result['quality_progress']??false)===true;
@@ -237,7 +239,7 @@ function sf_vp3_ops_exchange(array &$s,array $state,array $ctx,string $source,?a
     $s['access']=$access;
     if(in_array($access,['disabled','revoked'],true)){
         $s['enabled']=false;$s['version']++;
-        unset($s['album_retry'],$s['files'],$s['file_totals'],$s['release_cursor'],$s['release_next'],$s['release_set'],$s['releases'],$s['requested_scopes'],$s['request_unacked']);
+        unset($s['album_page_cursor'],$s['album_retry'],$s['files'],$s['file_totals'],$s['release_cursor'],$s['release_next'],$s['release_set'],$s['releases'],$s['requested_scopes'],$s['request_unacked']);
         sf_vp3_ops_write($s);
         sf_vp3_ops_purge();
     }elseif($send&&$access==='active'){
@@ -246,6 +248,10 @@ function sf_vp3_ops_exchange(array &$s,array $state,array $ctx,string $source,?a
         if(count($accepted)!==count($events))
             sf_vp3_music_fail('receipt_partial','Some events still need receipts.',503,true);
         $s['last_sent']=time();
+        if(!$changed&&$s['album_pages']&&isset($request['album_v3']['sales_page'])&&!empty($request['album_v3']['sales'])){
+            $sent=$request['album_v3']['sales'];
+            $s['album_page_cursor']=end($sent)['source'];
+        }
         if(!in_array('vinyl',$incomplete,true))$s['release_cursor']=$s['release_next']??'';
         if($source==='worker')$s['last_worker_sent']=$s['last_sent'];
         if($source==='manual')$s['last_manual_sent']=$s['last_sent'];
@@ -282,7 +288,7 @@ function sf_vp3_ops_run(array $input=[],array $ctx=[]):array {
             $current=sf_vp3_music_read_state();
             if(!$current['connection']&&$current['revision']===$input['expected_revision']&&$s){
                 $s['enabled']=false;$s['access']='disabled';$s['version']++;
-                unset($s['album_retry'],$s['files'],$s['file_totals'],$s['release_cursor'],$s['release_next'],$s['release_set'],$s['releases'],$s['requested_scopes'],$s['request_unacked']);
+                unset($s['album_page_cursor'],$s['album_retry'],$s['files'],$s['file_totals'],$s['release_cursor'],$s['release_next'],$s['release_set'],$s['releases'],$s['requested_scopes'],$s['request_unacked']);
                 sf_vp3_ops_write($s);
                 sf_vp3_ops_purge();
             }
@@ -307,7 +313,7 @@ function sf_vp3_ops_run(array $input=[],array $ctx=[]):array {
             if($action==='disable'&&$s){
                 // Stop capture immediately, even when disconnected or VP3 is unavailable.
                 $s['enabled']=false;$s['access']='disabling';$s['version']++;
-                unset($s['album_retry'],$s['files'],$s['file_totals'],$s['release_cursor'],$s['release_next'],$s['release_set'],$s['releases'],$s['requested_scopes'],$s['request_unacked']);
+                unset($s['album_page_cursor'],$s['album_retry'],$s['files'],$s['file_totals'],$s['release_cursor'],$s['release_next'],$s['release_set'],$s['releases'],$s['requested_scopes'],$s['request_unacked']);
                 sf_vp3_ops_write($s);
                 sf_vp3_ops_purge();
             }elseif($action==='configure'){
