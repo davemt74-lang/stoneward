@@ -124,6 +124,15 @@ def run(site,base,page):
         assert db.execute("SELECT COUNT(*) FROM token_ledger WHERE source='lyrics-translation'").fetchone()[0]==3
     check(True,'reopening and reloading completed lyrics makes no extra provider calls')
 
+    for state,action in [('hidden','Hide'),('published','Restore and publish')]:
+        submitted=page.locator('#trackForm').element_handle()
+        page.click(f'[data-track-lifecycle="{state}"]')
+        page.click('.sf-admin-confirm [data-accept]')
+        page.wait_for_function('form=>!form.isConnected',arg=submitted)
+        expect(page.locator('#trackLifecycleStatus')).to_have_text(f'Saved: {action}.')
+        expect(page.locator('[data-p=lyrics]')).to_have_value(original)
+    check(True,'visibility changes leave a confirmation and the saved lyrics in the refreshed editor')
+
     release_artwork(site,base,page,admin)
 
 def release_artwork(site,base,page,admin):

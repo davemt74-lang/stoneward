@@ -68,7 +68,10 @@ def publication(site,base,p):
     p.fill('#translatedText','Revised fixture\n\nFinal marker')
     expect(box).not_to_be_checked()
     box.check()
+    submitted=p.locator('#trackForm').element_handle()
     p.click('#saveWithLyrics')
+    # A transient confirmation on the discarded form is not a successful refresh.
+    p.wait_for_function('form=>!form.isConnected',arg=submitted)
     expect(p.locator('#lyricsSaveError')).to_contain_text('Saved lyrics')
     info=guest.json(endpoint+'song-0')
     assert [v['language'] for v in info['translations']]==['Spanish','Arabic']

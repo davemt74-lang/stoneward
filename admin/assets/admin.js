@@ -1098,11 +1098,13 @@
   }
   async function setTrackLifecycle(track,state){
     const action={hidden:'Hide',archived:'Archive',deleted:'Delete to Trash',published:'Restore and publish'}[state];
-    if(!action)return;
+    const form=$('#trackForm',canvas);
+    if(!action||!form||form.inert||form.dataset.lyricsBusy)return;
     const confirmed=await window.SFAdminConfirm.ask({title:action+' “'+track.title+'”?',description:state==='deleted'?'This song will disappear from the public site and Agent, but its audio, catalog identity and history remain recoverable.':'This changes song visibility while preserving its identity and listening history.',actionLabel:action,danger:state==='deleted'});
-    if(!confirmed)return;
+    if(!confirmed||!form.isConnected||form.inert)return;
     const status=$('#trackLifecycleStatus');
     const button=$(`[data-track-lifecycle="${state}"]`);
+    form.inert=true;
     if(button){button.disabled=true;button.textContent='Applying…'}
     if(status)status.textContent='Updating song status…';
     try{
@@ -1114,35 +1116,40 @@
       const saved=(latest.catalog||[]).find(item=>String(item.id)===String(track.id));
       if(!saved||saved.state!==state)throw new Error('Song status did not persist. Refresh and try again.');
       app.catalog=latest.catalog||[];
+      if(!form.isConnected)return;
       if(state==='deleted'){
         app.catalogTrashView=false;
         app.catalogNotice='“'+track.title+'” moved to Trash. Use the Trash button to restore it.';
         renderCatalog();
         say('Song moved to Trash.');
       }else{
-        renderCatalogEditor(track.id);
-        const updated=$('#trackLifecycleStatus');if(updated)updated.textContent='Saved: '+action+'.';
+        const editor=await renderCatalogEditor(track.id,form);
+        if(!editor?.isConnected)return;
+        const updated=$('#trackLifecycleStatus',canvas);if(updated)updated.textContent='Saved: '+action+'.';
         say('Song status changed to '+state+'.');
       }
-    }catch(err){if(status)status.textContent='Could not update this song: '+(err.message||'Unknown error');say('Song update failed: '+(err.message||'Unknown error'))}
-    finally{if(button.isConnected){button.disabled=false;button.textContent=action}}
+    }catch(err){if(!form.isConnected)return;if(status)status.textContent='Could not update this song: '+(err.message||'Unknown error');say('Song update failed: '+(err.message||'Unknown error'))}
+    finally{form.inert=false;if(button?.isConnected){button.disabled=false;button.textContent=action}}
   }
   const renderCatalogEditorBase=renderCatalogEditor;
-  renderCatalogEditor=async function(id){
+  renderCatalogEditor=async function(id,sourceForm){
     const ticket=navigation;
+    // Back to Catalog can replace the form without changing the navigation ticket.
+    const current=()=>ticket===navigation&&(!sourceForm||sourceForm.isConnected);
     try{
       await Promise.all([window.SFAdminModules.load('editor','media','stem'),readData('templates'),readData('settings')]);
     }catch(error){
-      if(ticket===navigation)unavailable('Song editor',error,()=>renderCatalogEditor(id));
+      if(current())unavailable('Song editor',error,()=>renderCatalogEditor(id));
       return;
     }
-    if(ticket!==navigation)return;
+    if(!current())return;
     renderCatalogEditorBase(id);
     const track=app.catalog.find(row=>row.id===id);
     const form=$('#trackForm',canvas);
     if(!track||!form)return;
     bindTrackLifecycle(track);
     window.SFCatalogSongEditor.mount(form,track,{api,esc,templates:app.templates||[],site:app.site||{}});
+    return form;
   };
   const renderCatalogRowsBase=renderCatalogRows;
   renderCatalogRows=function(){
@@ -1173,11 +1180,12 @@
       if(index>=0)app.catalog[index]=result.track;
       if(!form.isConnected)return;
       const fromLyrics=e.submitter?.id==='saveWithLyrics';
-      renderCatalogEditor(id);
+      const editor=await renderCatalogEditor(id,form);
+      if(!editor?.isConnected)return;
       say('Saved track metadata and lyrics.');
       if(fromLyrics){
-        requestAnimationFrame(()=>$('#trackLyrics',canvas)?.scrollIntoView({block:'start'}));
-        $('#lyricsSaveError',canvas).textContent='Saved lyrics and metadata to this song.';
+        requestAnimationFrame(()=>$('#trackLyrics',editor)?.scrollIntoView({block:'start'}));
+        $('#lyricsSaveError',editor).textContent='Saved lyrics and metadata to this song.';
       }
     }catch(err){error.textContent=inline.textContent=err.message;}
     finally{delete form.dataset.saving;form.inert=false;}
