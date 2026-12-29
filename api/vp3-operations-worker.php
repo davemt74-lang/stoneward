@@ -54,7 +54,7 @@ function sf_vp3_ops_status():array {
         'pending'=>$pending===null?null:array_sum($pending),'pending_by_scope'=>$pending,'origin_ready'=>$configured,
         'version'=>$s['version']??0,'enabled'=>$s['enabled']??false,'vinyl_threshold'=>$s['vinyl_threshold']??0,
         'access'=>$s['access']??'disabled','scopes'=>$s['scopes']??[]]+array_intersect_key($s??[],array_flip([
-        'since','last_attempt','last_worker','last_manual','last_worker_sent','last_sent','incomplete','issue','paused',
+        'since','last_attempt','last_worker','last_manual','last_worker_sent','last_sent','first_verified','last_manual_sent','approved_at','incomplete','issue','paused',
         'next','sent','retry_after','requested_scopes','change_result','ops_version','http'
     ]));
 }
@@ -117,6 +117,7 @@ function sf_vp3_ops_restrict(array &$s,array $scopes):void {
     $dropMusic=in_array('music',$s['scopes'],true)&&!in_array('music',$scopes,true);
     if(array_intersect(['store','vinyl'],$scopes)!==array_intersect(['store','vinyl'],$s['scopes']))
         unset($s['files'],$s['file_totals'],$s['releases']);
+    if($dropMusic)unset($s['releases']);
     $s['scopes']=$scopes;
     $s['incomplete']=array_values(array_intersect($s['incomplete']??[],$scopes));
     if(!in_array('audience',$scopes,true))
@@ -170,6 +171,10 @@ function sf_vp3_ops_exchange(array &$s,array $state,array $ctx,string $source,?a
     $sentIds=array_column($events,'id');
     foreach($accepted as $id)if(!in_array($id,$sentIds,true))
         sf_vp3_music_fail('receipt_invalid','VP3 sent an invalid receipt.',409);
+    // Only advertise new release keys after VP3 confirms protocol support.
+    $s['album_keys']=($result['album_keys']??false)===true;
+    $s['quality_progress']=($result['quality_progress']??false)===true;
+    if($access==='active')$s['approved_at']??=time();
     $changed=false;
     if(($result['ops_version']??1)===2){
         $s['ops_version']=2;
@@ -221,6 +226,8 @@ function sf_vp3_ops_exchange(array &$s,array $state,array $ctx,string $source,?a
             sf_vp3_music_fail('receipt_partial','Some events still need receipts.',503,true);
         $s['last_sent']=time();
         if($source==='worker')$s['last_worker_sent']=$s['last_sent'];
+        if($source==='manual')$s['last_manual_sent']=$s['last_sent'];
+        if(!$pending&&!$incomplete&&!$changed)$s['first_verified']??=$s['last_sent'];
     }
     $s['next']=time()+(($pending||$changed||$incomplete)?60:300);
     $s['failures']=0;

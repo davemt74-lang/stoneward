@@ -58,7 +58,7 @@ $ctx=['site_base_url'=>$site['origin'],'transport'=>static function($url,$method
     if($fault==='wrong')$ids=[str_repeat('0',64)];
     sort($effective);
     sort($requested);
-    $capabilities=$v2?['ops_version'=>2,'effective_scopes'=>$effective,'pending_scopes'=>$requested]:[];
+    $capabilities=$v2?['ops_version'=>2,'album_keys'=>true,'quality_progress'=>true,'effective_scopes'=>$effective,'pending_scopes'=>$requested]:[];
     return ['status'=>200,'body'=>$capabilities+['ok'=>true,'protocol'=>SF_VP3_PROVIDER_PROTOCOL,'grant'=>$body['grant'],
         'installation_id'=>$body['installation_id'],'site'=>$site,'access'=>$body['enabled']?$access:'disabled','accepted'=>$ids]];
 }];
@@ -95,6 +95,15 @@ checkSite($snapshot['run_source']==='manual'&&$snapshot['metrics']['worker_at']=
 checkSite($snapshot['metrics']['item_units']===2&&$snapshot['metrics']['vinyl_units']===1&&$snapshot['metrics']['paid_blocked']===1,'verified gross units and missing handoff');
 checkSite($snapshot['metrics']['stream_attempts']===0&&$snapshot['metrics']['stream_starts']===0,'no invented playback');
 checkSite($snapshot['releases'][0]['open']===1&&$snapshot['releases'][0]['paid']===1&&$snapshot['releases'][0]['label']==='Public title','release summary');
+checkSite($snapshot['releases'][0]['album_source']===hash('sha256','stoneward-release:id:PRIVATE-release'),'stable ID-bound release key');
+checkSite(sf_vp3_ops_status()['first_verified']>0&&sf_vp3_ops_status()['last_manual_sent']>0&&!isset(sf_vp3_ops_status()['last_worker_sent']),'manual receipt stays separate from automatic delivery');
+checkSite($snapshot['metrics']['stream_progress']===0,'no progress until actual playback');
+foreach([['album_keys'=>false],['scopes'=>['vinyl']]] as $restrict){
+    $legacy=$restrict+sf_vp3_ops_read();
+    $legacy['demand']=[$snapshot['releases'][0]['ref']=>1];$m=[];
+    sf_vp3_ops_releases($legacy,$m);
+    checkSite(!empty($legacy['releases'])&&!isset($legacy['releases'][0]['album_source']),'legacy or vinyl-only does not share catalog identity');
+}
 checkSite(!$snapshot['incomplete'],'all sources '.json_encode($snapshot['incomplete']));
 checkSite($snapshot['metrics']['accounts']===1&&$snapshot['metrics']['published']===1&&$snapshot['metrics']['requests_open']===1
     &&$snapshot['metrics']['production_open']===1&&$snapshot['metrics']['open_orders']===1,'source snapshots');
@@ -192,6 +201,7 @@ checkSite(end($posts)['releases'][0]['ref']===$snapshot['releases'][0]['ref']&&e
 sf_write_json(SF_ROOT.'/data/releases.json',[['id'=>'PRIVATE-release','title'=>'PRIVATE title','state'=>'hidden','public_visible'=>false]]);
 sf_write_json(SF_ROOT.'/storage/fulfillment/vinyl-production.json',['SF-TEST'=>['lines'=>[0=>['status'=>'artwork_approved']]]]);
 sf_vp3_ops_run($sync,$ctx);
+checkSite(!isset(end($posts)['releases'][0]['album_source']),'hidden album source withheld');
 checkSite(!isset(end($posts)['releases'][0]['label'])&&end($posts)['metrics']['paid_blocked']===0,'removed blocker and unpublished title');
 $many=[];
 for($i=0;$i<40;$i++)$many['VR-'.$i]=['release_id'=>'PRIVATE-'.$i,'status'=>'requested','title'=>'PRIVATE'];

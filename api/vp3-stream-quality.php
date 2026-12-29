@@ -36,6 +36,7 @@ function sf_vp3_stream_quality_read(string $grant,int $now):array {
     $floor=($now-intval($now%300))-3300;
     $state=['grant'=>$grant,'since'=>$floor,'samples'=>[],'buckets'=>[]];
     if(($saved['grant']??'')!==$grant)return $state;
+    $state['progress']=(int)($saved['progress']??0);
     foreach($saved['buckets'] as $at=>$bucket)if($at>=$floor&&$at<=$now)$state['buckets'][$at]=$bucket;
     foreach($saved['samples'] as $hash=>$sample)if($sample['expires']>$now&&isset($state['buckets'][$sample['bucket']]))$state['samples'][$hash]=$sample;
     return $state;
@@ -69,16 +70,19 @@ function sf_vp3_stream_quality_issue(array $connectionState,bool $failed=false):
         require_once __DIR__.'/vp3-operations-worker.php';
         if(!hash_equals($s['binding'],sf_vp3_ops_binding($connectionState,[])))return null;
         $token=bin2hex(random_bytes(16));
-        $saved=sf_vp3_stream_quality_change($s['grant'],static function(array &$state,int $now)use($token,$failed):bool {
-            if(!$failed&&count($state['samples'])>=1024)return false;
+        $capacity=false;
+        $saved=sf_vp3_stream_quality_change($s['grant'],static function(array &$state,int $now)use($token,$failed,&$capacity):bool {
+            // Keep the attempt denominator even when no observation receipt
+            // fits. Missing outcomes must not be interpreted as starts.
+            $capacity=count($state['samples'])<1024;
             $at=$now-$now%300;
             $state['buckets'][$at]??=['attempts'=>0,'starts'=>0,'failures'=>0,'stalls'=>0,'ms'=>[]];
             $state['buckets'][$at]['attempts']++;
             if($failed)$state['buckets'][$at]['failures']++;
-            else $state['samples'][hash('sha256',$token)]=['bucket'=>$at,'expires'=>$now+600,'outcome'=>false,'stall'=>false];
+            elseif($capacity)$state['samples'][hash('sha256',$token)]=['bucket'=>$at,'expires'=>$now+600,'outcome'=>false,'stall'=>false];
             return true;
         });
-        return $saved&&!$failed?$token:null;
+        return $saved&&!$failed&&$capacity?$token:null;
     }catch(Throwable){return null;}
 }
 
@@ -103,6 +107,9 @@ function sf_vp3_stream_quality_observe(array $input):bool {
             $sample['outcome']=true;
             if($input['event']==='progress'){
                 $bucket['starts']++;
+                // A grant-scoped counter proves later progress without exporting
+                // an individual playback time, identity or recording.
+                $state['progress']=($state['progress']??0)+1;
                 // Upper edge of a 50ms bucket, capped at one minute.
                 $ms=50*intdiv($input['ms']+49,50);
                 $bucket['ms'][$ms]=($bucket['ms'][$ms]??0)+1;
@@ -118,7 +125,7 @@ function sf_vp3_stream_quality_observe(array $input):bool {
 
 // Twelve five-minute buckets, including the current partial bucket. P95 is
 // measured to first forward playback progress, not a play request or seek.
-function sf_vp3_stream_quality_snapshot(string $grant):array {
+function sf_vp3_stream_quality_snapshot(string $grant,bool $withProgress=false):array {
     $state=sf_vp3_stream_quality_read($grant,time());
     $metrics=['stream_window_start'=>$state['since'],'stream_attempts'=>0,'stream_starts'=>0,
         'stream_failures'=>0,'stream_stalls'=>0,'stream_p95_ms'=>0];
@@ -130,5 +137,6 @@ function sf_vp3_stream_quality_snapshot(string $grant):array {
     ksort($hist,SORT_NUMERIC);
     $rank=(int)ceil(.95*$metrics['stream_starts']);
     foreach($hist as $ms=>$qty)if(($rank-=$qty)<=0){$metrics['stream_p95_ms']=(int)$ms;break;}
+    if($withProgress)$metrics['stream_progress']=(int)($state['progress']??0);
     return $metrics;
 }

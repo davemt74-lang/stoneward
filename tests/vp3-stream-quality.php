@@ -38,6 +38,7 @@ try{
     checkStream($metrics['stream_attempts']===22&&$metrics['stream_starts']===20&&$metrics['stream_failures']===2
         &&$metrics['stream_stalls']===1&&$metrics['stream_p95_ms']===1950&&$metrics['stream_window_start']>=time()-3600,
         'Five-minute buckets report startup p95, server and player failures and affected attempts');
+    checkStream(sf_vp3_stream_quality_snapshot($s['grant'],true)['stream_progress']===20,'Only confirmed progress advances the negotiated counter');
     $text=file_get_contents(sf_vp3_stream_quality_file());
     checkStream(!str_contains($text,$token)&&!str_contains($text,$s['key'])&&!str_contains($text,'site_id')
         &&count($metrics)===6&&count(array_filter($metrics,'is_int'))===6,'No listener, recording or raw receipt data shared');
@@ -50,6 +51,14 @@ try{
     sf_vp3_ops_write($s);
     checkStream(!$submit($token,'stall')&&sf_vp3_stream_quality_snapshot($s['grant'])['stream_attempts']===0,
         'Reapproval cannot resurrect samples or previous receipts');
+    sf_vp3_stream_quality_change($s['grant'],static function(array &$saved,int $now):bool {
+        $at=$now-$now%300;
+        $saved['buckets'][$at]=['attempts'=>1024,'starts'=>0,'failures'=>0,'stalls'=>0,'ms'=>[]];
+        $saved['samples']=array_fill(0,1024,['bucket'=>$at,'expires'=>$now+600,'outcome'=>false,'stall'=>false]);
+        return true;
+    });
+    checkStream(sf_vp3_stream_quality_issue($state)===null&&sf_vp3_stream_quality_snapshot($s['grant'])['stream_attempts']===1025
+        &&sf_vp3_stream_quality_snapshot($s['grant'],true)['stream_progress']===0,'Receipt capacity retains missing outcomes and cannot grant recovery');
     $lock=fopen(sf_vp3_stream_quality_file().'.lock','cb');flock($lock,LOCK_EX);
     checkStream(sf_vp3_stream_quality_issue($state)===null,'Contended observation storage never blocks playback');
     fclose($lock);

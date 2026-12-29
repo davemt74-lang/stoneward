@@ -17,18 +17,24 @@ try{
         sf_json_response(['ok'=>false,'code'=>'sign_in_required','message'=>'Sign in to play this provider recording.'],403);
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $state=sf_vp3_music_read_state();
-    $source=is_array($track)?sf_vp3_music_source_for_track($track,$state):null;
-    if(!$source)sf_json_response(['ok'=>false,'code'=>'source_unavailable','message'=>'This VP3 song is unavailable.'],404);
     $extra=[];
+    $measure=$hosted&&!$siteTest&&($_SERVER['HTTP_X_STREAM_QUALITY']??'')==='1'
+        &&($_SERVER['HTTP_SEC_FETCH_SITE']??'same-origin')==='same-origin'&&is_file(__DIR__.'/vp3-stream-quality.php');
+    if($measure)require_once __DIR__.'/vp3-stream-quality.php';
+    try{
+        $source=is_array($track)?sf_vp3_music_source_for_track($track,$state):null;
+        if($source&&$hosted)$source=sf_vp3_hosted_playback_source($track,$state,$source,$preview,siteTest:$siteTest);
+    }catch(Throwable $error){
+        if($measure)sf_vp3_stream_quality_issue($state,true);
+        throw $error;
+    }
+    if(!$source){
+        // Known hosted tracks can fail before ticket exchange. Count those
+        // failures once without counting unknown or non-public identifiers.
+        if($measure)sf_vp3_stream_quality_issue($state,true);
+        sf_json_response(['ok'=>false,'code'=>'source_unavailable','message'=>'This VP3 song is unavailable.'],404);
+    }
     if($hosted){
-        $measure=!$siteTest&&($_SERVER['HTTP_X_STREAM_QUALITY']??'')==='1'
-            &&($_SERVER['HTTP_SEC_FETCH_SITE']??'same-origin')==='same-origin'&&is_file(__DIR__.'/vp3-stream-quality.php');
-        if($measure)require_once __DIR__.'/vp3-stream-quality.php';
-        try{$source=sf_vp3_hosted_playback_source($track,$state,$source,$preview,siteTest:$siteTest);}
-        catch(Throwable $error){
-            if($measure)sf_vp3_stream_quality_issue($state,true);
-            throw $error;
-        }
         if($measure&&($receipt=sf_vp3_stream_quality_issue($state)))$extra['quality_receipt']=$receipt;
     }else{
         $digest=sf_vp3_recovery_digest($state,$source,$id);

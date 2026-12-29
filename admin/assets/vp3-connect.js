@@ -449,7 +449,9 @@
         const active=state.access==='active';
         const queue=Object.entries(state.pending_by_scope||{}).map(([scope,count])=>scope+' '+count).join(' · ');
         const chosen=state.requested_scopes||state.scopes;
-        const workerOverdue=active&&state.since&&Date.now()/1000-(state.last_worker_sent||state.since)>2700;
+        const approved=state.approved_at||state.since;
+        const workerOverdue=active&&approved&&Date.now()/1000-(state.last_worker_sent||approved)>2700;
+        const awaiting=active&&approved&&!state.last_sent&&Date.now()/1000-approved>2100;
         body.innerHTML='<h3>Site reports'+(workspace?' · VP3 workspace #'+workspace:'')+'</h3>'+
           '<p role="status">'+guidance[state.access]+'</p>'+
           (warning?'<p class="vc-warning" role="alert">'+warning+retry+' ('+esc(state.issue)+')'+trace+'</p>':'')+
@@ -457,9 +459,12 @@
           (active&&state.requested_scopes?'<p role="status">Approval pending · '+esc(chosen.join(', '))+'. Only currently approved selections are shared.</p>':'')+
           (active&&state.change_result==='declined'?'<p class="vc-warning">The workspace owner declined the requested change. Removed datasets remain off.</p>':'')+
           (state.enabled&&state.origin_ready===false?'<p class="vc-warning">Automatic reports need a matching HTTPS Public Base URL in Customer Lifecycle.</p>':'')+
+          (awaiting?'<p class="vc-warning">No first report has reached VP3 after 35 minutes. Check the connection and scheduled worker.</p>':'')+
           (workerOverdue?'<p class="vc-warning">No successful automatic report in 45 minutes. Check the cron schedule. Manual sync does not confirm cron is running.</p>':'')+
           (hasSync?'<div class="vc-grid"><div>Last worker attempt<strong>'+stamp(state.last_worker)+'</strong></div>'+
             '<div>Last automatic report<strong>'+stamp(state.last_worker_sent)+'</strong></div>'+
+            '<div>First complete report<strong>'+stamp(state.first_verified)+'</strong></div>'+
+            '<div>Last manual report<strong>'+stamp(state.last_manual_sent)+'</strong></div>'+
             '<div>Last manual attempt<strong>'+stamp(state.last_manual)+'</strong></div>'+
             '<div>Last report sent<strong>'+stamp(state.last_sent)+'</strong></div>'+
             '<div>Queued events<strong>'+esc(String(state.pending??'Unknown'))+'</strong>'+esc(queue)+'</div>'+

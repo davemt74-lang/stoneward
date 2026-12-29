@@ -147,15 +147,22 @@ function sf_vp3_ops_release_ref(array $s,array $item):?string {
 function sf_vp3_ops_releases(array &$s,array &$metrics):void {
     $rows=$s['file_totals']['groups']??[];
     foreach($s['demand']??[] as $ref=>$open)$rows[$ref]['open']=$open;
-    $labels=[];
+    $labels=[];$sources=[];
+    $map=!empty($s['album_keys'])&&in_array('music',$s['scopes'],true);
+    if($map)require_once __DIR__.'/vp3-catalog-mapping.php';
     foreach(sf_release_rows() as $release){
         $label=sf_vp3_ops_public_label($release);
-        if($label!==null&&isset($release['id']))
-            $labels[hash_hmac('sha256','release:'.$release['id'],$s['key'])]=$label;
+        if($label===null||!is_string($release['id']??null)||$release['id']==='')continue;
+        $key=hash_hmac('sha256','release:'.$release['id'],$s['key']);
+        $labels[$key]=$label;
+        // Never match a title or advertise private releases. Use the same
+        // stable public ID as the approved album export, without disclosing it.
+        if($map)$sources[$key]=sf_vp3_mapping_album_key(['releaseId'=>$release['id'],'release'=>$label]);
     }
     foreach($rows as $ref=>&$row){
         $row+=['ref'=>$ref,'open'=>0,'paid'=>0,'blocked'=>0];
         if(isset($labels[$ref]))$row['label']=$labels[$ref];
+        if(!empty($sources[$ref]))$row['album_source']=$sources[$ref];
     }
     unset($row);
     usort($rows,static fn($a,$b)=>[$b['blocked'],$b['open'],$b['paid'],$a['ref']]<=>[$a['blocked'],$a['open'],$a['paid'],$b['ref']]);
@@ -279,7 +286,7 @@ function sf_vp3_ops_snapshot(array &$s,array $state):array {
                 $counts=sf_vp3_hosting_counts($state);
                 if($v2){
                     require_once __DIR__.'/vp3-stream-quality.php';
-                    $metrics+=sf_vp3_stream_quality_snapshot($s['grant']);
+                    $metrics+=sf_vp3_stream_quality_snapshot($s['grant'],!empty($s['quality_progress']));
                 }
                 $metrics+=['published'=>count(array_filter(sf_catalog(),'sf_track_is_public')),
                     'selected'=>count($state['connection']['recording_ids']??[]),'linked'=>count(sf_vp3_music_local_links($state,true)),
