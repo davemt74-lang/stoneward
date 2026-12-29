@@ -1,0 +1,35 @@
+name: Deliver verified decision intelligence ZIP
+on:
+  push:
+    branches: [downloads/decision-intelligence-6c7f099778a1]
+permissions:
+  contents: write
+jobs:
+  deliver:
+    if: github.repository == 'davemt74-lang/stoneward' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: davemt74-lang/stoneward
+      SOURCE: 6c7f099778a1ae62b6c9c0b964166af6375d0e5b
+      PACKAGE: Stoneward-Full-Deploy-Decision-Intelligence-6c7f099778a1.zip
+      DIGEST: faa13700edff9c254330d4ceb4f3d4222953326db8af6c20b6ae18149a62ceec
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Restore the tested development archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          gh auth setup-git
+          git fetch --depth=1 --quiet "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          for n in {1..1}; do
+            git show "FETCH_HEAD:archive-$n.part" >> "$PACKAGE"
+          done
+          echo "$DIGEST  $PACKAGE" | sha256sum -c -
+          unzip -tq "$PACKAGE"
+      - name: Publish full development ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create stoneward-decision-6c7f099778a1 "$PACKAGE" --repo "$GH_REPO" --prerelease --target "$SOURCE" --title "Stoneward · Decision intelligence · 6c7f099778a1" --notes "Full development ZIP from fix/connect-artist-verification. Back up the sites and databases. Extract VP3 3c14070c45f8 first at the VP3 site root, then Stoneward 6c7f099778a1 at the artist site root. No wrapper folder. No database upgrade from the previous site intelligence pair. Existing approvals and worker settings remain in effect. Controlled local verification. Live hosting performance remains unverified. SHA-256 faa13700edff9c254330d4ceb4f3d4222953326db8af6c20b6ae18149a62ceec."
