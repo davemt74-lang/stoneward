@@ -5,7 +5,7 @@ declare(strict_types=1);
 function sf_vp3_protected_file(string $path): bool {
     if($path===''||!is_file($path))return true;
     $magic=@file_get_contents($path,false,null,0,4);
-    return $magic===false || in_array($magic,['VP3M','VP3P','VP3B','VP3L'],true);
+    return $magic===false || in_array($magic,['VP3M','VP3P','VP3B','VP3L','VP3U'],true);
 }
 
 

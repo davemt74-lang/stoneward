@@ -44,7 +44,8 @@ check('Admin receives a last-loaded dedicated blue theme without changing naviga
   assert.match(adminCss,/--accent:#8ad4ff/);
   assert.match(adminCss,/\.sidebar nav button\.active/);
   assert.match(adminCss,/\.admin-chatbar/);
-  assert.match(adminShell,/agent-mesh-theme\.css\?v=/);
+  assert.match(adminShell,/\$asset\('assets\/agent-mesh-theme\.css'\)/);
+  assert.match(adminShell,/<style data-source=/);
   assert.ok(adminShell.indexOf('agent-mesh-theme.css')>adminShell.indexOf('assets/theme.css'));
   assert.match(adminShell,/<nav id="adminNav"/);
 });

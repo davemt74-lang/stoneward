@@ -66,7 +66,8 @@ $siteJs=file_get_contents(dirname(__DIR__).'/assets/js/app.js');
 $legacyUpload=file_get_contents(dirname(__DIR__).'/admin/api/upload.php');
 $catalog=file_get_contents(dirname(__DIR__).'/admin/api/catalog.php');
 gateTeam(str_contains($adminPage,'data-view="team"')
- &&str_contains($adminPage,'team-workspace.js?v=')
+ &&str_contains($adminPage,"\$asset('assets/team-workspace.js','team')")
+ &&str_contains($adminPage,'id="adminFeatureIndex"')
  &&str_contains($adminJs,'window.SFTeamAdmin?.render'), 'Admin has Team Workspace navigation');
 gateTeam(str_contains($adminModule,'[data-team-role]:checked')
  &&str_contains($adminModule,"action:'assign_roles'")

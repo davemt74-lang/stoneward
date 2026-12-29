@@ -7,9 +7,13 @@ $site=src('api/site-settings.php');$settings=src('admin/api/settings.php');$admi
 
 ok(str_contains($site,"'fan_community_enabled'=>sf_meta_get('site.fan_community_enabled','0')==='1'"),'Fan Community launch control defaults OFF');
 ok(str_contains($site,"'fan_community_enabled'")&&str_contains($site,"foreach(['artist_homepage_enabled','fan_community_enabled','announcement_enabled','maintenance_enabled']"),'site settings persistence includes Fan Community toggle alongside newer site controls');
-ok(str_contains($settings,"'fan_community_enabled'=>!empty(")&&str_contains($settings,"fan_community_enabled"),'Admin settings API accepts Fan Community toggle');
+ok(preg_match('/\$flags=\[[^\]]*\x27fan_community_enabled\x27/',$settings)===1
+    &&str_contains($settings,'array_intersect_key($body,array_flip(array_merge($flags,$text)))')
+    &&str_contains($settings,'in_array($key,$flags,true)?!is_bool($value):!is_string($value)')
+    &&str_contains($settings,'sf_site_settings_update($changes)'),'Admin settings API accepts Fan Community toggle');
 ok(str_contains($settings,"'fan_community'=>")&&str_contains($settings,"fan_community_enabled"),'Admin audit records Fan Community launch state');
-ok(str_contains($admin,'name="fan_community_enabled"')&&str_contains($admin,"f.get('fan_community_enabled')==='on'"),'Admin Settings exposes and saves the on/off control');
+ok(str_contains($admin,'name="fan_community_enabled"')&&str_contains($admin,"body[field.name]=field.type==='checkbox'?field.checked:fields.get(field.name)")
+    &&str_contains($admin,"await api('settings.php',body)"),'Admin Settings exposes and saves the on/off control');
 ok(str_contains($admin,'CRM, newsletter and fan intelligence remain active when off'),'Admin UI clearly separates community launch from CRM');
 
 ok(str_contains($shell,"fan_community_enabled")&&str_contains($shell,'Fan Community'),'public navigation and quick action are server-gated');

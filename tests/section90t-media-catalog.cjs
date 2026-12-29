@@ -44,7 +44,11 @@ assert(quote.includes("array_key_exists('digital_purchase_enabled',$t)")
   &&quote.includes('Album includes a streaming-only song')
   &&catalog.includes('Attach a distinct private source master'),
   'Checkout and admin updates cannot sell a one-file streaming-only song.');
-assert(vinyl.includes("==='preview_only'")&&transfer.includes("==='preview_only'"),
+const production=read('api/kunaki-publishing-jobs.php');
+assert(vinyl.includes("==='preview_only'") && transfer.includes('sf_kunaki_production_master($catalogRow)')
+  && production.includes("sf_track_is_vp3_source($row)||$mode==='preview_only')return ''")
+  && production.includes("if($mode==='preview_master_split')return ''")
+  && transfer.includes("if($productionMaster==='')throw new RuntimeException"),
   'Vinyl licensing and transfer refuse public-only audio.');
 assert(publicPlayer.includes('Streaming only · digital downloads unavailable')
   &&publicPlayer.includes('t.digital_purchase_enabled===false'),

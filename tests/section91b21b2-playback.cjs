@@ -3,6 +3,8 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const app=fs.readFileSync('assets/js/app.js','utf8');
 const lifecycle=fs.readFileSync('assets/js/player-playback-lifecycle.js','utf8');
 const functions=app.slice(app.indexOf('  function playbackEndedEarly(){'),app.indexOf('  async function stepTrack('));
+const catalogLookup=app.split('\n').find(line=>line.trimStart().startsWith('function trackById('));
+assert.ok(catalogLookup,'load the same catalog lookup used by play()');
 const sourceHelpers=app.slice(app.indexOf('  const hasPlayableAudio='),app.indexOf('  let playbackWantsAudio='));
 function setup(){
  let at=60,sequence=0;const listeners=new Map(),timers=new Map(),plays=[];
@@ -19,7 +21,8 @@ function setup(){
   setTimeout(fn){const id=++sequence;timers.set(id,fn);return id},clearTimeout(id){timers.delete(id)},time:n=>String(n),
   songCaptureSkill:null,songListeningSkill:null,updateFooterPlayer(){},updateQueueUi(){},clearPlaylistPlayback(){},recordListen(){},agent(){},
   Promise,Number,Math,Error};
- vm.createContext(ctx);vm.runInContext(lifecycle,ctx);ctx.playbackLifecycle=ctx.window.StonefellowPlaybackLifecycle.create();vm.runInContext(sourceHelpers+functions,ctx);
+ ctx.catalog=[ctx.st.track];
+ vm.createContext(ctx);vm.runInContext(lifecycle,ctx);ctx.playbackLifecycle=ctx.window.StonefellowPlaybackLifecycle.create();vm.runInContext(catalogLookup+'\n'+sourceHelpers+functions,ctx);
  ctx.rememberPlaybackPosition();
  return {ctx,audio,plays,listeners,timers,fail(){for(const fn of [...timers.values()])fn()},start(){audio.error={code:2};return ctx.recoverNetworkPlayback()}};
 }
@@ -104,4 +107,11 @@ for(const reason of ['early_end','stall'])test(reason+' retries once from the ch
  const cancelled=setup();assert.equal(cancelled.ctx.recoverNetworkPlayback(reason),true);
  cancelled.ctx.invalidatePlayback();cancelled.audio.metadata();cancelled.audio.finishSeek();
  assert.deepEqual(cancelled.plays,[]);
+});
+
+test('a hosted catalog replacement prevents local playback through a stale track object',async()=>{
+ const h=setup(),stale=h.ctx.st.track;
+ h.ctx.catalog=[{...stale,vp3_hosted:true,audio_source:{kind:'vp3'}}];
+ assert.equal(await h.ctx.play(stale),false);
+ assert.deepEqual(h.plays,[]);
 });

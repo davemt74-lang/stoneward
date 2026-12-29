@@ -6,7 +6,8 @@ ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('media_http',ROOT/'tests/section91b21b2-media-http.py');http=importlib.util.module_from_spec(spec);spec.loader.exec_module(http)
 app=(ROOT/'assets/js/app.js').read_text()
 functions=app[app.index('  function playbackEndedEarly(){'):app.index('  async function stepTrack(')]
-source_helpers=app[app.index('  const hasPlayableAudio='):app.index('  let playbackWantsAudio=')]
+catalog_lookup=next(line for line in app.splitlines() if line.lstrip().startswith('function trackById('))
+source_helpers=catalog_lookup+'\n'+app[app.index('  const hasPlayableAudio='):app.index('  let playbackWantsAudio=')]
 handlers=app[app.index("  audio.addEventListener('loadedmetadata',"):app.index("  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&chatPopup")]
 setup="""
 const audio=document.querySelector('audio'),playerCurrent=document.createElement('span'),playerDuration=document.createElement('span'),playerSeek=document.createElement('input');
@@ -15,6 +16,7 @@ const st={track:null,playing:false,playSource:'player',lastProgressAt:0,queue:{i
 const playbackLifecycle=window.StonefellowPlaybackLifecycle.create();let playbackWantsAudio=false,playbackBufferTimer=null,pendingNetworkRecovery=null;
 const songCaptureSkill=null,songListeningSkill=null;
 const track={id:'fixture-song',audio:'api/media.php?id=song',duration:240,title:'Four-minute test audio'};
+const catalog=[track];
 const time=n=>String(Math.floor(n));
 function updateFooterPlayer(){}function updateQueueUi(){}function clearPlaylistPlayback(){}function syncConversationMusic(){}function scheduleSpeechContextSync(){}function agent(){}
 function recordListen(event){window.receipts.push(event)}function agentSessionActive(){return false}function isTemporaryPlaylist(){return false}

@@ -194,8 +194,21 @@ def run(browser, width):
           STONEFELLOW_ADMIN_CONTEXT.app.view=view;
           document.querySelector('main').textContent='Catalog';
         }}''')
-        page.add_script_tag(content=admin[begin:end])
-        page.evaluate("openView('catalog')")
+        # Keep the production navigation wrappers. Supply their surrounding
+        # authenticated session, loader and sidebar in this isolated editor.
+        page.add_script_tag(content='''
+          const {app,canvas,esc}=STONEFELLOW_ADMIN_CONTEXT;
+          app.user={id:1};
+          let navigation=0,accessLost=false;
+          const titles={catalog:'Catalog'},viewTitle=document.createElement('h1');
+          const sidebar=document.createElement('aside'),$=selector=>selector==='#sidebar'?sidebar:null;
+          const stopVp3Announcements=()=>{window.stoppedAnnouncements=true};
+          const prepareView=async view=>{window.preparedView=view};
+          const unavailable=(_label,error)=>{throw error};
+        '''+admin[begin:end])
+        assert page.evaluate("openView('catalog')")
+        assert page.evaluate("stoppedAnnouncements && preparedView==='catalog' && app.view==='catalog'")
+        expect(page.locator('main')).to_have_text('Catalog')
         assert page.evaluate('previousAudio.paused&&!previousAudio.hasAttribute("src")')
         expect(form).to_have_count(0)
         assert page.evaluate("JSON.stringify(calls)===JSON.stringify([['song-moments.php']])")

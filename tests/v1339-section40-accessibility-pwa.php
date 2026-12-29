@@ -29,7 +29,8 @@ ok40(str_contains($sw,"'/assets/css/site.css'")&&str_contains($sw,"'/assets/css/
 ok40(!str_contains($sw,'config.js')&&!str_contains($sw,'catalog.js')&&!str_contains($sw,'releases.js'),'generated catalog/config data is not precached');
 ok40(!str_contains($sw,'/api/')&&!str_contains($sw,'/admin/'),'service worker has no API/Admin caching path');
 ok40(str_contains($sw,"req.mode==='navigate'")&&str_contains($sw,"fetch(req).catch"),'navigation is network-first with offline fallback');
-ok40(str_contains($sw,'await fetch(new Request(req,{cache:')&&str_contains($sw,'c.match(req)')&&!str_contains($sw,'c.match(req,{ignoreSearch:true})'),'version-query static assets are fetched first and fallback only to exact cached URL');
+ok40(str_contains($sw,"await fetch(stamped?req:new Request(req,{cache:'reload'}))")
+    &&str_contains($sw,'if(await usableAsset(url,cached))return cached;')&&str_contains($sw,'c.match(req)')&&!str_contains($sw,'c.match(req,{ignoreSearch:true})'),'version-query static assets are fetched first and fallback only to exact cached URL');
 ok40(str_contains($sw,"/no-store/i.test"),'service worker refuses to persist no-store responses');
 ok40(str_contains($offline,'Private Canvas edits typed on this device')&&str_contains($offline,'offlineEditDraft" hidden'),'offline shell explains local draft recovery and starts with the editor hidden');
 ok40(str_contains($offline,'Try again'),'offline shell provides a keyboard-accessible retry action');

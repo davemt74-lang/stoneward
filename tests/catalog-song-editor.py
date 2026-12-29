@@ -144,7 +144,9 @@ def release_artwork(site,base,page,admin):
         page.wait_for_function("url=>navigator.mediaSession.metadata?.artwork[0]?.src===url",arg=url)
     individual='assets/images/agent-atmosphere-lunar.webp'
     other='assets/images/streaming-sunset.webp'
-    for song in ['song-0','song-6','song-2']:
+    # The shared track has no override, so both releases must supply their
+    # own cover. A track with its own artwork keeps it inside the album.
+    for song in ['song-6','song-2']:
         admin.json('admin/api/catalog.php',{'id':song,'track':{'artwork':individual}})
     alternate={'id':'compilation','title':'Second record','type':'album','state':'published','public_visible':True,
         'artwork':{'cover':other},'track_ids':['song-0','song-1']}
@@ -163,15 +165,16 @@ def release_artwork(site,base,page,admin):
     page.wait_for_selector('[data-action=all]')
     data=page.evaluate("JSON.parse(document.querySelector('#library').textContent)")
     songs={r['id']:r for r in data['tracks']}
-    check(all(songs[k]['artwork']==first for k in release['track_ids']) and songs['song-2']['artwork']==individual,
-        'published front cover wins on every album track and unrelated songs retain their own artwork')
+    check(all(songs[k]['artwork']==first for k in ['song-0','song-7']) and
+          all(songs[k]['artwork']==individual for k in ['song-6','song-2']),
+        'published front cover fills missing artwork and individual song art takes priority')
     page.click('[data-action=all]')
     check_image(first)
     page.evaluate('actions.nexttrack({})')
     expect(page.locator('#playing')).to_contain_text('Last Light')
-    check_image(first)
+    check_image(individual)
     page.click('#playing [data-action=expand]')
-    expect(page.locator('#sheet img').first).to_have_attribute('src',base+'/'+first)
+    expect(page.locator('#sheet img').first).to_have_attribute('src',base+'/'+individual)
     page.click('#sheet [data-action=close]')
     page.evaluate('actions.previoustrack({})')
     page.click('#content [data-go=albums]')
@@ -185,7 +188,8 @@ def release_artwork(site,base,page,admin):
     page.click('[data-action=all]')
     check_image(replacement)
     after={r['id']:r for r in admin.json('admin/api/catalog.php')['catalog']}
-    check(first!=replacement and after['song-0']['artwork']==individual and not after['song-7'].get('artwork'),
+    check(first!=replacement and after['song-6']['artwork']==individual and
+          all(not after[k].get('artwork') for k in ['song-0','song-7']),
           'replacing the front cover updates playback without overwriting individual song art')
 
 
