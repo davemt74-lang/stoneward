@@ -62,7 +62,7 @@ def serve(publishers='1', inject_change=False, seconds=2):
             shim.write_text("""
                 import fs from 'node:fs'
                 await import(%s)
-                if (fs.existsSync(new URL('./change',import.meta.url)))
+                if (process.argv[2] !== 'preflight' && fs.existsSync(new URL('./change',import.meta.url)))
                     fs.appendFileSync(new URL('./site/storage/media/take.wav',import.meta.url),'x')
             """ % json.dumps(Path(env['VP3_BUILDER_WORKER']).resolve().as_uri()))
             env['VP3_BUILDER_WORKER'] = str(shim)

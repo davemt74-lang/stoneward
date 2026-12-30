@@ -5,6 +5,7 @@ require_once __DIR__.'/vp3-builder-core.php';
 require_once SF_ROOT.'/api/agent-song-intake.php';
 require_once SF_ROOT.'/api/media-core.php';
 require_once __DIR__.'/vp3-builder-recording.php';
+require_once __DIR__.'/vp3-builder-installation.php';
 require_once __DIR__.'/vp3-builder-snapshots.php';
 
 /** Test edition signing is a separate capability. No implicit admin or sales grant. */
@@ -24,33 +25,66 @@ function sf_builder_context(array $user):array {
             if(($row['id']??null)===$release){$title=(string)$row['title'];$selection=$row;break;}
         }
     }
-    $scope=sf_builder_hash([SF_ROOT,$owner,$user['created_at']]);
+    $merchant=sf_builder_merchant($user);
+    $scope=$merchant['scope'];
     $publish=sf_builder_publisher($owner);
     return [
-        'brand'=>'stoneward','scope'=>$scope,'actor'=>(string)$owner,'title'=>(string)$user['display_name'],
+        'brand'=>'stoneward','scope'=>$scope,'actor'=>(string)$owner,
+        'sellerActor'=>$merchant['sellerActor'],'title'=>(string)$user['display_name'],
         'back'=>'/admin/?view=releases',
         'endpoint'=>'/admin/api/vp3-builder.php'.($selection?'?release='.rawurlencode($release):''),
         'releaseTitle'=>$title,'csrf'=>$csrf,'publish'=>$publish,
         'authority'=>hash('sha256',$scope.'|'.(int)$publish.'|stoneward-private-v1'),
-        'authorized'=>static function(bool $freeze=false)use($owner,$user):bool {
+        'authorized'=>static function(bool $freeze=false)use($owner,$user,$merchant):bool {
             if(sf_auth_restore_user_id()!==$owner||($freeze&&!sf_builder_publisher($owner)))return false;
             $q=sf_db()->prepare("SELECT created_at FROM users WHERE id=? AND status='active' AND role='admin'");
             $q->execute([$owner]);
-            return $q->fetchColumn()===$user['created_at'];
+            return $q->fetchColumn()===$user['created_at'] && sf_builder_merchant_current($user,$merchant);
         },
         'library'=>static fn()=>sf_builder_sources($owner,null,$selection),
         'snapshots'=>static fn(string $id,?string $choice)=>sf_builder_snapshots($owner,$id,$choice),
+        'releaseLibrary'=>static function(string $key)use($owner):array {
+            $matches=array_values(array_filter(sf_admin_releases(),static fn($r)=>($r['id']??null)===$key&&($r['state']??'')!=='deleted'));
+            vp3b_require(count($matches)===1,'Check the release identity and visibility in Admin.',409);
+            return sf_builder_sources($owner,null,$matches[0]);
+        },
+        'hostedPin'=>static fn(string $ref,string $object)=>sf_builder_sources($owner,$ref,null,$object),
         'resolve'=>static fn(string $ref)=>sf_builder_sources($owner,$ref)
     ];
 }
 
 /** Rebuild private candidates on each decision. Neither paths nor media keys come from the client. */
-function sf_builder_sources(int $owner,?string $wanted=null,?array $selection=null):?array {
+function sf_builder_sources(int $owner,?string $wanted=null,?array $selection=null,?string $frozenObject=null):?array {
     clearstatcache(true);
     sf_media_ensure_schema(true);
     $catalog=sf_catalog(true);
     $releases=sf_admin_releases();
     $drafts=sf_agent_song_intake_list($owner,null,null);
+    $hosting=null;
+    if($frozenObject!==null) {
+        // Only a verified switch of an existing local catalog entry can be
+        // compared to a frozen receipt. Never consult the streaming audio.
+        require_once SF_ROOT.'/api/vp3-music-core.php';
+        $state=sf_vp3_music_read_state();
+        $connection=$state['connection']??[];
+        foreach($catalog as $index=>$item) {
+            $key=(string)($item['id']??'');
+            if($key===''||substr(hash('sha256','catalog|'.$key),0,32)!==$wanted)continue;
+            $marker=$item['vp3_hosted']??null;
+            $rid=$marker['recording_id']??null;
+            vp3b_require(!$hosting && is_array($marker) && is_string($rid)
+                && !isset($item['audio_source']) && ($item['audio_publishing_mode']??'')!=='vp3_stream_only'
+                && isset($connection['site_id'],$connection['site_revision'],$connection['workspace_id'],$connection['installation_id'])
+                && !in_array($rid,$connection['unavailable_ids']??[],true)
+                && !empty($connection['hosting_proofs'][$rid]) && sf_vp3_hosting_matches($marker,$connection)
+                && in_array($rid,$connection['recording_ids']??[],true)
+                && ($marker['source_key']??null)===hash('sha256','stoneward-track:'.$key),
+                'Recheck the verified host in Admin.',409);
+            $hosting=sf_vp3_hosting_fingerprint($marker);
+            unset($catalog[$index]['vp3_hosted']);
+        }
+        vp3b_require($hosting,'Review the original local release.',409);
+    }
     $reserved=$blocked=sf_vp3_hosted_media_index($catalog);
     foreach($catalog as $row){
         $reserved+=sf_vp3_local_audio_keys($row,true);
@@ -127,27 +161,49 @@ function sf_builder_sources(int $owner,?string $wanted=null,?array $selection=nu
     }
     // An existing release can use a track from another album. Preselect and
     // order the eligible originals as arranged in this release only.
-    $positions=array_flip($selection['track_ids']??[]);
-    if($positions)usort($candidates,static fn($a,$b)=>($positions[$a[1]]??PHP_INT_MAX)<=>($positions[$b[1]]??PHP_INT_MAX));
+    $sequence=$selection['track_ids']??[];
+    $positions=array_fill_keys($sequence,true);
+    $ordered=[];
     $items=[];$result=null;
     foreach($candidates as [$source,$key,$asset,$track,$release,$draft]){
         $ref=substr(hash('sha256',$source.'|'.$key),0,32);
         if($wanted!==null&&$ref!==$wanted)continue;
-        $path=sf_builder_original($asset,$wanted!==null);
+        $path=$frozenObject??sf_builder_original($asset,$wanted!==null);
+        if($frozenObject!==null) {
+            vp3b_require($track && $source==='catalog' && is_file($path)
+                && filesize($path)===(int)$asset['size_bytes'] && hash_file('sha256',$path)===$asset['sha256'],
+                'Review the private master again before making copies.',409);
+        }
         if(!$path)continue;
         if($wanted===null){
             if($track&&isset($positions[$key]))$release=$selection;
-            $items[]=['id'=>$ref,'title'=>($track['title']??$draft['title']??$asset['title'])?:$asset['original_name'],
+            $item=['id'=>$ref,'title'=>($track['title']??$draft['title']??$asset['title'])?:$asset['original_name'],
                 'release'=>(string)($release['id']??''),'album'=>$release['title']??$track['release']??$draft['release']??'Media Library',
-                'artist'=>$track['metadata']['performing_artist']??$draft['artist_display']??'','eligible'=>true];
+                'version'=>sf_builder_hash([$source,$key,$asset,$track,$draft]),'artist'=>$track['metadata']['performing_artist']??$draft['artist_display']??'','eligible'=>true];
+            if($track&&isset($positions[$key]))$ordered[$key][]=$item;
+            else {
+                if($sequence && $item['release']===$selection['id'])$item['release']='';
+                $items[]=$item;
+            }
             continue;
         }
         vp3b_require($result===null,'Resolve the duplicate recording in the Catalog.',409);
         $snapshot=[$source,$key,$asset,$links[$asset['id']]??[],$track,$release,$draft];
         if($track)foreach($releases as $r)if(in_array($key,$r['track_ids']??[],true))$snapshot[]=$r;
-        if($draft)sf_builder_verify_folder($draft,$asset,$owner,$snapshot);
+        if($draft)sf_builder_verify_folder($draft,$asset,$owner,$snapshot,$frozenObject!==null);
         $parts=$track?sf_builder_project($key,$asset,$owner,$snapshot):[];
         $result=['path'=>$path,'revision'=>sf_builder_hash($snapshot),'knownParts'=>$parts];
     }
-    return $wanted===null?$items:$result;
+    if($wanted!==null) {
+        if($result && $hosting)$result['hosting']=$hosting;
+        return $result;
+    }
+    $arranged=[];
+    foreach($sequence as $key) {
+        $choices=$ordered[$key]??[];
+        $arranged[]=count($choices)===1 ? $choices[0] : [
+            'id'=>'','title'=>'Unavailable position '.(count($arranged)+1),'eligible'=>false,
+            'release'=>$selection['id'],'reason'=>'Choose an approved private master or review this omission'];
+    }
+    return array_merge($arranged,$items);
 }
