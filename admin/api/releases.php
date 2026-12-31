@@ -36,7 +36,7 @@ if($id===''){
 $old=$idx===null?[]:$rows[$idx];
 $state=(string)($raw['state']??($old['state']??'draft'));if(!in_array($state,['draft','review','scheduled','published','hidden','archived','deleted'],true))$state='draft';if($state==='deleted'&&($old['state']??'')!=='deleted')sf_json_response(['ok'=>false,'message'=>'Use the confirmed Delete action to move a release to Trash.'],422);
 $catalog=sf_catalog();$trackMap=[];foreach($catalog as $t)if(!empty($t['id']))$trackMap[(string)$t['id']]=$t;
-$trackIds=[];foreach((array)($raw['track_ids']??[]) as $tid){$tid=sf_clean_text($tid,100);if($tid===''||in_array($tid,$trackIds,true))continue;if(!isset($trackMap[$tid]))sf_json_response(['ok'=>false,'message'=>'Unknown catalog track: '.$tid],422);$trackIds[]=$tid;}
+$trackIds=[];foreach((array)($raw['track_ids']??[]) as $tid){$tid=sf_clean_text($tid,100);if($tid==='')continue;if(!isset($trackMap[$tid]))sf_json_response(['ok'=>false,'message'=>'Unknown catalog track: '.$tid],422);$trackIds[]=$tid;}
 $featured=sf_clean_text($raw['featured_track_id']??'',100);if($featured!==''&&!in_array($featured,$trackIds,true))sf_json_response(['ok'=>false,'message'=>'Featured track must belong to this release.'],422);
 $inheritedCover='';if($trackIds){$ct=$trackMap[$trackIds[0]]??[];$inheritedCover=(string)($ct['artwork']??($ct['metadata']['album_cover']??''));}
 $credits=[];foreach((array)($raw['credits']??[]) as $credit){$credit=sf_clean_text($credit,300);if($credit!==''&&!in_array($credit,$credits,true))$credits[]=$credit;if(count($credits)>=100)break;}

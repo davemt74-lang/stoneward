@@ -9,4 +9,10 @@ if(!$user||$user['role']!=='admin'){
     header('Location: login.php');
     exit;
 }
-vp3b_page(sf_builder_context($user));
+try {
+    vp3b_page(sf_builder_context($user));
+} catch (Vp3BuilderProblem $e) {
+    http_response_code($e->getCode());
+    header('Content-Type: text/plain; charset=utf-8');
+    echo $e->getMessage();
+}

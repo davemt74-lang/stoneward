@@ -21,7 +21,7 @@ function sf_builder_original(array $asset,bool $verify=true):?string {
     return $path;
 }
 
-function sf_builder_verify_folder(array $draft,array $master,int $owner,array &$snapshot):void {
+function sf_builder_verify_folder(array $draft,array $master,int $owner,array &$snapshot,bool $frozen=false):void {
     $message='Folder or selected recording changed. Review the original in Media Library.';
     $source=$draft['template_metadata']['source']??[];
     vp3b_require((int)$draft['owner_id']===$owner&&(int)$draft['asset_id']===(int)$master['id']
@@ -33,7 +33,9 @@ function sf_builder_verify_folder(array $draft,array $master,int $owner,array &$
     $digests=[];
     foreach($ids as $id){
         $asset=sf_media_asset($id);
-        vp3b_require($asset&&in_array((int)$asset['created_by'],[0,$owner],true)&&sf_builder_original($asset),$message,409);
+        // A frozen comparison uses the verified private object. Compare every
+        // folder record to its pinned revision without opening hosted audio.
+        vp3b_require($asset&&in_array((int)$asset['created_by'],[0,$owner],true)&&($frozen||sf_builder_original($asset)),$message,409);
         $digests[$asset['sha256']]=(int)$asset['size_bytes'];
         $snapshot[]=$asset;
     }
