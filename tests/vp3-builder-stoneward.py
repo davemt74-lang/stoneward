@@ -150,6 +150,37 @@ def check_folder(site,admin):
     print('PASS private library reuse, selected take identity, changed folder and missing source')
 
 
+def check_builder_shell(page,base):
+    # A private page must retain the signed-in shell while using its own CSP
+    # and data requests. It must never boot the dashboard behind Builder.
+    assert page.locator('#adminApp .admin-topbar #viewTitle').inner_text() == 'VP3 Builder'
+    assert page.locator('#adminCanvas, #adminChatPopup').count() == 0
+    assert not page.evaluate("performance.getEntriesByType('resource').some(x => x.name.includes('api/state.php'))")
+    assert page.locator('#adminNav [aria-current="page"]').inner_text() == 'VP3 Builder'
+    assert page.locator('#adminNav [data-nav-category="music"]').evaluate('(el) => el.open')
+    for selector in ['#sidebar', '.admin-topbar']:
+        assert page.locator(selector).evaluate('(el) => getComputedStyle(el).backgroundColor') == 'rgb(255, 255, 255)'
+    assert page.locator('#vp3-builder').bounding_box()['x'] >= page.locator('#sidebar').bounding_box()['width']
+    page.locator('#adminProfileToggle').click()
+    page.locator('#adminProfileDropdown').wait_for()
+    page.keyboard.press('Escape')
+    assert page.locator('#adminProfileToggle').get_attribute('aria-expanded') == 'false'
+    for width in [1024,761,320,375]:
+        page.set_viewport_size({'width':width,'height':812})
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),width
+    page.locator('#sidebarToggle').click()
+    assert page.locator('#sidebarToggle').get_attribute('aria-expanded') == 'true'
+    assert page.locator('.workspace').evaluate('(el) => el.inert')
+    page.keyboard.press('Escape')
+    assert page.evaluate('document.activeElement.id') == 'sidebarToggle'
+    assert page.locator('#sidebar').evaluate('(el) => el.inert')
+    page.locator('#sidebarToggle').click()
+    page.locator('#adminNav [data-view="catalog"]').click()
+    page.wait_for_url(base+'/admin/?view=catalog')
+    page.locator('#catalogTable').wait_for()
+    print('PASS private Builder white Admin shell, profile menu, mobile drawer and navigation')
+
+
 def check_navigation(site,base):
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
@@ -167,6 +198,8 @@ def check_navigation(site,base):
                 assert page.locator('body').get_attribute('data-config')
                 page.locator('#choices input:checked').wait_for()
                 assert 'vp3-builder.php?release=release-0' in page.url
+            page.locator('#library #close').click()
+            check_builder_shell(page,base)
         finally:
             browser.close()
     print('PASS browser navigation from Admin Catalog and Releases')
@@ -176,11 +209,18 @@ def check_builder():
     with serve(inject_change=True) as (site,base):
         admin = stream['Client'](base)
         action(admin,'list',expect=401)
+        assert b'id="vp3-builder"' not in admin.get('admin/vp3-builder.php')[2]
         admin.login('listener')
         action(admin,'list',expect=403)
+        assert b'id="vp3-builder"' not in admin.get('admin/vp3-builder.php')[2]
         admin.login('artist')
         assert b'VP3 Builder' in admin.get('admin/')[2]
-        assert b'Happier Than Hay' in admin.get('admin/vp3-builder.php?release=release-0')[2]
+        status,headers,page=admin.get('admin/vp3-builder.php?release=release-0')
+        assert status==200 and b'Happier Than Hay' in page and b'id="vp3-builder"' in page
+        assert b'id="adminProfileToggle"' in page and b'id="adminNav"' in page
+        assert b'Sales disabled' in page and b'id="adminCanvas"' not in page
+        assert 'no-store' in headers['Cache-Control']
+        assert "script-src 'self'" in headers['Content-Security-Policy'] and 'unsafe-inline' not in headers['Content-Security-Policy']
         assert admin.get(API+'create', {}, 'POST', b'{}')[0] == 403
         assert action(admin,'list')['publish']
         protected_routes(site,admin)

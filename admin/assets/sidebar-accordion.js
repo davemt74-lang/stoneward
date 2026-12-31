@@ -23,6 +23,7 @@
       group.open=saved&&Object.prototype.hasOwnProperty.call(saved,key)
         ? saved[key]===true
         : index===0;
+      if(group.querySelector?.('a[aria-current="page"]'))group.open=true;
     });
     nav.dataset.accordionsBound='1';
     for(const group of groups){
