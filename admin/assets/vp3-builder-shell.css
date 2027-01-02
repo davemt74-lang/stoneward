@@ -1,0 +1,80 @@
+/* Light palette for the existing Admin shell, loaded only by the private Builder. */
+:root {
+  color-scheme: light;
+  --bg: #fff;
+  --panel: #fff;
+  --panel2: #f3f6fb;
+  --ink: #1b263c;
+  --muted: #4c5b72;
+  --line: #dee5ef;
+  --line2: #becada;
+  --accent: #174fb3;
+  --good: #08784b;
+  --bad: #b42332;
+}
+.sf-private-builder .workspace { min-width: 0; padding-bottom: 0; }
+.sf-private-builder .workspace > main { padding-inline: clamp(16px, 3vw, 28px); }
+.sf-private-builder :is(.sidebar, .admin-topbar, .admin-profile-toggle, .admin-profile-dropdown) {
+  background: var(--panel);
+}
+.sf-private-builder .view-title { font: 650 1.05rem/1.25 system-ui,sans-serif; }
+.sf-private-builder .admin-notifications-count { color: #fff; }
+.sf-private-builder .admin-profile-dropdown { box-shadow: 0 12px 36px #18345b26; }
+.sf-private-builder :is(.admin-profile-toggle:hover, .admin-profile-toggle[aria-expanded=true],
+    .admin-profile-avatar, .admin-profile-photo-status, .admin-profile-menu-group > :hover) {
+  background: var(--panel2);
+}
+.sf-private-builder .admin-profile-logout { color: var(--bad) !important; }
+.sf-private-builder #adminNav .admin-nav-summary { color: var(--ink); }
+.sf-private-builder #adminNav .admin-nav-chevron,
+.sf-private-builder .sidebar nav button span { color: var(--muted); }
+.sf-private-builder #adminNav .admin-nav-items :is(button, a) {
+  min-height: 32px;
+  font-size: .78rem;
+  line-height: 1.25;
+  border-radius: 6px;
+}
+.sf-private-builder #adminNav .admin-nav-items a {
+  display: flex;
+  align-items: center;
+  padding: 6px 8px;
+  color: var(--muted);
+}
+.sf-private-builder #adminNav .admin-nav-items a[aria-current=page] {
+  color: var(--accent);
+  background: #e8f0ff;
+  font-weight: 650;
+}
+.sf-private-builder #adminNav :is(button, a, .admin-nav-summary):hover { background: var(--panel2); }
+.sf-private-builder #adminNav :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sf-private-builder.sf-drawer-open { overflow: hidden; }
+#builderNavBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  border: 0;
+  background: rgb(15 30 50 / 32%);
+}
+#closeBuilderNav { position: absolute; top: 3px; right: 5px; }
+@media (max-width: 760px) {
+  .sf-private-builder .mobile-menu { width: 44px; height: 44px; flex: none; }
+  .sf-private-builder .sidebar {
+    padding-top: calc(18px + env(safe-area-inset-top));
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  #closeBuilderNav { top: calc(3px + env(safe-area-inset-top)); }
+  .sf-private-builder #adminNav .admin-nav-items :is(button, a) { min-height: 42px; }
+  .sf-private-builder .admin-topbar {
+    gap: 6px;
+    padding-top: env(safe-area-inset-top);
+    height: calc(76px + env(safe-area-inset-top));
+  }
+  .sf-private-builder .eyebrow { letter-spacing: .1em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sf-private-builder .sidebar { transition: none; }
+}
+@media print {
+  .sf-private-builder :is(.sidebar, .admin-topbar), #builderNavBackdrop { display: none; }
+  .sf-private-builder .workspace { margin-left: 0; }
+}

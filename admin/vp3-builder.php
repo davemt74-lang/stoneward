@@ -10,7 +10,9 @@ if(!$user||$user['role']!=='admin'){
     exit;
 }
 try {
-    vp3b_page(sf_builder_context($user));
+    define('SF_ADMIN_CHROME_ONLY',true);
+    require_once __DIR__.'/index.php';
+    vp3b_page(sf_builder_context($user)+['adminUser'=>$user]);
 } catch (Vp3BuilderProblem $e) {
     http_response_code($e->getCode());
     header('Content-Type: text/plain; charset=utf-8');
