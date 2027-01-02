@@ -1,5 +1,10 @@
 <?php
 declare(strict_types=1);
+
+// The authenticated private route includes this file only for the shared
+// sf_admin_open_workspace() renderer. Skip the SPA bootstrap on that path.
+if(defined('SF_ADMIN_CHROME_ONLY'))return;
+
 $root=dirname(__DIR__);
 define('SF_ROOT',$root);
 require_once __DIR__.'/api/bootstrap.php';
@@ -97,14 +102,20 @@ $asset=static function(string $name,string $group='shell',?string $integrity=nul
   <?php $asset('assets/ai-providers.css','ai'); ?>
 </head>
 <body>
-  <div id="adminApp" class="admin-app" data-admin-id="<?=(int)$adminUser['id']?>" data-upload-limit="<?=(int)sf_media_upload_limit_bytes()?>">
-    <aside id="sidebar" class="sidebar">
+<?php
+// The private Builder uses the signed-in navigation and topbar, without
+// loading the SPA canvas, chat, inline bundles or dashboard data.
+function sf_admin_open_workspace(array $adminUser, bool $builder=false):void {
+?>
+  <div id="adminApp" class="admin-app"<?= $builder ? ' data-private-builder="1"' : '' ?> data-admin-id="<?=(int)$adminUser['id']?>" data-upload-limit="<?=(int)sf_media_upload_limit_bytes()?>">
+    <aside id="sidebar" class="sidebar" aria-label="Stonefellow Admin">
+      <?php if($builder): ?><button type="button" id="closeBuilderNav" class="mobile-menu" aria-label="Close admin menu">×</button><?php endif ?>
       <div class="sidebar-brand"><a href="../" target="_blank" rel="noopener">STONEFELLOW</a><span>ADMIN</span></div>
       <nav id="adminNav" aria-label="Admin navigation">
         <details class="admin-nav-category" data-nav-category="overview" open>
           <summary class="admin-nav-summary"><span>Overview</span><span class="admin-nav-chevron" aria-hidden="true"></span></summary>
           <div class="admin-nav-items">
-            <button type="button" data-view="dashboard" class="active"><span>01</span>Dashboard</button>
+            <button type="button" data-view="dashboard"<?= $builder ? '' : ' class="active"' ?>><span>01</span>Dashboard</button>
             <button type="button" data-view="analytics"><span>26</span>Performance Intelligence</button>
             <button type="button" data-view="calendar"><span>27</span>Operating Calendar</button>
             <a href="../jukebox.php?host=1" class="jukebox-admin-link">Jukebox</a>
@@ -115,7 +126,7 @@ $asset=static function(string $name,string $group='shell',?string $integrity=nul
           <div class="admin-nav-items">
             <button type="button" data-view="catalog"><span>02</span>Catalog</button>
             <button type="button" data-view="vp3-music"><span>02A</span>VP3 Music</button>
-            <a href="vp3-builder.php" class="jukebox-admin-link">VP3 Builder</a>
+            <a href="vp3-builder.php" class="jukebox-admin-link"<?= $builder ? ' aria-current="page"' : '' ?>>VP3 Builder</a>
             <button type="button" data-view="media"><span>03</span>Media Library</button>
             <button type="button" data-view="uploads"><span>04</span>Folder Scan & Upload</button>
             <button type="button" data-view="templates"><span>05</span>Metadata Templates</button>
@@ -185,7 +196,7 @@ $asset=static function(string $name,string $group='shell',?string $integrity=nul
     <div class="workspace">
       <header class="admin-topbar">
         <button id="sidebarToggle" class="mobile-menu" type="button" aria-label="Open admin menu">☰</button>
-        <div class="admin-topbar-heading"><div class="eyebrow">STONEFELLOW ADMIN</div><div id="viewTitle" class="view-title">Dashboard</div></div>
+        <div class="admin-topbar-heading"><div class="eyebrow">STONEFELLOW ADMIN</div><div id="viewTitle" class="view-title"><?= $builder ? 'VP3 Builder' : 'Dashboard' ?></div></div>
         <div class="admin-topbar-actions">
           <button type="button" class="admin-notifications-button" id="adminNotificationsButton" aria-label="Open Agent Brain notifications and verified activity history" aria-haspopup="dialog" title="Agent Brain · Notifications · History">
             <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
@@ -222,6 +233,10 @@ $asset=static function(string $name,string $group='shell',?string $integrity=nul
         </div>
       </header>
 
+<?php
+}
+sf_admin_open_workspace($adminUser);
+?>
       <main id="adminCanvas" class="admin-canvas" aria-live="polite"></main>
 
       <aside id="adminChatPopup" class="admin-chat-popup" role="dialog" aria-modal="false" aria-label="Stonefellow Admin Agent conversation" hidden>

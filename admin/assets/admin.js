@@ -7,6 +7,16 @@
   const slug=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,80)||'track';
   const app={csrf:null,templates:[],catalog:[],releases:[],shows:[],crm:{summary:{},contacts:[],community_posts:[],agent_engagements:[]},knowledge:{folders:[],files:[]},knowledgeFolder:'',users:[],packages:[],ai:{providers:{},routing:{}},site:{splash_enabled:false,splash_revision:'1',artist_homepage_enabled:false,fan_community_enabled:false},lifecycle:{email:{},billing:{},outbox:[],webhooks:[],billing_audit:[]},analytics:null,operations:null,dashboard:null,view:'dashboard',scanGroups:[],scanEntries:[],folderName:'',scanTemplate:null,scanRelease:'Unreleased',catalogFilter:'',catalogTrashView:false,catalogNotice:'',missingOnly:false,releaseDraftTracks:[]};
   const canvas=$('#adminCanvas'), viewTitle=$('#viewTitle'), adminApp=$('#adminApp'), folderInput=$('#folderInput');
+  const signedInId = adminApp.dataset?.adminId;
+  let authPending = null, accessLost = false;
+  const reads = new Map();
+  let navigation=0;
+  // The private Builder owns its canvas. Only bind the common Admin controls
+  // here, leaving the normal SPA, voice and feature modules on the Admin route.
+  if(adminApp.dataset?.privateBuilder==='1'){
+    bindPrivateBuilderShell();
+    return;
+  }
   // Public and Admin share one owner voice-output preference. Preserve an
   // existing Admin choice only when the shared preference has never been set.
   const sharedVoicePreference=localStorage.getItem('stonefellow.voice.replies.v1');
@@ -154,8 +164,6 @@
     });
   }
 
-  const signedInId = adminApp.dataset?.adminId;
-  let authPending = null, accessLost = false;
   function loseAccess() {
     accessLost = true;
     app.user = null;
@@ -345,6 +353,8 @@
       const target=directStripe?'payments':directCommerce?'commerce-ops':
         (directView&&Object.prototype.hasOwnProperty.call(titles,directView)?directView:'dashboard');
       await openView(target,undefined,deep);
+      if(target==='brain'&&deep.get('tool')==='activity')$('#adminNotificationsButton').click();
+      if(target==='ai'&&deep.get('tool')==='runway')$('#adminProfileDropdown [data-runway-debug]').click();
       void refreshAdminNotificationCount();
       if(directStripe||directCommerce)history.replaceState(null,'',window.location.pathname);
     }catch(e){
@@ -365,7 +375,7 @@
       badge.hidden=count===0;badge.textContent=count>9?'9+':String(count);
     }catch(_){const badge=$('#adminNotificationsCount');if(badge)badge.hidden=true}
   }
-  function bindAdminProfileMenu(){
+  function bindAdminProfileMenu(navigate=openView){
     const shell=$('#adminProfileShell'),toggle=$('#adminProfileToggle'),menu=$('#adminProfileDropdown');
     const photoButton=$('#adminProfileChangePhoto'),photoInput=$('#adminProfilePhotoInput'),photoStatus=$('#adminProfilePhotoStatus');
     if(!shell||!toggle||!menu)return;
@@ -383,7 +393,7 @@
     document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!menu.hidden){event.preventDefault();close(true)}});
     menu.addEventListener('click',event=>{
       const view=event.target.closest('button[data-profile-view]');
-      if(view){openView(view.dataset.profileView);close(true);return}
+      if(view){navigate(view.dataset.profileView);close(true);return}
       if(event.target.closest('a'))close();
     });
     photoButton?.addEventListener('click',()=>photoInput?.click());
@@ -408,6 +418,37 @@
       }catch(error){message(error?.message||'Profile photo upload failed.',true)}
       finally{photoButton.disabled=false}
     });
+  }
+  function bindPrivateBuilderShell(){
+    const navigate=(view,tool)=>location.assign('./?'+new URLSearchParams(tool?{view,tool}:{view}));
+    bindAdminProfileMenu(navigate);
+    void refreshAdminNotificationCount();
+    $('#adminNav').addEventListener('click',e=>{
+      const button=e.target.closest('button[data-view]');
+      if(button)navigate(button.dataset.view);
+    });
+    $('#adminNotificationsButton').onclick=()=>navigate('brain','activity');
+    $('#adminProfileDropdown [data-runway-debug]').onclick=()=>navigate('ai','runway');
+    const mobile=matchMedia('(max-width: 760px)');
+    const menu=$('#sidebar'),toggle=$('#sidebarToggle'),close=$('#closeBuilderNav'),backdrop=$('#builderNavBackdrop');
+    toggle.setAttribute('aria-controls','sidebar');
+    function drawer(open,focus=false){
+      open=mobile.matches&&open;
+      menu.classList.toggle('open',open);
+      menu.inert=mobile.matches&&!open;
+      $('.workspace').inert=open;
+      document.body.classList.toggle('sf-drawer-open',open);
+      backdrop.hidden=!open;
+      toggle.setAttribute('aria-expanded',String(open));
+      if(focus)(open?close:toggle).focus();
+    }
+    toggle.onclick=()=>drawer(true,true);
+    close.onclick=backdrop.onclick=()=>drawer(false,true);
+    document.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&!backdrop.hidden)drawer(false,true);
+    });
+    mobile.addEventListener('change',()=>drawer(false));
+    drawer(false);
   }
   function bindShell(){
     if(shellBound)return;shellBound=true;
@@ -458,7 +499,6 @@
     'image-generation':['images'], 'song-moderation':['moments'], distribution:['distribution'],
     press:['press','media'], settings:['settings'], 'pwa-splash':['pwa-splash']
   };
-  const reads = new Map();
   function checkSettings(result) {
     const site=result?.site;
     const flags=['splash_enabled','artist_homepage_enabled','guest_song_previews','fan_community_enabled',
@@ -548,7 +588,6 @@
       '<button id="retryAdminView" type="button" class="secondary">Retry loading</button></section>';
     $('#retryAdminView').onclick=retry;
   }
-  let navigation=0;
   const titles={'image-generation':'AI Image Studio','song-moderation':'Comment Moderation','song-moments':'Catalog','vp3-music':'VP3 Music','commerce-ops':'Commerce Operations',payments:'Payments & Stripe',dashboard:'Dashboard',catalog:'Catalog',media:'Media Library',uploads:'Folder Scan & Upload',templates:'Metadata Templates',releases:'Releases',distribution:'Distribution + Publishing',press:'EPK + Press',shows:'Shows + Live',crm:'Fans + CRM',automations:'Segments + Automations',campaigns:'Campaigns',products:'Merch + Products',partnerships:'Partnerships',knowledge:'Knowledge Base',orders:'Orders',fulfillment:'Fulfillment + Care',pod:'POD Handoffs',users:'Manage Users','user-create':'Create User',team:'Team Workspace','production-review':'AI Production Review','canvas-permissions':'Canvas Permissions','canvas-gallery':'Canvas Catalog','artist-playlists':'Artist Playlists',packages:'Monthly Packages',membership:'Membership + VIP',ticketing:'Tickets + VIP',ai:'AI Providers',brain:'Agent Brain','agent-chat':'Admin Agent Chat',customer:'Customer Lifecycle',analytics:'Performance Intelligence',calendar:'Operating Calendar',rights:'Rights + Licensing',operations:'Operations',settings:'Settings','pwa-splash':'PWA & Splash'};
   function openView(view,section){if(view==='agent-chat')window.SFAdminAgentCanvas?.togglePopup?.(false);if(view!=='settings')window.SFStoriesAdmin?.close?.(true);app.view=view;adminApp.classList.toggle('admin-agent-chat-active',view==='agent-chat');viewTitle.textContent=titles[view]||'Admin';$$('#adminNav [data-view]').forEach(b=>{const active=b.dataset.view===view;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});$('#sidebar').classList.remove('open');return ({'vp3-music':()=>window.SFVP3MusicAdmin?.render?.(section)||say('VP3 Music module is unavailable.'),dashboard:renderDashboard,catalog:renderCatalog,media:()=>window.SFMediaAdmin?.renderMediaLibrary?.()||say('Media module is unavailable.'),uploads:renderUploads,templates:renderTemplates,releases:renderReleases,distribution:()=>window.SFDistributionAdmin?.renderDistribution?.()||say('Distribution module is unavailable.'),press:()=>window.SFPressAdmin?.renderPress?.()||say('Press module is unavailable.'),shows:renderShows,crm:renderCRM,automations:()=>window.SFAutomationsAdmin?.renderAutomations?.()||say('Automation module is unavailable.'),campaigns:()=>window.SFCampaignAdmin?.renderCampaigns?.()||say('Campaign module is unavailable.'),partnerships:()=>window.SFPartnerships?.render?.()||say('Partnerships module unavailable.'),products:()=>window.SFProductsAdmin?.renderProducts?.()||say('Products module is unavailable.'),payments:()=>window.SFStripeConnectAdmin?.render?.()||say('Stripe connection module is unavailable.'),knowledge:renderKnowledge,orders:renderOrders,'commerce-ops':()=>window.SFCommerceOperations?.render?.()||say('Commerce Operations module unavailable.'),fulfillment:()=>window.SFFulfillmentAdmin?.renderFulfillment?.()||say('Fulfillment module is unavailable.'),pod:renderPod,users:renderUsers,'user-create':renderCreateUser,team:()=>window.SFTeamAdmin?.render?.()||say('Team Workspace unavailable.'),'production-review':()=>window.SFProductionReviewAdmin?.render?.()||say('Production Review unavailable.'),'canvas-permissions':()=>window.SFCanvasPermissionsAdmin?.renderInto?.(canvas)||say('Canvas Permissions unavailable.'),'canvas-gallery':()=>window.SFCanvasGalleryAdmin?.renderInto?.(canvas)||say('Canvas Catalog unavailable.'),'artist-playlists':()=>window.SFCanvasPlaylistsAdmin?.renderInto?.(canvas)||say('Artist Playlists unavailable.'),packages:renderPackages,membership:()=>window.SFMembershipAdmin?.renderMembership?.()||say('Membership module is unavailable.'),ticketing:()=>window.SFTicketingAdmin?.renderTicketing?.()||say('Ticketing module is unavailable.'),ai:renderAIProviders,brain:renderAgentBrain,'agent-chat':()=>window.SFAdminAgentCanvas?.render?.().catch(e=>say('Admin Agent unavailable.')),customer:renderCustomerLifecycle,analytics:renderAnalytics,calendar:()=>window.SFOperatingCalendar?.renderCalendar?.()||say('Operating Calendar module is unavailable.'),rights:()=>window.SFRightsAdmin?.renderRights?.()||say('Rights module is unavailable.'),operations:renderOperations,settings:renderSettings,'pwa-splash':()=>window.SFPwaSplashAdmin?.render?.()||say('PWA & Splash module is unavailable.')}[view]||renderDashboard)()}
 
